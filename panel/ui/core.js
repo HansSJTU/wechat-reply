@@ -1,0 +1,384 @@
+// State, API calls, SF-style vector icons, app sidebar and top-level navigation.
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Panel times follow the local machine / browser clock; chat-facing logic uses each chat's configured timezone.
+const _dt = t => new Date(t * 1000);
+const _pad = n => String(n).padStart(2, "0");
+const hm = t => `${_pad(_dt(t).getHours())}:${_pad(_dt(t).getMinutes())}`;
+const day = t => `${_dt(t).getMonth() + 1}月${_dt(t).getDate()}日`;
+const fullTime = t => { const x = _dt(t); return `${x.getFullYear()}/${x.getMonth() + 1}/${x.getDate()} ${hm(t)}`; };
+const when = t => {  // today: 17:36, else 12/3
+  const n = new Date(), x = _dt(t);
+  return x.getFullYear() === n.getFullYear() && x.getMonth() === n.getMonth() && x.getDate() === n.getDate()
+    ? hm(t) : `${x.getMonth() + 1}/${x.getDate()}`;
+};
+const stored = k => { try { return localStorage.getItem(k); } catch { return null; } };
+const store = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+const TABS = ["chat", "facts", "episodes", "reminders", "plugins", "logs", "config"];
+
+// Uniform 2px-stroke SF-Symbols-style inline SVGs (no raw emojis or single-character badges)
+const _svg = (paths, sz = 14) =>
+  `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+
+const UI_ICONS = {
+  // App sidebar & 系统设定 categories
+  overview: _svg('<rect x="3" y="3" width="7.5" height="7.5" rx="1.8"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.8"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.8"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.8"/>', 13),
+  stickers: _svg('<circle cx="12" cy="12" r="9.5"/><path d="M8.5 14.5s1.3 2 3.5 2 3.5-2 3.5-2"/><line x1="9" y1="9.5" x2="9.01" y2="9.5"/><line x1="15" y1="9.5" x2="15.01" y2="9.5"/>', 13),
+  stats: _svg('<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>', 13),
+  gear: _svg('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>', 13),
+  models: _svg('<path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/>', 13),
+  chat: _svg('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>', 13),
+  group: _svg('<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/>', 13),
+  media: _svg('<circle cx="12" cy="12" r="9.5"/><line x1="2.5" y1="12" x2="21.5" y2="12"/><path d="M12 2.5a14.5 14.5 0 0 1 4 9.5 14.5 14.5 0 0 1-4 9.5 14.5 14.5 0 0 1-4-9.5 14.5 14.5 0 0 1 4-9.5z"/>', 13),
+  memory: _svg('<path d="M21 8v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8"/><rect x="1.5" y="3" width="21" height="5" rx="1.5"/><line x1="10" y1="12" x2="14" y2="12"/>', 13),
+  proactive: _svg('<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>', 13),
+  storage: _svg('<ellipse cx="12" cy="5" rx="8.5" ry="3"/><path d="M20.5 12c0 1.66-3.8 3-8.5 3s-8.5-1.34-8.5-3"/><path d="M3.5 5v14c0 1.66 3.8 3 8.5 3s8.5-1.34 8.5-3V5"/>', 13),
+  // Row squircle icons (providers, content sources, plugins)
+  spark: _svg('<path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2L12 3z"/>'),
+  compass: _svg('<circle cx="12" cy="12" r="9.5"/><polygon points="16 8 14 14 8 16 10 10 16 8"/>'),
+  cpu: _svg('<rect x="5" y="5" width="14" height="14" rx="2.5"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>'),
+  route: _svg('<circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M6 15.5V9a3 3 0 0 1 3-3h6.5"/>'),
+  flame: _svg('<path d="M12 2.5c2 3.5 6 5.5 6 10.5a6 6 0 1 1-12 0c0-2.5 1.3-4.7 3-6.5.2 2 1.2 3 2.5 3 0-3-.5-5 .5-7z"/>'),
+  cloud: _svg('<path d="M17.5 19H7a4.5 4.5 0 0 1-.5-8.97A5.5 5.5 0 0 1 17.3 9a4 4 0 0 1 .2 10z"/>'),
+  wave: _svg('<path d="M2 12h3l2.5-6 4 12 3-8 2.5 4H22"/>'),
+  link: _svg('<path d="M10 13a5 5 0 0 0 7.54.54l2.92-2.92a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-2.92 2.92a5 5 0 0 0 7.07 7.07l1.71-1.71"/>'),
+  film: _svg('<rect x="2.5" y="4.5" width="19" height="15" rx="2.5"/><polygon points="10 9 15.5 12 10 15 10 9" fill="currentColor" stroke="none"/>'),
+  article: _svg('<path d="M6 3h9l4 4v14a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 21V4.5A1.5 1.5 0 0 1 6.5 3z"/><line x1="9" y1="12" x2="15" y2="12"/><line x1="9" y1="16" x2="13" y2="16"/>'),
+  bookmark: _svg('<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>'),
+  tv: _svg('<rect x="2.5" y="6.5" width="19" height="13" rx="2.5"/><path d="M8 3l4 3.5L16 3"/>'),
+  feed: _svg('<path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5.5" cy="18.5" r="1.5" fill="currentColor" stroke="none"/>'),
+  qa: _svg('<path d="M2 4h7a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2H2V4z"/><path d="M22 4h-7a3 3 0 0 0-3 3v13a2 2 0 0 1 2-2h8V4z"/>'),
+  cam: _svg('<rect x="2.5" y="6" width="13.5" height="12" rx="2.5"/><path d="M16 10l5.5-3v10L16 14"/>'),
+  sun: _svg('<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2.5 12h2M19.5 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>'),
+  trend: _svg('<polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/>'),
+  news: _svg('<path d="M4 4h12a2 2 0 0 1 2 2v14H6a2 2 0 0 1-2-2V4z"/><path d="M18 9h2a1 1 0 0 1 1 1v8a2 2 0 0 1-2 2h-1"/><line x1="8" y1="9" x2="14" y2="9"/><line x1="8" y1="13" x2="14" y2="13"/>'),
+  train: _svg('<rect x="5" y="3" width="14" height="14" rx="3"/><line x1="5" y1="11" x2="19" y2="11"/><circle cx="8.5" cy="14" r="1" fill="currentColor" stroke="none"/><circle cx="15.5" cy="14" r="1" fill="currentColor" stroke="none"/><path d="M8 17l-2 4M16 17l2 4"/>'),
+  plus: _svg('<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>'),
+  plug: _svg('<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a6 6 0 0 1-12 0V8z"/>'),
+};
+
+const CHEV_SVG = '<svg class="chev-svg" width="6.5" height="11" viewBox="0 0 7 12" fill="none" aria-hidden="true"><path d="M1.25 1.25L5.75 6L1.25 10.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const BACK_SVG = '<svg width="8" height="14" viewBox="0 0 9 15" fill="none" aria-hidden="true"><path d="M7.5 1.5L1.5 7.5L7.5 13.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const POP_SVG = '<svg class="pop-chev" width="10" height="14" viewBox="0 0 10 14" fill="none" aria-hidden="true"><path d="M2.5 5.2L5 2.7L7.5 5.2M2.5 8.8L5 11.3L7.5 8.8" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const X_TINY_SVG = '<svg width="9" height="9" viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M2.2 2.2L7.8 7.8M7.8 2.2L2.2 7.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+const X_CIRCLE_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="currentColor" fill-opacity="0.18"/><path d="M5.7 5.7L10.3 10.3M10.3 5.7L5.7 10.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
+
+const sqIcon = (icon, bg, cls = "") => `<span class="sq ${cls}" style="background:${bg}">${icon}</span>`;
+
+const _savedTab = stored("agentTab");
+let state = {
+  view: "chat",          // "system" (概览, 表情包库 and 用量统计 too: state.sysTab) | "chat"
+  chats: [],             // /api/agent/chats: whitelisted chats + any with memory rows
+  recent: [],            // /api/chats: every recorded chat, newest message first
+  sel: stored("chatsSel"),
+  tab: TABS.includes(_savedTab) ? _savedTab : "chat",
+  sysTab: "overview",    // one of SYS_CATS
+  sub: null,             // open sub-page (provider:*, role:*, source:*, plugin:*, chat_model, chat_prompt:*)
+  showKeys: stored("showKeys") === "1",
+  detail: null,
+  searchRes: null,
+  config: null,
+  stats: null,           // /api/agent/usage
+  statsQ: { days: 14, day: "", kind: "", feature: "", model: "", chat: "" },
+  stickers: null,        // /api/agent/stickers
+  stickerQ: { q: "", filter: "all", sort: "default" },
+  statsUI: { metric: "tokens", stack: "io", sort: "tokens", featScope: "all", detailTab: "daily", zeroDays: false },
+};
+
+// 系统设定's 6 first-principles categories (single-level Apple System Settings sidebar)
+// group: the nav draws a divider between groups (概览 · the settings · 表情包库 and 用量统计)
+const SYS_CATS = [
+  { id: "overview", label: "概览", group: 0, grad: "linear-gradient(145deg,#34C759,#28A745)", icon: UI_ICONS.overview },
+  { id: "models", label: "模型与密钥", group: 1, grad: "linear-gradient(145deg,#A45CF5,#5E5CE6)", icon: UI_ICONS.models },
+  { id: "chat", label: "对话与人设", group: 1, grad: "linear-gradient(145deg,#34C759,#28A745)", icon: UI_ICONS.chat },
+  { id: "group", label: "群聊与语音", group: 1, grad: "linear-gradient(145deg,#0A84FF,#32ADE6)", icon: UI_ICONS.group },
+  { id: "media", label: "媒体与内容", group: 1, grad: "linear-gradient(145deg,#FF9F0A,#FF6B35)", icon: UI_ICONS.media },
+  { id: "memory", label: "记忆", group: 1, grad: "linear-gradient(145deg,#BF5AF2,#8944AB)", icon: UI_ICONS.memory },
+  { id: "proactive", label: "提醒与插件", group: 1, grad: "linear-gradient(145deg,#FF375F,#FF453A)", icon: UI_ICONS.proactive },
+  { id: "storage", label: "存储与高级", group: 1, grad: "linear-gradient(145deg,#8E8E93,#636366)", icon: UI_ICONS.storage },
+  { id: "stickers", label: "表情包库", group: 2, grad: "linear-gradient(145deg,#FFCC00,#FF9500)", icon: UI_ICONS.stickers },
+  { id: "stats", label: "用量统计", group: 2, grad: "linear-gradient(145deg,#5AC8FA,#007AFF)", icon: UI_ICONS.stats },
+];
+const _savedSys = stored("agentSysTab");
+if (SYS_CATS.some(c => c.id === _savedSys)) state.sysTab = _savedSys;
+
+// 显示配置项名: moved into 存储与高级 → 开发者与配置
+const applyShowKeys = on => document.body.classList.toggle("show-keys", on);
+function toggleShowKeys(on) { state.showKeys = on; store("showKeys", on ? "1" : "0"); applyShowKeys(on); }
+
+// Folded panels (data-panel) keep the state the user left them in across re-renders
+const openPanels = new Map();
+document.addEventListener("toggle", e => {
+  const k = e.target.dataset?.panel;
+  if (k) openPanels.set(k, e.target.open);
+}, true);
+const panelAttrs = (key, open = false) => `data-panel="${esc(key)}" ${openPanels.get(key) ?? open ? "open" : ""}`;
+
+// The one on/off control (iOS style): checkbox drawn as an Apple switch
+const switchHtml = (on, attrs = "", { text = "", title = "" } = {}) =>
+  `<label class="switch"${title ? ` title="${esc(title)}"` : ""}>${text ? `<span>${esc(text)}</span>` : ""}<span class="ios-switch">`
+  + `<input type="checkbox" ${on ? "checked" : ""} ${attrs}><span></span></span></label>`;
+
+// A switch that saves on its own: disabled while `save(checked)` runs, flipped back if it fails.
+async function flip(input, save) {
+  input.disabled = true;
+  try { await save(input.checked); }
+  catch (e) { input.checked = !input.checked; toast("切换失败：" + e.message); }
+  finally { input.disabled = false; }
+}
+
+// The floating bubble for messages (errors, 已恢复默认, a login check…), centered at the bottom of the content
+// pane. A setting's own save says so in the top-right status instead (saved() in config.js).
+function toast(msg, { ms = 2400 } = {}) {
+  const el = $("#toast");
+  const main = document.querySelector("main")?.getBoundingClientRect();
+  if (main?.width) el.style.left = `${main.left + main.width / 2}px`;
+  el.textContent = msg;
+  el.classList.remove("show");
+  void el.offsetWidth;  // restart the rise when one bubble follows another
+  el.classList.add("show");
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove("show"), ms);
+}
+
+async function api(url, body) {
+  const opt = body ? { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body) } : {};
+  const r = await fetch(url, opt);
+  const d = await r.json();
+  if (!r.ok || d.error) throw new Error(d.error || ("HTTP " + r.status));
+  return d;
+}
+
+async function loadRecent() {
+  try { state.recent = (await api("/api/chats")).chats || []; } catch (e) { /* keep the last list */ }
+}
+
+async function loadChats(keepSel = true) {
+  const [chatsRes, cfgRes] = await Promise.allSettled([api("/api/agent/chats"), api("/api/agent/config"), loadRecent()]);
+  if (cfgRes.status === "fulfilled") state.config = cfgRes.value;
+  if (chatsRes.status === "fulfilled") state.chats = chatsRes.value.chats || [];
+  renderSidebar();
+  if (state.view === "system") {
+    renderSystemHeader();
+    if (!hasDirtyConfig()) renderSystemConfig();  // also unsaved sticker descriptions on 表情包库
+    return;
+  }
+  const all = mergedChats();
+  if (!keepSel || !state.sel) {
+    const pick = all.find(c => c.chat === state.sel);
+    if (pick) selectChat(pick.chat);
+    else selectOverview();
+  }
+}
+
+function mergedChats() {
+  const byId = new Map();
+  for (const r of state.recent) byId.set(r.chat, { ...r });
+  for (const a of state.chats) {
+    const x = byId.get(a.chat);
+    byId.set(a.chat, x ? { ...x, agent: a } : { chat: a.chat, name: a.name, on: a.on, is_group: a.is_group, agent: a });
+  }
+  return [...byId.values()].sort((a, b) => (b.last_time || 0) - (a.last_time || 0));
+}
+const entry = cid => mergedChats().find(c => c.chat === cid);
+
+function renderSidebar() {
+  const cfg = state.config;
+  // 系统设定 carries 概览's word: the number of things to fix, else whether the settings are live
+  const todoN = cfg && !cfg.fetchError ? setupTodo().length : 0;
+  const sysDot = !cfg ? ""
+    : cfg.fetchError ? '<span class="sb-st warn"><span class="dot red"></span>读取失败</span>'
+    : todoN ? `<span class="sb-badge" title="${todoN} 项待处理">${todoN}</span>`
+    : liveStatusHtml(cfg);
+  $("#sysBar").innerHTML = `
+    <button type="button" class="nav-row-btn sysitem ${state.view === 'system' ? 'sel' : ''}" onclick="selectSystem()">
+      ${sqIcon(UI_ICONS.gear, "linear-gradient(145deg,#8E8E93,#636366)")}
+      <span class="nm">系统设定</span>${sysDot}
+    </button>`;
+
+  const all = mergedChats();
+  if (!all.length) {
+    $("#chatList").innerHTML = '<div class="empty">还没有会话<br><span class="muted">点右上角「+」添加一个</span></div>';
+    return;
+  }
+  $("#chatList").innerHTML = `<div class="side-sec-lbl">会话</div>` + all.map(c => {
+    const a = c.agent;
+    return `
+    <div class="citem ${state.view === 'chat' && c.chat === state.sel ? 'sel' : ''}" data-chat="${esc(c.chat)}">
+      <div class="row">
+        <span class="nm">${esc(c.name)}</span>
+        ${c.last_time ? `<span class="tm">${when(c.last_time)}</span>` : ''}
+      </div>
+      <div class="row">
+        <span class="pv">${esc(c.last_preview || (c.is_group ? '群聊' : '单聊'))}</span>
+        <span class="chat-st ${c.on ? 'on' : 'off'}"><span class="dot ${c.on ? 'green' : 'gray'}"></span>${c.on ? '开启' : '关闭'}</span>
+      </div>
+      ${a ? `<div class="meta">
+        插件 ${a.plugins_count ?? 0} · 待办 ${a.reminders_count}
+        ${a.location && a.location.name ? ' · ' + esc(a.location.name) : ''}
+      </div>` : ''}
+    </div>`;
+  }).join("");
+  document.querySelectorAll("#chatList .citem").forEach(el => {
+    el.onclick = () => selectChat(el.dataset.chat);
+  });
+}
+
+function confirmLeaveDirty() {
+  return !hasDirtyConfig() || confirm("当前配置有未保存的更改，离开会丢失未保存的修改，确定继续吗？");
+}
+
+// 概览, 表情包库 and 用量统计 are 系统设定 categories; these open them (and reload them when already open)
+const selectOverview = () => selectSystem("overview");
+const selectStickers = () => selectSystem("stickers");
+const selectStats = () => selectSystem("stats");
+
+// 系统设定: one left-hand list of categories (SYS_CATS); the config is read for every one of them, since the nav's
+// badges and 概览 come from it. 表情包库 reads the sticker catalog and 用量统计 the usage alongside.
+async function selectSystem(tab = state.sysTab) {
+  if (!SYS_CATS.some(c => c.id === tab)) tab = "overview";
+  const switching = state.view !== "system" || state.sysTab !== tab;
+  if (switching && !confirmLeaveDirty()) return false;
+  if (switching && typeof stopSourceQr === "function") stopSourceQr();
+  Object.assign(state, { view: "system", shown: null, sysTab: tab, ...(switching && { sub: null, fold: null, subParent: null }) });
+  store("agentSysTab", tab);
+  renderSidebar();
+  renderSystemHeader();
+  if (switching || !hasDirtyConfig()) renderSystemTab();
+  const loads = [loadConfig().catch(e => {
+    // 表情包库 and 用量统计 don't need the config to work: keep the last one there
+    if (!state.config || !["stickers", "stats"].includes(tab)) state.config = { fetchError: e.message };
+  })];
+  if (tab === "stickers") loads.push(loadStickers());  // never throws
+  if (tab === "stats") loads.push(loadStats().catch(e => { state.stats = { fetchError: e.message }; }));
+  await Promise.all(loads);
+  if (state.view !== "system" || state.sysTab !== tab) return false;
+  renderSidebar();
+  renderSystemHeader();
+  if (!hasDirtyConfig()) renderSystemTab();
+  return true;
+}
+
+function renderSystemHeader() {
+  const c = state.config;
+  const cat = SYS_CATS.find(x => x.id === state.sysTab) || SYS_CATS[0];
+  // the path: 系统设定 › 模型与密钥 › DeepSeek; on a sub-page the category goes back to its list
+  // the path: 系统设定 › 模型与密钥 › DeepSeek › 高级设置; each step but the last goes back to it
+  const subTitle = sysSubTitle();
+  const steps = [[cat.label, "closeToList()"]];
+  if (state.subParent) steps.push([state.subParent.foldTitle, "closeSub()"]);
+  if (subTitle) steps.push([subTitle, "closeFold()"]);
+  if (state.fold) steps.push([state.foldTitle, ""]);
+  const crumbs = steps.map(([label, go], i) => i === steps.length - 1
+    ? `<span class="sub">${esc(label)}</span>`
+    : `<button type="button" class="crumb" onclick="${go}" title="返回${esc(label)}">${esc(label)}</button>`).join('<span class="hdr-sep">›</span>');
+  $("#hdr").innerHTML = `
+    <div class="hrow">
+      <span class="title">系统设定</span>
+      <span class="hdr-sep">›</span>
+      ${crumbs}
+      ${cat.id === "stats" && hasStatsFilter() ? '<span class="pill on">已筛选</span>' : ""}
+      <span class="hdr-tools">${headerStatusHtml(c)}</span>
+    </div>`;
+}
+
+// The open sub-page's name (provider:*, role:*, source:*, plugin:*), as its own page title shows it
+function sysSubTitle() {
+  const s = state.sub, c = state.config;
+  if (state.view !== "system" || !s || !c || c.fetchError) return "";
+  const i = s.indexOf(":");
+  const [kind, id] = [s.slice(0, i), s.slice(i + 1)];
+  const find = list => (list || []).find(x => x.id === id);
+  if (kind === "provider") return find(c.models?.providers)?.label || id;
+  if (kind === "role") return find(c.models?.roles)?.label || id;
+  if (kind === "source") return find(c.sources)?.name || id;
+  if (kind === "plugin") return find(c.available_plugins)?.name || id;
+  return "";
+}
+
+// the category list on the left: another category opens it; the open one, from a sub-page or group, goes back
+// to its own list (as Settings does)
+function sysNavClick(id) {
+  if (state.view === "system" && state.sysTab === id && (state.sub || state.fold)) return closeToList();
+  return selectSystem(id);
+}
+
+// #body layout mode: default (padded scrollable), chatmode (flex log), sysmode (split Apple Settings), formmode (centered Apple form)
+function bodyEl(mode = "") {
+  if (typeof finishNav === "function") finishNav();  // a page transition (config.js) ends when anything redraws
+  const b = $("#body");
+  b.classList.toggle("chatmode", mode === "chatmode");
+  b.classList.toggle("sysmode", mode === "sysmode");
+  b.classList.toggle("formmode", mode === "formmode");
+  return b;
+}
+
+// a model role the bot calls with the current settings (server roles_in_use); the others say 未使用, unwarned
+const roleInUse = r => r.in_use !== false;
+
+function sysCategoryBadges(c) {
+  if (!c || c.fetchError) return {};
+  const missingModels = (c.models?.roles || []).filter(r => roleInUse(r) && (r.error || !r.key_set)).length;
+  const badSources = (c.sources || []).filter(x => x.attention).length;
+  const badPlugins = (c.available_plugins || []).filter(p =>
+    p.secrets_ready === false && pluginUsers(p.id).length).length;
+  const todo = setupTodo().length;
+  return { overview: todo, models: missingModels, media: badSources, proactive: badPlugins };
+}
+
+// each category's pane; 表情包库 and 用量统计 are wider (a card grid, charts and tables). Each looks its view
+// up when called: config.js, overview.js and stickers.js load after this file.
+const SYS_VIEWS = {
+  overview: () => overviewHtml(),
+  models: c => viewSystemModels(c),
+  chat: () => viewSysPage("chat"),
+  group: () => viewSysPage("group"),
+  media: c => viewSystemMedia(c),
+  memory: () => viewSysPage("memory"),
+  proactive: c => viewSystemProactive(c),
+  storage: c => viewSystemStorage(c),
+  stickers: () => pageHead("表情包库", "机器人能发的表情包：描述、标签和能不能发",
+      `<button type="button" class="ios-btn" onclick="selectSystem('media')">识别与发送设置</button>`)
+    + `<div id="stkCatalog">${stkCatalogHtml()}</div>`,
+  stats: () => '<div id="statsPane"></div>',  // renderStatsView fills it, title included
+};
+const WIDE_CATS = new Set(["stickers", "stats"]);
+
+function renderSystemTab() {
+  const b = bodyEl("sysmode");
+  const badges = sysCategoryBadges(state.config);
+  const nav = SYS_CATS.map((cat, i) => `
+    ${i && cat.group !== SYS_CATS[i - 1].group ? '<div class="sys-nav-sep" role="separator"></div>' : ""}
+    <button type="button" class="sys-nav-item ${state.sysTab === cat.id ? "on" : ""}" onclick="sysNavClick('${cat.id}')">
+      ${sqIcon(cat.icon, cat.grad)}
+      <span class="truncate">${esc(cat.label)}</span>
+      ${badges[cat.id] ? `<span class="sb-badge">${badges[cat.id]}</span>` : ""}
+    </button>`).join("");
+  const cat = SYS_CATS.find(x => x.id === state.sysTab) || SYS_CATS[0];
+  _folds.clear();
+  const pane = foldPane((SYS_VIEWS[state.sysTab] || SYS_VIEWS.overview)(state.config),
+    state.sub ? sysSubTitle() : cat.label);
+  // a redraw of the same page (after a save) keeps where the reader was; another page or sub-page starts at the top
+  const page = `${state.sysTab}|${state.sub || ""}|${state.fold || ""}`;
+  const prev = $("#sysScroll");
+  const top = prev && prev.dataset.page === page ? prev.scrollTop : 0;
+  b.innerHTML = `<div class="sys-shell">
+    <nav class="sys-nav" aria-label="系统设定分类">${nav}</nav>
+    <div class="sys-scroll" id="sysScroll" data-page="${esc(page)}">
+      <div class="ios-wrap${WIDE_CATS.has(state.sysTab) ? " wide" : ""}">${pane}</div></div>
+  </div>`;
+  if (state.sysTab === "stickers") applyStickerView();
+  if (state.sysTab === "stats") renderStatsView();
+  if (top) $("#sysScroll").scrollTop = top;
+  renderSystemHeader();  // after the page: drawing it may have closed a 高级设置 group that no longer exists
+  // another category: its page fades in (as the iPad Settings detail pane); the nav on the left stays still
+  const prevTab = prev?.dataset.page.split("|")[0];
+  if (prev && prevTab !== state.sysTab && !reduceMotion()) {
+    $("#sysScroll .ios-wrap")?.animate?.([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }],
+                                         { duration: 220, easing: "cubic-bezier(0.25, 0.1, 0.25, 1)" });
+  }
+}
+
+function renderSystemConfig() {
+  renderSystemTab();
+}

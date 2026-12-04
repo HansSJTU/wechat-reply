@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 524" width="900" height="524" role="img" aria-label="wechat-reply 系统架构：微信接入、消息管线、模型调度、记忆与主动服务、本机数据与面板">
+  <defs>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
+      .mono { font-family: "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; font-size: 12.5px; fill: #64748b; }
+      .bg { fill: #f8fafc; stroke: #e2e8f0; }
+      .h { font-size: 17px; font-weight: 700; fill: #0f172a; }
+      .t { font-size: 15px; font-weight: 600; fill: #0f172a; }
+      .b { font-size: 14px; fill: #475569; }
+      .card { fill: #ffffff; stroke: #e2e8f0; }
+      .chip { fill: #ffffff; stroke: #dbe4f0; }
+      .chip-hl { fill: #eff6ff; stroke: #93c5fd; }
+      .ct { font-size: 14.5px; font-weight: 600; fill: #1e293b; }
+      .ct-hl { font-size: 14.5px; font-weight: 700; fill: #1d4ed8; }
+      .g-box { fill: #f0fdf4; stroke: #bbf7d0; } .g-acc { fill: #16a34a; }
+      .b-box { fill: #f1f6ff; stroke: #c7dbfb; } .b-acc { fill: #2563eb; }
+      .p-box { fill: #f6f3ff; stroke: #ddd6fe; } .p-acc { fill: #7c3aed; }
+      .o-box { fill: #fff8eb; stroke: #fde4b0; } .o-acc { fill: #d97706; }
+      .s-box { fill: #f4f6f9; stroke: #d9dee7; } .s-acc { fill: #475569; }
+      .badge { fill: #dcfce7; } .badge-t { font-size: 12px; font-weight: 700; fill: #15803d; }
+      .badge2 { fill: #e2e8f0; } .badge2-t { font-size: 12px; font-weight: 700; fill: #334155; }
+      .arrow { stroke: #94a3b8; stroke-width: 2; fill: none; }
+      .ah { fill: #94a3b8; }
+      .al { font-size: 13px; fill: #64748b; }
+      @media (prefers-color-scheme: dark) {
+        .bg { fill: #0d1117; stroke: #30363d; }
+        .h, .t { fill: #e6edf3; } .b { fill: #9da7b3; } .mono { fill: #7d8590; }
+        .card, .chip { fill: #161b22; stroke: #30363d; }
+        .chip-hl { fill: #10243f; stroke: #2f5d9e; } .ct { fill: #e6edf3; } .ct-hl { fill: #79b8ff; }
+        .g-box { fill: #0f1f17; stroke: #1f4d33; } .b-box { fill: #0e1a2b; stroke: #1f3a5f; }
+        .p-box { fill: #19142b; stroke: #3b2f66; } .o-box { fill: #231a0b; stroke: #5c4416; }
+        .s-box { fill: #151a21; stroke: #30363d; }
+        .badge { fill: #14532d; } .badge-t { fill: #86efac; } .badge2 { fill: #30363d; } .badge2-t { fill: #c9d1d9; }
+        .arrow { stroke: #6e7681; } .ah { fill: #6e7681; } .al { fill: #8b949e; }
+      }
+    </style>
+  </defs>
+
+  <rect class="bg" x="0.5" y="0.5" width="899" height="523" rx="16"/>
+
+  <!-- 1. 微信接入 -->
+  <rect class="g-box" x="24" y="20" width="852" height="124" rx="12"/>
+  <rect class="g-acc" x="24" y="34" width="4" height="22" rx="2"/>
+  <text class="h" x="40" y="51">微信接入</text>
+  <text class="mono" x="856" y="51" text-anchor="end">wxbot/transport/</text>
+  <rect class="card" x="40" y="66" width="400" height="62" rx="10"/>
+  <text class="t" x="58" y="91">agent-wechat 通道</text>
+  <rect class="badge" x="196" y="76" width="44" height="21" rx="10.5"/>
+  <text class="badge-t" x="218" y="91" text-anchor="middle">默认</text>
+  <text class="b" x="58" y="115">手机扫码登录 · 守护进程可跑在 Docker / 远端</text>
+  <rect class="card" x="460" y="66" width="400" height="62" rx="10"/>
+  <text class="t" x="478" y="91">local 原生通道</text>
+  <rect class="badge2" x="590" y="76" width="58" height="21" rx="10.5"/>
+  <text class="badge2-t" x="619" y="91" text-anchor="middle">macOS</text>
+  <text class="b" x="478" y="115">官方微信客户端 · 内存解密 · 原生发送</text>
+
+  <!-- arrows 1 <-> 2 -->
+  <path class="arrow" d="M420 146 V164"/><path class="ah" d="M414 162 L420 172 L426 162 Z"/>
+  <text class="al" x="410" y="163" text-anchor="end">收消息</text>
+  <path class="arrow" d="M480 170 V152"/><path class="ah" d="M474 154 L480 144 L486 154 Z"/>
+  <text class="al" x="490" y="163">发回复</text>
+
+  <!-- 2. 消息管线 -->
+  <rect class="b-box" x="24" y="174" width="852" height="156" rx="12"/>
+  <rect class="b-acc" x="24" y="188" width="4" height="22" rx="2"/>
+  <text class="h" x="40" y="205">消息管线（每个会话一个线程）</text>
+  <text class="mono" x="856" y="205" text-anchor="end">monitor.py · wxbot/</text>
+
+  <rect class="chip" x="40" y="222" width="194" height="42" rx="9"/><text class="ct" x="137" y="248" text-anchor="middle">收消息 · 连发合并</text>
+  <rect class="chip" x="246" y="222" width="194" height="42" rx="9"/><text class="ct" x="343" y="248" text-anchor="middle">语音转文字</text>
+  <rect class="chip" x="452" y="222" width="194" height="42" rx="9"/><text class="ct" x="549" y="248" text-anchor="middle">图片与表情包</text>
+  <rect class="chip" x="658" y="222" width="202" height="42" rx="9"/><text class="ct" x="759" y="248" text-anchor="middle">10 个平台的链接</text>
+
+  <rect class="chip" x="40" y="274" width="194" height="42" rx="9"/><text class="ct" x="137" y="300" text-anchor="middle">文件与视频</text>
+  <rect class="chip-hl" x="246" y="274" width="194" height="42" rx="9"/><text class="ct-hl" x="343" y="300" text-anchor="middle">判断要不要开口</text>
+  <rect class="chip" x="452" y="274" width="194" height="42" rx="9"/><text class="ct" x="549" y="300" text-anchor="middle">回复 · 调用工具</text>
+  <rect class="chip" x="658" y="274" width="202" height="42" rx="9"/><text class="ct" x="759" y="300" text-anchor="middle">发送 · 记录用量</text>
+
+  <!-- arrows 2 <-> 3 -->
+  <path class="arrow" d="M160 334 V346"/><path class="ah" d="M154 344 L160 354 L166 344 Z"/>
+  <path class="arrow" d="M450 334 V346"/><path class="ah" d="M444 344 L450 354 L456 344 Z"/>
+  <path class="arrow" d="M740 334 V346"/><path class="ah" d="M734 344 L740 354 L746 344 Z"/>
+
+  <!-- 3a. 模型调度 -->
+  <rect class="p-box" x="24" y="356" width="272" height="148" rx="12"/>
+  <rect class="p-acc" x="24" y="370" width="4" height="22" rx="2"/>
+  <text class="h" x="40" y="387">模型调度</text>
+  <text class="mono" x="280" y="387" text-anchor="end">ai/</text>
+  <text class="b" x="40" y="417">10 个角色，各选各的模型</text>
+  <text class="b" x="40" y="442">13+ 家厂商，国内外都有</text>
+  <text class="b" x="40" y="467">DeepSeek · 智谱 · Kimi · 百炼</text>
+  <text class="b" x="40" y="492">火山方舟 · OpenAI · Gemini …</text>
+
+  <!-- 3b. 记忆与主动 -->
+  <rect class="o-box" x="314" y="356" width="272" height="148" rx="12"/>
+  <rect class="o-acc" x="314" y="370" width="4" height="22" rx="2"/>
+  <text class="h" x="330" y="387">记忆与主动服务</text>
+  <text class="mono" x="570" y="387" text-anchor="end">plugins/</text>
+  <text class="b" x="330" y="417">每个会话各自的长期记忆</text>
+  <text class="b" x="330" y="442">公历 / 农历提醒、Cron 周期</text>
+  <text class="b" x="330" y="467">天气 · 行情 · 资讯 · 通勤</text>
+  <text class="b" x="330" y="492">到点、遇事才主动发消息</text>
+
+  <!-- 3c. 本机 -->
+  <rect class="s-box" x="604" y="356" width="272" height="148" rx="12"/>
+  <rect class="s-acc" x="604" y="370" width="4" height="22" rx="2"/>
+  <text class="h" x="620" y="387">本机数据与面板</text>
+  <text class="mono" x="860" y="387" text-anchor="end">data/ · panel/</text>
+  <text class="b" x="620" y="417">聊天、记忆、用量都存在本机</text>
+  <text class="b" x="620" y="442">密钥单独存放，不进仓库</text>
+  <text class="b" x="620" y="467">/agent 管理面板</text>
+  <text class="b" x="620" y="492">改配置，立即生效</text>
+</svg>

@@ -1,0 +1,534 @@
+// A chat's header and its 核心记忆 / 情景日志 / 提醒与纪念日 / 插件 / 推送日志 tabs.
+async function selectChat(chat) {
+  const switched = state.view !== "chat" || state.shown !== chat;
+  if (switched && !confirmLeaveDirty()) return;
+  state.view = "chat";
+  if (switched) resetNav();
+  state.sel = state.shown = chat;
+  state.searchRes = null;
+  store("chatsSel", chat);
+  if (switched) {
+    if (state.detail?.chat !== chat) state.detail = null;
+    renderHeader();
+    if (state.tab === "chat" || !state.detail) renderTab();  // 聊天 doesn't wait for the memory detail
+  }
+  renderSidebar();
+  const [detailRes, cfgRes] = await Promise.allSettled([
+    api("/api/agent/chat?c=" + encodeURIComponent(chat)),
+    (state.tab === "config" || state.tab === "plugins") ? loadConfig() : Promise.resolve(),
+  ]);
+  if (state.view !== "chat" || state.sel !== chat) return;  // another view/chat was clicked while loading
+  if (detailRes.status === "fulfilled") {
+    state.detail = detailRes.value;
+  } else {
+    toast("加载会话失败: " + detailRes.reason.message);
+    if (state.tab !== "config") return;
+  }
+  if (cfgRes.status === "rejected" && state.tab === "config") {
+    state.config = { fetchError: cfgRes.reason.message };
+  }
+  renderSidebar();
+  renderHeader();
+  if (state.tab !== "chat" && !((state.tab === "config" || state.tab === "plugins") && hasDirtyConfig())) renderTab();
+}
+
+async function setTab(t) {
+  if (state.tab !== t && !confirmLeaveDirty()) return;
+  if (state.tab !== t) resetNav();
+  state.tab = t;
+  store("agentTab", t);
+  renderHeader();
+  renderTab();
+  if ((t === "config" || t === "plugins") && state.sel) {
+    const chat = state.sel;
+    const [detailRes, cfgRes] = await Promise.allSettled([
+      api("/api/agent/chat?c=" + encodeURIComponent(chat)),
+      loadConfig(),
+    ]);
+    if (state.view !== "chat" || state.sel !== chat || state.tab !== t) return;
+    if (detailRes.status === "fulfilled") state.detail = detailRes.value;
+    if (cfgRes.status === "rejected") state.config = { fetchError: cfgRes.reason.message };
+    renderSidebar();
+    renderHeader();
+    if (!hasDirtyConfig()) renderTab();
+  }
+}
+
+function renderHeader() {
+  if (!state.sel) return;
+  const d = state.detail?.chat === state.sel ? state.detail : null;  // the counts wait for it; the tabs don't
+  const e = entry(state.sel) || {};
+  const n = f => d ? ` (${f(d)})` : "";
+  const loc = d?.profile?.location?.name ? ` · ${esc(d.profile.location.name)}` : "";
+  const tabs = [
+    ["chat", "聊天"],
+    ["facts", `核心记忆${n(d => d.facts.filter(f => f.status === 'active').length)}`],
+    ["episodes", `情景日志${n(d => d.episodes.length)}`],
+    ["reminders", `提醒与纪念日${n(d => d.reminders.filter(r => r.status === 'pending').length)}`],
+    ["plugins", `插件${n(d => Object.keys(d.plugins || {}).length)}`],
+    ["logs", `推送日志${n(d => d.proactive_log.length)}`],
+    ["config", "配置"],
+  ];
+  const isGroup = d ? d.is_group : e.is_group;
+  $("#hdr").innerHTML = `
+    <div class="hrow">
+      <span class="title">${esc(d?.name || e.name || state.sel)}</span>
+      <span class="pill info">${isGroup ? '群聊' : '单聊'}</span>
+      <span class="sub">${esc(state.sel)}${d ? ` · ${esc(d.timezone)}${loc} · 免打扰 ${esc(d.quiet_hours.join("–"))}` : ""}</span>
+      ${["config", "plugins"].includes(state.tab) ? `<span class="hdr-tools">${headerStatusHtml(state.config)}</span>` : ""}
+    </div>
+    <div class="tabs">${tabs.map(([id, label]) =>
+      `<button class="${state.tab === id ? 'on' : ''}" onclick="setTab('${id}')">${label}</button>`).join("")}</div>`;
+}
+
+function renderTab() {
+  if (state.tab === "chat") return renderChatTab();
+  const isCfg = state.tab === "config";
+  const b = bodyEl(isCfg ? "formmode" : state.tab === "plugins" ? "sysmode" : "");
+  const d = state.detail?.chat === state.sel ? state.detail : null;
+  if (!d) { b.innerHTML = '<div class="empty">加载中…</div>'; return; }
+  if (state.tab === "facts") b.innerHTML = viewFacts(d);
+  else if (state.tab === "episodes") b.innerHTML = viewEpisodes(d);
+  else if (state.tab === "reminders") b.innerHTML = viewReminders(d);
+  else if (state.tab === "plugins") return renderPluginsTab(d);
+  else if (state.tab === "logs") b.innerHTML = viewLogs(d);
+  else if (isCfg) b.innerHTML = `<div class="ios-wrap">${withFolds(() => viewChatConfig(d, state.config), `${d.name || d.chat} · 配置`)}</div>`;
+}
+
+// a chat tab with 高级设置 groups: the open group replaces the tab's page
+function withFolds(view, back) {
+  _folds.clear();
+  return foldPane(view(), back);
+}
+
+function viewFacts(d) {
+  const catName = {member: "成员", ongoing: "进行中", fact: "事实", preference: "习惯"};
+  const rows = d.facts.map(f => `
+    <tr style="${f.status !== 'active' ? 'opacity:.55' : ''}">
+      <td><span class="chip">${catName[f.category] || esc(f.category)}</span></td>
+      <td style="min-width:5.5em">${esc(f.subject || '全群')}</td>
+      <td>${esc(f.content)}${f.valid_until_local ? `<div class="muted">有效期至 ${esc(f.valid_until_local)}</div>` : ''}</td>
+      <td class="muted" style="white-space:nowrap">${esc(f.status === 'active' ? '生效中' : '已归档')}<br>${esc(f.updated_local)}</td>
+      <td style="white-space:nowrap">
+        <button class="btn" onclick="editFact(${f.id})">编辑</button>
+        ${f.status === 'active'
+          ? `<button class="btn" onclick="factAct('archive', ${f.id})">归档</button>`
+          : `<button class="btn" onclick="factAct('restore', ${f.id})">恢复</button>`}
+        <button class="btn danger" onclick="factAct('delete', ${f.id})">删</button>
+      </td>
+    </tr>`).join("");
+  return `
+    <div class="card">
+      <h3>新增核心记忆
+        <button class="btn" onclick="runExtract(this)">立即提取未处理消息</button>
+      </h3>
+      <div class="form">
+        <select id="fCat"><option value="member">成员</option><option value="ongoing">进行中</option><option value="fact" selected>事实</option><option value="preference">习惯</option></select>
+        <input id="fSubj" placeholder="主体（如 妈妈 / 全群）" style="width:140px">
+        <input id="fContent" class="grow" placeholder="一句话长期事实，例如：妈妈对海鲜过敏 / 周五去复查">
+        <input id="fExp" placeholder="过期日 YYYY-MM-DD" title="可选：按会话时区（${esc(d.timezone)}）到期后自动归档" style="width:170px">
+        <button class="btn pri" onclick="addFact()">添加</button>
+      </div>
+    </div>
+    <div class="card">
+      <h3>核心记忆列表 <span class="muted">已提取至消息 #${d.cursor.last_msg_id}</span></h3>
+      ${d.facts.length ? `<table><tr><th>分类</th><th>主体</th><th>内容</th><th>状态</th><th>操作</th></tr>${rows}</table>` : '<div class="muted">暂无核心记忆</div>'}
+    </div>
+    <div class="card">
+      <h3>当前注入 Prompt 预览</h3>
+      <div class="pre">${esc(d.prompt_preview || '（空）')}</div>
+    </div>`;
+}
+
+function viewEpisodes(d) {
+  let sHtml = "";
+  if (state.searchRes) {
+    const r = state.searchRes;
+    sHtml = `<div style="margin-top:10px">
+      <div class="muted">命中情景摘要 ${r.episodes.length} 条 · 原文消息 ${r.messages.length} 条</div>
+      ${r.episodes.map(e => `<div style="padding:6px 0;border-bottom:1px solid var(--line)"><b>[${esc(e.day)}] ${esc(e.title)}</b><div>${esc(e.summary)}</div></div>`).join("")}
+      ${r.messages.map(m => `<div class="muted" style="padding:4px 0">[${esc(m.time_local)}] ${esc(m.text)}</div>`).join("")}
+    </div>`;
+  }
+  return `
+    <div class="card">
+      <h3>记忆检索测试（FTS5 trigram + 1–2字短词）</h3>
+      <div class="form">
+        <input id="sQ" class="grow" placeholder="输入关键词（空格分隔），如：医院 复查 / 杭州" onkeydown="if(event.key==='Enter')runSearch()">
+        <input id="sSpk" placeholder="发言人（可选）" style="width:130px">
+        <input id="sDays" type="number" placeholder="最近N天" style="width:95px">
+        <button class="btn pri" onclick="runSearch()">搜索</button>
+      </div>
+      ${sHtml}
+    </div>
+    <div class="card">
+      <h3>情景日志（按日期倒序）</h3>
+      ${d.episodes.length ? `<table><tr><th>日期</th><th>标题与摘要</th><th>来源</th><th>操作</th></tr>
+        ${d.episodes.map(e => `<tr>
+          <td style="white-space:nowrap">${esc(e.day)}</td>
+          <td><b>${esc(e.title)}</b><div>${esc(e.summary)}</div>${e.entities ? `<div class="muted">关键词：${esc(e.entities)}</div>` : ''}</td>
+          <td><span class="chip">${esc({auto: "对话", voice_summary: "语音总结", daily: "当日汇总"}[e.source_type] || e.source_type)}</span></td>
+          <td><button class="btn danger" onclick="delEpisode(${e.id})">删</button></td>
+        </tr>`).join("")}</table>` : '<div class="muted">暂无情景日志</div>'}
+    </div>`;
+}
+
+const REM_STATUS = {pending: "待触发", sent: "已发送", uncertain: "状态未确认", disabled: "已停用", expired: "已过期", dry_run: "试运行",
+                    cancelled_by_source: "来源已取消", cancelled_by_check: "核对后取消", cancelled_by_llm: "核对后取消",
+                    skipped_no_seed: "无内容跳过", error: "出错"};
+const LOG_STATUS = {sent: "已发送", uncertain: "状态未确认", skipped_quiet: "免打扰跳过", skipped_cooldown: "冷却中跳过", skipped_no_seed: "无内容跳过",
+                    error: "出错", expired: "已过期", dry_run: "试运行", rescheduled_by_llm: "核对后改期",
+                    cancelled_by_source: "来源已取消", cancelled_by_check: "核对后取消", cancelled_by_llm: "核对后取消"};
+const statusChip = (labels, st, cls) => `<span class="chip ${cls}" title="${esc(st)}">${esc(labels[st] || st)}</span>`;
+
+function viewReminders(d) {
+  const kindLabel = {explicit: "显式", implicit: "隐式捕捉", anniversary: "纪念日/生日", weather: "天气"};
+  const rows = d.reminders.map(r => {
+    const rule = !r.repeat_rule ? "一次性"
+      : r.repeat_rule.type === "cron" ? `cron ${r.repeat_rule.expr}` : JSON.stringify(r.repeat_rule);
+    const cal = r.calendar_type === "lunar" ? "农历" : "公历";
+    return `<tr style="${r.status !== 'pending' ? 'opacity:.6' : ''}">
+      <td style="white-space:nowrap">#${r.id} <span class="chip">${kindLabel[r.kind] || esc(r.kind)}</span>${r.calendar_type === 'lunar' ? '<span class="chip">农历</span>' : ''}</td>
+      <td><b>${esc(r.title)}</b>${r.target_who ? ` <span class="muted">(${esc(r.target_who)})</span>` : ''}${r.context_note ? `<div class="muted">${esc(r.context_note)}</div>` : ''}</td>
+      <td style="white-space:nowrap">${esc(r.trigger_local || '—')}<div class="muted">${esc(cal)} · ${esc(rule)}</div></td>
+      <td>${statusChip(REM_STATUS, r.status, r.status === 'pending' ? 'sent' : '')}</td>
+      <td style="white-space:nowrap">
+        <button class="btn" onclick="remAct('toggle', ${r.id})">${r.status === 'pending' ? '停用' : '启用'}</button>
+        <button class="btn danger" onclick="remAct('delete', ${r.id})">删</button>
+      </td>
+    </tr>`;
+  }).join("");
+  return `
+    <div class="card">
+      <h3>新建提醒 / 公历或农历纪念日 <span class="muted">按会话时区 ${esc(d.timezone)}</span></h3>
+      <div class="form" style="margin-bottom:8px">
+        <select id="rKind" onchange="syncRemForm()">
+          <option value="explicit">定时提醒</option>
+          <option value="anniversary">固定纪念日 / 生日</option>
+        </select>
+        <select id="rCal" onchange="syncRemForm()"><option value="solar">公历</option><option value="lunar">农历</option></select>
+        <select id="rRep" onchange="syncRemForm()">
+          <option value="none">一次性</option>
+          <option value="daily">每天</option>
+          <option value="weekly">每周</option>
+          <option value="monthly">每月</option>
+          <option value="yearly">每年（生日/纪念日）</option>
+          <option value="cron">cron 表达式</option>
+        </select>
+      </div>
+      <div class="form" style="margin-bottom:8px">
+        <input id="rTitle" class="grow" placeholder="事项内容，例如：妈妈生日 / 带身份证复查">
+        <input id="rWho" placeholder="对象（可选）" style="width:120px">
+      </div>
+      <div class="form">
+        <input id="rOnce" placeholder="触发时间 YYYY-MM-DD HH:MM" style="width:230px">
+        <input id="rMonth" type="number" min="1" max="12" placeholder="月(1-12)" style="width:85px;display:none">
+        <input id="rDay" type="number" min="1" max="31" placeholder="日(1-31)" style="width:85px;display:none">
+        <label id="rLeapWrap" class="muted" style="display:none"><input id="rLeap" type="checkbox"> 闰月</label>
+        <input id="rWd" type="number" min="0" max="6" placeholder="周几(0=一..6=日)" style="width:130px;display:none">
+        <input id="rTime" value="08:00" placeholder="HH:MM" style="width:85px;display:none">
+        <input id="rAdv" value="1,0" placeholder="提前天数(如 1,0)" style="width:135px;display:none">
+        <input id="rCron" placeholder="分 时 日 月 周，如 0 8 * * 1-5（工作日 8 点）" style="width:300px;display:none"
+          title="当地时间；周 0/7=周日 1=周一；支持 * , - /，以及 @daily @weekly 等">
+        <label class="muted"><input id="rQuiet" type="checkbox"> 允许突破免打扰</label>
+        <button class="btn pri" onclick="addReminder()">保存</button>
+      </div>
+    </div>
+    <div class="card">
+      <h3>提醒与纪念日列表 <span class="muted">按会话时区 ${esc(d.timezone)}</span></h3>
+      ${d.reminders.length ? `<table><tr><th>类型</th><th>内容</th><th>下次触发</th><th>状态</th><th>操作</th></tr>${rows}</table>` : '<div class="muted">暂无提醒</div>'}
+    </div>`;
+}
+
+function syncRemForm() {
+  const kind = $("#rKind")?.value;
+  const cal = $("#rCal")?.value || "solar";
+  if (kind === "anniversary" && $("#rRep").value === "none") $("#rRep").value = "yearly";
+  const rep = $("#rRep")?.value || "none";
+  $("#rOnce").style.display = rep === "none" ? "" : "none";
+  $("#rOnce").placeholder = cal === "lunar" ? "农历 YYYY-MM-DD HH:MM" : "触发时间 YYYY-MM-DD HH:MM";  // fits the 230px box
+  $("#rTime").style.display = (rep !== "none" && rep !== "cron") ? "" : "none";
+  $("#rCron").style.display = rep === "cron" ? "" : "none";
+  $("#rCal").disabled = rep === "cron";
+  if (rep === "cron") $("#rCal").value = "solar";
+  $("#rMonth").style.display = rep === "yearly" ? "" : "none";
+  $("#rDay").style.display = (rep === "yearly" || rep === "monthly") ? "" : "none";
+  $("#rLeapWrap").style.display = (cal === "lunar" && (rep === "yearly" || rep === "none")) ? "" : "none";
+  $("#rWd").style.display = rep === "weekly" ? "" : "none";
+  $("#rAdv").style.display = rep === "yearly" ? "" : "none";
+}
+
+const WD_NAMES = ["", "周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+
+function fmtWeekdays(arr) {
+  const nums = (Array.isArray(arr) ? arr : []).map(Number).filter(n => n >= 1 && n <= 7).sort((a, b) => a - b);
+  if (!nums.length) return "未设置";
+  if (nums.join(",") === "1,2,3,4,5") return "周一至周五";
+  if (nums.join(",") === "1,2,3,4,5,6,7") return "每天";
+  return nums.map(n => WD_NAMES[n]).join("、");
+}
+
+// a watch item's last cell: its switch and 删
+const watchOps = x => `<td class="ops">${switchHtml(x.enabled, `onchange="toggleWatch(${x.id}, this)"`)}
+  <button class="btn danger" onclick="delWatch(${x.id})">删</button></td>`;
+
+function renderPluginBody(d, pid, p) {
+  if (pid === "weather") {
+    const ws = p.snapshot;
+    const loc = d.profile?.location || {};
+    const hasLoc = loc.lat != null && loc.lon != null || loc.location_id;
+    const locRow = `<div class="set-list">${settingRow("chat", "location", { value: loc, source: blank(loc) ? "none" : "chat" },
+      CHAT_SCHEMA.location)}</div>`;
+    const wHtml = ws ? `
+      <div class="muted">地点：${esc(ws.location)} (${esc(ws.coord)}) · 最近更新：${ws.fetched_at ? fullTime(ws.fetched_at) : "—"}</div>
+      <div style="margin-top:6px">临近降雨：${esc(ws.minutely_summary || '无数据')}</div>
+      <div>当前预警：${(ws.warnings || []).length ? ws.warnings.map(w => `<span class="chip skip">${esc(w.title)}</span>`).join("") : '<span class="muted">无预警</span>'}</div>
+      <div style="margin-top:6px">${(ws.daily || []).map(x => `<span class="chip">${esc(x.fxDate)} ${esc(x.tempMin)}~${esc(x.tempMax)}°C ${esc(x.textDay)}</span>`).join("")}</div>
+    ` : `<div class="muted">${hasLoc ? "还没拉取过天气，可以点右上角「试运行」" : "先填上地点"}</div>`;
+    return wHtml + locRow;
+  }
+
+  if (pid === "market") {
+    const mItems = (d.watch_items || []).filter(x => x.watcher === "market");
+    const mSnap = p.snapshot || {};
+    const staticSyms = p.params?.symbols?.value || [];
+    const staticNote = staticSyms.length
+      ? `<div class="muted" style="margin-bottom:8px">配置静态代码：${staticSyms.map(s => `<span class="chip">${esc(s)}</span>`).join("")}</div>` : "";
+    return `
+      ${staticNote}
+      <div class="form" style="margin-bottom:10px">
+        <input id="mSym" placeholder="代码如 sh600519 / hk00700 / NVDA" style="width:200px">
+        <input id="mLbl" placeholder="简称（可选）" style="width:95px">
+        <input id="mPct" type="number" step="0.5" placeholder="阈值%" style="width:75px">
+        <input id="mAbove" type="number" step="0.1" placeholder="涨破价" style="width:80px">
+        <input id="mBelow" type="number" step="0.1" placeholder="跌破价" style="width:80px">
+        <button class="btn pri" onclick="addMarket()">添加</button>
+      </div>
+      ${mItems.length ? `<table><tr><th>标的</th><th>规则</th><th>最新行情</th><th>操作</th></tr>
+        ${mItems.map(x => {
+          const q = mSnap[x.item_key];
+          const pr = x.params || {};
+          const rule = [pr.change_pct ? `±${pr.change_pct}%` : '默认阈值', pr.target_above ? `≥${pr.target_above}` : '', pr.target_below ? `≤${pr.target_below}` : ''].filter(Boolean).join(" / ");
+          return `<tr class="${x.enabled ? "" : "off"}">
+            <td><b>${esc(x.label || x.item_key)}</b><div class="muted">${esc(x.item_key)}</div></td>
+            <td class="muted">${esc(rule)}</td>
+            <td class="muted">${q ? `${q.price} (${q.change_pct > 0 ? '+' : ''}${q.change_pct}%)` : '—'}</td>
+            ${watchOps(x)}
+          </tr>`;
+        }).join("")}</table>` : '<div class="muted">暂无自选标的（支持 A股/港股/美股）</div>'}`;
+  }
+
+  if (pid === "news") {
+    const nItems = (d.watch_items || []).filter(x => x.watcher === "news");
+    return `
+      <div class="form" style="margin-bottom:10px">
+        <input id="nKey" class="grow" placeholder="关键词（如 AI / 降息 / 英伟达）或 https:// RSS 链接">
+        <button class="btn pri" onclick="addNews()">添加</button>
+      </div>
+      ${nItems.length ? `<table><tr><th>关键词 / RSS 源</th><th>状态</th><th>操作</th></tr>
+        ${nItems.map(x => `<tr class="${x.enabled ? "" : "off"}">
+          <td>${esc(x.item_key)}</td>
+          <td><span class="chip">${x.item_key.startsWith('http') ? 'RSS' : '关键词'}</span></td>
+          ${watchOps(x)}
+        </tr>`).join("")}</table>` : '<div class="muted">留空则仅靠高门槛财经/科技突发自动筛选，或在此添加关注主题词 / RSS</div>'}`;
+  }
+
+  if (pid === "path") {
+    const snap = p.snapshot || {};
+    const status = snap.status || "normal";
+    const statusCls = status === "suspended" || status === "significant_delay" ? "warn"
+                    : status === "minor_delay" ? "info"
+                    : snap.fetched_at ? "on" : "off";
+    const winPill = snap.in_window
+      ? `<span class="pill on">当前在通勤监控时段${snap.active_direction_zh ? `（${esc(snap.active_direction_zh)}）` : ""}</span>`
+      : snap.holiday
+        ? `<span class="pill off">法定假日静默（${esc(snap.holiday)}）</span>`
+        : '<span class="pill off">非通勤时段（静默待机）</span>';
+    const wds = fmtWeekdays(snap.weekdays);
+    const wins = (snap.windows_zh || []).join(" · ") || "未设置";
+    const stationsTxt = (snap.stations_zh || []).join(" / ") || "不限";
+    const lines = snap.lines_filter || [];
+    const linesTxt = lines.length ? lines.join(" / ") : "全部线路 (NWK-WTC / JSQ-33 / HOB-WTC / HOB-33)";
+    const minSevMap = { minor_delay: "轻微延误及以上", significant_delay: "严重延误 (significant delay) 及以上", suspended: "仅停运" };
+    const minSev = p.params?.min_severity?.value || "significant_delay";
+    const alerts = snap.active_alerts || [];
+    const alertsHtml = alerts.length
+      ? alerts.map(a => `
+          <div class="path-alert-item">
+            <div>
+              <span class="chip ${a.rank >= 2 ? 'skip' : ''}">${esc(a.severity_zh || a.severity)}</span>
+              ${(a.lines || []).map(ln => `<span class="chip">${esc(ln)}</span>`).join("")}
+              <b>${esc(a.subject || 'PATH Alert')}</b>
+            </div>
+            <div style="margin-top:4px;font-size:12.5px">${esc(a.message || '')}</div>
+          </div>`).join("")
+      : `<div class="muted" style="margin-top:6px">${snap.fetched_at ? '最近检查无活跃列车故障（正常时不发群消息）' : '尚未拉取 PATH 状态，可点右上角「立即测试」实时查看官方警报'}</div>`;
+    return `
+      <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px">
+        <span class="pill ${statusCls}">${esc(snap.status_zh || '正常运行')}</span>
+        ${winPill}
+        ${snap.fetched_at ? `<span class="muted">最近检查：${fullTime(snap.fetched_at)}</span>` : ''}
+      </div>
+      <div class="muted">
+        监控时段：${esc(wds)} ${esc(wins)}（${esc(snap.timezone || p.params?.timezone?.value || d.timezone)}）· 法定假日：${snap.exclude_holidays ? '自动排除' : '不排除'}<br>
+        起点站：${esc(stationsTxt)} · 监控线路：${esc(linesTxt)} · 提醒门槛：${esc(minSevMap[minSev] || minSev)}
+      </div>
+      ${alertsHtml}`;
+  }
+
+  // Generic renderer for any future plugin
+  let out = "";
+  if (p.snapshot && Object.keys(p.snapshot).length) {
+    out += `<div class="pre" style="margin-bottom:8px">${esc(JSON.stringify(p.snapshot, null, 2))}</div>`;
+  }
+  if (p.supports_watch_items) {
+    const items = (d.watch_items || []).filter(x => x.watcher === pid);
+    out += `
+      <div class="form" style="margin-bottom:10px">
+        <input id="wKey_${esc(pid)}" class="grow" placeholder="监控项 Key">
+        <input id="wLbl_${esc(pid)}" placeholder="备注（可选）" style="width:120px">
+        <button class="btn pri" onclick="addGenericWatch('${esc(pid)}')">添加</button>
+      </div>
+      ${items.length ? `<table><tr><th>监控项</th><th>备注</th><th>操作</th></tr>
+        ${items.map(x => `<tr class="${x.enabled ? "" : "off"}">
+          <td>${esc(x.item_key)}</td><td class="muted">${esc(x.label || '')}</td>
+          ${watchOps(x)}
+        </tr>`).join("")}</table>` : '<div class="muted">暂无监控项</div>'}`;
+  }
+  return out || `<div class="muted">${esc(p.description || '插件运行中')}</div>`;
+}
+
+
+// 插件: a list on the left as 系统设定 has (添加插件, then each plugin this chat has) and the picked one's page
+const PLUG_ADD = "+add";
+
+function plugSel(d) {
+  const ids = Object.keys(d.plugins || {});
+  const want = state.plugSel?.chat === d.chat ? state.plugSel.id : null;
+  return want === PLUG_ADD || ids.includes(want) ? want : (ids[0] || PLUG_ADD);
+}
+
+function plugNavClick(id) {
+  const d = state.detail;
+  if (!d) return;
+  if (plugSel(d) === id) return state.fold ? closeFold() : undefined;  // the open one, from 高级设置: back to it
+  if (!confirmLeaveDirty()) return;
+  resetNav();
+  state.plugSel = { chat: d.chat, id };
+  renderTab();
+}
+
+function plugNavHtml(d, sel) {
+  const attached = d.plugins || {};
+  const nAvail = (d.available_plugins || []).filter(p => !(p.id in attached)).length;
+  const item = (id, icon, label, trail) => `
+    <button type="button" class="sys-nav-item ${sel === id ? "on" : ""}" data-plug="${esc(id)}" onclick="plugNavClick(this.dataset.plug)">
+      ${icon}<span class="truncate">${esc(label)}</span>${trail}
+    </button>`;
+  return item(PLUG_ADD, sqIcon(UI_ICONS.plus, "linear-gradient(145deg,#34C759,#28A745)"), "添加插件",
+      nAvail ? `<span class="sb-n">${nAvail}</span>` : "")
+    + (Object.keys(attached).length ? '<div class="sys-nav-sep" role="separator"></div>' : "")
+    + Object.entries(attached).map(([pid, p]) => item(pid,
+        iconBadge(PLUGIN_STYLE, pid, UI_ICONS.plug, "#5856D6", !p.raw_enabled), p.name || pid,
+        p.secrets_ready === false ? '<span class="dot orange" title="缺凭据"></span>'
+          : p.raw_enabled ? "" : '<span class="sb-n">已暂停</span>')).join("");
+}
+
+// after a change made in place (a plugin's switch): the list on the left follows
+function redrawPlugNav() {
+  const d = state.detail, nav = $("#body .sys-nav");
+  if (d && nav && state.tab === "plugins") nav.innerHTML = plugNavHtml(d, plugSel(d));
+}
+
+function renderPluginsTab(d) {
+  const b = bodyEl("sysmode");
+  const sel = plugSel(d);
+  const attached = d.plugins || {};
+  const nav = plugNavHtml(d, sel);
+  _folds.clear();
+  const name = sel === PLUG_ADD ? "添加插件" : (attached[sel]?.name || sel);
+  const pane = foldPane(sel === PLUG_ADD ? viewPluginCatalog(d) : viewPluginPage(d, sel), name);
+  // a redraw of the same page (after a save) keeps where the reader was; another plugin starts at the top
+  const page = `${d.chat}|${sel}|${state.fold || ""}`;
+  const prev = $("#sysScroll");
+  const top = prev && prev.dataset.page === page ? prev.scrollTop : 0;
+  b.innerHTML = `<div class="sys-shell">
+    <nav class="sys-nav" aria-label="插件">${nav}</nav>
+    <div class="sys-scroll" id="sysScroll" data-page="${esc(page)}"><div class="ios-wrap">${pane}</div></div>
+  </div>`;
+  if (top) $("#sysScroll").scrollTop = top;
+  const prevSel = prev?.dataset.page.split("|").slice(0, 2).join("|");
+  if (prev && prevSel !== page.split("|").slice(0, 2).join("|") && !reduceMotion()) {
+    $("#sysScroll .ios-wrap")?.animate?.([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }],
+                                         { duration: 220, easing: "cubic-bezier(0.25, 0.1, 0.25, 1)" });
+  }
+}
+
+const proactiveOffBanner = d => d.proactive_enabled ? "" : `
+    <div class="card bar">
+      <span><b>这个会话的「主动消息」关着</b> <span class="muted">· 打开后插件才会发消息</span></span>
+      <button class="btn pri" onclick="enableProactiveForChat(this)">打开主动消息</button>
+    </div>`;
+
+function viewPluginCatalog(d) {
+  const attached = d.plugins || {};
+  const avail = (d.available_plugins || []).filter(p => !(p.id in attached));
+  const rows = avail.length ? avail.map(p => rowHtml(
+      `<div class="set-title-row"><span class="set-title">${esc(p.name)}</span>`
+        + `${p.category ? `<span class="set-tag">${esc(p.category)}</span>` : ""}</div>${helpHtml(esc(p.description || p.id))}`,
+      `<button type="button" class="ios-btn tint" onclick="addChatPlugin('${esc(p.id)}', this)">添加</button>`,
+      "", "", iconBadge(PLUGIN_STYLE, p.id, UI_ICONS.plug, "#5856D6"))).join("")
+    : rowHtml('<span class="set-title muted-title">所有插件都已经加到这个会话了</span>', "");
+  return pageHead("添加插件", "给这个会话加上要主动推送的内容，加完在左边调它自己的设置")
+    + proactiveOffBanner(d)
+    + secHtml(avail.length ? "可添加的插件" : "", rows,
+        `全局默认参数和凭据在 <a href="#" onclick="selectSystem('proactive');return false">系统设定 → 提醒与插件</a>`);
+}
+
+function viewPluginPage(d, pid) {
+  const p = d.plugins[pid];
+  const meta = (d.available_plugins || []).find(x => x.id === pid) || { param_meta: {} };
+  const keys = pluginKeys(meta, p.params);
+  const rowOf = k => settingRow("chat", `plugins.${pid}.${k}`, p.params[k]);
+  const advKeys = keys.filter(k => meta.param_meta[k]?.advanced);
+  const params = keys.filter(k => !advKeys.includes(k)).map(rowOf).join("");
+  const advParams = advKeys.map(rowOf).join("");
+  return proactiveOffBanner(d) + `
+    <div class="card${p.raw_enabled ? "" : " off"}">
+      <h3>
+        <span class="plug-head-title">
+          <span>${esc(p.name || pid)}</span>
+          ${p.category ? `<span class="chip">${esc(p.category)}</span>` : ''}
+          ${p.raw_enabled && !d.proactive_enabled ? '<span class="pill warn">主动消息没开，暂不会发</span>' : ''}
+        </span>
+        <span class="card-actions">
+          ${p.supports_test ? `<button class="btn" onclick="testPlugin('${esc(pid)}', this)" title="立刻检查一次，结果显示在下面，不会发到微信">试运行</button>` : ''}
+          <button class="btn danger" onclick="removeChatPlugin('${esc(pid)}', '${esc(p.name || pid)}', this)">移除</button>
+          ${switchHtml(p.raw_enabled, `onchange="toggleChatPlugin('${esc(pid)}', this)"`, { title: "启用" })}
+        </span>
+      </h3>
+      ${p.secrets_ready === false ? `<div class="warnbox">还没配置${esc(p.name || pid)}的凭据，<a href="#" onclick="goSub('proactive', 'plugin:${esc(pid)}');return false">去系统设定 → 提醒与插件填写</a>。</div>` : ""}
+      ${renderPluginBody(d, pid, p)}
+      <div id="pTestOut_${esc(pid)}" class="pre test-out" hidden></div>
+      ${params ? `<div class="set-list">${params}</div>` : ""}
+      ${advParams ? moreHtml(`${state.sel}|plugins|${pid}`, "高级设置", advParams, `${p.name || pid} · 高级设置`) : ''}
+    </div>
+    <div class="ios-sec-ft plug-ft">没单独改过的参数跟着全局默认；全局默认和凭据在
+      <a href="#" onclick="goSub('proactive', 'plugin:${esc(pid)}');return false">系统设定 → 提醒与插件 → ${esc(p.name || pid)}</a></div>`;
+}
+
+function viewLogs(d) {
+  const srcName = { reminder: "提醒", anniversary: "纪念日",
+    ...Object.fromEntries((d.available_plugins || []).map(p => [p.id, p.name])),
+    ...Object.fromEntries(Object.entries(d.plugins || {}).map(([id, p]) => [id, p.name || id])) };
+  return `<div class="card">
+    <h3>主动推送审计日志（最近 120 条）</h3>
+    ${d.proactive_log.length ? `<table><tr><th>时间</th><th>来源</th><th>状态</th><th>内容 / 原因</th></tr>
+      ${d.proactive_log.map(l => `<tr>
+        <td style="white-space:nowrap" class="muted">${esc(l.time_local)}</td>
+        <td><span class="chip" title="${esc(l.source)}">${esc(srcName[l.source] || l.source)}</span></td>
+        <td>${statusChip(LOG_STATUS, l.status, l.status === 'sent' ? 'sent' : /^(skipped|error|cancelled)/.test(l.status) ? 'skip' : '')}</td>
+        <td><div>${esc(l.summary)}</div>${l.reason ? `<div class="muted">${esc(l.reason)}</div>` : ''}</td>
+      </tr>`).join("")}</table>` : '<div class="muted">暂无推送记录</div>'}
+  </div>`;
+}

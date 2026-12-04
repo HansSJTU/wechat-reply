@@ -1,0 +1,26 @@
+{
+  "topic": {
+    "id": "506776461",
+    "type": "topic",
+    "title": "极简搬家复盘：一个人如何半天搞定",
+    "create_time": "2026-11-25 19:00:00",
+    "author": {"name": "楼主丙", "id": "300003"},
+    "group": {"name": "租房生活指南", "id": "600001", "url": "https://www.douban.com/group/600001/"},
+    "abstract": "分享提前一周断舍离和分箱编号的实操清单。",
+    "content": "<div id='content'><p>提前一周开始把不用的物品清理掉，剩下全部按房间贴编号。</p><p>当天搬家师傅一小时就装完车了，新家拆箱也没手忙脚乱。</p></div>",
+    "comments_count": 48,
+    "url": "https://www.douban.com/group/topic/506776461/"
+  },
+  "comments": {
+    "total": 48,
+    "popular_comments": [
+      {"id": "c1", "text": "编号贴在箱子侧面比贴顶面更好找，叠起来也能一眼看到！", "vote_count": 128, "create_time": "2026-11-25 19:15:00", "author": {"name": "热心组员A"}},
+      {"id": "c2", "text": "床品和洗漱用品一定要单独放一个当天急救箱。", "vote_count": 64, "create_time": "2026-11-25 19:30:00", "author": {"name": "热心组员B"}}
+    ],
+    "comments": [
+      {"id": "c1", "text": "编号贴在箱子侧面比贴顶面更好找，叠起来也能一眼看到！", "vote_count": 128, "create_time": "2026-11-25 19:15:00", "author": {"name": "热心组员A"}},
+      {"id": "c3", "text": "请问用的是哪种编织袋还是纸箱？", "vote_count": 3, "create_time": "2026-11-25 19:05:00", "author": {"name": "路人C"}},
+      {"id": "c4", "text": "马克一下，下个月正好要换房子。", "vote_count": 0, "create_time": "2026-11-25 19:10:00", "author": {"name": "路人D"}}
+    ]
+  }
+}

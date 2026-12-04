@@ -1,0 +1,18 @@
+{
+  "id": "1292052",
+  "type": "movie",
+  "subtype": "movie",
+  "title": "肖申克的救赎",
+  "original_title": "The Shawshank Redemption",
+  "year": "1994",
+  "rating": {"count": 3369537, "max": 10, "star_count": 5.0, "value": 9.7},
+  "directors": [{"name": "弗兰克·德拉邦特"}],
+  "actors": [{"name": "蒂姆·罗宾斯"}, {"name": "摩根·弗里曼"}, {"name": "鲍勃·冈顿"}],
+  "genres": ["剧情", "犯罪"],
+  "countries": ["美国"],
+  "durations": ["142分钟"],
+  "pubdate": ["1994-09-10(多伦多电影节)"],
+  "card_subtitle": "1994 / 美国 / 剧情 犯罪 / 弗兰克·德拉邦特 / 蒂姆·罗宾斯 摩根·弗里曼",
+  "intro": "一场谋杀案使银行家安迪蒙冤入狱，谋杀妻子及其情人的指控将囚禁他终生。在肖申克监狱里，安迪凭借希望与毅力最终重获自由。",
+  "url": "https://movie.douban.com/subject/1292052/"
+}

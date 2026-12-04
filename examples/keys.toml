@@ -1,0 +1,46 @@
+# Copy to secrets/keys.toml (chmod 600; secrets/ is gitignored) and fill in what you have.
+# Environment variables with the same names in upper case (see ai/keys.py) take precedence.
+
+# Required for the default setup: replies, group judge, memory, reminders, and voice transcription (deepseek/asr).
+deepseek_api_key = ""
+
+# Optional: the agent-wechat daemon's API token ([wechat] transport = "agent-wechat"). Leave it out when the daemon
+# runs on this machine as you: the bot reads its own token file (~/.local/share/agent-wechat/api-token).
+# agent_wechat_token = ""
+
+# Optional: video understanding ([models.video] defaults to Volcengine Ark Seed 2.1 Lite; or OpenRouter / Gemini)
+# ark_api_key = ""
+# openrouter_api_key = ""
+
+# Optional: voice transcription ([models.stt]) on 火山豆包语音 (new console API key, 录音文件识别极速版 enabled);
+# DeepSeek, Gemini, OpenAI, 智谱 and 硅基流动 transcribe with their own keys below
+# volcspeech_api_key = ""
+
+# Optional: alternative LLM / transcription / decisions providers configured in [models.*]
+# openai_api_key = ""
+# gemini_api_key = ""
+# dashscope_api_key = ""
+# siliconflow_api_key = ""
+# moonshot_api_key = ""
+# zhipu_api_key = ""
+# minimax_api_key = ""
+# qianfan_api_key = ""
+# hunyuan_api_key = ""
+# stepfun_api_key = ""
+
+# Optional: QWeather (和风天气) for proactive weather warnings & minutely precipitation (50k free/month)
+# Preferred (Ed25519 JWT — generate keypair with openssl, upload public key in QWeather Console):
+# qweather_host = "xxxx.qweatherapi.com"
+# qweather_developer_id = ""
+# qweather_project_id = ""
+# qweather_key_id = ""
+# qweather_private_key_path = "secrets/qweather_ed25519.pem"
+# Or plain API key header if using API Key credentials:
+# qweather_api_key = ""
+
+# Optional: site login sessions for shared link readers (mode 600, never commit).
+# Bilibili, Weibo, and Zhihu are managed by QR-code login in /agent (系统设定 → 媒体与内容); Zhihu also keeps a manual z_c0 paste fallback.
+# bilibili_cookie = ""        # written by QR login in /agent (哔哩哔哩) and refreshed automatically
+# bilibili_refresh_token = "" # paired with bilibili_cookie from QR login
+# weibo_cookie = ""           # optional; written by QR login in /agent (微博); guest visitor mode works without it
+# zhihu_cookie = ''           # written by QR login in /agent (知乎), or paste z_c0 (fallback) / set here (use single quotes if z_c0 has ")

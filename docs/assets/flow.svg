@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 468" width="900" height="468" role="img" aria-label="wechat-reply 运行链路：实时回复四步、群聊五层开口门控、主动服务定时线程">
+  <defs>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
+      .bg { fill: #f8fafc; stroke: #e2e8f0; }
+      .lane-t { font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .lane-s { font-size: 13px; fill: #64748b; }
+      .card { fill: #ffffff; stroke: #e2e8f0; }
+      .num { font-size: 13px; font-weight: 800; }
+      .t { font-size: 15.5px; font-weight: 700; fill: #0f172a; }
+      .b { font-size: 13.5px; fill: #475569; }
+      .blue .num { fill: #2563eb; } .blue .pill { fill: #dbeafe; }
+      .orange .num { fill: #c2410c; } .orange .pill { fill: #ffedd5; }
+      .gate { fill: #eff6ff; stroke: #bfdbfe; }
+      .gate-c { fill: #ffffff; stroke: #c7dbfb; }
+      .gt { font-size: 14.5px; font-weight: 700; fill: #1d4ed8; }
+      .gb { font-size: 13px; fill: #475569; }
+      .arrow { stroke: #94a3b8; stroke-width: 2; fill: none; }
+      .ah { fill: #94a3b8; }
+      .dash { stroke: #93c5fd; stroke-width: 2; stroke-dasharray: 5 5; fill: none; }
+      .hl { stroke: #60a5fa; stroke-width: 1.5; }
+      @media (prefers-color-scheme: dark) {
+        .bg { fill: #0d1117; stroke: #30363d; }
+        .lane-t, .t { fill: #e6edf3; } .lane-s { fill: #8b949e; } .b, .gb { fill: #9da7b3; }
+        .card, .gate-c { fill: #161b22; stroke: #30363d; }
+        .blue .num { fill: #79b8ff; } .blue .pill { fill: #12294a; }
+        .orange .num { fill: #fdba74; } .orange .pill { fill: #3a2410; }
+        .gate { fill: #0e1a2b; stroke: #1f3a5f; } .gt { fill: #79b8ff; }
+        .arrow { stroke: #6e7681; } .ah { fill: #6e7681; } .dash { stroke: #2f5d9e; } .hl { stroke: #2f5d9e; }
+      }
+    </style>
+  </defs>
+
+  <rect class="bg" x="0.5" y="0.5" width="899" height="467" rx="16"/>
+
+  <!-- Lane 1: 实时回复 -->
+  <text class="lane-t" x="24" y="40">实时回复</text>
+  <text class="lane-s" x="100" y="40">每个会话一个线程，互不阻塞；关闭的会话只记录，不调用任何模型</text>
+
+  <g class="blue">
+    <rect class="card" x="24" y="56" width="195" height="92" rx="12"/>
+    <rect class="pill" x="40" y="70" width="30" height="20" rx="6"/><text class="num" x="55" y="85" text-anchor="middle">01</text>
+    <text class="t" x="80" y="86">收消息</text>
+    <text class="b" x="40" y="114">事件推送，不轮询</text>
+    <text class="b" x="40" y="135">连发几条合成一批</text>
+
+    <rect class="card" x="243" y="56" width="195" height="92" rx="12"/>
+    <rect class="pill" x="259" y="70" width="30" height="20" rx="6"/><text class="num" x="274" y="85" text-anchor="middle">02</text>
+    <text class="t" x="299" y="86">看懂内容</text>
+    <text class="b" x="259" y="114">语音、图片、链接</text>
+    <text class="b" x="259" y="135">文件、视频并行读</text>
+
+    <rect class="card hl" x="462" y="56" width="195" height="92" rx="12"/>
+    <rect class="pill" x="478" y="70" width="30" height="20" rx="6"/><text class="num" x="493" y="85" text-anchor="middle">03</text>
+    <text class="t" x="518" y="86">要不要说话</text>
+    <text class="b" x="478" y="114">单聊、@、引用：必回</text>
+    <text class="b" x="478" y="135">群里没人叫：五层门控</text>
+
+    <rect class="card" x="681" y="56" width="195" height="92" rx="12"/>
+    <rect class="pill" x="697" y="70" width="30" height="20" rx="6"/><text class="num" x="712" y="85" text-anchor="middle">04</text>
+    <text class="t" x="737" y="86">回复</text>
+    <text class="b" x="697" y="114">带上记忆和待办</text>
+    <text class="b" x="697" y="135">可联网、读链接、查记忆</text>
+  </g>
+  <path class="arrow" d="M221 102 H234"/><path class="ah" d="M232 96 L242 102 L232 108 Z"/>
+  <path class="arrow" d="M440 102 H453"/><path class="ah" d="M451 96 L461 102 L451 108 Z"/>
+  <path class="arrow" d="M659 102 H672"/><path class="ah" d="M670 96 L680 102 L670 108 Z"/>
+
+  <!-- 03 expands into the gate -->
+  <path class="dash" d="M559.5 150 V176"/>
+
+  <!-- Gate: 五层门控 -->
+  <rect class="gate" x="24" y="178" width="852" height="118" rx="12"/>
+  <text class="lane-t" x="44" y="206">群聊五层门控</text>
+  <text class="lane-s" x="150" y="206">群里没人叫它时，层层把关；面板上的评分卡能看到每次为什么开口</text>
+
+  <rect class="gate-c" x="44" y="222" width="148" height="58" rx="10"/>
+  <text class="gt" x="118" y="245" text-anchor="middle">① 规则初筛</text><text class="gb" x="118" y="267" text-anchor="middle">不花钱，先筛一遍</text>
+  <rect class="gate-c" x="212" y="222" width="148" height="58" rx="10"/>
+  <text class="gt" x="286" y="245" text-anchor="middle">② 等一等</text><text class="gb" x="286" y="267" text-anchor="middle">让群友先接话</text>
+  <rect class="gate-c" x="380" y="222" width="148" height="58" rx="10"/>
+  <text class="gt" x="454" y="245" text-anchor="middle">③ 模型打分</text><text class="gb" x="454" y="267" text-anchor="middle">过了门槛才回</text>
+  <rect class="gate-c" x="548" y="222" width="148" height="58" rx="10"/>
+  <text class="gt" x="622" y="245" text-anchor="middle">④ 冷却</text><text class="gb" x="622" y="267" text-anchor="middle">不连着插话</text>
+  <rect class="gate-c" x="716" y="222" width="140" height="58" rx="10"/>
+  <text class="gt" x="786" y="245" text-anchor="middle">⑤ 兜底</text><text class="gb" x="786" y="267" text-anchor="middle">没把握就不回</text>
+  <path class="ah" d="M196 245 L206 251 L196 257 Z"/>
+  <path class="ah" d="M364 245 L374 251 L364 257 Z"/>
+  <path class="ah" d="M532 245 L542 251 L532 257 Z"/>
+  <path class="ah" d="M700 245 L710 251 L700 257 Z"/>
+
+  <!-- Lane 2: 主动服务 -->
+  <text class="lane-t" x="24" y="338">主动服务</text>
+  <text class="lane-s" x="100" y="338">独立线程定时运行，模型再慢也不耽误准点提醒</text>
+
+  <g class="orange">
+    <rect class="card" x="24" y="354" width="195" height="92" rx="12"/>
+    <rect class="pill" x="40" y="368" width="30" height="20" rx="6"/><text class="num" x="55" y="383" text-anchor="middle">A</text>
+    <text class="t" x="80" y="384">每 30 秒查提醒</text>
+    <text class="b" x="40" y="412">对话里交代的事</text>
+    <text class="b" x="40" y="433">公历 / 农历 / Cron</text>
+
+    <rect class="card" x="243" y="354" width="195" height="92" rx="12"/>
+    <rect class="pill" x="259" y="368" width="30" height="20" rx="6"/><text class="num" x="274" y="383" text-anchor="middle">B</text>
+    <text class="t" x="299" y="384">每 60 秒跑插件</text>
+    <text class="b" x="259" y="412">天气 · 行情 · 资讯 · 通勤</text>
+    <text class="b" x="259" y="433">顺手整理长期记忆</text>
+
+    <rect class="card" x="462" y="354" width="195" height="92" rx="12"/>
+    <rect class="pill" x="478" y="368" width="30" height="20" rx="6"/><text class="num" x="493" y="383" text-anchor="middle">C</text>
+    <text class="t" x="518" y="384">发之前再核对</text>
+    <text class="b" x="478" y="412">翻看最近 6 小时聊天</text>
+    <text class="b" x="478" y="433">办完就取消，改期就顺延</text>
+
+    <rect class="card" x="681" y="354" width="195" height="92" rx="12"/>
+    <rect class="pill" x="697" y="368" width="30" height="20" rx="6"/><text class="num" x="712" y="383" text-anchor="middle">D</text>
+    <text class="t" x="737" y="384">守规矩地发</text>
+    <text class="b" x="697" y="412">免打扰时段、每日上限</text>
+    <text class="b" x="697" y="433">发不发都留记录</text>
+  </g>
+  <path class="arrow" d="M221 400 H234"/><path class="ah" d="M232 394 L242 400 L232 406 Z"/>
+  <path class="arrow" d="M440 400 H453"/><path class="ah" d="M451 394 L461 400 L451 406 Z"/>
+  <path class="arrow" d="M659 400 H672"/><path class="ah" d="M670 394 L680 400 L670 406 Z"/>
+</svg>

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent管理面板</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="app">
+  <aside>
+    <div class="top">
+      <h1>Agent管理面板</h1>
+      <button class="plus" title="添加会话" aria-label="添加会话" onclick="addChatPrompt()">+</button>
+    </div>
+    <div id="chatList"><div class="empty">加载中…</div></div>
+    <div id="sysBar"></div>
+  </aside>
+  <main>
+    <header id="hdr"><div class="hrow"><span class="sub">加载中…</span></div></header>
+    <div id="body"><div class="empty">加载中…</div></div>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+<audio id="player"></audio>
+<script src="/static/core.js"></script>
+<script src="/static/stats.js"></script>
+<script src="/static/tabs.js"></script>
+<script src="/static/schema.js"></script>
+<script src="/static/config.js"></script>
+<script src="/static/overview.js"></script>
+<script src="/static/stickers.js"></script>
+<script src="/static/chatlog.js"></script>
+<script src="/static/actions.js"></script>
+<script src="/static/main.js"></script>
+</body>
+</html>

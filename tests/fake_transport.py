@@ -1,0 +1,12 @@
+"""A stand-in transport for pipeline tests: sends succeed, nothing is downloaded, override any attribute by keyword."""
+from types import SimpleNamespace
+
+
+def fake_transport(**kw):
+    t = dict(kind="test", can_send_stickers=True, held_notice="held", settle_ready=lambda timeout: None,
+             send_text=lambda chat, text: {"client_msg_id": 1, "task_id": 1, "detail": "ok"},
+             send_emoji=lambda chat, st: {"client_msg_id": "em", "new_msg_id": 1},
+             video_downloader=lambda video: None, finder_downloader=lambda finder: None,
+             fetch_file=lambda file_info, max_bytes, timeout: None)
+    t.update(kw)
+    return SimpleNamespace(**t)

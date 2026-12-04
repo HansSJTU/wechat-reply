@@ -1,0 +1,528 @@
+"""The local panel server, panel/server.py (port 8766): /agent (the bot's panel)."""
+import datetime
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+from unittest.mock import MagicMock, patch
+from zoneinfo import ZoneInfo
+
+from fake_http import request
+from helpers import close_panel_store, isolate_keys, run_ui_js, temp_store
+from panel import server
+from wxbot.paths import ROOT
+
+
+class PanelPageTest(unittest.TestCase):
+    def test_scripts_come_from_index_html(self):
+        with open(os.path.join(server.UI, "index.html"), encoding="utf-8") as f:
+            html = f.read()
+        self.assertEqual(len(server.SCRIPTS), html.count("<script"))  # each tag matched the pattern
+        self.assertEqual(server.SCRIPTS[-1], "main.js")  # ui_js() leaves out the last one, the start-up code
+        self.assertIn('<link rel="stylesheet" href="/static/style.css">', html)
+        self.assertNotIn("<script>", html)  # no inline code left behind
+        for name in server.STATIC:
+            self.assertTrue(os.path.isfile(os.path.join(server.UI, name)), name)
+
+    def test_scripts_load_one_by_one_in_page_order(self):
+        """Each <script> runs on its own, as in the browser: a top-level line that uses a function from a later file
+        throws there, though ui_js() (one text, where function declarations hoist) hides it from the other tests."""
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not installed")
+        runner = r"""
+const vm = require("vm"), fs = require("fs");
+const el = () => ({ innerHTML: "", classList: { toggle() {}, add() {}, remove() {} }, addEventListener() {}, style: {}, dataset: {} });
+const ctx = { console, setTimeout, clearTimeout, setInterval() {}, localStorage: { getItem: () => null, setItem() {} },
+  document: { querySelector: () => el(), querySelectorAll: () => [], addEventListener() {}, body: el() },
+  window: { matchMedia: () => ({ matches: false, addEventListener() {} }) } };
+vm.createContext(ctx);
+for (const f of process.argv.slice(1)) vm.runInContext(fs.readFileSync(f, "utf8"), ctx, { filename: f });
+"""
+        files = [os.path.join(server.UI, n) for n in server.SCRIPTS[:-1]]  # main.js starts the page: not needed here
+        r = subprocess.run([node, "-e", runner, *files], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_imports_without_the_bots_sender(self):
+        """The panel runs in its own env (panel/server.py's script deps), without frida: nothing it imports may load
+        the local transport's sender."""
+        code = "import sys; sys.modules['frida'] = None; import panel.server, panel.agent_panel"
+        r = subprocess.run([sys.executable, "-c", code], cwd=os.path.dirname(os.path.dirname(server.UI)),
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr[-1500:])
+
+    def test_routes_and_media(self):
+        for path in ("/", "/agent/", "/label", "/label/", "/chats", "/index.html", "/audio/1_voice.wav"):
+            self.assertEqual(request(server.Handler, "GET", path)[0], 404, path)
+        self.assertEqual(request(server.Handler, "POST", "/api/label/save", body=b"{}")[0], 404)
+        code, body, hdr = request(server.Handler, "GET", "/agent")
+        self.assertEqual(code, 200)
+        self.assertTrue(hdr["Content-Type"].startswith("text/html"))
+        self.assertIn(b"/static/core.js", body)
+        for name in ("core.js", "main.js", "style.css"):
+            code, body, hdr = request(server.Handler, "GET", f"/static/{name}")
+            self.assertEqual(code, 200, name)
+            self.assertEqual(hdr["Content-Type"], server.STATIC[name])
+            self.assertTrue(body)
+        for path in ("/static/index.html", "/static/../server.py", "/static/%2e%2e/server.py", "/static/",
+                     "/static/nope.js", "/media/../bot.db", "/media/x.txt"):
+            self.assertEqual(request(server.Handler, "GET", path)[0], 404, path)
+        self.assertEqual(request(server.Handler, "GET", "/agent", host="evil.example:8766")[0], 403)
+
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "media"))
+            with open(os.path.join(d, "media", "1_voice.wav"), "wb") as f:
+                f.write(b"RIFFWAVE")
+            with patch.object(server, "DATA", d):
+                code, data, hdr = request(server.Handler, "GET", "/media/1_voice.wav?t=1")
+                self.assertEqual((code, data), (200, b"RIFFWAVE"))
+                self.assertEqual(hdr["Content-Type"], "audio/wav")
+
+    def test_agent_api_routes_and_csrf_guard(self):
+        chat = "g1@chatroom"
+        cfg = {"chat_profiles": {chat: {"memory": True, "proactive": True, "timezone": "Asia/Shanghai"}},
+               "proactive": {"timezone": "Asia/Shanghai"}}
+        self.addCleanup(close_panel_store)
+        with tempfile.TemporaryDirectory() as d, \
+             patch.object(server.agent_panel, "load_config", return_value=cfg), \
+             patch.object(server.agent_panel, "DATA", d), \
+             patch.object(server.agent_panel, "_chat_name_map",
+                          return_value={chat: {"chat": chat, "name": "测试群", "on": True}}):
+            close_panel_store()
+            code, raw, _ = request(server.Handler, "GET", "/api/agent/chats")
+            self.assertEqual((code, json.loads(raw)["chats"][0]["name"]), (200, "测试群"))
+
+            payload = json.dumps({"action": "add", "chat": chat, "category": "fact",
+                                  "subject": "全群", "content": "周末爬山"}).encode()
+            code, raw, _ = request(server.Handler, "POST", "/api/agent/fact", body=payload)
+            self.assertEqual((code, json.loads(raw)["ok"]), (200, True))
+
+            self.assertEqual(request(server.Handler, "POST", "/api/agent/fact", body=payload, ctype="text/plain")[0], 403)
+            self.assertEqual(request(server.Handler, "GET", "/api/agent/chats", host="evil.example:8766")[0], 403)
+
+            code, raw, _ = request(server.Handler, "GET", f"/api/agent/search?c={chat}&q=%E5%8C%BB%E9%99%A2")
+            self.assertEqual(code, 200)
+            self.assertIn("episodes", json.loads(raw))
+
+    def test_panel_timezones_follow_host_for_audit_and_chat_for_schedules(self):
+        """Panel audit timestamps (updated_local, last_fired_local, proactive_log, search messages) use the
+        host clock, while chat-scoped schedules and expiry dates (trigger_local, valid_until_local) stay in
+        the chat's timezone."""
+        chat = "g_tz@chatroom"
+        chat_tz_name = "Pacific/Kiritimati"  # UTC+14: distinct from typical host zones
+        chat_tz = ZoneInfo(chat_tz_name)
+        cfg = {"chat_profiles": {chat: {"memory": True, "proactive": True, "timezone": chat_tz_name}},
+               "proactive": {"timezone": chat_tz_name}}
+        ts = 1796399040.0  # fixed instant
+        host_fmt = datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
+        chat_fmt = datetime.datetime.fromtimestamp(ts, chat_tz).strftime("%Y-%m-%d %H:%M")
+        self.assertNotEqual(host_fmt, chat_fmt)
+        self.addCleanup(close_panel_store)
+        with tempfile.TemporaryDirectory() as d, \
+             patch.object(server.agent_panel, "load_config", return_value=cfg), \
+             patch.object(server.agent_panel, "DATA", d), \
+             patch.object(server.agent_panel, "_chat_name_map",
+                          return_value={chat: {"chat": chat, "name": "时区群", "on": True}}):
+            close_panel_store()
+            st = server.agent_panel.get_store()
+            mid = st.add(chat, "user", "甲：去医院复查", at=ts, local_id=1, type="text")
+            st.add_memory_raw(mid, chat, ts, "user", "甲：去医院复查")
+            st.add_fact(chat, "ongoing", "周五去医院复查", subject="妈妈", valid_until=ts, at=ts)
+            rid = st.add_reminder(chat, "explicit", "带身份证", trigger_at=ts, at=ts)
+            st.update_reminder(rid, last_fired_at=ts, at=ts)
+            st.log_proactive(chat, "reminder", "k1", "sent", "已提醒", at=ts)
+
+            detail = server.agent_panel.get_chat_detail(chat, cfg=cfg)
+            self.assertEqual(detail["facts"][0]["updated_local"], host_fmt)
+            self.assertEqual(detail["facts"][0]["valid_until_local"], chat_fmt)
+            self.assertEqual(detail["reminders"][0]["trigger_local"], chat_fmt)
+            self.assertEqual(detail["reminders"][0]["last_fired_local"], host_fmt)
+            self.assertEqual(detail["proactive_log"][0]["time_local"], host_fmt)
+
+            found = server.agent_panel.search_chat_memory(chat, query="医院", cfg=cfg)
+            self.assertEqual(found["messages"][0]["time_local"], host_fmt)
+
+
+class SettingsWhenTest(unittest.TestCase):
+    def test_rows_show_only_in_the_modes_that_use_them(self):
+        """schema `when`: a row is drawn hidden unless the saved settings use it, a global default also shows when one
+        chat's own settings use it, and a control on the page shows or hides its rows before its save is back."""
+        with open(os.path.join(ROOT, "config.toml"), "rb") as f:
+            defaults = tomllib.load(f)
+        preamble = r"""
+const fake = {};  // data-path -> a control on the page
+const box = { style: {}, querySelector: sel => fake[/data-path="([^"]+)"/.exec(sel)?.[1]] || null,
+              querySelectorAll: () => Object.values(fake).filter(f => f.dataset.when) };
+global.document = { querySelector: s => s === "#sysScroll" ? box : null, querySelectorAll: () => [], addEventListener() {} };
+global.CSS = { escape: s => s };
+"""
+        script = r"""
+const DEFAULTS = __DEFAULTS__;
+const merge = (a, b) => { const o = structuredClone(a); for (const [k, v] of Object.entries(b))
+  o[k] = isTable(v) && isTable(o[k]) ? merge(o[k], v) : v; return o; };
+const use = (local, profiles = {}) => {
+  state.config = { shared: merge(DEFAULTS, local), shared_local: local, shared_defaults: DEFAULTS,
+                   local: { ...local, chat_profiles: profiles } };
+  _folds.clear();
+  const page = viewSysPage("group");
+  return page + [..._folds.values()].map(f => f.body).join("");
+};
+// a setting row, or a long prompt's disclosure row (its editor is a page of its own)
+const row = (html, path) => new RegExp(`<div class="set-row [^"]*(cfg-field|nav-row)[^>]*data-path="${path.replace(".", "\\.")}"[^>]*>`).exec(html)?.[0];
+const hidden = (html, path) => { const r = row(html, path); must(r, path + " not drawn"); return / hidden>$/.test(r); };
+const rowBody = (html, path) => { const r = row(html, path), i = html.indexOf(r);
+  const j = html.indexOf('<div class="set-row ', i + r.length); return html.slice(i, j < 0 ? undefined : j); };
+const offNote = (html, path) => /class="set-help when-off">([^<]*)</.exec(rowBody(html, path))?.[1] || "";
+
+// 语音识别: 直接转写 shows the cloud's settings only; the external service's appear with it
+let pg = use({ stt: { provider: "openai" } });
+for (const p of ["stt.url", "stt.offline", "stt.fallback"]) must(hidden(pg, p), "openai: shows " + p);
+for (const p of ["stt.provider", "stt.languages", "stt.prompt", "stt.timeout_seconds"]) must(!hidden(pg, p), "openai: hides " + p);
+pg = use({ stt: { provider: "http", url: "http://127.0.0.1:1/t", fallback: "" } });
+for (const p of ["stt.url", "stt.offline", "stt.fallback"]) must(!hidden(pg, p), "http: hides " + p);
+for (const p of ["stt.languages", "stt.prompt"]) must(hidden(pg, p), "http without fallback: shows " + p);
+must(!hidden(use({ stt: { provider: "http", url: "http://127.0.0.1:1/t" } }), "stt.prompt"), "the fallback's prompt is hidden");
+pg = use({ stt: { provider: "openai", offline: true, url: "http://127.0.0.1:1/t" } });  // offline does nothing there
+for (const p of ["stt.url", "stt.offline", "stt.fallback"]) must(hidden(pg, p), "openai with offline: shows " + p);
+
+// 群聊: on its page the judge's rows follow 主动发言 and 判断模式; in 高级群聊与总结设置 (a page of its own, where
+// those switches aren't) they stay, with a note naming the switch
+pg = use({ group: { auto: false } });
+for (const p of ["group.judge_api", "group.reply_threshold", "group.wait_seconds"]) must(hidden(pg, p), "auto off: shows " + p);
+for (const p of ["group.cooldown_minutes", "group.fact_thresholds", "group.judge_prompt", "group.auto_prompt"])
+  must(!hidden(pg, p) && offNote(pg, p).includes("「主动发言」没开"), "auto off, 高级: hides or says nothing for " + p);
+must(!hidden(pg, "group.mention_prompt") && !offNote(pg, "group.mention_prompt") && !hidden(pg, "group.auto"),
+     "auto off: hides an @ setting");
+pg = use({ group: { judge_api: "responses" } });
+must(hidden(pg, "group.reply_threshold") && !hidden(pg, "group.judge_prompt") && !offNote(pg, "group.judge_prompt"),
+     "responses: thresholds still shown");
+must(!hidden(pg, "group.fact_thresholds") && offNote(pg, "group.fact_thresholds").includes("「判断模式」是「模型判断」"),
+     "responses, 高级: 分项阈值 hidden or unexplained");
+// a long prompt is a disclosure row; its editor, a page of its own, grows with the text (no box to scroll)
+must(pg.includes('data-sub="prompt:group.judge_prompt"') && !pg.includes("<textarea"), "prompt not a disclosure row");
+state.sub = "prompt:group.judge_prompt";
+const editor = viewSysPage("group");
+state.sub = null;
+must(editor.includes('class="ios-ta grow f-val"') && editor.includes('data-path="group.judge_prompt"') && editor.includes('class="subnav"'),
+     "prompt editor page");
+pg = use({ group: { auto: false } }, { "g@chatroom": { group: { auto: true } } });
+for (const p of ["group.reply_threshold", "group.wait_seconds", "group.cooldown_minutes"])
+  must(!hidden(pg, p) && !offNote(pg, p), "a chat's own 主动发言 hides or flags the default it uses: " + p);
+const media = () => { _folds.clear(); const h = renderSchemaSections("media", SYS_PAGES.media.sections);
+  return h + [..._folds.values()].map(f => f.body).join(""); };
+use({ emoji: { enabled: false } });
+must(hidden(media(), "emoji.send_enabled"), "stickers off: shows 允许发送 under the switch");
+must(!hidden(media(), "emoji.min_gap_seconds") && offNote(media(), "emoji.min_gap_seconds").includes("「识别收到的表情包」没开"),
+     "stickers off, 高级: hides or says nothing");
+use({ emoji: { enabled: false } }, { "g@chatroom": { emoji: { enabled: true } } });  // set by hand in config.local.toml
+must(!hidden(media(), "emoji.send_enabled") && !offNote(media(), "emoji.min_gap_seconds"), "a chat's own [emoji] table is missed");
+
+// live: 外部 HTTP 服务 picked (its save may still be turned down for a missing url) shows the url at once
+use({ stt: { provider: "openai" } });
+// when: the controls on the row's own page (data-when), as settingRow writes it
+const ctl = (path, type, value, when) => fake[path] = { dataset: { scope: "sys", path, type, ...(when && { when }) },
+  hidden: Boolean(when), querySelector: () => ({ value }) };
+ctl("stt.provider", "enum", "http");
+ctl("stt.url", "str", "", "stt.provider");
+ctl("stt.fallback", "enum", "", "stt.provider");
+ctl("stt.prompt", "str", "x", "stt.provider,stt.fallback");
+refreshWhen();
+must(!fake["stt.url"].hidden && !fake["stt.fallback"].hidden && fake["stt.prompt"].hidden, "live: " + JSON.stringify(
+  Object.fromEntries(Object.entries(fake).map(([k, f]) => [k, f.hidden]))));
+
+// iOS fold: a row folds shut, changed back half-way it plays back, and redraws wait until it is done
+(async () => {
+state.view = "system";
+global.getComputedStyle = () => ({ height: "44px", minHeight: "44px", paddingTop: "9px", paddingBottom: "9px", marginTop: "0px", marginBottom: "0px" });
+let finish, reversed = 0, frames;
+const el = { hidden: false, style: {}, animate: (kf, opt) => { frames = kf; return {
+  finished: new Promise(res => { finish = res; }), reverse() { reversed++; }, cancel() {} }; } };
+setShown(el, false);
+must(frames[0].height === "44px" && frames[1].height === "0px" && !el.hidden && _foldsRunning.size === 1, "fold start");
+setShown(el, false);
+setShown(el, true);
+must(reversed === 1 && el._fold.show, "a change back reverses the running fold");
+must(!canRedraw() && box.style.overflowAnchor === "none", "a redraw (and scroll anchoring) waits for the fold");
+finish();
+await new Promise(res => setTimeout(res, 0));
+must(!el.hidden && !el._fold && !_foldsRunning.size && el.style.overflow === "", "after the fold: shown, cleaned up");
+must(canRedraw() && box.style.overflowAnchor === "", "redraws and anchoring back after the fold");
+state.view = undefined;
+
+// 模型与密钥: every role is listed (what turns one on is on another page); one nothing calls says 未使用 and when
+// it is used, and isn't counted in the badge or put on 概览's list
+const role = (id, label, in_use, extra = {}) => ({ id, label, in_use, description: "", needs: "generate",
+  defaults: { use: id === "reply" ? "openai/x" : "reply" }, provider: "openai", key_set: true, model: "x", ...extra });
+const models = { providers: [{ id: "openai", label: "OpenAI", used_by: ["回复"], set: true, can: [] },
+                                { id: "siliconflow", label: "SiliconFlow", used_by: [], set: false, can: [] }],
+                 roles: [role("reply", "回复", true), role("summary", "语音总结", true),
+                         role("stt", "语音转写", false, { provider: "siliconflow", key_set: false, defaults: { use: "siliconflow/s" } }),
+                         role("judge", "发言判断（模型）", false)] };
+state.config = { ...state.config, models, bot_running: true };
+state.sub = null; _folds.clear();
+const mp = viewSystemModels(state.config) + [..._folds.values()].map(f => f.body).join("");
+for (const id of ["summary", "stt", "judge"]) must(mp.includes(`data-sub="role:${id}"`), "role not listed: " + id);
+const roleBody = id => { const i = mp.indexOf(`data-sub="role:${id}"`); return mp.slice(i, mp.indexOf('data-sub="', i + 10)); };
+must(roleBody("stt").includes("未使用") && roleBody("stt").includes("当前没在用：「识别模式」选直接转写"), "stt: not marked unused");
+must(roleBody("judge").includes("「判断模式」选「模型判断」") && !roleBody("summary").includes("未使用"), "judge / summary marks");
+must(mp.includes("默认同时服务回复、语音总结、发言判断（模型）；"), "主力模型 note");
+must(sysCategoryBadges(state.config).models === 0, "an unused role's missing key counts in the badge");
+must(!setupTodo().some(t => t.title.includes("SiliconFlow")), "概览 asks for a key nothing uses");
+state.sub = "role:stt";
+must(viewSystemModels(state.config).includes("模型选择") && viewSystemModels(state.config).includes('class="idlebox"'),
+     "an unused role's page doesn't say so");
+state.sub = null;
+
+// a chat's 配置: its own 主动发言 decides
+state.detail = { chat: "g@chatroom", is_group: true, name: "群", on: true, profile: { group: { auto: false } } };
+state.config.local.chat_profiles = {};
+_folds.clear();
+const chatPg = viewChatConfig(state.detail, state.config) + [..._folds.values()].map(f => f.body).join("");
+must(hidden(chatPg, "group.reply_threshold"), "chat auto off: shows 发言阈值 under the switch");
+for (const p of ["group.wait_seconds", "group.judge_api"])  // its 高级设置: a page of its own
+  must(!hidden(chatPg, p) && offNote(chatPg, p) === "当前不生效：「主动发言」没开", "chat auto off, 高级: " + p);
+must(!hidden(chatPg, "group.auto") && !hidden(chatPg, "group.names"), "chat: hides an @ setting");
+// a chat's row that only a 系统设定 switch turns off: it stays, and says where that switch is
+must(!offNote(chatPg, "emoji.send_enabled"), "chat: 发送表情包 flagged while stickers are on");
+state.config.shared.emoji.enabled = false;
+_folds.clear();
+const chatPgOff = viewChatConfig(state.detail, state.config);
+must(!hidden(chatPgOff, "emoji.send_enabled") && offNote(chatPgOff, "emoji.send_enabled") === "当前不生效：系统设定里「识别收到的表情包」没开",
+     "chat: 发送表情包 hidden by a 系统设定 switch, or not said where: " + offNote(chatPgOff, "emoji.send_enabled"));
+})().catch(e => { console.error(e); process.exit(1); });
+""".replace("__DEFAULTS__", json.dumps(defaults, ensure_ascii=False))
+        run_ui_js(self, script, preamble=preamble)
+
+
+class ChatPickerTest(unittest.TestCase):
+    """The 「+」 picker: /api/agent/directory marks the chats already watched; its rows say so."""
+
+    ROWS = [{"chat": "g@chatroom", "name": "一家人", "is_group": True, "at": 1.0},
+            {"chat": "wxid_mom", "name": "妈妈", "is_group": False, "at": None},
+            {"chat": "wxid_amy", "name": "Amy", "is_group": False, "at": None}]
+
+    def test_marks_watched_chats_by_id_or_name(self):
+        cfg = {"chats": ["妈妈"], "mention": [], "listen": ["g@chatroom"]}
+        d = server.agent_panel.chat_directory(cfg, fetch=lambda c: [dict(r) for r in self.ROWS])
+        self.assertIsNone(d["error"])
+        self.assertEqual([r["watched"] for r in d["chats"]], [True, True, False])
+
+    def test_transport_errors_come_back_as_text(self):
+        def no_account(c):
+            raise SystemExit("agent-wechat has no account yet")
+        def down(c):
+            raise ConnectionError("refused")
+        for fetch, want in ((no_account, "agent-wechat has no account yet"), (down, "读取微信通讯录失败：refused")):
+            self.assertEqual(server.agent_panel.chat_directory({}, fetch=fetch), {"chats": [], "error": want})
+
+    def test_row_html(self):
+        run_ui_js(self, """
+const added = pickerRowHtml({ chat: "g@chatroom", name: "<b>群</b>", is_group: true, at: null, watched: true });
+must(added.includes("pk-row added on") && added.includes("已添加"), added);
+must(added.includes("&lt;b&gt;群&lt;/b&gt;") && added.includes("<svg"), "name escaped, group glyph: " + added);
+const free = pickerRowHtml({ chat: "wxid_amy", name: "Amy", is_group: false, at: null, watched: false });
+must(!free.includes(" on ") && free.includes(">A</span>") && free.includes("单聊"), free);
+picker.picked.add("wxid_amy");
+must(pickerRowHtml({ chat: "wxid_amy", name: "Amy", is_group: false, at: null }).includes('aria-selected="true"'), "picked");
+""")
+
+
+class ServeTest(unittest.TestCase):
+    def test_serve_creates_data_dir(self):
+        with tempfile.TemporaryDirectory() as d:
+            db = os.path.join(d, "data", "bot.db")
+            sink = MagicMock()
+            with patch.object(server.agent_panel, "DATA", os.path.join(d, "data")), \
+                 patch.object(server.agent_panel, "_STORE", None), patch.object(server.usage, "set_sink", sink), \
+                 patch("wxbot.housekeeping.start"), patch.object(server, "ThreadingHTTPServer") as srv:
+                server.serve(0)
+                self.addCleanup(sink.call_args[0][0].__self__.db.close)
+                self.assertTrue(os.path.isfile(db))
+                srv.return_value.serve_forever.assert_called_once()
+
+
+class SourceQrEndpointsTest(unittest.TestCase):
+    def setUp(self):
+        from ai import keys
+        from wxbot import sources
+
+        auth_envs = [keys.NAMES[k] for s in sources.SOURCES.values() for k in s.auth_keys]
+        self.root, self.keys_file = isolate_keys(self, *auth_envs, "OPENAI_API_KEY",
+                                                 initial='# test keys\nopenai_api_key = "sk-test"\n')
+        with open(os.path.join(self.root, "config.toml"), "w", encoding="utf-8") as f:
+            f.write("[links]\nbili_enabled = true\nweibo_enabled = true\nzhihu_enabled = true\n")
+        _, self.st = temp_store(self)
+        for p in (patch.object(server.agent_panel, "ROOT", self.root),
+                  patch.object(server.agent_panel, "get_store", return_value=self.st),
+                  patch.object(server.agent_panel, "_chat_name_map", return_value={})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def _post(self, path: str, payload: dict):
+        return request(server.Handler, "POST", path, body=json.dumps(payload).encode())
+
+    def test_guards_and_validation(self):
+        # Cross-site / bad content-type guards on generic source auth endpoint
+        self.assertEqual(request(server.Handler, "POST", "/api/agent/source/qr/start",
+                                 body=b"{}", host="evil.example:8766")[0], 403)
+        self.assertEqual(request(server.Handler, "POST", "/api/agent/source/qr/start",
+                                 body=b"{}", ctype="text/plain")[0], 403)
+
+        # Unknown source and non-QR / no-auth source return 400
+        self.assertEqual(self._post("/api/agent/source/qr/start", {"source": "no_such_site"})[0], 400)
+        for path, body in (("/api/agent/source/qr/start", {"source": "xhs"}),
+                           ("/api/agent/source/qr/poll", {"source": "xhs", "token": "t"}),
+                           ("/api/agent/source/qr/cancel", {"source": "xhs", "token": "t"}),
+                           ("/api/agent/source/logout", {"source": "xhs"})):
+            self.assertEqual(self._post(path, body)[0], 400, path)
+
+        # Env-provided keys block start, poll, and logout (including secondary multi-key env var)
+        for env_k in ("BILIBILI_REFRESH_TOKEN", "BILIBILI_COOKIE"):
+            with patch.dict(os.environ, {env_k: "from_env"}):
+                self.assertEqual(self._post("/api/agent/source/qr/start", {"source": "bili"})[0], 400)
+                self.assertEqual(self._post("/api/agent/source/qr/poll", {"source": "bili", "token": "t"})[0], 400)
+                self.assertEqual(self._post("/api/agent/source/logout", {"source": "bili"})[0], 400)
+
+    def test_secret_and_source_check_http_wiring(self):
+        from ai import keys
+        from wxbot import sources
+
+        # QR-only site refuses manual cookie paste via /api/agent/secret
+        self.assertEqual(self._post("/api/agent/secret", {"key": "bilibili_cookie", "value": "SESSDATA=x"})[0], 400)
+        self.assertEqual(self._post("/api/agent/secret", {"key": "weibo_cookie", "remove": True})[0], 400)
+
+        # Zhihu paste cancels any open login window, never echoes secret, and pairs with /source/check + /logout
+        bare_zc0 = "2|1:0|10:1700000000|4:z_c0|92:SECRET_ZHIHU_B64=|abcdef0123"
+        canceled = []
+        with patch.object(sources.get("zhihu"), "qr_cancel", side_effect=canceled.append):
+            code, raw, _ = self._post("/api/agent/secret", {"key": "zhihu_cookie", "value": f"Cookie: {bare_zc0}\n"})
+        self.assertEqual((code, canceled), (200, [""]))
+        self.assertNotIn("SECRET_ZHIHU_B64", raw.decode("utf-8"))
+        self.assertEqual(keys.get("zhihu_cookie"), bare_zc0)
+        zh_desc = next(s for s in json.loads(raw)["config"]["sources"] if s["id"] == "zhihu")
+        self.assertTrue(zh_desc["auth"]["set"] and zh_desc["qr_login"])
+        self.assertEqual((zh_desc["auth"]["paste"]["key"], zh_desc["qr_mode"]), ("zhihu_cookie", "window"))
+
+        with patch.object(sources.get("zhihu"), "check_login", return_value={"ok": True, "detail": "已登录：知乎用户"}):
+            code, raw, _ = self._post("/api/agent/source/check", {"source": "zhihu"})
+        self.assertEqual((code, json.loads(raw)["check"]["detail"]), (200, "已登录：知乎用户"))
+
+        code, raw, _ = self._post("/api/agent/source/logout", {"source": "zhihu"})
+        self.assertEqual((code, keys.get("zhihu_cookie")), (200, ""))
+
+        code, raw, _ = self._post("/api/agent/secret", {"key": "openai_api_key", "value": "sk-updated"})
+        self.assertEqual((code, keys.get("openai_api_key")), (200, "sk-updated"))
+        self.assertNotIn("sk-updated", raw.decode("utf-8"))
+
+    def test_qr_lifecycle_inline_svg_and_window_modes(self):
+        from urllib.parse import unquote
+        from ai import keys
+        from wxbot import bili, sources, weibo
+
+        sources.set_store(self.st)
+        self.addCleanup(sources.set_store, None)
+
+        # 1) Inline SVG mode (bili): start renders data-URL SVG, waiting doesn't write keys, ok saves + clears relogin
+        bili_src = sources.get("bili")
+        qr_key = "0123456789abcdef0123456789abcdef"
+        qr_url = f"https://account.bilibili.com/h5/account-h5/auth/scan-web?navhide=1&qrcode_key={qr_key}&from="
+        with patch.object(bili_src, "qr_start", return_value={"token": qr_key, "url": qr_url}):
+            code, raw, hdr = self._post("/api/agent/source/qr/start", {"source": "bili"})
+        self.assertEqual(code, 200)
+        self.assertTrue(hdr["Content-Type"].startswith("application/json"))
+        body = json.loads(raw)
+        self.assertEqual((body["ok"], body["source"], body["token"]), (True, "bili", qr_key))
+        self.assertTrue(body["image"].startswith("data:image/svg+xml;charset=utf-8,"))
+        svg = unquote(body["image"].split(",", 1)[1])
+        self.assertIn("<svg", svg)
+        self.assertIn("viewBox=", svg)
+
+        self.assertEqual(self._post("/api/agent/source/qr/poll", {"source": "bili", "token": "bad!"})[0], 400)
+        with patch.object(bili_src, "qr_poll", return_value={"state": "waiting", "detail": "等待扫码"}):
+            code, raw, _ = self._post("/api/agent/source/qr/poll", {"source": "bili", "token": qr_key})
+        self.assertEqual((code, json.loads(raw)), (200, {"ok": True, "state": "waiting", "detail": "等待扫码"}))
+        self.assertEqual(keys.get("bilibili_cookie"), "")
+
+        bili._record_relogin(self.st, {}, "需要重新扫码登录（B站登录已失效）", 100.0)
+        self.assertTrue(sources.descriptor(bili_src, {}, self.st)["attention"])
+        sess_cookie = "SESSDATA=secret_qr_sess; bili_jct=secret_qr_jct; DedeUserID=999; DedeUserID__ckMd5=ck9; sid=s9"
+        sess_rt = "secret_qr_refresh_token"
+
+        def fake_bili_poll(tok):
+            self.assertEqual(tok, qr_key)
+            bili.save_session(sess_cookie, sess_rt)
+            return {"state": "ok", "detail": "登录成功"}
+
+        with patch.object(bili_src, "qr_poll", side_effect=fake_bili_poll), \
+             patch.object(bili_src, "check_login", return_value={"ok": True, "detail": "已登录：测试UP主"}):
+            code, raw, _ = self._post("/api/agent/source/qr/poll", {"source": "bili", "token": qr_key})
+        text = raw.decode("utf-8")
+        for secret in ("secret_qr_sess", "secret_qr_jct", "secret_qr_refresh_token", "bilibili_refresh_token"):
+            self.assertNotIn(secret, text)
+        res = json.loads(text)
+        self.assertEqual((code, res["state"], res["check"]["detail"]), (200, "ok", "已登录：测试UP主"))
+        self.assertEqual((keys.get("bilibili_cookie"), keys.get("bilibili_refresh_token")), (sess_cookie, sess_rt))
+        b_desc = next(s for s in res["config"]["sources"] if s["id"] == "bili")
+        self.assertFalse(b_desc["attention"])
+        self.assertNotIn("relogin", b_desc)
+
+        bili._record_relogin(self.st, {}, "需要重新扫码登录（B站登录已失效）", 200.0)
+        code, raw, _ = self._post("/api/agent/source/logout", {"source": "bili"})
+        self.assertEqual((code, keys.get("bilibili_cookie"), keys.get("bilibili_refresh_token"),
+                          bili.relogin_needed(self.st)), (200, "", "", ""))
+        b_after = next(s for s in json.loads(raw)["config"]["sources"] if s["id"] == "bili")
+        self.assertFalse(b_after["auth"]["set"] or b_after["attention"])
+        self.assertIsNone(b_after["last_check"])
+
+        # 2) Window mode (weibo): start returns mode="window", cancel delegates, ok saves, logout fires on_logout
+        wb_src = sources.get("weibo")
+        tok = "weibo_win_tok_12345678"
+        with patch.object(wb_src, "qr_start", return_value={"token": tok, "mode": "window", "detail": "已打开登录窗口"}):
+            code, raw, _ = self._post("/api/agent/source/qr/start", {"source": "weibo"})
+        self.assertEqual((code, json.loads(raw)), (
+            200, {"ok": True, "source": "weibo", "token": tok, "mode": "window", "image": "", "detail": "已打开登录窗口"}))
+
+        canceled = []
+        with patch.object(wb_src, "qr_cancel", side_effect=canceled.append):
+            code, raw, _ = self._post("/api/agent/source/qr/cancel", {"source": "weibo", "token": tok})
+        self.assertEqual((code, json.loads(raw), canceled), (200, {"ok": True}, [tok]))
+        self.assertEqual(self._post("/api/agent/source/qr/poll", {"source": "weibo", "token": "bad!"})[0], 400)
+
+        with patch.object(wb_src, "qr_poll", return_value={"state": "canceled", "detail": "已关闭登录窗口"}):
+            code, raw, _ = self._post("/api/agent/source/qr/poll", {"source": "weibo", "token": tok})
+        self.assertEqual((code, json.loads(raw), keys.get("weibo_cookie")),
+                         (200, {"ok": True, "state": "canceled", "detail": "已关闭登录窗口"}, ""))
+
+        sources.record(wb_src, "登录已失效")
+        wb_cookie = "SUB=_2A25_WB_SECRET; SUBP=0033_WB_SECRET; SSOLoginState=1796088340"
+
+        def fake_wb_poll(t):
+            self.assertEqual(t, tok)
+            weibo.save_session(wb_cookie)
+            return {"state": "ok", "detail": "登录成功"}
+
+        with patch.object(wb_src, "qr_poll", side_effect=fake_wb_poll), \
+             patch.object(wb_src, "check_login", return_value={"ok": True, "detail": "已登录：微博测试号"}):
+            code, raw, _ = self._post("/api/agent/source/qr/poll", {"source": "weibo", "token": tok})
+        self.assertEqual(code, 200)
+        self.assertNotIn("_2A25_WB_SECRET", raw.decode("utf-8"))
+        res = json.loads(raw)
+        self.assertEqual((res["state"], res["check"]["detail"], keys.get("weibo_cookie")),
+                         ("ok", "已登录：微博测试号", wb_cookie))
+        w_desc = next(s for s in res["config"]["sources"] if s["id"] == "weibo")
+        self.assertFalse(w_desc["attention"])
+        self.assertEqual((w_desc["qr_mode"], w_desc["auth"]["set"]), ("window", True))
+
+        logged_out = []
+        with patch.object(wb_src, "on_logout", side_effect=logged_out.append):
+            code, raw, _ = self._post("/api/agent/source/logout", {"source": "weibo"})
+        self.assertEqual((code, keys.get("weibo_cookie"), len(logged_out)), (200, "", 1))
+        self.assertFalse(next(s for s in json.loads(raw)["config"]["sources"] if s["id"] == "weibo")["auth"]["set"])
+
+
+if __name__ == "__main__":
+    unittest.main()

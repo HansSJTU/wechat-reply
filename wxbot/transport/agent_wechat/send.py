@@ -1,0 +1,309 @@
+"""Text and sticker sending (saved / pack / prepared upload) through the agent-wechat daemon."""
+import contextlib
+import hashlib
+import os
+import time
+import uuid
+from urllib.parse import quote
+
+import httpx
+
+from ...images import normalize_image
+from ...log import log
+from ..base import NotReady, Unsupported
+from .client import (ApiError, JOB_OK, JOB_PENDING, JOB_TERMINAL_BAD, STICKER_JOB_WAIT_SECONDS, TerminalSendError,
+                     call_with_auth, is_not_ready, map_daemon_errors, poll_get, unwrap, wait_media_job)
+
+SEND_WAIT_SECONDS = 20
+STICKER_SEND_WAIT_SECONDS = 30
+_STICKER_MIME = {"gif": "image/gif", "png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}
+
+# Upstream v3.7.0 errors emitted before network submission when a Saved / Pack sticker cannot be sent directly:
+# - sticker_source_not_allowed: Saved item has empty/disallowed CDN URL (sticker_send.rs:62, lib.rs:246)
+# - unsupported_media: async worker maps unsupported_sticker_send_format -> unsupported_media (media.rs:3159)
+_SAVED_FALLBACK_CODES = {"custom_sticker_not_found", "sticker_source_unavailable", "sticker_source_not_allowed",
+                         "unsupported_sticker_send_format", "unsupported_media", "media_integrity_failed"}
+_PACK_FALLBACK_CODES = {"sticker_pack_not_added", "sticker_source_unavailable", "sticker_source_not_allowed",
+                        "unsupported_sticker_send_format", "unsupported_media", "sticker_pack_item_not_found",
+                        "media_integrity_failed"}
+# Upstream returns HTTP 404 "not_found" when a cached preparation job row no longer exists (lib.rs:423).
+_PREP_STALE_CODES = {"not_found", "sticker_preparation_expired", "sticker_preparation_not_found",
+                     "sticker_preparation_not_available"}
+
+
+def _post_send_admitted(client, account: str, payload: dict, key: str, *, on_auth_error=None) -> dict:
+    """POST /sends once with `Idempotency-Key`; recovers admission on 5xx or read timeout via by-idempotency-key."""
+    def _lookup_admitted(retries: int = 1):
+        delays = (0.5, 1.0, 1.5)
+        last_err = None
+        for i in range(max(1, retries)):
+            try:
+                return client.get(f"/accounts/{account}/sends/by-idempotency-key", key=key, timeout=5.0), None
+            except (ApiError, httpx.HTTPError) as le:
+                last_err = le
+                if i + 1 < retries:
+                    time.sleep(delays[min(i, len(delays) - 1)])
+        return None, last_err
+
+    for attempt in (0, 1):
+        try:
+            return client.post(f"/accounts/{account}/sends", payload, key=key)
+        except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+            raise NotReady(f"agent-wechat daemon not reachable ({e})") from e
+        except (httpx.ReadTimeout, httpx.RemoteProtocolError, httpx.ReadError):
+            found, _ = _lookup_admitted(retries=3)
+            if found is not None:
+                return found
+            raise
+        except ApiError as e:
+            if attempt == 0 and e.status == 401 and on_auth_error and on_auth_error():
+                continue
+            if e.status == 501 and e.code == "unsupported_simulator_operation":
+                raise Unsupported(str(e)) from e
+            if is_not_ready(e) and e.status != 503:
+                raise NotReady(str(e)) from e
+            if e.status >= 500:
+                found, lookup_err = _lookup_admitted(retries=1)
+                if found is not None:
+                    return found
+                if isinstance(lookup_err, ApiError) and lookup_err.status == 404 and is_not_ready(e):
+                    raise NotReady(str(e)) from e
+            raise
+
+
+def send_text(client, account: str, chat: str, text: str, *, on_auth_error=None, idempotency_key=None) -> dict:
+    """POST /sends once (its idempotency key makes a retried request return the same send), then wait for WeChat
+    to accept it. Raises NotReady when nothing was submitted; TerminalSendError when the send definitively failed;
+    any other error is final (never resent)."""
+    key = idempotency_key or uuid.uuid4().hex
+    intent = unwrap(_post_send_admitted(client, account, {"threadId": chat, "text": text}, key,
+                                        on_auth_error=on_auth_error), "send")
+    sid, state = intent.get("id"), intent.get("state")
+    deadline = time.monotonic() + SEND_WAIT_SECONDS
+    while state in ("queued", "submitting") and sid and time.monotonic() < deadline:
+        time.sleep(0.3)
+        try:
+            intent = unwrap(client.get(f"/accounts/{account}/sends/{quote(str(sid), safe='')}"), "send")
+            state = intent.get("state")
+        except Exception as e:  # it was submitted: report what we know, never resend
+            log(f"agent-wechat: send {sid}: status unknown ({type(e).__name__}: {e})")
+            state = "unknown"
+            break
+    if state in ("queued", "unknown") and sid:
+        # Still queued (or status poll failed while queued): cancel atomically (upstream only cancels WHERE
+        # state='queued', and otherwise returns the real current SendIntent without mutating it).
+        try:
+            intent = unwrap(client.post(f"/accounts/{account}/sends/{quote(str(sid), safe='')}/cancel"), "send")
+            state = intent.get("state") or state
+            if state == "cancelled":
+                raise NotReady(f"agent-wechat send {sid} stayed queued and was cancelled")
+        except NotReady:
+            raise
+        except Exception as e:
+            log(f"agent-wechat: send {sid} cancel failed ({type(e).__name__}: {e}); state stays {state}")
+    code = intent.get("errorCode") or ""
+    if state in ("failed", "cancelled"):  # nothing went out: an error, like any refused send (never retried)
+        raise TerminalSendError(f"agent-wechat send {sid} {state}" + (f" ({code})" if code else ""), code=code)
+    if state != "accepted":
+        # needs_review, still submitting/queued, or unknown: it may well go out, and the daemon never resends it twice;
+        # kept as uncertain (a duplicate is worse than a gap), with the state in the log to check the chat
+        log(f"agent-wechat: send {sid} to {chat} is {state}" + (f" ({code})" if code else "")
+            + ": status uncertain; check the chat")
+    return {"client_msg_id": intent.get("clientId") or sid, "task_id": sid, "uncertain": state != "accepted",
+            "local_message_id": intent.get("localMessageId"), "server_id": intent.get("serverId"),
+            "detail": f"send {sid} {state}" + (f" {code}" if code else "")}
+
+
+def _load_local_sticker(st: dict) -> tuple[str, str, bytes] | None:
+    """Read local cached sticker bytes for upload/preparation -> `(filename, mime, bytes)` or None."""
+    from ... import emoji as emoji_mod
+
+    md5 = (st.get("md5") or "").strip().lower()
+    path = (st.get("media_path") or "").strip()
+    if not (path and os.path.isfile(path)):
+        path = emoji_mod.cached_media_path(md5) or ""
+    if not path:
+        return None
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except OSError:
+        return None
+    if not raw:
+        return None
+    conv, kind = normalize_image(raw)
+    if not conv or kind not in _STICKER_MIME:
+        return None
+    return f"{md5 or 'sticker'}.{kind}", _STICKER_MIME[kind], conv
+
+
+def _prepare_sticker(client, account: str, fname: str, mime: str, data: bytes, *, prep_cache=None, prep_lock=None,
+                     on_auth_error=None, force: bool = False) -> str:
+    """Upload and prepare local sticker bytes into a reusable 24h daemon preparationId."""
+    sha = hashlib.sha256(data).hexdigest()
+    now = time.time()
+    if prep_cache is not None:
+        with (prep_lock or contextlib.nullcontext()):
+            if force:
+                prep_cache.pop(sha, None)
+            elif (hit := prep_cache.get(sha)) and hit[1] - now > 60:
+                return hit[0]
+    with map_daemon_errors():
+        up = call_with_auth(lambda: client.post_file(f"/accounts/{account}/uploads", fname, data, mime), on_auth_error)
+    source_id = up.get("id")
+    if not source_id:
+        raise TerminalSendError("agent-wechat upload returned no source id")
+    try:
+        with map_daemon_errors():
+            job = call_with_auth(
+                lambda: client.post(f"/accounts/{account}/sticker-preparations", {"sourceId": source_id, "fit": True},
+                                    key=uuid.uuid4().hex),
+                on_auth_error,
+            )
+            job = wait_media_job(client, account, job, path_prefix="sticker-preparations",
+                                 timeout=STICKER_JOB_WAIT_SECONDS, on_auth_error=on_auth_error)
+    finally:
+        try:  # preparation keeps its own output asset; best-effort cleanup of the uploaded source
+            client.delete(f"/accounts/{account}/uploads/{quote(str(source_id), safe='')}")
+        except Exception:
+            pass
+    state, code = job.get("state"), job.get("reason") or ""
+    if state not in JOB_OK:
+        raise TerminalSendError(f"agent-wechat sticker preparation {job.get('id')} {state}"
+                                + (f" ({code})" if code else ""), code=code)
+    res = job.get("result") if isinstance(job.get("result"), dict) else {}
+    prep_id = res.get("id") or job.get("id")
+    expires_at = float(res.get("expiresAt") or (time.time() + 3600))
+    if prep_cache is not None and prep_id:
+        with (prep_lock or contextlib.nullcontext()):
+            if len(prep_cache) >= 64:
+                prep_cache.pop(min(prep_cache, key=lambda k: prep_cache[k][1]), None)
+            prep_cache[sha] = (prep_id, expires_at)
+    return prep_id
+
+
+class _NullTracker:
+    def admitted(self, job_id):
+        pass
+
+    def finish(self, r: dict):
+        pass
+
+
+def _submit_sticker_send(client, account: str, chat: str, source: dict, *, on_auth_error=None, idempotency_key=None,
+                         track_send=None) -> dict:
+    """POST /sends (kind='sticker') once and wait for the MediaJob; never resends or cancels after admission."""
+    key = idempotency_key or uuid.uuid4().hex
+    payload = {"kind": "sticker", "threadId": chat, "source": source}
+    cm = track_send("sticker", chat) if track_send is not None else contextlib.nullcontext(_NullTracker())
+    with cm as tracker:
+        job = unwrap(_post_send_admitted(client, account, payload, key, on_auth_error=on_auth_error), "job")
+        jid, state = job.get("id"), job.get("state")
+        tracker.admitted(jid)
+        deadline = time.monotonic() + STICKER_SEND_WAIT_SECONDS
+        last_poll_failed = False
+        job_path = f"/accounts/{account}/jobs/{quote(str(jid), safe='')}" if jid else ""
+        while state in JOB_PENDING and jid and (rem := deadline - time.monotonic()) > 0:
+            time.sleep(min(0.3, rem))
+            try:
+                jr = poll_get(client, job_path, deadline, on_auth_error)
+                if jr is None:
+                    break
+                job = unwrap(jr, "job")
+                state = job.get("state")
+                last_poll_failed = False
+            except Exception as e:
+                log(f"agent-wechat: sticker send {jid}: poll failed ({type(e).__name__}: {e}); retrying until deadline")
+                last_poll_failed = True
+                if (rem := deadline - time.monotonic()) <= 0:
+                    break
+                time.sleep(min(0.6, rem))
+        if last_poll_failed and state in JOB_PENDING:
+            state = "unknown"
+        # Unlike text SendIntent, upstream cancel_media_job sets cancel_requested=1 even on running jobs
+        # (wechat-store/src/media.rs:682), so an admitted sticker job is never cancelled on timeout: it stays uncertain.
+        res = job.get("result") if isinstance(job.get("result"), dict) else {}
+        code = job.get("reason") or ""
+        server_acc = res.get("serverAcceptance") or ""
+        server_id = job.get("serverMessageId") or res.get("serverMessageId")
+        local_mid = res.get("messageId")
+        if state in JOB_TERMINAL_BAD and server_acc not in ("accepted", "uncertain") and not server_id:
+            raise TerminalSendError(f"agent-wechat sticker send {jid} {state}" + (f" ({code})" if code else ""), code=code)
+        accepted = state in JOB_OK or server_acc == "accepted"
+        if not accepted:
+            log(f"agent-wechat: sticker send {jid} to {chat} is {state}" + (f" ({code})" if code else "")
+                + ": status uncertain; check the chat")
+        out = {"client_msg_id": jid, "new_msg_id": server_id, "local_message_id": local_mid, "server_id": server_id,
+               "uncertain": not accepted, "detail": f"sticker {jid} {state}" + (f" {code}" if code else "")}
+        tracker.finish(out)
+        return out
+
+
+def _try_pack_send(client, account: str, chat: str, pid: str, md5: str, *, local, on_auth_error=None,
+                   track_send=None) -> dict | None:
+    """Try sending a `wechat_store` pack sticker (acquiring bytes on demand once); None to fall back to upload."""
+    src = {"kind": "pack", "packId": pid, "stickerId": md5}
+    try:
+        return _submit_sticker_send(client, account, chat, src, on_auth_error=on_auth_error, track_send=track_send)
+    except (ApiError, TerminalSendError) as e:
+        err = e
+        if isinstance(e, ApiError) and e.code == "sticker_source_unavailable":
+            try:
+                with map_daemon_errors():
+                    dl = call_with_auth(
+                        lambda: client.post(f"/accounts/{account}/sticker-downloads",
+                                            {"packId": pid, "stickerId": md5}, key=uuid.uuid4().hex),
+                        on_auth_error,
+                    )
+                    dl = wait_media_job(client, account, dl, timeout=STICKER_JOB_WAIT_SECONDS,
+                                        on_auth_error=on_auth_error)
+                    if dl.get("state") in JOB_OK:  # inside the mapping: a 503 daemon_stopping here is NotReady
+                        return _submit_sticker_send(client, account, chat, src, on_auth_error=on_auth_error,
+                                                    track_send=track_send)
+            except (ApiError, TerminalSendError) as e2:
+                if not (local and e2.code in _PACK_FALLBACK_CODES):
+                    raise
+                err = e2
+        if not (local and err.code in _PACK_FALLBACK_CODES):
+            raise
+        log(f"agent-wechat: pack sticker {md5[:8]} unavailable ({err.code}); falling back to prepared upload")
+        return None
+
+
+def send_sticker(client, account: str, chat: str, st: dict, *, prep_cache=None, prep_lock=None, on_auth_error=None,
+                 track_send=None) -> dict:
+    """Send a catalog sticker via agent-wechat (`saved`, `pack`, or uploaded `prepared` GIF)."""
+    md5 = (st.get("md5") or "").strip().lower()
+    src = st.get("source") or ""
+    pid = (st.get("product_id") or "").strip()
+    local = _load_local_sticker(st)
+
+    if src == "wechat_fav" and md5:
+        try:
+            return _submit_sticker_send(client, account, chat, {"kind": "saved", "stickerId": md5},
+                                        on_auth_error=on_auth_error, track_send=track_send)
+        except (ApiError, TerminalSendError) as e:
+            if not (local and e.code in _SAVED_FALLBACK_CODES):
+                raise
+            log(f"agent-wechat: saved sticker {md5[:8]} unavailable ({e.code}); falling back to prepared upload")
+    elif src == "wechat_store" and pid and md5:
+        res = _try_pack_send(client, account, chat, pid, md5, local=local, on_auth_error=on_auth_error,
+                             track_send=track_send)
+        if res is not None:
+            return res
+
+    if not local:
+        raise TerminalSendError(f"sticker {md5[:8]} has no local media file to upload")
+    fname, mime, raw = local
+    prep_id = _prepare_sticker(client, account, fname, mime, raw, prep_cache=prep_cache, prep_lock=prep_lock,
+                               on_auth_error=on_auth_error)
+    try:
+        return _submit_sticker_send(client, account, chat, {"kind": "prepared", "preparationId": prep_id},
+                                    on_auth_error=on_auth_error, track_send=track_send)
+    except ApiError as e:
+        if e.code not in _PREP_STALE_CODES:
+            raise
+        prep_id = _prepare_sticker(client, account, fname, mime, raw, prep_cache=prep_cache, prep_lock=prep_lock,
+                                   on_auth_error=on_auth_error, force=True)
+        return _submit_sticker_send(client, account, chat, {"kind": "prepared", "preparationId": prep_id},
+                                    on_auth_error=on_auth_error, track_send=track_send)

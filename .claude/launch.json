@@ -1,0 +1,16 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "panel",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": [
+        "run",
+        "-q",
+        "panel/server.py",
+        "serve"
+      ],
+      "port": 8766
+    }
+  ]
+}

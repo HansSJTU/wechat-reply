@@ -1,0 +1,9 @@
+# keys and private message data — never commit
+secrets/
+data/
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
+# personal chats, location and prompts (overrides config.toml)
+/config.local.toml

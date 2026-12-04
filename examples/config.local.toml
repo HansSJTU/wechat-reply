@@ -1,0 +1,42 @@
+# Copy to config.local.toml (gitignored). It overrides config.toml key by key (tables are merged), so put
+# only what is yours here: the chats to watch, where you are, your prompts.
+# `uv run monitor.py chats [query]` lists usernames.
+
+chats = []                  # 1:1 chats that start 开启, e.g. ["wxid_xxxxxxxx"]
+mention = []                # groups that start 开启 (answer @s), e.g. ["12345678901@chatroom"]
+listen = []                 # watched and recorded, start 关闭
+
+# [wechat]
+# transport = "local"       # the official macOS client instead of agent-wechat (README "Local transport")
+
+[llm]
+location = { country = "CN", region = "Beijing", city = "Beijing" }   # where "today's weather" is
+# system_prompt = """…"""   # who the bot is and how it talks
+# group_prompt = """…"""
+
+[group]
+names = []                  # what people call the bot besides its WeChat nickname, e.g. ["小助手"]
+
+# Optional: connect a local or custom external HTTP STT service (default uses [models.stt], deepseek/asr)
+# [stt]
+# provider = "http"
+# url = "http://127.0.0.1:8767/transcribe"
+# offline = true                         # url on this machine: also hear a spoken 开启 in 关闭 chats
+# fallback = "openai"
+
+# [chat_profiles."12345678901@chatroom"]  # per-chat prompts, allowlist & settings
+# memory = true                           # enables core memory + episode indexing + implicit reminders
+# proactive = true                        # enables scheduled reminders, anniversaries, and watchers below
+# timezone = "Asia/Shanghai"
+# quiet_hours = ["23:00", "06:00"]        # optional per-chat override
+# location = { name = "北京", lat = 39.90, lon = 116.40 }  # GCJ-02 coordinates in mainland China for QWeather
+# search_location = { country = "CN", region = "Beijing", city = "Beijing" }  # OpenAI web_search location ({} = none)
+# system_prompt = """…"""                 # per-chat reply system prompt (overrides [llm].system_prompt)
+# group_prompt = """…"""                  # groups only (overrides [llm].group_prompt)
+# members = """妈妈 = 张三；小明 = 李四"""  # groups only: who is who, for the reply model and the judge
+# stt_terms = ["大强：小明爸爸的小名", "小明"]  # names said in this chat, so voices spell them its way (the [group] names are added)
+# [chat_profiles."12345678901@chatroom".plugins]  # per-chat plugins (add/remove in http://127.0.0.1:8766/agent)
+# weather = true                          # QWeather warnings + minutely rain + sudden temp drop
+# market = true                           # manage tickers & thresholds in http://127.0.0.1:8766/agent
+# news = true                             # manage news keywords & feeds in http://127.0.0.1:8766/agent
+# path = true                             # NYC/NJ PATH commute alerts (Mon-Fri 07:00-10:30 to_ny, 17:00-18:30 to_nj; skips US holidays)

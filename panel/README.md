@@ -1,0 +1,40 @@
+# panel — the local management panel (`/agent`)
+
+```
+uv run panel/server.py serve     # http://127.0.0.1:8766/agent — local only
+scripts/install.sh panel         # or keep it running in the background under launchd (log: data/panel.log)
+```
+
+One sidebar, Agent管理面板: every recorded chat (newest first; + in the header opens a WeChat-style picker of the bot
+account's chats, read live from the transport by `/api/agent/directory`: recent conversations, then groups and
+friends, the watched ones marked 已添加, with a typed ID as the fallback) and 系统设定 pinned at
+the bottom, and per chat the tabs 聊天, 核心记忆, 情景日志,
+提醒与纪念日, 插件 (a list on the left as 系统设定 has: 添加插件, then each plugin the chat has, whose
+settings open on the right), 推送日志, 配置. 系统设定 has 概览, 模型与密钥, 对话与人设, 群聊与语音, 媒体与内容 (链接解析 / 文件 / 视频理解 / 公众号 / 小红书 / 抖音 / B站 / 微博 / 知乎 / 豆瓣 / 今日头条 / 腾讯新闻 / 视频号:
+switches, parameters, QR-code login and their last read), 记忆, 提醒与插件, 存储与高级, 表情包库 (the sticker catalog in
+bot.db: each sticker's description, tags and whether the bot may send it) and 用量统计 (model calls and tokens).
+
+- **聊天** is a WeChat-style view of the chat (`chat_view.py`): each chat's 开启/关闭 state, the messages and the
+  bot's replies, a strip of 开启/关闭 periods with a tick per switch, a marker at every switch, under each voice
+  the transcription, step timeline (live while the voice waits or goes through it), and any details returned by
+  an external STT service, and in groups the judge's card for each burst nobody @-ed the bot in. Follows the
+  bot within a second (a cheap `/api/chat/stamp` poll; the whole chat reloads only when it moves).
+- **配置** and 系统设定 write `config.local.toml` (comments kept); the running bot hot-reloads it. Site sessions,
+  refresh tokens, and API keys go to `secrets/keys.toml` and are never shown back. Bilibili, Weibo, and Zhihu use
+  the generic QR-code login and logout endpoints (`/api/agent/source/qr/start`, `/api/agent/source/qr/poll`,
+  `/api/agent/source/qr/cancel`, `/api/agent/source/logout`); Bilibili renders an inline QR code, while Weibo and
+  Zhihu share an isolated native macOS WKWebView login window (`wxbot/web_login.m`, capturing their allowlisted
+  session cookies on confirmation). Bilibili and Weibo reject manual cookie paste, while Zhihu keeps a manual
+  `z_c0` paste field as a fallback.
+
+| file | what |
+|---|---|
+| `server.py` | the HTTP server (`/agent`, `/static/*`, `/api/agent/*`, `/api/chat(s)`, `/media/*`) |
+| `agent_panel.py` | data and actions behind the tabs: memory, reminders, plugins, config edits, sources, stickers |
+| `chat_view.py` | data for the 聊天 tab: messages.jsonl + bot.db + transcripts, merged per chat |
+| `usage_stats.py` | the 统计 aggregation over `model_usage` in bot.db |
+| `ui/index.html`, `ui/style.css` | the page |
+| `ui/*.js` | the page's scripts, loaded in the order `index.html` lists them (`SCRIPTS` in `server.py` reads it): `core`, `stats`, `tabs`, `config`, `overview`, `stickers`, `chatlog`, `actions`, `main` (start-up, last) |
+
+The scripts are plain `<script>` files sharing globals (no build step). The tests load all but `main.js` under
+node (`server.ui_js()`) and render the views with fixture data.

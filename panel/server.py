@@ -1,0 +1,207 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["cryptography", "zstandard", "httpx", "lunar_python", "cronsim", "feedparser", "PyJWT", "tomlkit", "holidays", "segno"]
+# ///
+"""The local management panel server:
+
+  http://127.0.0.1:8766/agent    the bot's management panel: chats, memory, reminders, plugins, settings, usage
+
+  uv run panel/server.py serve [--port 8766]
+  scripts/install.sh panel       keep it running in the background under launchd
+
+Everything stays on this machine; the server only listens on 127.0.0.1.
+"""
+import argparse
+import json
+import os
+import re
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from ai import usage  # noqa: E402
+from panel import agent_panel, chat_view  # noqa: E402
+from wxbot.paths import DATA  # noqa: E402
+
+PORT = 8766
+UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
+# the page's scripts in load order (as index.html lists them); they share globals, and main.js comes last
+SCRIPTS = tuple(re.findall(r'<script src="/static/([^"]+)"></script>', Path(UI, "index.html").read_text("utf-8")))
+STATIC = {"style.css": "text/css; charset=utf-8", **{n: "text/javascript; charset=utf-8" for n in SCRIPTS}}
+MEDIA_TYPES = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "gif": "image/gif",
+               "webp": "image/webp", "mp4": "video/mp4", "wav": "audio/wav"}
+
+
+def ui_js() -> str:
+    """The page's JavaScript as one text, without main.js's start-up code (the tests run it under node)."""
+    return "\n".join(Path(UI, n).read_text("utf-8") for n in SCRIPTS[:-1])
+
+
+class Handler(BaseHTTPRequestHandler):
+    """Listens on 127.0.0.1 only and refuses requests another website makes the browser send."""
+
+    def log_message(self, *a):
+        pass
+
+    def _send(self, code, body: bytes, ctype: str, headers: dict | None = None):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, obj, code=200):
+        self._send(code, json.dumps(obj, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+
+    def _hostname(self) -> str:
+        return self.headers.get("Host", "").rsplit(":", 1)[0]
+
+    def _foreign(self) -> bool:
+        """A request some other website made the browser send. DNS rebinding carries the attacker's host name;
+        a cross-site POST can only be application/json after a CORS preflight, which we never answer."""
+        if self._hostname() not in ("127.0.0.1", "localhost"):
+            return True
+        return self.command == "POST" and self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json"
+
+    def _read_json(self) -> dict | None:
+        """The POST body as a JSON object; None (after answering 400) when it is not one."""
+        try:
+            r = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+            if not isinstance(r, dict):
+                raise ValueError("JSON object expected")
+            return r
+        except ValueError:  # also bad JSON and a bad Content-Length
+            self._json({"error": "invalid json"}, 400)
+            return None
+
+    def _send_file(self, fpath: str | None, ctype: str | None):
+        """A file with Range support (without it the browser can't seek audio or video); 404 without one."""
+        if not fpath or not os.path.isfile(fpath):
+            return self._send(404, b"not found", "text/plain")
+        size = os.path.getsize(fpath)
+        m = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", "").strip())
+        if m and (m[1] or m[2]):
+            a, b = (int(m[1]), int(m[2] or size - 1)) if m[1] else (max(0, size - int(m[2])), size - 1)
+            b = min(b, size - 1)
+            if a > b or a >= size:
+                return self._send(416, b"", ctype, {"Content-Range": f"bytes */{size}"})
+            with open(fpath, "rb") as f:
+                f.seek(a)
+                chunk = f.read(b - a + 1)
+            return self._send(206, chunk, ctype, {"Content-Range": f"bytes {a}-{b}/{size}", "Accept-Ranges": "bytes"})
+        with open(fpath, "rb") as f:
+            self._send(200, f.read(), ctype, {"Accept-Ranges": "bytes"})
+
+    def do_GET(self):
+        if self._foreign():
+            return self._send(403, b"forbidden", "text/plain")
+        parsed = urlparse(self.path)
+        path = parsed.path
+        q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+        if path == "/agent":
+            with open(os.path.join(UI, "index.html"), "rb") as f:
+                self._send(200, f.read(), "text/html; charset=utf-8")
+        elif path.startswith("/static/"):
+            name = path.removeprefix("/static/")
+            if name not in STATIC:
+                return self._send(404, b"not found", "text/plain")
+            with open(os.path.join(UI, name), "rb") as f:
+                self._send(200, f.read(), STATIC[name])
+        elif path == "/api/chats":
+            self._json({"chats": chat_view.chats()})
+        elif path == "/api/chat":
+            self._json(chat_view.chat(q.get("c", "")))
+        elif path == "/api/chat/stamp":
+            self._json({"stamp": chat_view.stamp()})
+        elif path == "/api/agent/config":
+            self._json(agent_panel.config_view())
+        elif path == "/api/agent/plugins":
+            self._json({"plugins": agent_panel.list_plugins()})
+        elif path == "/api/agent/stickers":
+            self._json({"stickers": agent_panel.list_stickers()})
+        elif path == "/api/agent/usage":
+            chat = q.get("chat")  # none: every chat; __global__: background calls (chat "")
+            self._json(agent_panel.get_usage_stats(
+                days=int(q.get("days", 14)), day=q.get("day", ""), kind=q.get("kind", ""),
+                feature=q.get("feature", ""), model=q.get("model", ""), chat="" if chat == "__global__" else chat))
+        elif path == "/api/agent/chats":
+            self._json({"chats": agent_panel.list_chats()})
+        elif path == "/api/agent/directory":
+            self._json(agent_panel.chat_directory())
+        elif path == "/api/agent/chat":
+            self._json(agent_panel.get_chat_detail(q.get("c", "")))
+        elif path == "/api/agent/search":
+            days = q.get("days", "").strip()
+            self._json(agent_panel.search_chat_memory(q.get("c", ""), query=q.get("q", ""), speaker=q.get("speaker", ""),
+                                                      days_back=int(days) if days.isdigit() else None))
+        elif path.startswith("/media/"):  # images and videos saved by the bot (data/media only)
+            name = os.path.basename(unquote(path.removeprefix("/media/")))
+            ctype = MEDIA_TYPES.get(os.path.splitext(name)[1][1:].lower())
+            self._send_file(os.path.join(DATA, "media", name) if ctype else None, ctype)
+        else:
+            self._send(404, b"not found", "text/plain")
+
+    def do_POST(self):
+        posts = {
+            "/api/agent/fact": agent_panel.mutate_fact,
+            "/api/agent/episode": agent_panel.mutate_episode,
+            "/api/agent/reminder": agent_panel.mutate_reminder,
+            "/api/agent/watch": agent_panel.mutate_watch,
+            "/api/agent/extract": lambda r: agent_panel.trigger_extract(r.get("chat", "")),
+            "/api/agent/plugin/test": lambda r: agent_panel.test_plugin(r.get("chat", ""), r.get("plugin", "")),
+            "/api/agent/config/system": agent_panel.save_system_config,
+            "/api/agent/config/chat": agent_panel.save_chat_config,
+            "/api/agent/config/chat/plugin": agent_panel.mutate_chat_plugin,
+            "/api/agent/source/check": agent_panel.check_source,
+            "/api/agent/source/qr/start": agent_panel.source_qr_start,
+            "/api/agent/source/qr/poll": agent_panel.source_qr_poll,
+            "/api/agent/source/qr/cancel": agent_panel.source_qr_cancel,
+            "/api/agent/source/logout": agent_panel.logout_source,
+            "/api/agent/secret": agent_panel.save_secret,
+            "/api/agent/model/test": lambda r: agent_panel.test_model(r.get("role", ""), r.get("chat", "")),
+            "/api/agent/chat_switch": agent_panel.set_chat_switch,
+            "/api/agent/sticker": agent_panel.mutate_sticker,
+        }
+        if self.path not in posts:
+            return self._send(404, b"not found", "text/plain")
+        if self._foreign():
+            return self._send(403, b"forbidden", "text/plain")
+        r = self._read_json()
+        if r is None:
+            return
+        try:
+            self._json(posts[self.path](r))
+        except ValueError as e:
+            self._json({"error": str(e)}, 400)
+        except Exception as e:
+            self._json({"error": f"{type(e).__name__}: {e}"}, 502)
+
+
+def serve(port: int):
+    from wxbot import housekeeping
+    from wxbot.config import load_config
+    usage.set_sink(agent_panel.get_store().record_usage)  # 立即整理, plugin tests, login checks call models
+    housekeeping.start(load_config, media=False)  # rotates data/panel.out (live-reloads [housekeeping])
+    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    print(f"panel: http://127.0.0.1:{port}/agent", flush=True)
+    srv.serve_forever()
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("serve")
+    s.add_argument("--port", type=int, default=PORT)
+    a = ap.parse_args()
+    if a.cmd == "serve":
+        serve(a.port)
+
+
+if __name__ == "__main__":
+    main()

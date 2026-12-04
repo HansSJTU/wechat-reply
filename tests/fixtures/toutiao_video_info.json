@@ -1,0 +1,19 @@
+{
+  "_ck": {},
+  "success": true,
+  "data": {
+    "gid": "7690664555134861866",
+    "group_source": 2,
+    "biz_tag": "中视频",
+    "publish_time": "1790670061",
+    "title": "实拍秋季山谷延时摄影：云海翻涌全过程",
+    "content": "<p><div class=\"tt-video-box\" tt-videoid='v0200testvid'>视频加载中...</div></p>",
+    "detail_source": "风景记录者",
+    "source": "风景记录者",
+    "media_user": {"screen_name": "风景记录者", "id": 100002},
+    "video_id": "v0200testvid",
+    "video_duration": 185,
+    "poster_url": "https://p3.toutiaoimg.example/poster.jpeg",
+    "url": "https://www.toutiao.com/video/7690664555134861866/"
+  }
+}
