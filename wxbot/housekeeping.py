@@ -7,7 +7,6 @@ nothing outside the process can rotate them. Here the process itself moves a log
 data/media holds the images, videos, stickers, and voice clips saved by the bot; old files expire by
 [housekeeping] *_days (0 = keep forever).
 """
-import fcntl
 import os
 import stat
 import sys
@@ -23,8 +22,9 @@ DAY = 86400.0
 
 def _fd_path(fd):
     try:
+        import fcntl
         return os.fsdecode(fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024)).split(b"\0", 1)[0])
-    except (AttributeError, OSError):  # F_GETPATH is macOS-only
+    except (ImportError, AttributeError, OSError):  # F_GETPATH is macOS-only
         return None
 
 
