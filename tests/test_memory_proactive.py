@@ -1363,6 +1363,30 @@ class TestWeather(unittest.TestCase):
         cold_row = st.get_source_reminder(chat, next(k for k in st.source_keys(chat, "weather") if "1015" in k))
         self.assertEqual(cold_row["status"], "cancelled_by_check")
 
+    def test_forecast_days_named_as_of_sending(self):
+        """A temperature drop spotted on the 5th and said at 06:30 on the 6th: the draft must see the 6th as
+        今天 and the 5th as 昨天 (it once said "明天最高只有12°C，比今天低8°C" on the cold day itself), and
+        the 5th's 阵雨 at a made-up 08:00 must not read as today's rain."""
+        tz_ny = ZoneInfo("America/New_York")
+        ny = lambda *a: datetime.datetime(*a, tzinfo=tz_ny).timestamp()
+        day = lambda date, lo, hi, text: {"fxDate": date, "tempMin": lo, "tempMax": hi, "textDay": text,
+                                          "textNight": text, "windScaleDay": "1-3", "windScaleNight": "1-3"}
+        snap = {"daily": [day("2026-12-05", "7", "20", "阵雨"), day("2026-12-06", "10", "12", "多云")]}
+        planner = MagicMock(return_value=(ny(2026, 12, 6, 8, 0), ny(2026, 12, 6, 6, 30), "出门前说"))
+        chat, st, sched, sent, poll = self._weather_env("America/New_York")
+        poll(ny(2026, 12, 4, 12, 37), snap, planner)
+        self.assertIn("明天（12-06 星期日）：10~12°C 多云", weather._describe_event(
+            {"kind": "temp_drop", "payload": st.list_reminders(chat)[0]["payload"]["payload"]}, tz_ny,
+            ny(2026, 12, 5, 12, 0)))  # the planner, the day before, sees it as 明天
+        with patch("wxbot.scheduler.llm.generate", return_value="今天最高只有12度") as gen:
+            sched.tick_reminders(ny(2026, 12, 6, 6, 30))
+        user_text = gen.call_args[0][2]
+        self.assertIn("今天（12-06 星期日）：10~12°C 多云", user_text)
+        self.assertIn("昨天（12-05 星期六）：7~20°C 阵雨", user_text)
+        self.assertIn("开始：今天（12-06 星期日），具体几点预报没说", user_text)
+        for stale in ("明天", "tomorrow", "08:00"):
+            self.assertNotIn(stale, user_text)
+
     def test_weather_reminder_cancelled_when_alert_lifted(self):
         sh = lambda *a: datetime.datetime(*a, tzinfo=TZ_SH).timestamp()
         gale = weather.normalize_alert({

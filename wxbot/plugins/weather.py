@@ -271,20 +271,48 @@ def guard_notify(notify: float | None, start: float | None, urgent: bool, tz, qu
     return max(q_end, _slot(datetime.datetime.fromtimestamp(q_end, tz).date(), morning, tz))
 
 
-def _describe_event(ev: dict, tz) -> str:
+FORECAST_KINDS = ("temp_drop", "severe_forecast")
+
+
+def day_name(date_iso: str, now: float, tz) -> str:
+    """A forecast day named relative to `now`: '今天（12-06 星期日）'. Forecast payloads carry dates, never
+    '今天/明天': they are written the day before and said on the day, when the writer's 明天 is 今天."""
+    try:
+        d = datetime.date.fromisoformat(str(date_iso))
+    except ValueError:
+        return str(date_iso)
+    rel = {-1: "昨天", 0: "今天", 1: "明天", 2: "后天"}.get((d - datetime.datetime.fromtimestamp(now, tz).date()).days)
+    tag = f"{d:%m-%d} 星期{WEEKDAYS[d.weekday()]}"
+    return f"{rel}（{tag}）" if rel else tag
+
+
+def forecast_lines(kind: str, p: dict, now: float, tz) -> list[str]:
+    """What a forecast event says, each day named as of `now` (planning time or sending time)."""
+    day = day_name(p.get("date") or "", now, tz)
+    if kind == "temp_drop":
+        return [f"预报：{day} 明显降温 {p.get('drop_c')}°C",
+                f"{day_name(p.get('prev_date') or '', now, tz)}：{p.get('prev')}",
+                f"{day}：{p.get('day')}"]
+    words = "、".join(p.get("severe_words") or [])
+    return [f"预报：{day} 有恶劣天气", f"{day}：{p.get('day')}，风 {p.get('wind')}", f"关键词：{words or '无'}"]
+
+
+def _event_data(kind: str, p: dict, now: float, tz) -> str:
+    """The data line a draft prompt shows: forecast days named as of the sending time, other kinds as JSON."""
+    if kind in FORECAST_KINDS:
+        return "；".join(forecast_lines(kind, p, now, tz))
+    return json.dumps(p, ensure_ascii=False)
+
+
+def _describe_event(ev: dict, tz, now: float) -> str:
     p = ev.get("payload") or {}
     kind = ev.get("kind")
     if kind == "warning":
         lines = [f"官方预警：{p.get('title') or ''}（{p.get('level') or ''}）",
                  f"正文：{p.get('text') or ''}",
                  f"防御指南：{p.get('instruction') or ''}"]
-    elif kind == "temp_drop":
-        lines = [f"预报：{p.get('date')} 明显降温 {p.get('drop_c')}°C",
-                 f"今天 {p.get('today')}", f"那天 {p.get('tomorrow')}"]
     else:
-        words = "、".join(p.get("severe_words") or [])
-        lines = [f"预报：{p.get('date')} 有恶劣天气", f"那天 {p.get('tomorrow')}，风 {p.get('wind')}",
-                 f"关键词：{words}"]
+        lines = forecast_lines(kind, p, now, tz)
     if ev.get("start_at"):
         st = datetime.datetime.fromtimestamp(ev["start_at"], tz)
         note = "（预警给出的开始时间）" if ev.get("start_exact") else "（只知道是这天，具体几点看预报内容）"
@@ -302,7 +330,7 @@ def make_timing_planner(lcfg: dict, tz, now: float, quiet: tuple[str, str], morn
         cur = datetime.datetime.fromtimestamp(now, tz)
         user_text = (f"现在是当地时间 {cur:%Y-%m-%d %H:%M} 星期{WEEKDAYS[cur.weekday()]}。\n"
                      f"{calendar_table(now, tz, days=7)}\n\n地点：{ev.get('location') or ''}\n"
-                     f"{_describe_event(ev, tz)}")
+                     f"{_describe_event(ev, tz, now)}")
         with usage.scope(action="timing", chat=ev["chat"]):
             out = llm.structured(lcfg, "proactive", instructions, user_text, TIMING_SCHEMA, name="weather_timing",
                                  timeout=30)
@@ -458,10 +486,11 @@ def evaluate_weather(chat: str, loc_name: str, snap: dict, wcfg: dict, prev_stat
                 "start_at": day_start,
                 "kind": "temp_drop",
                 "location": loc_name,
-                "payload": {
+                "payload": {  # dates, not 今天/明天: said on `date`, when this "tomorrow" is today
                     "date": fx_date,
-                    "today": f"{d0.get('tempMin')}~{d0.get('tempMax')}°C {d0.get('textDay')}",
-                    "tomorrow": f"{tmrw.get('tempMin')}~{tmrw.get('tempMax')}°C {tmrw.get('textDay')}",
+                    "day": f"{tmrw.get('tempMin')}~{tmrw.get('tempMax')}°C {tmrw.get('textDay')}",
+                    "prev_date": d0.get("fxDate") or "",
+                    "prev": f"{d0.get('tempMin')}~{d0.get('tempMax')}°C {d0.get('textDay')}",
                     "drop_c": round(max_drop, 1),
                 },
             }
@@ -478,7 +507,7 @@ def evaluate_weather(chat: str, loc_name: str, snap: dict, wcfg: dict, prev_stat
                 "location": loc_name,
                 "payload": {
                     "date": fx_date,
-                    "tomorrow": f"{tmrw.get('tempMin')}~{tmrw.get('tempMax')}°C 白天{tmrw.get('textDay')} 夜间{tmrw.get('textNight')}",
+                    "day": f"{tmrw.get('tempMin')}~{tmrw.get('tempMax')}°C 白天{tmrw.get('textDay')} 夜间{tmrw.get('textNight')}",
                     "wind": f"{tmrw.get('windDirDay', '')} {tmrw.get('windScaleDay', '')}级",
                     "severe_words": severe_hit,
                 },
@@ -518,7 +547,7 @@ def _reminder_title(ev: dict) -> str:
     if ev.get("kind") == "warning":
         return f"天气：{p.get('title') or p.get('type') or '气象预警'}"
     if ev.get("kind") == "temp_drop":
-        return f"天气：{loc} {p.get('date')} 降温 {p.get('drop_c')}°C（{p.get('tomorrow')}）"
+        return f"天气：{loc} {p.get('date')} 降温 {p.get('drop_c')}°C（{p.get('day')}）"
     words = "、".join(p.get("severe_words") or []) or f"大风 {p.get('wind') or ''}".strip()
     return f"天气：{loc} {p.get('date')} {words}"
 
@@ -706,7 +735,7 @@ class WeatherPlugin(ProactivePlugin):
         )
         user_text = (f"现在是当地时间 {cur:%Y-%m-%d %H:%M} 星期{WEEKDAYS[cur.weekday()]}。\n"
                      f"地点：{ev.get('location') or ''}\n类型：{ev.get('kind') or 'weather'}\n"
-                     f"数据：{json.dumps(payload, ensure_ascii=False)}\n\n{core_ctx}")
+                     f"数据：{_event_data(ev.get('kind') or '', payload, now, tz)}\n\n{core_ctx}")
         return scheduler.generate(chat, instructions, user_text)
 
     def draft_reminders(self, scheduler, chat: str, batch: list[dict], tz, now: float) -> str:
@@ -717,9 +746,14 @@ class WeatherPlugin(ProactivePlugin):
         for r in batch:
             p = r["payload"]
             start = datetime.datetime.fromtimestamp(p["start_at"], tz) if p.get("start_at") else None
-            st = f"{start:%m-%d %H:%M} 星期{WEEKDAYS[start.weekday()]}" if start else "已经开始"
+            if start is None:
+                st = "已经开始"
+            elif p.get("kind") in FORECAST_KINDS:  # a daily forecast knows the day, not the hour
+                st = f"{day_name(start.date().isoformat(), now, tz)}，具体几点预报没说"
+            else:
+                st = f"{start:%m-%d %H:%M} 星期{WEEKDAYS[start.weekday()]}"
             items.append(f"- {p.get('location') or ''} 类型：{p.get('kind') or ''}；开始：{st}；"
-                         f"数据：{json.dumps(p.get('payload') or {}, ensure_ascii=False)}")
+                         f"数据：{_event_data(p.get('kind') or '', p.get('payload') or {}, now, tz)}")
         recent = [l for l in scheduler.store.list_proactive_log(chat, limit=200)
                   if l["source"] == "weather" and l["status"] in scheduler.cap_statuses
                   and l["created_at"] >= now - 36 * 3600]
