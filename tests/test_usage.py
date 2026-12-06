@@ -237,7 +237,7 @@ class TestCallSiteInstrumentation(unittest.TestCase):
             with patch("httpx.post", return_value=timing_body):
                 planner = weather_plugin.make_timing_planner(chat_llm_cfg(cfg, chat), TZ_SH, now, ("23:00", "06:00"))
                 with usage.scope(kind="plugin", feature="weather"):
-                    planner({"chat": chat, "kind": "temp_drop", "location": "杭州", "payload": {"date": "2026-11-28", "drop_c": 8}})
+                    planner({"chat": chat, "kind": "temp_drop", "location": "杭州", "payload": {"date": "2026-11-28", "drop_min": 8, "drop_max": 6}})
             fake_news = [{"source_name": "财联社", "title": "重磅政策", "body": "内容", "url": "",
                           "published_at": now - 60, "top_tier": True, "hash": "h1", "origins": ["public"]}]
             with patch("wxbot.plugins.news.fetch_all_news", return_value=fake_news), \

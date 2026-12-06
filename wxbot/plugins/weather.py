@@ -286,11 +286,22 @@ def day_name(date_iso: str, now: float, tz) -> str:
     return f"{rel}（{tag}）" if rel else tag
 
 
+def drop_text(p: dict) -> str:
+    """'最低气温降 8°C，最高气温反而升 1°C（冷在早晚，白天不冷）': the low and the high apart, since either
+    one dropping makes it a temperature drop, and a colder night under a warmer day is not "降温 8°C"."""
+    def say(name: str, d) -> str:
+        d = float(d or 0)
+        return f"{name}降 {d:g}°C" if d > 0 else f"{name}反而升 {-d:g}°C" if d < 0 else f"{name}持平"
+    lo, hi = float(p.get("drop_min") or 0), float(p.get("drop_max") or 0)
+    note = "（冷在早晚，白天不冷）" if hi <= 0 else "（冷在白天，早晚没降）" if lo <= 0 else ""
+    return f"{say('最低气温', lo)}，{say('最高气温', hi)}{note}"
+
+
 def forecast_lines(kind: str, p: dict, now: float, tz) -> list[str]:
     """What a forecast event says, each day named as of `now` (planning time or sending time)."""
     day = day_name(p.get("date") or "", now, tz)
     if kind == "temp_drop":
-        return [f"预报：{day} 明显降温 {p.get('drop_c')}°C",
+        return [f"预报：{day} 降温，{drop_text(p)}",
                 f"{day_name(p.get('prev_date') or '', now, tz)}：{p.get('prev')}",
                 f"{day}：{p.get('day')}"]
     words = "、".join(p.get("severe_words") or [])
@@ -491,7 +502,8 @@ def evaluate_weather(chat: str, loc_name: str, snap: dict, wcfg: dict, prev_stat
                     "day": f"{tmrw.get('tempMin')}~{tmrw.get('tempMax')}°C {tmrw.get('textDay')}",
                     "prev_date": d0.get("fxDate") or "",
                     "prev": f"{d0.get('tempMin')}~{d0.get('tempMax')}°C {d0.get('textDay')}",
-                    "drop_c": round(max_drop, 1),
+                    "drop_min": round(drop_min, 1),  # either one past the threshold is a drop
+                    "drop_max": round(drop_max, 1),
                 },
             }
         t_text = f"{tmrw.get('textDay', '')} {tmrw.get('textNight', '')}"
@@ -547,7 +559,7 @@ def _reminder_title(ev: dict) -> str:
     if ev.get("kind") == "warning":
         return f"天气：{p.get('title') or p.get('type') or '气象预警'}"
     if ev.get("kind") == "temp_drop":
-        return f"天气：{loc} {p.get('date')} 降温 {p.get('drop_c')}°C（{p.get('day')}）"
+        return f"天气：{loc} {p.get('date')} 降温：{drop_text(p)}（{p.get('day')}）"
     words = "、".join(p.get("severe_words") or []) or f"大风 {p.get('wind') or ''}".strip()
     return f"天气：{loc} {p.get('date')} {words}"
 

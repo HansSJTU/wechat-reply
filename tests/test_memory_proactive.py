@@ -1384,8 +1384,23 @@ class TestWeather(unittest.TestCase):
         self.assertIn("今天（12-06 星期日）：10~12°C 多云", user_text)
         self.assertIn("昨天（12-05 星期六）：7~20°C 阵雨", user_text)
         self.assertIn("开始：今天（12-06 星期日），具体几点预报没说", user_text)
+        self.assertIn("最低气温反而升 3°C，最高气温降 8°C（冷在白天，早晚没降）", user_text)
         for stale in ("明天", "tomorrow", "08:00"):
             self.assertNotIn(stale, user_text)
+
+    def test_temp_drop_says_which_end_dropped(self):
+        """19~29°C then 11~30°C is a drop of the low only: the event still fires (either end past the
+        threshold), but it says the nights get colder while the day does not, not a flat "降温 8°C"."""
+        sh = lambda *a: datetime.datetime(*a, tzinfo=TZ_SH).timestamp()
+        day = lambda date, lo, hi: {"fxDate": date, "tempMin": lo, "tempMax": hi, "textDay": "晴", "textNight": "晴",
+                                    "windScaleDay": "1-3", "windScaleNight": "1-3"}
+        evs, _ = weather.evaluate_weather("g", "宁波", {"daily": [day("2026-12-06", "19", "29"), day("2026-12-07", "11", "30")]},
+                                          {"temp_drop_threshold": 7.0}, {}, TZ_SH, sh(2026, 12, 6, 12, 0))
+        p = evs[0]["payload"]
+        self.assertEqual((p["drop_min"], p["drop_max"]), (8.0, -1.0))
+        self.assertEqual(weather.drop_text(p), "最低气温降 8°C，最高气温反而升 1°C（冷在早晚，白天不冷）")
+        self.assertIn("降温：最低气温降 8°C", weather._reminder_title(evs[0]))
+        self.assertEqual(weather.drop_text({"drop_min": 7.5, "drop_max": 9}), "最低气温降 7.5°C，最高气温降 9°C")
 
     def test_weather_reminder_cancelled_when_alert_lifted(self):
         sh = lambda *a: datetime.datetime(*a, tzinfo=TZ_SH).timestamp()
