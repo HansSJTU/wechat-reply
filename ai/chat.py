@@ -45,6 +45,8 @@ def messages(instructions: str, items: list) -> list[dict]:
         if t == "function_call":
             call = {"id": it["call_id"], "type": "function",
                     "function": {"name": it["name"], "arguments": it.get("arguments") or "{}"}}
+            if "extra_content" in it:
+                call["extra_content"] = it["extra_content"]
             if msgs and msgs[-1]["role"] == "assistant":  # one assistant turn: its text and its calls
                 msgs[-1].setdefault("tool_calls", []).append(call)
             else:
@@ -119,6 +121,9 @@ def call(m, key: str, req, timeout: float, tool_choice: str | None = None, actio
         args = fn.get("arguments")
         out.append({"type": "function_call", "call_id": tc.get("id") or fn.get("name", ""), "name": fn.get("name", ""),
                     "arguments": args if isinstance(args, str) else json.dumps(args or {}, ensure_ascii=False)})
+        # Gemini attaches the thought signature to the individual tool call.
+        if "extra_content" in tc:
+            out[-1]["extra_content"] = tc["extra_content"]
     if out and (extra := {k: msg[k] for k in REASONING if msg.get(k)}):
         out[0][CHAT_EXTRA] = extra
     return text, out

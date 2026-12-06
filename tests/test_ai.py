@@ -101,7 +101,8 @@ class TestChatAdapter(unittest.TestCase):
 
     def test_reply_tool_round_through_chat_completions(self):
         r1 = json_response({"choices": [{"message": {"content": None, "tool_calls": [
-            {"id": "t1", "type": "function", "function": {"name": "search_memory", "arguments": '{"query": "医院"}'}}]}}],
+            {"id": "t1", "type": "function", "extra_content": {"google": {"thought_signature": "opaque"}},
+             "function": {"name": "search_memory", "arguments": '{"query": "医院"}'}}]}}],
             "usage": {"prompt_tokens": 10, "completion_tokens": 2}})
         r2 = json_response({"choices": [{"message": {"content": "周五去医院"}}]})
         with patch("ai.keys.get", return_value="k"), patch("httpx.post", side_effect=[r1, r2]) as post:
@@ -119,6 +120,7 @@ class TestChatAdapter(unittest.TestCase):
         self.assertEqual(first["plugins"], [{"id": "web"}])      # its web search
         second = post.call_args_list[1].kwargs["json"]["messages"]
         self.assertEqual(second[-2]["tool_calls"][0]["id"], "t1")
+        self.assertEqual(second[-2]["tool_calls"][0]["extra_content"], {"google": {"thought_signature": "opaque"}})
         self.assertEqual(second[-1], {"role": "tool", "tool_call_id": "t1", "content": json.dumps({"day": "周五"}, ensure_ascii=False)})
 
     def test_structured_schema_deepseek_search_and_no_search_provider(self):
