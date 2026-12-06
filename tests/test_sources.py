@@ -281,9 +281,17 @@ state.sub = null;
 // Models & provider sub-pages
 const mv = viewSystemModels(state.config);
 for (const want of ["主力模型", "专用模型", "按用途单独指定", "正在使用的供应商", 'data-sub="role:reply"',
-                    'data-sub="role:video"', 'data-sub="provider:openrouter"'])
+                    'data-sub="role:video"'])
   must(mv.includes(want), "模型: missing " + want);
 must(!mv.includes("SECRET") && !/undefined|NaN/.test(mv), "模型: secret or undefined");
+// providers the shipped config uses are listed up front, the rest (whichever they are) in the 其他可用供应商 fold
+const provs = state.config.models.providers;
+const usedIds = provs.filter(p => p.used_by.length).map(p => p.id);
+must(usedIds.length && usedIds.length < provs.length, "模型: expected used and idle providers");
+_folds.clear(); viewSystemModels(state.config);
+const idleFold = [..._folds.values()].map(f => f.body).join("");
+for (const p of provs)
+  must((usedIds.includes(p.id) ? mv : idleFold).includes(`data-sub="provider:${{p.id}}"`), "模型: provider row " + p.id);
 state.sub = "role:video";
 const rVideo = viewSystemModels(state.config);
 must(rVideo.includes("models.video.use") && rVideo.includes("models.video.thinking") && !rVideo.includes("跟随主力模型"), "role:video");
