@@ -27,9 +27,14 @@ def settings(cfg) -> dict:
 
 
 def token_file() -> str:
-    """The daemon's owner token: <dataDir>/api-token, dataDir defaulting to ~/.local/share/agent-wechat."""
-    data = os.environ.get("AGENT_WECHAT_DATA_DIR") or os.path.join(
-        os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "agent-wechat")
+    """Find the daemon token under its data directory for this platform."""
+    data = os.environ.get("AGENT_WECHAT_DATA_DIR")
+    if not data:
+        if os.name == "nt":
+            base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~/AppData/Local")
+        else:
+            base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+        data = os.path.join(base, "agent-wechat")
     return os.path.join(data, "api-token")
 
 

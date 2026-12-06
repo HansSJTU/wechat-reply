@@ -1,5 +1,6 @@
 """API keys & site credentials: environment variables first, then secrets/keys.toml (mode 600, never commit)."""
 import os
+import tempfile
 import threading
 import tomllib
 
@@ -71,6 +72,21 @@ def get(name: str) -> str:
     return str(_load().get(name, "")).strip()
 
 
+def _restrict_windows_key_file(path: str) -> None:
+    """Remove inherited access before writing secrets into the new file."""
+    import re
+    import subprocess
+
+    system = os.path.join(os.environ["SystemRoot"], "System32")
+    identity = subprocess.check_output([os.path.join(system, "whoami.exe"), "/user", "/fo", "csv", "/nh"])
+    sid = re.search(rb'"(S-1-[0-9-]+)"', identity)
+    if not sid:
+        raise RuntimeError("Could not identify the Windows user for the keys file")
+    grant = "*" + sid[1].decode("ascii") + ":F"
+    subprocess.run([os.path.join(system, "icacls.exe"), path, "/inheritance:r", "/grant:r", grant],
+                   check=True, stdout=subprocess.DEVNULL)
+
+
 def set_values(pairs: dict[str, str]) -> None:
     """Write (or with "" remove) one or more keys in keys.toml in one atomic replace; mode 600."""
     import tomlkit  # /agent panel and automatic cookie refresh write
@@ -89,10 +105,11 @@ def set_values(pairs: dict[str, str]) -> None:
             else:
                 doc.pop(name, None)
         os.makedirs(os.path.dirname(os.path.abspath(path)), mode=0o700, exist_ok=True)
-        tmp = path + ".tmp"
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), prefix=".keys-")
         try:
-            with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
-                os.fchmod(f.fileno(), 0o600)  # a leftover .tmp keeps its old mode through os.open
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                if os.name == "nt":
+                    _restrict_windows_key_file(tmp)
                 f.write(tomlkit.dumps(doc))
                 f.flush()
                 os.fsync(f.fileno())
