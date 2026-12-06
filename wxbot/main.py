@@ -87,7 +87,7 @@ class ConfigReloader:
         self.on_reload = on_reload
         self._last_fp = self._fingerprint()
         self._stop = threading.Event()
-        self._wake_r, self._wake_w = os.pipe()  # stop() writes here to end the blocking wait
+        self._wake_r, self._wake_w = os.pipe() if hasattr(select, "kqueue") else (None, None)  # stop() writes here to end the blocking wait
 
     def _fingerprint(self):
         return _file_sig(self.base_path), _file_sig(self.local_path)
@@ -122,9 +122,14 @@ class ConfigReloader:
     def stop(self):
         if not self._stop.is_set():
             self._stop.set()
-            os.write(self._wake_w, b"x")
+            if self._wake_w is not None:
+                os.write(self._wake_w, b"x")
 
     def _watch(self):
+        if self._wake_r is None:
+            while not self._stop.wait(1):
+                self.check_once()
+            return
         kq = select.kqueue()
         kq.control([select.kevent(self._wake_r, select.KQ_FILTER_READ, select.KQ_EV_ADD)], 0)
         watched = {}  # path -> (fd, inode)
