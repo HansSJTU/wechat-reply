@@ -91,6 +91,8 @@ class AgentWeChat(Watch):
         self.started = time.time()
         self._connected: bool | None = None
         self._identity_mismatch = False
+        self._status: str | None = None  # last status sent to on_status
+        self._not_ready_why = ""  # why the last _account_ready() said no
         self._closed = threading.Event()
         self._events: queue.Queue = queue.Queue()
         self._failed: list[dict] = []
@@ -196,7 +198,7 @@ class AgentWeChat(Watch):
                 why, status = f"agent-wechat daemon not reachable at {s['url']} ({e})", "detached"
             if why != said:
                 log(f"agent-wechat: {why}; waiting")
-                self.on_status(status)
+                self._set_status(status)
                 if status == "needs_login":
                     notice("微信机器人需要登录：运行 uv run monitor.py login 后用助手号扫码")
                 said = why
@@ -321,7 +323,11 @@ class AgentWeChat(Watch):
         if up:
             self._check_account()
         else:
-            self.on_status("detached")
+            self._set_status("detached")
+
+    def _set_status(self, status: str):
+        self._status = status
+        self.on_status(status)
 
     def _account_ready(self) -> bool:
         try:
@@ -329,8 +335,10 @@ class AgentWeChat(Watch):
         except ApiError as e:
             if e.status == 401:
                 self._reload_token()
+            self._not_ready_why = f"agent-wechat refused the account check ({e})"
             return False
-        except Exception:
+        except Exception as e:
+            self._not_ready_why = f"account check failed ({type(e).__name__}: {e})"
             return False
         own = acc.get("ownUsername") or ""
         if acc.get("authenticated") and own and self.me and own != self.me:
@@ -338,8 +346,10 @@ class AgentWeChat(Watch):
                 log(f"agent-wechat: account {self.account} switched WeChat identity ({self.me!r} -> {own!r}); "
                     "refusing to send")
             self._identity_mismatch = True
+            self._not_ready_why = f"account switched WeChat identity to {own!r}"
             return False
         if not acc.get("authenticated") or (self.me and own != self.me):
+            self._not_ready_why = "the account is signed out: run `uv run monitor.py login`"
             return False
         self._identity_mismatch = False
         return True
@@ -347,10 +357,12 @@ class AgentWeChat(Watch):
     def _check_account(self):
         """Sending works once the account is signed in: say so (held replies go out), else watch until it is."""
         if self._account_ready():
-            self.on_status("ready")
+            self._set_status("ready")
             self.on_ready(False, time.time())
         else:
-            self.on_status("needs_login")
+            if self._status != "needs_login":
+                log(f"agent-wechat: cannot send, {self._not_ready_why}; holding replies until it can")
+            self._set_status("needs_login")
             self._watch_ready()
 
     def _check_account_if_connected(self):
@@ -381,7 +393,7 @@ class AgentWeChat(Watch):
                 while not self._closed.wait(15):
                     if self._account_ready():
                         log("agent-wechat: the account can send again")
-                        self.on_status("ready")
+                        self._set_status("ready")
                         self.on_ready(False, time.time())
                         return
             finally:

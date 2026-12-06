@@ -613,6 +613,27 @@ class TestRun(Base):
         with self.assertRaises(aw.ApiError):
             t._check_daemon_cursor("4")
 
+    def test_sign_out_is_logged_once_per_transition(self):
+        routes = base_routes()
+        t = self.make(routes)
+        status, logged = [], []
+        t.on_status = status.append
+        t._watch_ready = lambda: None
+        signed_in = routes[("GET", f"/accounts/{A}")]
+        signed_out = Resp(body={"id": A, "authenticated": False, "ownUsername": ME})
+        with patch.object(aw_transport, "log", logged.append):
+            routes[("GET", f"/accounts/{A}")] = signed_out
+            t._check_account()
+            t._check_account()  # still signed out: no second line
+            routes[("GET", f"/accounts/{A}")] = signed_in
+            t._check_account()
+            routes[("GET", f"/accounts/{A}")] = signed_out
+            t._check_account()
+        self.assertEqual(status, ["needs_login", "needs_login", "ready", "needs_login"])
+        self.assertEqual(len(logged), 2)
+        self.assertIn("signed out", logged[0])
+        self.assertIn("monitor.py login", logged[0])
+
     def test_waits_for_sign_in_and_fails_fast_on_bad_account(self):
         status = []
         empty = Resp(body={"items": []})
