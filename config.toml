@@ -228,7 +228,8 @@ auto = true                 # also speak up unasked when it clearly helps; false
 names = []                  # what people call the bot besides its WeChat nickname, e.g. ["小助手"];
                             # a transcribed voice that contains one of these is answered like an @
 # Who is who in a group: `members` in its [chat_profiles] table (config.local.toml), added to the reply
-# and judge prompts, so “问妈” or “小明” resolve to a member. Use the names the messages show.
+# and judge prompts, so “问妈” or “小明” resolve to a member. Messages show a member as 原名（群昵称）: write
+# `members` with 原名 (their own WeChat name, or the bot account's remark for them), which stays put.
 # Unprompted turns, cheapest check first; every verdict goes to data/group_decisions.jsonl:
 #  1. free rule: some new message is text, a transcribed voice or a photo, and does not @ someone else
 #     or quote someone else (emoji, links, @所有人 never count)

@@ -239,7 +239,8 @@ const CHAT_SECTIONS = [
   ] },
   { id: "context", title: "背景与称呼", fields: [
     f("members", "群成员说明", { chat: "members", chatOnly: true, kind: "longstr", empty: "", group: true,
-      placeholder: "每行写一个人怎么称呼、和其他人是什么关系，比如：爸爸 = 张建国", help: "告诉机器人群里谁是谁" }),
+      placeholder: "每行写一个人怎么称呼、和其他人是什么关系，比如：爸爸 = 张建国",
+      help: "告诉机器人群里谁是谁。群消息里的人显示为「微信名（群昵称）」，这里用微信名写，群昵称改了也不用跟着改" }),
     f("stt_terms", "语音专有名词", { chat: "stt_terms", chatOnly: true, kind: "strlist", empty: [],
       placeholder: "输入词条后回车添加…", help: "常说的人名、小名和地名，可加说明如「大强：张建国的小名」" }),
   ] },

@@ -11,7 +11,7 @@ import httpx
 
 from ...log import log
 from ..base import (BaseContacts, DEFAULT_AGENT_WECHAT_URL as DEFAULT_URL, NotReady, Unsupported, is_loopback_url,
-                    chat_directory_rows, print_chat_list, validate_agent_wechat_url as validate_url)
+                    chat_directory_rows, member_label, print_chat_list, validate_agent_wechat_url as validate_url)
 
 STICKER_JOB_WAIT_SECONDS = 30
 JOB_PENDING = ("queued", "running", "pending", "preparing", "downloading", "uploading", "submitting", "projecting")
@@ -411,9 +411,11 @@ class Contacts(BaseContacts):
                 self._members.clear()
 
     def member_name(self, room, user):
-        """A group member's name: a saved contact's, else their name in that group (cached)."""
+        """A group member's name, `原名（群昵称）` (base.member_label; cached): 原名 is a saved contact's remark, else
+        their own WeChat nickname (`nickname`); 群昵称 is `roomDisplayName`. The daemon's `displayName` is the 群昵称
+        when one is set, so it is only the last resort."""
         # Upstream /groups/{id}/members only accepts @chatroom (rejects WeCom @im.chatroom with invalid_group_identity).
-        if not user or user in self.by_user or not str(room).endswith("@chatroom"):
+        if not user or not str(room).endswith("@chatroom"):
             return self.name(user)
         key = (room, user)
         with self._members_lock:
@@ -425,11 +427,15 @@ class Contacts(BaseContacts):
                                 f"{quote(user, safe='')}")
             # NativeGroupMemberLookup wraps the member under "member" (null when state is "unconfirmed")
             m = r.get("member") if "member" in r else r
-            name = m and (m.get("displayName") or m.get("roomDisplayName") or m.get("nickname"))
+            if not m:
+                return self.name(user)  # unconfirmed / incomplete saved list: a later message tries again
+            c = self.by_user.get(user) or {}
+            own = c.get("remark") or m.get("remark") or m.get("nickname") or c.get("nick") or m.get("displayName")
+            name = member_label(own or "", m.get("roomDisplayName") or "")
             if not name:
-                return user  # unconfirmed / incomplete saved list: a later message tries again
+                return self.name(user)
             with self._members_lock:
                 self._members[key] = name
             return name
         except Exception:
-            return user  # not cached: a later message tries again
+            return self.name(user)  # not cached: a later message tries again

@@ -239,7 +239,7 @@ async function loadChatLog(scroll) {
   $("#cvHead").innerHTML = `<div class="row">
       <span class="pill ${c.on ? "on" : "off"}">${c.on ? "开启" : "关闭"}</span>
       <span class="sub">${modeDesc} · 发${c.is_group ? `「@${esc(bot)} 开启/关闭」` : "「开启/关闭」"}切换
-      ${lastSw ? ` · 最近一次切换：${day(lastSw.time)} ${hm(lastSw.time)}，${esc(lastSw.by.replace(/[（）]/g, ""))}${lastSw.on ? "开启" : "关闭"}` : ""}</span></div>
+      ${lastSw ? ` · 最近一次切换：${day(lastSw.time)} ${hm(lastSw.time)}，${esc(lastSw.by.replace(/^（(.*)）$/, "$1"))}${lastSw.on ? "开启" : "关闭"}` : ""}</span></div>
     ${strip(c)}
     <div class="legend"><span><i style="background:var(--on)"></i>开启：语音转文字、会回复</span><span><i style="background:var(--off)"></i>关闭：只记录</span><span>竖线：切换</span>
       ${c.is_group ? `<span>判断卡：<i style="background:var(--on)"></i>达标 <i style="background:var(--warn)"></i>没达标 <i style="background:var(--muted);opacity:.5"></i>这类不看</span>` : ""}</div>`;

@@ -128,9 +128,13 @@ def finish(cfg, text):
     return "" if SILENT in text else text
 
 
+# group messages name their sender `原名（群昵称）` (wxbot/transport/base.py member_label), `members` uses 原名
+MEMBERS_HEAD = "群成员（消息里的发言人写作「微信名（群昵称）」，没有群昵称就只写微信名）："
+
+
 def members_note(members):
     """The group's who-is-who as a prompt section ("" without one)."""
-    return f"\n\n群成员：\n{members}" if members else ""
+    return f"\n\n{MEMBERS_HEAD}\n{members}" if members else ""
 
 
 BEIJING = datetime.timezone(datetime.timedelta(hours=8))

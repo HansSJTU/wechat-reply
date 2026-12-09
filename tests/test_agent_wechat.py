@@ -95,7 +95,8 @@ def base_routes(extra=None):
                                                      "nextCursor": None}),
         ("GET", f"/accounts/{A}/groups/fam%40chatroom/members/wxid_aunt"): Resp(body={
             "groupId": "fam@chatroom", "username": "wxid_aunt", "state": "present", "coverage": "cached",
-            "member": {"id": "wxid_aunt", "username": "wxid_aunt", "displayName": "小姨", "nickname": "小姨昵称"}}),
+            "member": {"id": "wxid_aunt", "username": "wxid_aunt", "displayName": "小姨", "roomDisplayName": "小姨",
+                       "nickname": "王芳", "mentionName": "小姨"}}),
         ("GET", f"/accounts/{A}"): Resp(body={"id": A, "authenticated": True, "ownUsername": ME}),
         ("GET", f"/accounts/{A}/events"): Resp(body={"items": [], "nextCursor": "4"}),
     }
@@ -242,12 +243,49 @@ class TestBuild(Base):
                "mentions": {"state": "known", "self": True, "all": False, "userIds": [ME]}}
         ev = t.build(msg)
         self.assertEqual((ev["type"], ev["sender_name"], ev["local_id"], ev["message_id"]),
-                         ("text", "小姨", "m_1", "m/1"))
+                         ("text", "王芳（小姨）", "m_1", "m/1"))
         self.assertEqual((ev["mentions_me"], ev["at_others"], ev["is_self"]), (True, False, False))
         ev = t.build({**msg, "body": "大家好", "mentions": {"state": "known", "self": False, "all": True, "userIds": []}})
         self.assertEqual((ev["mentions_me"], ev["at_others"]), (False, True))
         ev = t.build({**msg, "body": "@助手 在吗", "mentions": {"state": "unknown", "userIds": []}})
         self.assertTrue(ev["mentions_me"])  # by name when the mention list is unknown
+
+    def test_member_names_are_own_name_then_group_nickname(self):
+        member = lambda user, **m: Resp(body={"groupId": "fam@chatroom", "username": user, "state": "present",
+                                              "coverage": "cached", "member": {"id": user, "username": user, **m}})
+        t = self.make(base_routes({
+            ("GET", f"/accounts/{A}/groups/fam%40chatroom/members/wxid_mom"):
+                member("wxid_mom", displayName="老妈", roomDisplayName="老妈", nickname="妈妈昵称"),
+            ("GET", f"/accounts/{A}/groups/fam%40chatroom/members/wxid_bob"):
+                member("wxid_bob", displayName="鲍勃", roomDisplayName=None, nickname="鲍勃"),
+            ("GET", f"/accounts/{A}/groups/fam%40chatroom/members/wxid_same"):
+                member("wxid_same", displayName="阿三", roomDisplayName="阿三", nickname="阿三"),
+        }))
+        name = lambda u: t.contacts.member_name("fam@chatroom", u)
+        self.assertEqual(name("wxid_aunt"), "王芳（小姨）")  # 群昵称 set: in brackets after the own name
+        self.assertEqual(name("wxid_mom"), "妈妈（老妈）")  # a saved contact: the bot account's remark, then 群昵称
+        self.assertEqual(name("wxid_bob"), "鲍勃")  # no 群昵称
+        self.assertEqual(name("wxid_same"), "阿三")  # 群昵称 equal to the own name
+        self.assertEqual(name("wxid_gone"), "wxid_gone")  # lookup failed: the username, not cached
+        self.assertEqual(t.contacts.member_name("wxid_mom", "wxid_mom"), "妈妈")  # not a group: the contact's name
+        t.contacts.by_user.pop("wxid_mom")
+        self.assertEqual(name("wxid_mom"), "妈妈（老妈）")  # cached per (group, member)
+        t.contacts.invalidate_members(group_id="fam@chatroom")
+        self.assertEqual(name("wxid_mom"), "妈妈昵称（老妈）")  # no longer saved: the own WeChat nickname
+
+    def test_quoted_member_is_named_like_a_sender(self):
+        t = self.make(base_routes())
+        common = {"threadId": "fam@chatroom", "type": 49, "senderId": "wxid_mom", "direction": "incoming",
+                  "createdAt": "2026-12-01T08:00:00Z", "mentions": {"state": "known", "userIds": []}}
+        q = t.build({**common, "id": "q2", "appMessageType": 57, "body": "好的",
+                     "quote": {"senderName": "小姨", "senderId": "wxid_aunt", "embeddedText": "周末聚餐"}})
+        self.assertEqual((q["quote"]["sender"], q["quotes_me"]), ("王芳（小姨）", False))
+        q = t.build({**common, "id": "q3", "appMessageType": 57, "body": "好的",
+                     "quote": {"senderName": "小姨", "embeddedText": "周末聚餐"}})
+        self.assertEqual(q["quote"]["sender"], "小姨")  # no senderId: the daemon's name as it is
+        dm = t.build({**common, "threadId": "wxid_mom", "id": "q4", "appMessageType": 57, "body": "好的",
+                      "quote": {"senderName": "小姨", "senderId": "wxid_aunt", "embeddedText": "周末聚餐"}})
+        self.assertEqual(dm["quote"]["sender"], "小姨")  # a 1:1 chat looks up no group member
 
     def test_app_messages(self):
         t = self.make(base_routes({("GET", f"/accounts/{A}/messages/f1/media"): Resp(body={"items": [

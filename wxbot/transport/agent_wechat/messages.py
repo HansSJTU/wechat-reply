@@ -76,7 +76,8 @@ def parse_mentions(msg: dict, text: str, *, me: str, my_names: set[str]) -> tupl
     return by_name, "@所有人" in text
 
 
-def build_appmsg(ev: dict, msg: dict, body: str, *, me: str, my_names: set[str], fetch_file_info) -> dict:
+def build_appmsg(ev: dict, msg: dict, body: str, *, me: str, my_names: set[str], fetch_file_info,
+                 member_name=None) -> dict:
     sub = int(msg.get("appMessageType") or 0)
     res = {"app_type": sub}
     link = msg.get("link") or {}
@@ -93,7 +94,10 @@ def build_appmsg(ev: dict, msg: dict, body: str, *, me: str, my_names: set[str],
     if sub == 6:
         res["file"] = fetch_file_info(ev["message_id"], body)
     if (q := msg.get("quote")):
-        res["quote"] = {"sender": q.get("senderName") or "", "text": quote_text(q, is_group=ev["is_group"]),
+        # the quoted sender named like a message's sender (原名（群昵称）); the daemon's senderName is the 群昵称
+        who = (member_name(ev["chat"], q["senderId"]) if ev["is_group"] and member_name and q.get("senderId")
+               else "") or q.get("senderName") or ""
+        res["quote"] = {"sender": who, "text": quote_text(q, is_group=ev["is_group"]),
                         **({"sender_id": q["senderId"]} if q.get("senderId") else {})}
         res["text"] = body
         res.pop("title", None)
@@ -135,7 +139,8 @@ def build_message(msg: dict, *, contacts, me: str, mode: dict[str, str], my_name
     elif base == 47:
         ev["emoji"] = fetch_sticker(ev)
     elif base == 49:
-        ev.update(build_appmsg(ev, msg, body, me=me, my_names=my_names(), fetch_file_info=fetch_file_info))
+        ev.update(build_appmsg(ev, msg, body, me=me, my_names=my_names(), fetch_file_info=fetch_file_info,
+                               member_name=contacts.member_name))
     else:
         ev["text"] = body  # location, contact card, call: the daemon's readable summary
     return ev

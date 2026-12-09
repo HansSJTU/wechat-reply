@@ -95,6 +95,20 @@ class TestStore(unittest.TestCase):
 
 
 class TestLLM(unittest.TestCase):
+    def test_members_note_explains_sender_names(self):
+        self.assertEqual(llm.members_note(""), "")
+        note = llm.members_note("爸爸 = 张建国")
+        self.assertTrue(note.endswith("：\n爸爸 = 张建国"), note)
+        self.assertIn("微信名（群昵称）", note)
+
+    def test_member_label(self):
+        from wxbot.transport.base import member_label
+        self.assertEqual(member_label("王芳", "小姨"), "王芳（小姨）")
+        self.assertEqual(member_label("王芳", ""), "王芳")
+        self.assertEqual(member_label("王芳", " 王芳 "), "王芳")
+        self.assertEqual(member_label("", "小姨"), "小姨")
+        self.assertEqual(member_label("", ""), "")
+
     def test_clean_and_missing_image(self):
         self.assertEqual(llm._clean("今天晴 ([天气网](https://example.com))，**注意保暖**"), "今天晴，注意保暖")
         self.assertEqual(llm._clean("详见[公告](https://example.com/a)"), "详见公告")
@@ -336,6 +350,33 @@ class TestPipeline(unittest.TestCase):
                 self.assertIn("已开启", sent[0][1])
                 self.assertEqual(sent[1][1], "晴")
                 self.assertTrue(any("今天天气" in h["text"] for h in seen_hist[0]))
+            finally:
+                st.db.close()
+
+    def test_group_sender_and_members_reach_the_reply_prompt(self):
+        """A group message is stored as `原名（群昵称）：…` and the reply sees 群成员说明 with how to read those names."""
+        with tempfile.TemporaryDirectory() as d:
+            st = Store(os.path.join(d, "bot.db"))
+            try:
+                sent = []
+                pipe = self._make_pipe(st, sent, auto=False)
+                chat = "g2@chatroom"
+                pipe.cfg["chat_profiles"] = {chat: {"members": "王芳 = 小姨"}}
+                pipe.profiles = None
+                now = int(time.time())
+                ev = {"chat": chat, "local_id": 1, "time": now, "type": "text", "text": "@小助 明天下雨吗",
+                      "is_group": True, "sender": "wxid_aunt", "sender_name": "王芳（小姨）", "reply": "mention",
+                      "is_self": False, "mentions_me": True, "at_others": False}
+                seen = []
+                with patch("wxbot.pipeline.llm.reply", side_effect=lambda c, h, **kw: (seen.append((h, kw)) or "不下")):
+                    pipe.on_message(ev)
+                    end = time.time() + 3.0
+                    while not sent and time.time() < end:
+                        time.sleep(0.03)
+                self.assertEqual(sent[-1][1], "不下")
+                hist, kw = seen[0]
+                self.assertTrue(any(h["text"].startswith("王芳（小姨）：@小助 明天下雨吗") for h in hist), hist)
+                self.assertIn(llm.MEMBERS_HEAD + "\n王芳 = 小姨", kw["extra"])
             finally:
                 st.db.close()
 

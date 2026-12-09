@@ -120,6 +120,16 @@ def resolve_names(by_user: dict[str, dict], wanted, fields=("remark", "nick", "a
     return out
 
 
+def member_label(name: str, group_nick: str = "") -> str:
+    """How a group member is shown: `原名（群昵称）`, or just `原名` without a 群昵称 (or one equal to it). 原名
+    (remark or own WeChat nickname) stays the same while 群昵称 keep changing, so a chat's `members` (群成员说明)
+    can name people by it."""
+    name, nick = (name or "").strip(), (group_nick or "").strip()
+    if not name or nick == name:
+        return nick or name
+    return f"{name}（{nick}）" if nick else name
+
+
 class BaseContacts:
     """Shared contact-book lookup and 5-minute TTL cache; subclasses implement `_load() -> dict`."""
 

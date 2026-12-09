@@ -422,7 +422,7 @@ class Pipeline:
                 f"（{d['reason']}）" if d["api"] == "responses" else ""))  # decisions' reason is only numbers
         members = self._members(chat)
         if group and members:
-            extra = "群成员：\n" + members + ("\n" + extra if extra else "")
+            extra = llm.MEMBERS_HEAD + "\n" + members + ("\n" + extra if extra else "")
         reply_kw = {"tz": chat_timezone(self.cfg, chat, resolved=profiles)}
         if self.memory:  # each part is empty unless the chat has memory / proactive on
             allow_write = ((not group) or addressed) and not self.dry_run
