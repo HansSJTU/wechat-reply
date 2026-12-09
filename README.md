@@ -233,6 +233,8 @@ scripts/install.sh panel        # 面板 LaunchAgent（日志：data/panel.log�
 | **视频号 & 聊天视频** | 时长与体积上限控制、`ffmpeg` 智能压缩后交由 `[models.video]` 概括画面与口播 | 视频号原生下载需 `local` 通道 |
 | **聊天文件（`docs.py`）** | PDF（自动识别扫描件）、`.docx`/`.pptx`/`.xlsx`（防 Zip 炸弹与 DTD）、`.doc`/`.rtf`、`.txt`/`.md`/`.csv` | 直接读取本地文件，不额外拷贝落盘 |
 
+**地图（`maps/`，按会话选用）**：回复时可调用 `map_search`（城市内关键词搜索、某地附近按距离排序）与 `map_route`（开车、公交地铁最多 3 个方案含线路站点和车次、步行）。两家地图：**高德**（`maps/amap.py`，国内，带评分/人均/电话、打车费与过路费）和 **Google 地图**（`maps/google.py`，国外；Google Cloud 项目要绑结算账号并启用 Places API (New) 与 Routes API，默认只取免费额度较多的字段档；国内网络要给机器人开代理）。两家各是一个插件（`plugins/amap.py`、`plugins/google_maps.py`，回复工具类，不用开主动消息），在会话的「插件」页添加（两个都加时模型按地点在不在中国大陆挑一家）；同一页的「常用地点」每行写一个「名字 = 地址」（如 `家（爸妈）= XX市…`、`外婆家 = …`），说「回外婆家」就直接按地址查、不用再问，地址只在这个会话加了地图插件时才交给模型。两家都只请求固定主机，Key 存 `secrets/keys.toml`（`amap_key` / `google_maps_key`）且不进日志；在 `/agent` 系统设定 → 提醒与插件 → 回复工具 填 Key、点「检测 Key」。
+
 </details>
 
 <details>
@@ -247,6 +249,7 @@ scripts/install.sh panel        # 面板 LaunchAgent（日志：data/panel.log�
   - **股市异动（`market`）**：A 股 / 港股 / 美股实时行情（腾讯财经为主、Yahoo 兜底，免 API Key），仅交易时段轮询，支持涨跌幅阶梯与目标价。
   - **重要资讯（`news`）**：华尔街见闻快讯、财联社加红电报及自定义 RSS/关键词，经 Decisions API 高阈值筛选，仅推送重磅突发。
   - **PATH 通勤监控（`path`）**：接入官方 PANYNJ 警报（免 API Key），仅在工作日定向通勤时段轮询（自动跳过美国联邦假日），仅严重延误/停运时通知并在恢复后补发解除播报。
+  - 另有两款**回复工具插件**：**高德地图（`amap`）** 与 **Google 地图（`google_maps`）**，不推送、不用开主动消息，加上后回复时能查地点和路线（见上文「地图」）。
 - **防打扰与并发**：提醒检查（每 30 秒）与插件/记忆维护（每 60 秒）独立线程运行，互不阻塞；遵循会话本地免打扰时段（默认 `23:00–06:00`，仅显式夜间提醒与当夜生效的橙/红预警可突破）、每日上限与最小间隔，每次决策均留痕于推送日志。
 
 </details>
@@ -372,7 +375,7 @@ macOS 官方微信不提供机器人 API，`local` 通道从桌面客户端两�
 | :--- | :--- |
 | `monitor.py` · `wxbot/` | 机器人入口与核心管线：收消息 → 多模态理解 → 门控与回复 → 记忆与主动服务 |
 | `wxbot/transport/` | 微信传输层：`agent_wechat/`（默认守护进程）与 `local/`（原生解密、Frida 发送与 `setup/` 工具） |
-| `wxbot/plugins/` | 主动推送插件（天气、行情、资讯、PATH 通勤），放入目录即自动注册 |
+| `wxbot/plugins/` | 每个会话的插件：主动推送（天气、行情、资讯、PATH 通勤）和回复工具（高德地图、Google 地图），放入目录即自动注册 |
 | `ai/` | 模型调度层（`responses` / `chat` / `decisions` / `audio` / `gemini`）、密钥读取与用量统计 |
 | `panel/` | `/agent` 免构建原生管理面板（聊天、记忆、提醒、插件、系统设定、表情包、用量），详见 [`panel/README.md`](panel/README.md) |
 | `scripts/` | macOS LaunchAgent 安装脚本与原生启动器 |

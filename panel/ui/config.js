@@ -79,6 +79,8 @@ const SOURCE_STYLE = {
   web: _GEN(UI_ICONS.link, "#3D9BFF", "#0A6CFF"),
   files: _GEN(UI_ICONS.article, "#7A78F0", "#5352CF"),
   video: _GEN(UI_ICONS.film, "#C77DFF", "#9B44D6"),
+  amap: _GEN(UI_ICONS.compass, "#34C759", "#1F9D45"),
+  google_maps: _GEN(UI_ICONS.globe, "#4285F4", "#1A73E8"),
   ...BRAND,
 };
 const PLUGIN_STYLE = {
@@ -86,6 +88,8 @@ const PLUGIN_STYLE = {
   market: [UI_ICONS.trend, "#FF3B30"],
   news: [UI_ICONS.news, "#FF9500"],
   path: [UI_ICONS.train, "#5856D6"],
+  amap: [UI_ICONS.compass, "#34C759"],
+  google_maps: [UI_ICONS.globe, "#4285F4"],
 };
 const iconBadge = (map, id, fallbackIcon, fallbackBg, off = false) => {
   const [ic, bg, light] = map[id] || [fallbackIcon, fallbackBg];  // light: a white tile with a coloured mark
@@ -1497,8 +1501,16 @@ async function saveSystemSwitch(path, on) {
   applyConfigResult(await writeConfig("sys", { updates: { [path]: on } }), { quiet: true });
 }
 
+// an API key (高德地图) rather than a site login: same card, its own words
+const isKeyAuth = src => src.auth?.kind === "key";
+
 function sourceLoginStatus(src) {
   const a = src.auth, chk = src.last_check;
+  if (isKeyAuth(src)) {
+    if (!a.set) return ["gray", "未填写", ""];
+    if (chk && !chk.ok) return ["red", chk.detail || "Key 不可用", "err"];
+    return ["green", chk?.ok ? chk.detail : "已填写", ""];
+  }
   if (src.relogin) return ["red", "需要重新扫码登录", "err"];
   if (!a?.set) return ["gray", "未登录", ""];
   if (chk && !chk.ok) return ["red", src.qr_login ? "需要重新扫码登录" : "登录已失效", "err"];
@@ -1511,11 +1523,11 @@ function sourceAuthCard(src) {
   if (!a) return "";
   const [dot, text, cls] = sourceLoginStatus(src);
   const statusCtl = `<span class="dot ${dot}"></span><span class="set-val ${cls}">${esc(text)}</span>`;
-  const paste = a.paste;
-  const headLeft = `<div class="set-title-row"><span class="set-title">登录状态</span>${paste && !src.qr_login ? keyHtml(paste.key) : ""}</div>${helpHtml(esc(a.help || paste?.help || ""))}`;
+  const paste = a.paste, isKey = isKeyAuth(src);
+  const headLeft = `<div class="set-title-row"><span class="set-title">${isKey ? "Key 状态" : "登录状态"}</span>${paste && !src.qr_login ? keyHtml(paste.key) : ""}</div>${helpHtml(esc(a.help || paste?.help || ""))}`;
   const statusRow = rowHtml(headLeft, statusCtl);
   const envRow = a.env ? infoRow("凭据来源", '<span class="set-val">环境变量（请改环境变量）</span>') : "";
-  const logoutBtn = `<button type="button" class="ios-btn danger" onclick="logoutSource('${esc(src.id)}', this)"${a.env ? " disabled" : ""}>退出登录</button>`;
+  const logoutBtn = `<button type="button" class="ios-btn danger" onclick="logoutSource('${esc(src.id)}', this)"${a.env ? " disabled" : ""}>${isKey ? "删除 Key" : "退出登录"}</button>`;
   let actionRow = "";
   if (src.qr_login || a.env) {
     const btns = [];
@@ -1524,7 +1536,8 @@ function sourceAuthCard(src) {
       btns.push(`<button type="button" class="ios-btn pri" onclick="startSourceQr('${esc(src.id)}')"${a.env ? " disabled" : ""}>${lbl}</button>`);
     }
     if (a.set) btns.push(logoutBtn);
-    const envHint = src.qr_login ? "当前由环境变量提供，扫码登录与退出登录已禁用" : "当前由环境变量提供，修改与退出登录已禁用";
+    const envHint = src.qr_login ? "当前由环境变量提供，扫码登录与退出登录已禁用"
+      : `当前由环境变量提供，修改与${isKey ? "删除" : "退出登录"}已禁用`;
     actionRow = btns.length ? infoRow("账号操作", `<span class="card-actions">${btns.join("")}</span>`, a.env ? envHint : "") : "";
   }
   const qrRow = src.qr_login && !a.env ? sourceQrRowHtml(src) : "";
@@ -1545,10 +1558,11 @@ function sourceAuthCard(src) {
       pasteRow = `<div class="set-row secret" data-key="${esc(paste.key)}">${inputCtl}</div>`;
     }
   }
+  const what = isKey ? "Key" : "登录状态";
   const footer = a.env
-    ? "当前登录状态由环境变量提供（优先于 <code>secrets/keys.toml</code>），请修改环境变量。"
-    : "登录状态保存在本机 <code>secrets/keys.toml</code>（600 权限），改完自动生效。";
-  return secHtml("账号登录", statusRow + envRow + actionRow + qrRow + pasteRow, footer);
+    ? `当前${what}由环境变量提供（优先于 <code>secrets/keys.toml</code>），请修改环境变量。`
+    : `${what}保存在本机 <code>secrets/keys.toml</code>（600 权限），改完自动生效。`;
+  return secHtml(isKey ? "API Key" : "账号登录", statusRow + envRow + actionRow + qrRow + pasteRow, footer);
 }
 
 function sourcePage(src) {
@@ -1558,11 +1572,11 @@ function sourcePage(src) {
   const h = src.health || {}, chk = src.last_check;
   const statusDesc = [
     src.relogin ? `✗ ${src.relogin}` : "",
-    chk ? `${chk.ok ? "✓" : "✗"} 登录检测（${when(chk.at)}）：${chk.detail}` : "",
+    chk ? `${chk.ok ? "✓" : "✗"} ${isKeyAuth(src) ? "Key" : "登录"}检测（${when(chk.at)}）：${chk.detail}` : "",
     (h.error_at || 0) > (h.ok_at || 0) ? `最近失败（${when(h.error_at)}）：${h.error}` : h.ok_at ? `最近正常：${when(h.ok_at)}` : "暂无读取记录",
   ].filter(Boolean).join(" · ");
   const statusCtl = src.can_check
-    ? `<button type="button" class="ios-btn" onclick="checkSource('${esc(src.id)}', this)">检测登录</button>`
+    ? `<button type="button" class="ios-btn" onclick="checkSource('${esc(src.id)}', this)">${checkLabel(src)}</button>`
     : `<span class="dot ${!src.enabled ? "gray" : src.attention ? "red" : "green"}"></span><span class="set-val">${!src.enabled ? "已关闭" : src.attention ? "需处理" : "正常"}</span>`;
   const reloginBox = src.relogin ? `<div class="warnbox">${esc(src.relogin)}</div>` : "";
   const switchCard = secHtml("开关与状态",
@@ -1578,6 +1592,8 @@ function sourcePage(src) {
   return reloginBox + switchCard + authCard + settings;
 }
 
+const checkLabel = src => isKeyAuth(src) ? "检测 Key" : "检测登录";
+
 const SOURCE_GROUPS = [
   ["通用解析引擎", "", ["web", "files", "video"]],
   ["内容平台与登录", "关掉某个平台后完全不打开它的链接；需要登录的网站点进去登录。", [
@@ -1588,9 +1604,22 @@ const SOURCE_GROUPS = [
   ]],
 ];
 
+// a content source that is a reply-tool plugin's provider (高德 / Google 地图): shown under 提醒与插件, not here
+const isToolSource = id => (state.config?.available_plugins || []).some(p => p.id === id && p.reply_tool);
+const sourceTab = id => isToolSource(id) ? "proactive" : "media";
+
 function sourceRowSummary(src) {
   if (!src.enabled) return '<span class="dot gray"></span><span class="set-val">已关闭</span>';
   if (src.attention) return '<span class="dot red"></span><span class="set-val err">需要处理</span>';
+  const tool = (state.config?.available_plugins || []).find(p => p.id === src.id && p.reply_tool);
+  if (isKeyAuth(src) && !src.auth.set) {
+    return tool && pluginUsers(src.id).length ? '<span class="dot orange"></span><span class="set-val warn">未填 Key</span>'
+      : '<span class="dot gray"></span><span class="set-val">未填 Key</span>';
+  }
+  if (tool) {  // a reply tool that is on: how many chats have it
+    const n = pluginUsers(src.id).length;
+    return `<span class="dot green"></span><span class="set-val">${n ? `已开启 · ${n} 个会话` : "已开启 · 还没有会话添加"}</span>`;
+  }
   if (src.health?.ok_at) return `<span class="dot green"></span><span class="set-val">${esc(when(src.health.ok_at))} 正常</span>`;
   return '<span class="dot green"></span><span class="set-val">已开启</span>';
 }
@@ -1599,12 +1628,12 @@ function viewSystemMedia(c) {
   const err = configErrorHtml(c);
   if (err) return err;
   if (state.sub?.startsWith("source:")) {
-    const src = c.sources.find(s => `source:${s.id}` === state.sub);
+    const src = c.sources.find(s => `source:${s.id}` === state.sub && !isToolSource(s.id));
     if (src) return notice() + subPageHtml("媒体与内容", src.name, sourcePage(src));
   }
-  const byId = Object.fromEntries(c.sources.map(s => [s.id, s]));
+  const byId = Object.fromEntries(c.sources.filter(s => !isToolSource(s.id)).map(s => [s.id, s]));
   const listed = new Set(SOURCE_GROUPS.flatMap(g => g[2]));
-  const groups = [...SOURCE_GROUPS, ["其他来源", "", c.sources.map(s => s.id).filter(id => !listed.has(id))]];
+  const groups = [...SOURCE_GROUPS, ["其他来源", "", Object.keys(byId).filter(id => !listed.has(id))]];
   const srcCards = groups.filter(g => g[2].some(id => byId[id])).map(([title, footer, ids]) =>
     secHtml(title, ids.filter(id => byId[id]).map(id => {
       const src = byId[id];
@@ -1636,6 +1665,7 @@ function toggleSource(id, input) {
 }
 
 async function checkSource(id, btn) {
+  const label = btn.textContent;
   btn.disabled = true;
   btn.textContent = "检测中…";
   try {
@@ -1651,24 +1681,25 @@ async function checkSource(id, btn) {
   } catch (e) {
     toast("检测失败：" + e.message);
   } finally {
-    if (btn.isConnected) { btn.disabled = false; btn.textContent = "检测登录"; }
+    if (btn.isConnected) { btn.disabled = false; btn.textContent = label; }
   }
 }
 
 async function logoutSource(id, btn) {
-  if (!confirm("退出当前登录？")) return;
+  const isKey = isKeyAuth(state.config.sources.find(x => x.id === id) || {});
+  if (!confirm(isKey ? "删除保存的 Key？" : "退出当前登录？")) return;
   if (btn) btn.disabled = true;
   try {
     const res = await api("/api/agent/source/logout", { source: id });
     if (_sourceQr.source === id) stopSourceQr(false, { notify: false });
     state.config = res.config;
-    saved("已退出登录");
+    saved(isKey ? "已删除 Key" : "已退出登录");
     renderSidebar();
     if (state.view === "system") renderSystemHeader();
     if (!hasUnsavedFields()) redrawConfig();
     else _needRedraw = true;
   } catch (e) {
-    toast("退出登录失败：" + e.message);
+    toast((isKey ? "删除 Key 失败：" : "退出登录失败：") + e.message);
   } finally {
     if (btn?.isConnected) btn.disabled = false;
   }
@@ -1727,7 +1758,7 @@ function _paintSourceQr() {
   const src = state.config?.sources?.find(s => s.id === _sourceQr.source);
   const row = $("#sourceQrRow");
   if (row && src && row.dataset.source === src.id) row.innerHTML = sourceQrInnerHtml(src);
-  else if (state.view === "system" && state.sysTab === "media" && state.sub === `source:${_sourceQr.source}`) redrawConfig();
+  else if (state.view === "system" && state.sysTab === sourceTab(_sourceQr.source) && state.sub === `source:${_sourceQr.source}`) redrawConfig();
 }
 
 function stopSourceQr(redraw = false, opts = {}) {
@@ -1780,7 +1811,7 @@ async function startSourceQr(sourceId) {
 
 async function pollSourceQr(sourceId, seq) {
   if (!_sourceQr.open || _sourceQr.seq !== seq || _sourceQr.source !== sourceId) return;
-  if (state.view !== "system" || state.sysTab !== "media" || state.sub !== `source:${sourceId}`) {
+  if (state.view !== "system" || state.sysTab !== sourceTab(sourceId) || state.sub !== `source:${sourceId}`) {
     stopSourceQr();
     return;
   }
@@ -1849,7 +1880,11 @@ function pluginPage(p) {
 function viewSystemProactive(c) {
   const err = configErrorHtml(c);
   if (err) return err;
-  const avail = c.available_plugins || [];
+  const avail = (c.available_plugins || []).filter(p => !p.reply_tool);  // the maps: their provider's page below
+  if (state.sub?.startsWith("source:")) {
+    const src = (c.sources || []).find(s => `source:${s.id}` === state.sub && isToolSource(s.id));
+    if (src) return notice() + subPageHtml("提醒与插件", src.name, sourcePage(src));
+  }
   if (state.sub?.startsWith("plugin:")) {
     const pl = avail.find(p => `plugin:${p.id}` === state.sub);
     if (pl) return notice() + subPageHtml("提醒与插件", pl.name, pluginPage(pl));
@@ -1863,11 +1898,16 @@ function viewSystemProactive(c) {
       { icon: iconBadge(PLUGIN_STYLE, p.id, UI_ICONS.plug, "#5856D6") });
   }).join("");
 
+  const tools = (c.sources || []).filter(s => isToolSource(s.id));
+  const toolRows = tools.map(src => navRowHtml(`source:${src.id}`, esc(src.name), esc(src.description), sourceRowSummary(src),
+    { icon: iconBadge(SOURCE_STYLE, src.id, UI_ICONS.link, "#007AFF", !src.enabled) })).join("");
   const [mainSection, advSection] = SYS_PAGES.proactive.sections;
   return notice()
     + pageHead(SYS_PAGES.proactive.title, SYS_PAGES.proactive.sub)
     + renderSchemaSections("proactive", [mainSection])
     + (avail.length ? secHtml("推送插件", plugRows, "这里是全局默认参数与凭据；要给某个群添加插件，请在该会话的「插件」页操作。") : "")
+    + (tools.length ? secHtml("回复工具", toolRows,
+        "回复时按需查询，不用开主动消息。国内用高德，国外用 Google。") : "")
     + renderSchemaSections("proactive", [advSection]);
 }
 

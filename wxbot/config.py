@@ -132,11 +132,14 @@ def chat_attached_plugins(cfg: dict, chat: str, resolved=None) -> list[str]:
 
 def chat_plugin_cfg(cfg, chat: str, plugin_id: str, resolved=None) -> dict:
     """Global plugin settings with the chat's `plugins.<id>` on top: `true`/`false` sets `enabled`, a table
-    overrides keys (enabled unless it says otherwise). Not enabled when the chat is not proactive or the
-    plugin is not attached."""
+    overrides keys (enabled unless it says otherwise). Not enabled when the plugin is not attached, or when it
+    pushes and the chat is not proactive (a reply tool needs no 主动消息)."""
+    from . import plugins
     base = plugin_global_cfg(cfg, plugin_id)
     prof = chat_profile(cfg, chat, resolved=resolved)
-    val = (prof.get("plugins") or {}).get(plugin_id, False) if prof.get("proactive", False) else False
+    p = plugins.get_plugin(plugin_id)
+    on = prof.get("proactive", False) or (p is not None and p.reply_tool)
+    val = (prof.get("plugins") or {}).get(plugin_id, False) if on else False
     if isinstance(val, dict):
         return {"enabled": True, **_merge(base, val)}
     return {**base, "enabled": bool(val)}
@@ -392,6 +395,21 @@ def validate_config(cfg: dict) -> None:
             raise ValueError("[files] 必须是表")
         _validate_files_table(files_cfg, "files")
 
+    for sec in ("amap", "google_maps"):  # map providers (wxbot/maps)
+        mcfg = cfg.get(sec)
+        if mcfg is None:
+            continue
+        if not isinstance(mcfg, dict):
+            raise ValueError(f"[{sec}] 必须是表")
+        for bk in ("enabled", "details"):
+            if bk in mcfg and not isinstance(mcfg[bk], bool):
+                raise ValueError(f"{sec}.{bk} 必须是布尔值")
+        if "language" in mcfg and not isinstance(mcfg["language"], str):
+            raise ValueError(f"{sec}.language 必须是字符串")
+        for k, lo, hi in (("max_results", 1, 20), ("radius_meters", 1, 50000), ("timeout_seconds", 1, None)):
+            if k in mcfg:
+                _check_num(mcfg[k], f"{sec}.{k}", lo=lo, hi=hi)
+
     mem_cfg = cfg.get("memory")
     if mem_cfg is not None:
         if not isinstance(mem_cfg, dict):
@@ -471,7 +489,7 @@ def validate_config(cfg: dict) -> None:
                     ai_registry.check(chat_llm_cfg({**cfg, "chat_profiles": {cid: prof}}, cid))
                 except ValueError as e:
                     raise ValueError(f"[{pfx}] {e}") from None
-            for sk in ("system_prompt", "group_prompt", "members", "judge_prompt",
+            for sk in ("system_prompt", "group_prompt", "members", "places", "judge_prompt",
                        "mention_prompt", "auto_prompt", "summary_prompt"):
                 if sk in prof and not isinstance(prof[sk], str):
                     raise ValueError(f"{pfx}.{sk} 必须是字符串")

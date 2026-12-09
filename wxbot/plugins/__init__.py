@@ -1,7 +1,10 @@
-"""Proactive plugins: every module in `wxbot/plugins/` that defines `PLUGIN = SomePlugin()` is picked up here and
+"""Per-chat plugins: every module in `wxbot/plugins/` that defines `PLUGIN = SomePlugin()` is picked up here and
 wired into config validation (`wxbot/config.py`), the scheduler (`wxbot/scheduler.py`: polling, quiet hours,
 daily caps, min gap, drafting, scheduled reminders) and the /agent panel (per-chat add / remove / configure /
 dry-run test). Global settings live in `[plugins.<id>]`, per-chat ones in `[chat_profiles.<chat>.plugins.<id>]`.
+
+Most push messages and need the chat's 主动消息 on. A `reply_tool` plugin (the maps: `_maps.py`) never pushes: it
+gives the reply model tools while it is attached, needs no 主动消息, and the scheduler leaves it alone.
 """
 import importlib
 import pkgutil
@@ -19,6 +22,8 @@ class ProactivePlugin:
     param_meta: dict[str, dict] = {}
     secrets: tuple = ()             # ({key, label, help[, advanced]}): its credentials in secrets/keys.toml
     min_gap: bool = True            # False: urgent pushes neither wait for [proactive] min_gap_minutes nor hold others back
+    reply_tool: bool = False        # True: tools for the reply model, not pushes (no 主动消息 needed, not polled)
+    settings_page: str = ""         # where its global settings are when not under 提醒与插件 (a 系统设定 sub-page)
     supports_test: bool = False
     supports_watch_items: bool = False
 
@@ -64,7 +69,7 @@ class ProactivePlugin:
         """Metadata for the /agent frontend."""
         return {**{k: getattr(self, k) for k in ("id", "name", "description", "category", "defaults",
                                                  "chat_extra_defaults", "param_meta", "secrets", "supports_test",
-                                                 "supports_watch_items")},
+                                                 "supports_watch_items", "reply_tool", "settings_page")},
                 "secrets_ready": self.secrets_ready()}
 
 

@@ -27,6 +27,7 @@ names = []                  # what people call the bot besides its WeChat nickna
 # [chat_profiles."12345678901@chatroom"]  # per-chat prompts, allowlist & settings
 # memory = true                           # enables core memory + episode indexing + implicit reminders
 # proactive = true                        # enables scheduled reminders, anniversaries, and watchers below
+# places = "家 = XX市XX区XX小区\n外婆家 = XX县XX镇XX村"  # 家 / 外婆家 … as addresses for the map tools
 # timezone = "Asia/Shanghai"
 # quiet_hours = ["23:00", "06:00"]        # optional per-chat override
 # location = { name = "北京", lat = 39.90, lon = 116.40 }  # GCJ-02 coordinates in mainland China for QWeather
@@ -40,3 +41,5 @@ names = []                  # what people call the bot besides its WeChat nickna
 # market = true                           # manage tickers & thresholds in http://127.0.0.1:8766/agent
 # news = true                             # manage news keywords & feeds in http://127.0.0.1:8766/agent
 # path = true                             # NYC/NJ PATH commute alerts (Mon-Fri 07:00-10:30 to_ny, 17:00-18:30 to_nj; skips US holidays)
+# amap = true                             # 高德地图 in replies (China; needs amap_key, not proactive)
+# google_maps = true                      # Google 地图 in replies (abroad; needs google_maps_key, not proactive)

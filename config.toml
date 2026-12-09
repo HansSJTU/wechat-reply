@@ -180,6 +180,25 @@ textutil_timeout_seconds = 15  # subprocess timeout for macOS textutil (.doc / .
 cache_minutes = 60          # extracted text kept in memory only (no extra files written to disk)
 max_summary_chars = 220     # max characters kept from the file 简介 (0 = unlimited)
 
+[amap]                      # 高德地图 (wxbot/maps/amap.py), mainland China, for the map_search / map_route reply tools.
+                            # Off until turned on here, a chat adds the 高德地图 plugin ([chat_profiles.<chat>.plugins] amap = true)
+                            # and secrets/keys.toml has amap_key (Web服务)
+enabled = false             # /agent 提醒与插件 → 回复工具 → 高德地图; off: no chat gets it
+max_results = 5             # places per search handed to the model (1–20)
+radius_meters = 3000        # how far map_search looks around a place (max 50000)
+timeout_seconds = 10        # per AMap request
+
+[google_maps]               # Google 地图 (wxbot/maps/google.py), outside mainland China, same tools. Off until turned on here, a chat
+                            # adds the Google 地图 plugin (plugins.google_maps = true) and secrets/keys.toml has
+                            # google_maps_key. Needs a proxy from mainland networks
+enabled = false             # /agent 提醒与插件 → 回复工具 → Google 地图; off: no chat gets it
+max_results = 5             # places per search handed to the model (1–20)
+radius_meters = 3000        # how far map_search looks around a place (max 50000)
+timeout_seconds = 10        # per Google request
+language = "zh-CN"          # names and addresses in Chinese where Google has them ("en": English)
+details = false             # rating, phone, open now in searches: billed as Text Search Enterprise (1,000 free a
+                            # month) instead of Pro (5,000)
+
 [channels]                  # video summaries (wxbot/channels.py): 视频号, chat videos, and the 小红书 / 微博 /
                             # 哔哩哔哩 videos of [links]. /agent 媒体与内容 shows it as 视频理解 and 视频号; the model
                             # is [models.video]
@@ -396,9 +415,15 @@ max_per_day = 6             # hard daily cap per chat
 # summary_prompt = """…"""  # groups only (overrides [summary].prompt)
 # members = """…"""         # groups only: who is who
 # stt_terms = ["…"]         # per-chat STT vocabulary (the bot's [group] names are added)
+# places = """
+# 家（爸妈）= XX市XX区XX小区
+# 外婆家 = XX县XX镇XX村
+# """                       # names this chat uses for places; the map plugins turn them into addresses
 #
 # [chat_profiles."12345678901@chatroom".plugins]  # per-chat plugins (add/remove/configure in /agent)
 # weather = true            # or { enabled = true, temp_drop_threshold = 7.0 }
 # market = true             # add specific tickers & thresholds in /agent
 # news = true               # add focus keywords/topics in /agent
 # path = true               # or { enabled = true, lines = ["NWK-WTC", "JSQ-33"] }
+# amap = true               # 高德地图 in replies (China); a reply tool: needs the key, not proactive
+# google_maps = true        # Google 地图 in replies (abroad); with both, the model picks by where the place is

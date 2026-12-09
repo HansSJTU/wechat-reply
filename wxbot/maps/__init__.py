@@ -1,0 +1,126 @@
+"""Map tools for the reply model: map_search (places by keyword in a city, or around a place) and map_route (driving,
+public transit, walking), from 高德 (amap.py, mainland China) and Google 地图 (google.py, everywhere else).
+
+Per chat: each provider is a plugin (wxbot/plugins/amap.py, google_maps.py) the chat adds in its 插件 page
+(`[chat_profiles.<chat>.plugins] amap = true`, `google_maps = true`), and `places` names the places its people mean
+by 家 / 外婆家 / 公司 (one per line, "名字 = 地址"), so 回外婆家怎么走 needs no question back. A provider is used only
+while it is attached and not paused there, on in 系统插件, and has its key. With both, the model says whether a
+place is in mainland China and the call goes to 高德 or Google accordingly.
+"""
+import re
+
+from ..config import chat_plugin_cfg, chat_profile
+from ..log import log
+from . import amap, google
+from .common import MODES, MapError
+
+PROVIDERS = {m.ID: m for m in (amap, google)}  # by plugin id: "amap", "google_maps"
+_SEP = re.compile(r"\s*[=＝:：]\s*")
+_PAREN = re.compile(r"\s*[（(][^）)]*[）)]\s*$")
+
+
+def providers(cfg, chat: str, resolved=None) -> list:
+    """The provider modules `chat` uses now: its plugin attached and not paused, on in 系统插件, and with a key."""
+    return [m for pid, m in PROVIDERS.items()
+            if chat_plugin_cfg(cfg, chat, pid, resolved=resolved)["enabled"] and m.available(cfg)]
+
+
+def parse_places(text: str) -> dict[str, str]:
+    """`places` as {name: address}: one per line, "名字 = 地址" (also ＝ : ：); other lines are skipped."""
+    out = {}
+    for line in str(text or "").splitlines():
+        line = line.strip().lstrip("-•*·").strip()
+        parts = _SEP.split(line, maxsplit=1)
+        if len(parts) == 2 and parts[0] and parts[1]:
+            out[parts[0]] = parts[1]
+    return out
+
+
+def chat_places(cfg, chat: str, resolved=None) -> dict[str, str]:
+    return parse_places(chat_profile(cfg, chat, resolved=resolved).get("places") or "")
+
+
+def _lookup(places: dict, value: str) -> str:
+    """A place name the chat set → its address: the exact name, or the one name whose note in brackets was left
+    off ("家" for "家（爸妈）"); anything else is passed on as it is."""
+    v = (value or "").strip()
+    if v in places:
+        return places[v]
+    hits = [k for k in places if _PAREN.sub("", k) == v]
+    return places[hits[0]] if len(hits) == 1 else v
+
+
+def instructions(provs: list, places: dict) -> str:
+    names = [p.ID for p in provs]
+    parts = ["有人问去某个地方怎么走、要多久、多远、打车大概多少钱，或者想找某类店、某个地点在哪、附近有什么时，"
+             "调用 map_search / map_route 查地图再回答，别凭印象编路线、距离和店名。"
+             "不知道在哪个城市、起点在哪就先问一句，别乱猜。"
+             "回答时说清你查的是哪个地点（同名的地方很多），只挑最有用的一两条，像发微信一样简短。"
+             "时间是地图的估算，开车要考虑路况，说成“大概”。"]
+    if names == ["amap"]:
+        parts.append("地图用的是高德，只覆盖中国（主要是大陆）。")
+    elif names == ["google_maps"]:
+        parts.append("地图用的是 Google 地图，查中国大陆以外的地方；大陆的数据很差，别拿它查国内。")
+    else:
+        parts.append("地点在中国大陆就传 in_china=true（查高德），港澳台和国外传 false（查 Google 地图）。")
+    if places:
+        rows = "\n".join(f"- {k}：{v}" for k, v in places.items())
+        parts.append("这个会话的常用地点（名字可以原样当 origin / destination / near 传，工具会换成地址）：\n" + rows
+                     + "\n有人说“回家”“去外婆家”这类话就用这些，不用再问地址；有好几个“家”时看是谁说的"
+                       "（名字后括号里写了是谁的），拿不准再问。回答里不用把整条地址念出来。")
+    return "\n".join(parts)
+
+
+_PLACE = "地名、店名或地址（如“上海虹桥站”“人民广场”“XX路100号”），常用地点的名字，或 “经度,纬度”"
+_CITY = {"type": ["string", "null"], "description": "城市名，如“上海”“London”；知道就填，能避免同名地点查错；不知道传 null"}
+_IN_CHINA = {"type": "boolean", "description": "地点在中国大陆吗：true 查高德，false（港澳台、国外）查 Google 地图"}
+
+
+def tools(cfg, chat: str, resolved=None):
+    """(tool specs, handlers, instructions) of the map tools for `chat`, or ([], {}, "") when it has none."""
+    provs = providers(cfg, chat, resolved=resolved)
+    if not provs:
+        return [], {}, ""
+    places = chat_places(cfg, chat, resolved=resolved)
+    both = len(provs) > 1
+    by_china = {p.ID == "amap": p for p in provs}
+
+    def run(fn_name, in_china, *args):
+        prov = by_china.get(bool(in_china), provs[0]) if both else provs[0]
+        try:
+            return getattr(prov, fn_name)(*args, cfg=cfg)
+        except MapError as e:
+            log(f"[{chat}] {prov.ID} {fn_name}: {e}")
+            return {"error": str(e)}
+
+    def map_search(query: str, city: str | None = None, near: str | None = None, in_china: bool = True):
+        return run("search", in_china, query, city or "", _lookup(places, near or "") if near else "")
+
+    def map_route(origin: str, destination: str, mode: str = "driving", city: str | None = None,
+                  in_china: bool = True):
+        return run("route", in_china, _lookup(places, origin), _lookup(places, destination), mode or "driving",
+                   city or "")
+
+    extra = {"in_china": _IN_CHINA} if both else {}
+    search_props = {"query": {"type": "string", "description": "要找的东西：店名、地名或类别（如“川菜”“药店”“加油站”）"},
+                    "city": _CITY,
+                    "near": {"type": ["string", "null"], "description": "可选：找这个地点附近的；不需要传 null。" + _PLACE},
+                    **extra}
+    route_props = {"origin": {"type": "string", "description": "起点。" + _PLACE},
+                   "destination": {"type": "string", "description": "终点。" + _PLACE},
+                   "mode": {"type": "string", "enum": list(MODES), "description": "driving 开车/打车，transit 公交地铁，walking 步行"},
+                   "city": _CITY, **extra}
+    specs = [
+        {"type": "function", "name": "map_search",
+         "description": "在地图上找地点：在某个城市按关键词搜（如“上海 迪士尼”“杭州 西湖边的杭帮菜”），"
+                        "或者找某个地点附近的东西（near，按距离由近到远）。返回名称、地址、距离等。",
+         "parameters": {"type": "object", "additionalProperties": False, "required": list(search_props),
+                        "properties": search_props},
+         "strict": True},
+        {"type": "function", "name": "map_route",
+         "description": "算两个地点之间的路线：开车（距离、时间）、公交地铁（最多 3 个方案，含线路、站点和车次）或步行。",
+         "parameters": {"type": "object", "additionalProperties": False, "required": list(route_props),
+                        "properties": route_props},
+         "strict": True},
+    ]
+    return specs, {"map_search": map_search, "map_route": map_route}, instructions(provs, places)

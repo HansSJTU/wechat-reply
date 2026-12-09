@@ -38,6 +38,14 @@ deepseek_api_key = ""
 # Or plain API key header if using API Key credentials:
 # qweather_api_key = ""
 
+# Optional: map keys for the map_search / map_route reply tools (wxbot/maps). A chat uses one by adding its plugin
+# in /agent (会话 → 插件: 高德地图 / Google 地图), i.e. [chat_profiles.<chat>.plugins] amap / google_maps = true.
+# 高德: a 「Web服务」 key from lbs.amap.com (free quota for certified personal developers).
+# amap_key = ""
+# Google: a Google Maps Platform API key with Places API (New) and Routes API enabled (billing account required;
+# monthly free usage per API, then charged).
+# google_maps_key = ""
+
 # Optional: site login sessions for shared link readers (mode 600, never commit).
 # Bilibili, Weibo, and Zhihu are managed by QR-code login in /agent (系统设定 → 媒体与内容); Zhihu also keeps a manual z_c0 paste fallback.
 # bilibili_cookie = ""        # written by QR login in /agent (哔哩哔哩) and refreshed automatically

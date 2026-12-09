@@ -133,7 +133,8 @@ const pluginAction = (action, pid, extra = {}) =>
 
 async function addChatPlugin(pid, btn) {
   if (hasDirtyConfig() && !confirm("当前页面有未保存的更改，添加插件会刷新视图，确定继续吗？")) return;
-  const needPro = !state.detail.proactive_enabled;
+  const meta = (state.detail.available_plugins || []).find(p => p.id === pid);
+  const needPro = !state.detail.proactive_enabled && !meta?.reply_tool;  // a reply tool (地图) needs no 主动消息
   btn.disabled = true;
   try {
     const res = await pluginAction("add", pid, { enable_proactive: needPro });

@@ -24,6 +24,9 @@ NAMES = {
     "qweather_key_id": "QWEATHER_KEY_ID",
     "qweather_private_key_path": "QWEATHER_PRIVATE_KEY_PATH",
     "qweather_api_key": "QWEATHER_API_KEY",
+    # map keys for the map_search / map_route reply tools (wxbot/maps): 高德「Web服务」, Google Maps Platform
+    "amap_key": "AMAP_KEY",
+    "google_maps_key": "GOOGLE_MAPS_API_KEY",
     # Optional site cookies / tokens for shared link readers (wxbot/bili.py, wxbot/zhihu.py, wxbot/weibo.py)
     "bilibili_cookie": "BILIBILI_COOKIE",
     "bilibili_refresh_token": "BILIBILI_REFRESH_TOKEN",

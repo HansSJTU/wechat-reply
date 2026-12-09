@@ -273,6 +273,13 @@ const watchOps = x => `<td class="ops">${switchHtml(x.enabled, `onchange="toggle
   <button class="btn danger" onclick="delWatch(${x.id})">删</button></td>`;
 
 function renderPluginBody(d, pid, p) {
+  if (p.reply_tool) {  // 高德地图 / Google 地图: what it does, and the chat's 常用地点 (one list for both)
+    const places = d.profile?.places || "";
+    const both = Object.entries(d.plugins || {}).some(([id, x]) => id !== pid && x.reply_tool);
+    return `<div class="muted">${esc(p.description || "")}${both ? "。两个地图都加了：国内的地点查高德，国外的查 Google" : ""}</div>
+      <div class="set-list">${settingRow("chat", "places", { value: places, source: places ? "chat" : "none" },
+        CHAT_SCHEMA.places)}</div>`;
+  }
   if (pid === "weather") {
     const ws = p.snapshot;
     const loc = d.profile?.location || {};
@@ -470,6 +477,14 @@ const proactiveOffBanner = d => d.proactive_enabled ? "" : `
       <button class="btn pri" onclick="enableProactiveForChat(this)">打开主动消息</button>
     </div>`;
 
+// where a plugin's global settings and key are in 提醒与插件: its own page, or (the maps) its provider's
+const plugHome = p => p.settings_page ? p.settings_page.split("|") : ["proactive", `plugin:${p.id}`];
+const plugHomeName = p => p.reply_tool ? "系统设定 → 提醒与插件 → 回复工具" : "系统设定 → 提醒与插件";
+const plugHomeLink = (p, text) => {
+  const [tab, sub] = plugHome(p);
+  return `<a href="#" onclick="goSub('${esc(tab)}', '${esc(sub)}');return false">${text}</a>`;
+};
+
 function viewPluginCatalog(d) {
   const attached = d.plugins || {};
   const avail = (d.available_plugins || []).filter(p => !(p.id in attached));
@@ -479,10 +494,11 @@ function viewPluginCatalog(d) {
       `<button type="button" class="ios-btn tint" onclick="addChatPlugin('${esc(p.id)}', this)">添加</button>`,
       "", "", iconBadge(PLUGIN_STYLE, p.id, UI_ICONS.plug, "#5856D6"))).join("")
     : rowHtml('<span class="set-title muted-title">所有插件都已经加到这个会话了</span>', "");
-  return pageHead("添加插件", "给这个会话加上要主动推送的内容，加完在左边调它自己的设置")
-    + proactiveOffBanner(d)
+  return pageHead("添加插件", "给这个会话加上要主动推送的内容，或回复时能用的工具；加完在左边调它自己的设置")
+    + (avail.some(p => !p.reply_tool) ? proactiveOffBanner(d) : "")
     + secHtml(avail.length ? "可添加的插件" : "", rows,
-        `全局默认参数和凭据在 <a href="#" onclick="selectSystem('proactive');return false">系统设定 → 提醒与插件</a>`);
+        `推送插件的全局默认参数和凭据在 <a href="#" onclick="selectSystem('proactive');return false">系统设定 → 提醒与插件</a>；`
+        + `地图的 Key 在同一页的「回复工具」里，地图不用开主动消息`);
 }
 
 function viewPluginPage(d, pid) {
@@ -493,13 +509,14 @@ function viewPluginPage(d, pid) {
   const advKeys = keys.filter(k => meta.param_meta[k]?.advanced);
   const params = keys.filter(k => !advKeys.includes(k)).map(rowOf).join("");
   const advParams = advKeys.map(rowOf).join("");
-  return proactiveOffBanner(d) + `
+  const push = !p.reply_tool;  // a reply tool needs no 主动消息
+  return (push ? proactiveOffBanner(d) : "") + `
     <div class="card${p.raw_enabled ? "" : " off"}">
       <h3>
         <span class="plug-head-title">
           <span>${esc(p.name || pid)}</span>
           ${p.category ? `<span class="chip">${esc(p.category)}</span>` : ''}
-          ${p.raw_enabled && !d.proactive_enabled ? '<span class="pill warn">主动消息没开，暂不会发</span>' : ''}
+          ${push && p.raw_enabled && !d.proactive_enabled ? '<span class="pill warn">主动消息没开，暂不会发</span>' : ''}
         </span>
         <span class="card-actions">
           ${p.supports_test ? `<button class="btn" onclick="testPlugin('${esc(pid)}', this)" title="立刻检查一次，结果显示在下面，不会发到微信">试运行</button>` : ''}
@@ -507,14 +524,16 @@ function viewPluginPage(d, pid) {
           ${switchHtml(p.raw_enabled, `onchange="toggleChatPlugin('${esc(pid)}', this)"`, { title: "启用" })}
         </span>
       </h3>
-      ${p.secrets_ready === false ? `<div class="warnbox">还没配置${esc(p.name || pid)}的凭据，<a href="#" onclick="goSub('proactive', 'plugin:${esc(pid)}');return false">去系统设定 → 提醒与插件填写</a>。</div>` : ""}
+      ${!push && state.config?.sources?.find(s => s.id === pid)?.enabled === false
+        ? `<div class="warnbox">「${esc(p.name || pid)}」在系统设定里关着，这个会话暂时用不了，${plugHomeLink(p, "去打开")}。</div>` : ""}
+      ${p.secrets_ready === false ? `<div class="warnbox">还没${push ? "配置" : "填"}${esc(p.name || pid)}的${push ? "凭据" : " Key"}，${plugHomeLink(p, `去${plugHomeName(p)}填写`)}。</div>` : ""}
       ${renderPluginBody(d, pid, p)}
       <div id="pTestOut_${esc(pid)}" class="pre test-out" hidden></div>
       ${params ? `<div class="set-list">${params}</div>` : ""}
       ${advParams ? moreHtml(`${state.sel}|plugins|${pid}`, "高级设置", advParams, `${p.name || pid} · 高级设置`) : ''}
     </div>
-    <div class="ios-sec-ft plug-ft">没单独改过的参数跟着全局默认；全局默认和凭据在
-      <a href="#" onclick="goSub('proactive', 'plugin:${esc(pid)}');return false">系统设定 → 提醒与插件 → ${esc(p.name || pid)}</a></div>`;
+    <div class="ios-sec-ft plug-ft">${push ? "没单独改过的参数跟着全局默认；全局默认和凭据在" : "Key、结果条数和搜索半径这些通用设置在"}
+      ${plugHomeLink(p, `${plugHomeName(p)} → ${esc(p.name || pid)}`)}</div>`;
 }
 
 function viewLogs(d) {

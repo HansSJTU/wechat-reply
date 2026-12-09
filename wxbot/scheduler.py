@@ -282,6 +282,8 @@ class ProactiveScheduler:
         if self._stopped():
             return
         for plugin in plugins.list_plugins():
+            if plugin.reply_tool:  # tools for the reply model; nothing to poll
+                continue
             try:
                 with usage.scope(kind="plugin", feature=plugin.id):
                     events = plugin.check(self.cfg, self.store, self.profiles, self.is_chat_on, now=now,

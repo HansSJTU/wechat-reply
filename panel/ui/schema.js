@@ -180,7 +180,7 @@ const SYS_PAGES = {
     ],
   },
   proactive: {
-    title: "提醒与插件", sub: "定时提醒、主动消息和推送插件的全局默认值",
+    title: "提醒与插件", sub: "定时提醒、主动消息、推送插件和回复工具（地图）的全局设置",
     sections: [
       { title: "主动消息与提醒", fields: [
         f("proactive.dry_run", "主动消息试运行", { help: "只记录到「推送日志」不真发到微信（不影响正常对话回复）" }),
@@ -286,4 +286,8 @@ const CHAT_KEY = Object.fromEntries(CHAT_SECTIONS.flatMap(s => s.fields).map(fd 
 const CHAT_SCHEMA = {
   ...Object.fromEntries(CHAT_SECTIONS.flatMap(s => s.fields).map(fd => [fd.chat, fd])),
   location: { label: "地点", kind: "geo", help: "查这里的天气；经纬度可以在地图上查，比如北京是 39.90、116.40" },
+  // on the 高德地图 / Google 地图 plugin pages (both use the one list)
+  places: { label: "常用地点", kind: "longstr", chat: "places", chatOnly: true, empty: "",
+    placeholder: "每行一个：名字 = 地址，比如：\n家（爸妈）= XX市XX区XX小区\n外婆家 = XX县XX镇XX村",
+    help: "有人说「回家」「去外婆家」时直接按这里的地址查，不用再问；几个人的家可在括号里写是谁的" },
 };

@@ -46,8 +46,9 @@ function setupTodo() {
   for (const pl of (c.available_plugins || []).filter(p => p.secrets_ready === false)) {
     const users = pluginUsers(pl.id);
     if (users.length) {
-      out.push({ title: `${pl.name}还没配置凭据`, detail: `${users.map(x => x.name).join("、")}用了这个插件`,
-        go: { label: "去配置", act: "plugin", arg: pl.id } });
+      out.push({ title: pl.reply_tool ? `${pl.name}还没填 Key` : `${pl.name}还没配置凭据`,
+        detail: `${users.map(x => x.name).join("、")}用了这个插件`,
+        go: { label: "去配置", act: pl.reply_tool ? "source" : "plugin", arg: pl.id } });
     }
   }
   if (!(state.chats || []).some(x => x.on)) {
@@ -61,7 +62,7 @@ function runOverviewGo(btn) {
   if (act === "system") selectSystem(arg);
   else if (act === "key") goKey(arg);
   else if (act === "role") goSub("models", `role:${arg}`);
-  else if (act === "source") goSub("media", `source:${arg}`);
+  else if (act === "source") goSub(sourceTab(arg), `source:${arg}`);
   else if (act === "plugin") goSub("proactive", `plugin:${arg}`);
 }
 

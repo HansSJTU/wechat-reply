@@ -36,6 +36,7 @@ const UI_ICONS = {
   // Row squircle icons (providers, content sources, plugins)
   spark: _svg('<path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2L12 3z"/>'),
   compass: _svg('<circle cx="12" cy="12" r="9.5"/><polygon points="16 8 14 14 8 16 10 10 16 8"/>'),
+  globe: _svg('<circle cx="12" cy="12" r="9.5"/><path d="M2.5 12h19M12 2.5c2.6 2.8 3.9 6 3.9 9.5s-1.3 6.7-3.9 9.5c-2.6-2.8-3.9-6-3.9-9.5s1.3-6.7 3.9-9.5z"/>'),
   cpu: _svg('<rect x="5" y="5" width="14" height="14" rx="2.5"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>'),
   route: _svg('<circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M6 15.5V9a3 3 0 0 1 3-3h6.5"/>'),
   flame: _svg('<path d="M12 2.5c2 3.5 6 5.5 6 10.5a6 6 0 1 1-12 0c0-2.5 1.3-4.7 3-6.5.2 2 1.2 3 2.5 3 0-3-.5-5 .5-7z"/>'),
@@ -319,11 +320,13 @@ const roleInUse = r => r.in_use !== false;
 function sysCategoryBadges(c) {
   if (!c || c.fetchError) return {};
   const missingModels = (c.models?.roles || []).filter(r => roleInUse(r) && (r.error || !r.key_set)).length;
-  const badSources = (c.sources || []).filter(x => x.attention).length;
-  const badPlugins = (c.available_plugins || []).filter(p =>
-    p.secrets_ready === false && pluginUsers(p.id).length).length;
+  const badSources = (c.sources || []).filter(x => x.attention && !isToolSource(x.id)).length;
+  const badToolSources = (c.sources || []).filter(x => x.attention && isToolSource(x.id)).length;
+  const keyless = (c.available_plugins || []).filter(p => p.secrets_ready === false && pluginUsers(p.id).length);
+  const badPlugins = keyless.filter(p => !p.reply_tool).length;
+  const badTools = keyless.filter(p => p.reply_tool && !c.sources?.find(x => x.id === p.id)?.attention).length;
   const todo = setupTodo().length;
-  return { overview: todo, models: missingModels, media: badSources, proactive: badPlugins };
+  return { overview: todo, models: missingModels, media: badSources, proactive: badPlugins + badToolSources + badTools };
 }
 
 // each category's pane; 表情包库 and 用量统计 are wider (a card grid, charts and tables). Each looks its view

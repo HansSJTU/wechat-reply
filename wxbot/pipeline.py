@@ -23,7 +23,7 @@ import time
 
 from ai import usage
 
-from . import channels, emoji, files, links, llm, sites, stt
+from . import channels, emoji, files, links, llm, maps, sites, stt
 from .config import (chat_emoji_cfg, chat_group_cfg, chat_llm_cfg, chat_members, chat_models_cfg, chat_stt_terms,
                      chat_summary_cfg, chat_timezone, resolve_chat_profiles, switch_words)
 from .log import log
@@ -440,6 +440,11 @@ class Pipeline:
             extra = "\n\n".join(p for p in (extra, files.INSTRUCTIONS) if p)
             reply_kw["tools"] = list(reply_kw.get("tools") or []) + [fspec]
             reply_kw["tool_handlers"] = {**(reply_kw.get("tool_handlers") or {}), "read_file": read_file}
+        m_tools, m_handlers, m_guide = maps.tools(self.cfg, chat, resolved=profiles)
+        if m_tools:  # 高德 / Google 地图, chosen for this chat
+            extra = "\n\n".join(p for p in (extra, m_guide) if p)
+            reply_kw["tools"] = list(reply_kw.get("tools") or []) + m_tools
+            reply_kw["tool_handlers"] = {**(reply_kw.get("tool_handlers") or {}), **m_handlers}
         e_tools, e_handlers, e_guide, e_ctx, planned = emoji.build_tools(
             chat, self.store, self._emoji_cfg(chat, profiles), live_batch=live, now=now)
         if e_tools:

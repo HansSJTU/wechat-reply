@@ -32,10 +32,12 @@ class Source:
     prefix: str = ""
     keys: tuple = ()                             # its settings, when not all of them start with `prefix`
     switch: str = ""                             # default `<prefix>enabled`
+    default_on: bool = True                      # the switch when the config leaves it out (the maps: off)
     labels: dict = field(default_factory=dict)   # setting -> {label, help} for the panel
     auth_keys: tuple[str, ...] = ()              # keys in secrets/keys.toml for this site's login session
     auth_help: str = ""                          # panel help text on the 账号登录 card
-    auth_paste: dict | None = None               # manual-paste fallback: {key, help} (Zhihu only)
+    auth_paste: dict | None = None               # manual-paste credential: {key, help} (Zhihu's fallback, 高德's key)
+    auth_kind: str = ""                          # "key": an API key rather than a login (the panel words it so)
     clean_paste: Callable[[str], str] | None = None  # normalizer for pasted auth_paste values
     keyed: bool = False                          # its errors can be a model API key (系统设定 → 模型) to fix
     check_login: Callable[[], dict] | None = None
@@ -53,7 +55,7 @@ class Source:
             self.hosts = self.reader.hosts
 
     def enabled(self, cfg) -> bool:
-        return bool(((cfg or {}).get(self.section) or {}).get(self.switch, True))
+        return bool(((cfg or {}).get(self.section) or {}).get(self.switch, self.default_on))
 
     @property
     def has_qr(self) -> bool:
@@ -74,6 +76,11 @@ def _image_labels(p: str, what: str) -> dict:
             f"{p}max_images": {"label": "识图数量上限", "unit": "张", "advanced": True, **on},
             f"{p}image_max_bytes": {"label": "单张图片大小上限", "unit": "MB", "scale": 1_000_000, "advanced": True, **on},
             f"{p}max_summary_chars": {"label": "识图摘要长度上限", "unit": "字", "advanced": True, "help": ZERO_OFF, **on}}
+
+
+_MAP_LABELS = {"max_results": {"label": "结果条数", "unit": "条", "help": "每次搜索交给模型的地点数量（1～20）"},
+               "radius_meters": {"label": "周边搜索半径", "unit": "米", "help": "找某个地点附近的东西时搜多远（最大 50000）"},
+               "timeout_seconds": {"label": "请求超时", "unit": "秒", "advanced": True}}
 
 
 SOURCES: dict[str, Source] = {s.id: s for s in (
@@ -104,6 +111,23 @@ SOURCES: dict[str, Source] = {s.id: s for s in (
                                      "help": "仅缓存在内存中，不额外写盘"},
                    "max_summary_chars": {"label": "摘要长度上限", "unit": "字", "advanced": True,
                                          "help": ZERO_OFF, "when": {"files.summary": True}}}),
+    Source("amap", "高德地图", "回复时查国内的地点、周边和路线（开车、公交地铁、步行）；只覆盖中国。",
+           section="amap", check_login=lambda: _map_check("amap"), auth_keys=("amap_key",), auth_kind="key",
+           default_on=False,
+           auth_help="高德开放平台（lbs.amap.com）→ 应用管理 → 添加 Key，服务平台选「Web服务」；个人认证开发者有免费额度",
+           auth_paste={"key": "amap_key", "help": "粘贴高德「Web服务」类型的 Key"}, labels=_MAP_LABELS),
+    Source("google_maps", "Google 地图", "回复时查国外的地点、周边和路线（开车、公共交通、步行）；国内数据差。"
+           "国内网络连不上 Google，机器人这台电脑要开代理。",
+           section="google_maps", check_login=lambda: _map_check("google_maps"), auth_keys=("google_maps_key",),
+           auth_kind="key", default_on=False,
+           auth_help="Google Cloud 控制台 → 新建项目并绑结算账号（要信用卡）→ 启用 Places API (New) 和 Routes API → "
+                     "凭据 → 创建 API 密钥，API 限制只勾这两项。每项每月有免费额度，超出会扣费：可在「配额」里设每日上限",
+           auth_paste={"key": "google_maps_key", "help": "粘贴 Google Maps Platform 的 API 密钥（AIza 开头）"},
+           labels={**_MAP_LABELS,
+                   "language": {"label": "结果语言", "enum": {"zh-CN": "中文", "en": "English"},
+                                "help": "地名和地址用什么语言；没有中文名的地方照样是当地写法"},
+                   "details": {"label": "评分、电话和营业时间", "advanced": True,
+                               "help": "搜索结果多带这几项；Google 按更贵的档计费：每月免费 1000 次，不开是 5000 次"}}),
     Source("mp", "公众号", "读文章正文", hosts=("mp.weixin.qq.com",), prefix="mp_"),
     Source("xhs", "小红书", "读笔记正文；图文笔记连图一起看，视频笔记下载后总结", reader=xhs.READER, prefix="xhs_",
            labels={"xhs_video": {"label": "视频笔记摘要", "help": _VIDEO_HELP}, **_image_labels("xhs_", "图文笔记")}),
@@ -173,6 +197,14 @@ SOURCES: dict[str, Source] = {s.id: s for s in (
                    "download_timeout_seconds": {"label": "下载超时", "unit": "秒", "advanced": True},
                    "cache_minutes": {"label": "缓存时长", "unit": "分钟", "advanced": True}}),
 )}
+
+
+def _map_check(provider: str) -> dict:
+    """The panel's 检测 for a map provider (wxbot/maps): one cheap call with the stored key."""
+    from .maps import PROVIDERS  # the providers record their reads here
+    return PROVIDERS[provider].check()
+
+
 READERS: tuple[sites.Reader, ...] = tuple(s.reader for s in SOURCES.values() if s.reader)
 # a source without keys / prefix takes the rest of its section (setting_keys): one per section, or they recurse
 assert all(sum(1 for o in SOURCES.values() if o.section == sec and not (o.keys or o.prefix)) <= 1
@@ -345,6 +377,8 @@ def descriptor(src: Source, cfg, store) -> dict:
         }
         if src.auth_paste:
             auth["paste"] = dict(src.auth_paste)
+        if src.auth_kind:
+            auth["kind"] = src.auth_kind
         out["auth"] = auth
     if relogin:
         out["relogin"] = relogin

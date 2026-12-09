@@ -239,7 +239,7 @@ def list_chats(cfg: dict | None = None, db_path: str | None = None) -> list[dict
             "reminders_count": rems_n,
             "plugins": attached_p,
             "plugins_count": len(attached_p),
-            # the attached ones that actually run: not paused, and the chat has 主动消息 on
+            # the attached ones that actually run: not paused, and the chat has 主动消息 on (a reply tool needs none)
             "plugins_active": [p for p in attached_p if chat_plugin_cfg(cfg, cid, p, resolved=profiles)["enabled"]],
         })
     return sorted(out, key=lambda x: (not (x["memory"] or x["proactive"]), x["name"]))
@@ -805,12 +805,12 @@ def save_chat_config(body: dict, root: str = ROOT, db_path: str | None = None) -
                     prof[k0] = _coerce_value(val, "")
                 sub_t, sub_k = _FLAT_SHADOWS[k0]
                 _nested_del(prof, [sub_t, sub_k])
-            elif len(segs) == 1 and k0 == "members":
+            elif len(segs) == 1 and k0 in ("members", "places"):  # "" leaves the key out
                 s = _coerce_value(val, "").strip()
                 if s:
-                    prof["members"] = s
+                    prof[k0] = s
                 else:
-                    prof.pop("members", None)
+                    prof.pop(k0, None)
             elif len(segs) == 1 and k0 == "stt_terms":
                 if not isinstance(val, list):
                     raise ValueError("stt_terms 必须是字符串数组")
@@ -1186,7 +1186,7 @@ def _secret_owner(name: str, cfg: dict):
 
 def save_secret(body: dict, root: str = ROOT, db_path: str | None = None) -> dict:
     """Store (or with `remove` delete) one credential in secrets/keys.toml: a model provider's API key,
-    a plugin's credential, or a source's manual-paste fallback cookie (Zhihu only; QR-only sites reject paste)."""
+    a plugin's credential, or a source's pasted credential (Zhihu's fallback cookie, 高德's key; QR-only sites reject paste)."""
     name = str(body.get("key") or "")
     with CONFIG_LOCK:
         cfg = load_config(os.path.join(root, "config.toml"))
