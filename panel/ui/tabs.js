@@ -275,7 +275,10 @@ const watchOps = x => `<td class="ops">${switchHtml(x.enabled, `onchange="toggle
 function renderPluginBody(d, pid, p) {
   if (p.reply_tool) {  // 高德地图 / Google 地图: what it does, and the chat's 常用地点 (one list for both)
     const places = d.profile?.places || "";
-    const both = Object.entries(d.plugins || {}).some(([id, x]) => id !== pid && x.reply_tool);
+    // the other map counts only when this chat could really use it: not paused here, on in 系统设定, has a Key
+    const usable = (id, x) => x.raw_enabled && state.config?.sources?.find(s => s.id === id)?.enabled !== false
+      && state.config?.available_plugins?.find(a => a.id === id)?.secrets_ready !== false;
+    const both = Object.entries(d.plugins || {}).some(([id, x]) => id !== pid && x.reply_tool && usable(id, x));
     return `<div class="muted">${esc(p.description || "")}${both ? "。两个地图都加了：国内的地点查高德，国外的查 Google" : ""}</div>
       <div class="set-list">${settingRow("chat", "places", { value: places, source: places ? "chat" : "none" },
         CHAT_SCHEMA.places)}</div>`;

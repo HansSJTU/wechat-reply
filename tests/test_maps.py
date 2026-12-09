@@ -135,6 +135,7 @@ class TestAmapTools(unittest.TestCase):
                            "steps": [{"road": "延安高架路"}, {"road": "延安高架路"}, {"road": []}, {"road": "沪渝高速"}]}]})})
         res = self.handlers()["map_route"]("人民广场", "上海虹桥站", "driving", "上海")
         self.assertEqual(f.calls[-1][1]["origin"], "121.475,31.232")
+        self.assertEqual(f.calls[-1][1]["extensions"], "all")  # base drops taxi_cost
         self.assertEqual(res, {"from": {"name": "人民广场", "address": "人民大道"},
                                "to": {"name": "上海虹桥站", "address": "申贵路1500号"}, "mode": "driving",
                                "distance_km": 18.2, "minutes": 41, "taxi_cost_yuan": "78", "traffic_lights": "9",
@@ -281,6 +282,7 @@ class TestGoogleMaps(unittest.TestCase):
             if body["pageSize"] == 1:  # finding the center
                 return json_response({"places": [gplace("King's Cross", 51.5308, -0.1238)]})
             self.assertIn("locationRestriction", body)
+            self.assertEqual(body["rankPreference"], "DISTANCE")
             return json_response({"places": [gplace("Far", 51.60, -0.12), gplace("Mid", 51.5330, -0.1238),
                                               gplace("Near", 51.5310, -0.1238)]})
         f = self.fake(places=places)
@@ -517,6 +519,14 @@ state.config.sources.find(s => s.id === "amap").enabled = true;
 d.plugins.google_maps = plug("google_maps");
 pg = viewPluginPage(d, "google_maps");
 must(pg.includes("还没填Google 地图的 Key") && pg.includes("国内的地点查高德"), "Google: no key, and both are on");
+must(!viewPluginPage(d, "amap").includes("国内的地点查高德"), "a keyless Google doesn't count as both");
+state.config.available_plugins.find(p => p.id === "google_maps").secrets_ready = true;
+must(viewPluginPage(d, "amap").includes("国内的地点查高德"), "Google with a key: both");
+d.plugins.google_maps.raw_enabled = false;
+must(!viewPluginPage(d, "amap").includes("国内的地点查高德"), "a paused Google doesn't count as both");
+d.plugins.google_maps.raw_enabled = true;
+state.config.sources.find(s => s.id === "google_maps").enabled = false;
+must(!viewPluginPage(d, "amap").includes("国内的地点查高德"), "Google off in 系统设定 doesn't count as both");
 must(!/undefined|NaN/.test(page + g + chat + cat + pg), "undefined in the page");
 """)
 

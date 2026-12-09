@@ -200,8 +200,9 @@ def route(origin: str, destination: str, mode: str = "driving", city: str = "", 
         if not plans:
             out["note"] = "高德没有给出公交方案（可能太近或太远，或者不在同一片公交网里）"
         return out
+    # The taxi fare comes back only with extensions=all (transit gives it either way).
     data = _get(f"/v3/direction/{mode}", {"origin": a["location"], "destination": b["location"],
-                                          "extensions": "base"}, timeout)
+                                          "extensions": "all" if mode == "driving" else "base"}, timeout)
     r = data.get("route") or {}
     paths = r.get("paths") or []
     if not paths:

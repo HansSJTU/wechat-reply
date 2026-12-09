@@ -268,10 +268,16 @@ class TestBuild(Base):
         self.assertEqual(name("wxid_same"), "阿三")  # 群昵称 equal to the own name
         self.assertEqual(name("wxid_gone"), "wxid_gone")  # lookup failed: the username, not cached
         self.assertEqual(t.contacts.member_name("wxid_mom", "wxid_mom"), "妈妈")  # not a group: the contact's name
+        lookups = lambda: sum(p.endswith("/members/wxid_mom") for _, p, _ in self.fake.calls)
+        self.assertEqual(lookups(), 1)  # the member record is cached per (group, member)
+        t.contacts.by_user["wxid_mom"] = {**t.contacts.by_user["wxid_mom"], "remark": "老妈子"}
+        self.assertEqual(name("wxid_mom"), "老妈子（老妈）")  # a new remark shows with no new lookup
         t.contacts.by_user.pop("wxid_mom")
-        self.assertEqual(name("wxid_mom"), "妈妈（老妈）")  # cached per (group, member)
-        t.contacts.invalidate_members(group_id="fam@chatroom")
         self.assertEqual(name("wxid_mom"), "妈妈昵称（老妈）")  # no longer saved: the own WeChat nickname
+        self.assertEqual(lookups(), 1)
+        t.contacts.invalidate_members(group_id="fam@chatroom")
+        name("wxid_mom")
+        self.assertEqual(lookups(), 2)  # a group event drops the cached record
 
     def test_quoted_member_is_named_like_a_sender(self):
         t = self.make(base_routes())
@@ -283,6 +289,9 @@ class TestBuild(Base):
         q = t.build({**common, "id": "q3", "appMessageType": 57, "body": "好的",
                      "quote": {"senderName": "小姨", "embeddedText": "周末聚餐"}})
         self.assertEqual(q["quote"]["sender"], "小姨")  # no senderId: the daemon's name as it is
+        q = t.build({**common, "id": "q5", "appMessageType": 57, "body": "好的",
+                     "quote": {"senderName": "老同学", "senderId": "wxid_gone", "embeddedText": "周末聚餐"}})
+        self.assertEqual(q["quote"]["sender"], "老同学")  # lookup failed (left, not a contact): not the bare id
         dm = t.build({**common, "threadId": "wxid_mom", "id": "q4", "appMessageType": 57, "body": "好的",
                       "quote": {"senderName": "小姨", "senderId": "wxid_aunt", "embeddedText": "周末聚餐"}})
         self.assertEqual(dm["quote"]["sender"], "小姨")  # a 1:1 chat looks up no group member

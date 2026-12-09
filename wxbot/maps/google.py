@@ -140,6 +140,7 @@ def _find(query: str, s: dict, limit: int, fields: tuple, bounds: dict | None = 
         body["languageCode"] = s["language"]
     if bounds:
         body["locationRestriction"] = {"rectangle": bounds}
+        body["rankPreference"] = "DISTANCE"  # else the top 20 by relevance can miss the nearest
     data = _post(PLACES, body, ",".join(fields), float(s["timeout_seconds"]))
     return [p for p in data.get("places") or [] if isinstance(p, dict)]
 

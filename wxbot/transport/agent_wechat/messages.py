@@ -94,9 +94,12 @@ def build_appmsg(ev: dict, msg: dict, body: str, *, me: str, my_names: set[str],
     if sub == 6:
         res["file"] = fetch_file_info(ev["message_id"], body)
     if (q := msg.get("quote")):
-        # the quoted sender named like a message's sender (原名（群昵称）); the daemon's senderName is the 群昵称
-        who = (member_name(ev["chat"], q["senderId"]) if ev["is_group"] and member_name and q.get("senderId")
-               else "") or q.get("senderName") or ""
+        # the quoted sender named like a message's sender (原名（群昵称）); the daemon's senderName is the 群昵称.
+        # A lookup that only got back the bare id (left the group, not a contact) loses to senderName.
+        sid = q.get("senderId") or ""
+        who = member_name(ev["chat"], sid) if ev["is_group"] and member_name and sid else ""
+        if not who or who == sid:
+            who = q.get("senderName") or who
         res["quote"] = {"sender": who, "text": quote_text(q, is_group=ev["is_group"]),
                         **({"sender_id": q["senderId"]} if q.get("senderId") else {})}
         res["text"] = body
