@@ -102,6 +102,22 @@ class TestLLM(unittest.TestCase):
         inp = llm.build_input([{"role": "user", "text": "[图片]", "image_path": "/nonexistent/deleted.jpg"}], 3)
         self.assertEqual(len(inp[0]["content"]), 1)
 
+    def test_messages_carry_send_time_in_chat_timezone(self):
+        t = 1765175520.0  # 2025-12-08 06:32 UTC
+        hist = [{"role": "user", "text": "张三：在吗", "image_path": None, "time": t},
+                {"role": "assistant", "text": "在的", "image_path": None, "time": t + 60}]
+        inp = llm.build_input(hist, 3, ZoneInfo("Asia/Shanghai"))
+        self.assertEqual(inp[0]["content"][0]["text"], "[12-08 14:32] 张三：在吗")
+        self.assertEqual(inp[1]["content"][0]["text"], "[12-08 14:33] 在的")
+        ny = llm.build_input(hist, 3, ZoneInfo("America/New_York"))  # the chat's zone, not the host's
+        self.assertEqual(ny[0]["content"][0]["text"], "[12-08 01:32] 张三：在吗")
+        self.assertEqual(llm.build_input([{"role": "user", "text": "hi"}], 3)[0]["content"][0]["text"], "hi")
+        body = {"output": [{"type": "message", "content": [{"type": "output_text", "text": "[12-08 14:40] 八分钟前"}]}]}
+        cfg = {"models": {"reply": {"use": "openai/gpt-6.2-sol"}}, "system_prompt": "x", "web_search": False}
+        with patch("ai.keys.get", return_value="k"), patch("httpx.post", return_value=json_response(body)) as post:
+            self.assertEqual(llm.reply(cfg, hist), "八分钟前")  # a copied stamp is not sent
+            self.assertIn(llm.STAMP_NOTE, post.call_args.kwargs["json"]["instructions"])
+
     def test_wechat_emoji(self):
         self.assertEqual(llm.wechat_emoji("好的👍🏻 哈哈😂❤️"), "好的[强] 哈哈[破涕为笑][爱心]")
         self.assertEqual(llm.wechat_emoji("🤦‍♂️ 🙏🏽"), "[捂脸] [合十]")
