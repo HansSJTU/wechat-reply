@@ -508,3 +508,45 @@ wxbot/
 - 依赖图里没有环了（第 1 步前是一个 20 个模块的大环）。
 - 函数内 import 只剩 `main.py` 按命令组装各部分（10 处），这正是 2.10 节说的「启动组装集中一处」。分层测试的白名单只剩 `main` 和 transport 按模式选实现这两类。
 - 568 个测试全过。面板实测：提醒与插件页的 4 个推送插件、2 个地图、技能都在各自分组；插件描述和 main 上正在跑的旧版面板逐字段对比，只有 `secrets_ready` 不同（worktree 里没有 `secrets/`），临时复制进来的技能描述完全一致。
+
+### 第 6 步：面板按资源拆分
+
+**后端**
+
+- `panel/agent_panel.py`（1,475 行）拆成 `panel/api/` 下按资源分的模块，外加 `panel/toml_edit.py`：
+  - `config`（系统设定和会话设置的视图与保存）、`chats`、`memory`、`reminders`、`plugins`、`skills`、`models`、`credentials`（API Key、插件凭据、站点登录检测、扫码登录与登出）、`stickers`、`usage`；
+  - `shared` 放大家都用的：面板的 `Store`、会话名表、解析后的会话配置（`request_context`）、等 bot 热加载生效（`wait_for_bot_sync`）；
+  - `toml_edit.py` 是原地改 `config.local.toml`（tomlkit，保留注释）和按点路径读写嵌套表。
+- 最大的模块是 `config.py`（318 行）。跨模块用到的辅助函数去掉了下划线（`shared.chat_name_map`、`toml_edit.coerce_value` 等），它们现在是模块的对外接口。
+- 每个模块在末尾声明自己的路由：`GET`（路径 → 处理查询参数的函数）和 `POST`（路径 → 处理 JSON 请求体的函数）。`panel/api/__init__.py` 汇总，`server.py` 不再列路由，只剩聊天页的三个。
+- 拆分用 AST 脚本完成，函数体原样搬走，只把跨模块的名字改成 `模块.名字`。测试里的 patch 目标改成实际读这个名字的模块（比如 `load_config` 现在分别被 `shared`、`chats`、`credentials`、`config` 读取）。`SAMPLES` 的路径原来基于 `__file__`，搬进 `api/` 后多退一级。
+
+**拆分中发现并修掉的问题**
+
+- 路由表在 import 时就存了函数对象。测试用 `patch.object(config_api, "save_system_config", …)` 把写入导到临时目录，但路由还在调原函数，于是按默认的 `root=ROOT` 写进了 worktree 自己的 `config.local.toml`。原来的 `server.py` 每次请求都现取 `agent_panel.X`，没有这个问题。
+- 修法：`api/__init__.py` 的 `_late` 让指向模块自身函数的路由在调用时才按名字查。新增测试 `test_every_route_is_one_modules_and_reaches_a_patched_handler`。
+- 再加一道保险：`tests/run.py` 在整轮测试前后对比仓库的 `config.toml` 和 `config.local.toml`，有变化就让整轮失败。bot 会热加载 `config.local.toml`，测试写错地方就等于改了线上 bot 的行为。
+
+**前端**
+
+- `config.js`（2,265 行）按关注点切成 7 个文件，仍是共享全局变量的普通 `<script>`，按原来的先后顺序加进 `index.html`：
+  - `logos.js`：厂商、站点、插件的 logo 和配色；
+  - `widgets.js`：字段元数据、各类编辑控件、卡片式布局的积木；
+  - `nav.js`：按条件显隐（schema 的 `when`）、折叠动画、子页推入推出；
+  - `autosave.js`：改了就存、写入排队、顶栏保存状态、密钥粘贴；
+  - `config.js`：各设置页本身（781 行）；
+  - `qr.js`：站点扫码登录；
+  - `contacts.js`：「+」添加会话的联系人选择器。
+- 切分前后逐行比对过：原文件的每一行都在、没有重复，新增的只有每个文件开头的说明注释。
+- `core.js` 里两处防加载顺序的 `typeof stopSourceQr === "function"` / `typeof finishNav === "function"` 删掉了。`qr.js` 里防 `fetch` / `window` 不存在的判断是给 Node 测试环境用的，保留。
+
+**和第 2.7 节设计不一样的地方**
+
+- 设计里写的是 `panel/api/features.py`，实际叫 `plugins.py`，另外多了 `credentials.py`、`usage.py`、`shared.py`：`features`、`skills`、`models` 这些名字和 wxbot 里的模块或局部变量重名，所以跨模块引用时用 `config_api`、`plugins_api` 这样的别名。
+- 「表单控件」没有建 `widgets/` 目录，只是一个 `widgets.js`：一个目录只放一个文件没有意义。
+- 「表单改由后端的 Schema 驱动」在 4c 已经做了能做的部分（取值范围、扁平别名），`schema.js` 里的页面布局保留，理由见 4c。
+
+**结果**
+
+- 569 个测试全过（新增 1 个）。
+- 面板实测：概览、模型与密钥 → DeepSeek 子页 → 高级设置折叠页 → 返回，媒体与内容（logo 正常）→ 小红书页关掉「图片识别」，写入的是 `[links.xhs] images = false`（测完删掉了），「+」联系人选择器能打开、能关掉。当前页面没有新的控制台错误。

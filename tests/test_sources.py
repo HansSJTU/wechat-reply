@@ -8,7 +8,8 @@ from unittest.mock import patch
 from helpers import isolate_keys, run_ui_js, temp_store
 
 from ai import keys
-from panel import agent_panel
+from panel.api import config as config_api
+from panel.api import credentials, shared
 from wxbot import sources
 from wxbot.core.paths import ROOT
 from wxbot.features import links
@@ -35,9 +36,9 @@ class TestSources(unittest.TestCase):
             f.write("[links]\nzhihu_enabled = true\n")
 
     def save(self, **body):
-        with patch("panel.agent_panel._chat_name_map", return_value={}), \
-             patch.object(agent_panel, "get_store", return_value=self.st):
-            return agent_panel.save_secret(body, root=self.root)
+        with patch("panel.api.shared.chat_name_map", return_value={}), \
+             patch.object(shared, "get_store", return_value=self.st):
+            return credentials.save_secret(body, root=self.root)
 
     def test_switch_follows_where_a_link_leads(self):
         self.assertEqual(sources.for_url("https://www.xiaohongshu.com/explore/abc").id, "xhs")
@@ -232,9 +233,9 @@ class TestSources(unittest.TestCase):
         runtime.record("zhihu", "知乎触发访问限制")
         bili.save_session("SESSDATA=bili_secret; bili_jct=bili_jct_secret", "bili_rt_SECRET")
         keys.set_value("openrouter_api_key", "sk-or-SECRET-1234")
-        with patch("panel.agent_panel._chat_name_map", return_value={}), \
-             patch.object(agent_panel, "get_store", return_value=self.st):
-            cfg = agent_panel.config_view(root=ROOT)
+        with patch("panel.api.shared.chat_name_map", return_value={}), \
+             patch.object(shared, "get_store", return_value=self.st):
+            cfg = config_api.config_view(root=ROOT)
         cfg_dump = json.dumps(cfg, ensure_ascii=False)
         for secret in ("bili_rt_SECRET", "bilibili_refresh_token", "bili_secret"):
             self.assertNotIn(secret, cfg_dump)

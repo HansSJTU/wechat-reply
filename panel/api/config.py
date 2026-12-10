@@ -1,0 +1,318 @@
+"""/agent 系统设定 and a chat's 设置: what the panel shows (`config_view`) and saving edits to
+config.local.toml (`save_system_config`, `save_chat_config`). The running bot hot-reloads the file."""
+import copy
+import os
+import tomllib
+
+from panel import toml_edit
+from panel.api import chats as chats_api
+from panel.api import models as models_api
+from panel.api import plugins as plugins_api
+from panel.api import shared
+from wxbot import features, sources
+from wxbot.core import schema
+from wxbot.core.config import CONFIG_LOCK, FLAT_KEYS, _merge, is_group_chat, load_config, write_local_config
+from wxbot.core.paths import ROOT
+from wxbot.core.store import CONFIG_APPLIED_KEY, SENDER_STATUS_KEY
+from wxbot.features import plugin_global_cfg, skills
+from wxbot.transport import base as transport_base
+
+
+def config_view(root: str = ROOT, db_path: str | None = None) -> dict:
+    """config.local.toml for the 系统设定 & 配置 views: parsed settings, config.toml defaults,
+    shared (global-only) merged/local/default views, the 系统插件 (content sources) with their login status,
+    and live bot hot-reload sync status."""
+    local_p, base_p = os.path.join(root, "config.local.toml"), os.path.join(root, "config.toml")
+    out: dict = {"path": local_p, "exists": os.path.exists(local_p), "local": {}, "defaults": {},
+                 "error": "", "mtime": None, "config_applied": None, "bot_running": False,
+                 "bot_synced": False, "bot_reload_error": "",
+                 "chat_names": {k: v.get("name") or k for k, v in shared.chat_name_map().items()}}
+    if os.path.exists(base_p):
+        with open(base_p, "rb") as f:
+            out["defaults"] = tomllib.load(f)
+    if out["exists"]:
+        out["mtime"] = os.path.getmtime(local_p)
+        with open(local_p, encoding="utf-8") as f:
+            raw = f.read()
+        try:
+            out["local"] = tomllib.loads(raw)
+        except tomllib.TOMLDecodeError as e:  # show the error rather than nothing
+            out["error"] = str(e)
+    shared_defaults = shared.strip_per_chat(out["defaults"])
+    # every registered plugin's settings show under [plugins.<id>], also the ones config.toml leaves out
+    shared_defaults["plugins"] = {**(shared_defaults.get("plugins") or {}),
+                                  **{p.id: plugin_global_cfg(shared_defaults, p.id) for p in features.attachables().values()}}
+    shared_local = shared.strip_per_chat(out["local"])
+    out["shared_defaults"] = shared_defaults
+    out["shared_local"] = shared_local
+    out["shared"] = _merge(copy.deepcopy(shared_defaults), copy.deepcopy(shared_local))
+    out["available_plugins"] = plugins_api.list_plugins()
+    out["skills"] = [skills.summary(sk) for sk in skills.all_skills().values()]
+    out["skill_limits"] = skills.LIMITS
+    out["flat_keys"] = {k: ".".join(v) for k, v in FLAT_KEYS.items()}  # a chat's flat key -> the setting it is
+    out["bounds"] = schema.bounds()  # each number's range, as wxbot/core/schema.py checks it
+    out["profile_count"] = len(out["local"].get("chat_profiles") or {})
+    st = shared.get_store(db_path)
+    out["chat_names"] = {**(st.get_state("chat_names", {}) or {}), **out["chat_names"]}
+    out["sources"] = [sources.descriptor(src, out["shared"], st) for src in sources.all_sources().values()]
+    profiles = out["local"].get("chat_profiles")
+    out["models"] = models_api.models_view(out["shared"], shared_local, shared_defaults,
+                                in_use=models_api.roles_in_use({**out["shared"], "chat_profiles": profiles or {}}),
+                                tests=st.get_state(models_api.MODEL_TESTS_KEY, {}))
+    out["plugin_secrets"] = {pl.id: [sources.secret_status(c) for c in pl.secrets] for pl in features.attachables().values() if pl.secrets}
+    out["sender"] = st.get_state(SENDER_STATUS_KEY)
+    out["transport"] = (out["shared"].get("wechat") or {}).get("transport") or transport_base.DEFAULT_KIND
+    applied = st.get_state(CONFIG_APPLIED_KEY)
+    if applied:
+        out["config_applied"] = applied
+        alive = out["bot_running"] = shared.pid_alive(applied["pid"])
+        if alive:
+            lm = applied.get("local_mtime") or 0.0
+            mtime_ok = (not out["mtime"]) or (lm + 1e-3 >= out["mtime"])
+            out["bot_synced"] = bool(applied.get("ok")) and mtime_ok
+            out["bot_reload_error"] = "" if applied.get("ok") else str(applied.get("error") or "")
+    return out
+
+
+# ---- Editable configuration (materialize to config.local.toml + live bot sync) ----
+
+_GROUP_ONLY_KEYS = {"group_prompt", "members", "judge_prompt", "mention_prompt",
+                    "auto_prompt", "summary_prompt", "group", "summary"}
+
+
+_FLAT_SHADOWS = FLAT_KEYS  # a chat profile's flat keys -> (table, key): reset both together
+
+
+def _plugin_table(cur) -> dict:
+    """A chat's `plugins.<id>` value as a table: `true` / missing -> enabled, `false` -> paused."""
+    return dict(cur) if isinstance(cur, dict) else {"enabled": cur is not False}
+
+
+def save_system_config(body: dict, root: str = ROOT, db_path: str | None = None) -> dict:
+    """Apply structured edits (`updates`, `resets`) to shared/system keys in `config.local.toml`."""
+    updates = body.get("updates") if body.get("updates") is not None else {}
+    resets = body.get("resets") if body.get("resets") is not None else []
+    if not isinstance(updates, dict) or not isinstance(resets, list):
+        raise ValueError("updates 必须是对象，resets 必须是数组")
+    if not updates and not resets:
+        raise ValueError("没有需要保存的更改")
+
+    with CONFIG_LOCK:
+        base_p, raw, old_local, defaults = toml_edit.read_local_and_base(root)
+        new_local = copy.deepcopy(old_local)
+
+        for path in resets:
+            segs = toml_edit.split_dotted(path)
+            if segs[0] == "chat_profiles":
+                raise ValueError("系统设定接口不能修改 chat_profiles")
+            toml_edit.nested_del(new_local, segs)
+
+        for path, val in updates.items():
+            segs = toml_edit.split_dotted(path)
+            if segs[0] == "chat_profiles":
+                raise ValueError("系统设定接口不能修改 chat_profiles")
+            def_val = toml_edit.nested_get(defaults, segs)
+            if def_val is None and len(segs) == 3 and segs[0] == "plugins":
+                def_val = plugins_api.plugin_defaults(defaults, segs[1]).get(segs[2])
+            coerced = toml_edit.coerce_value(val, def_val)
+            toml_edit.nested_set(new_local, segs, coerced)
+
+        new_raw = toml_edit.patch_toml_text(raw, new_local)
+        mtime = write_local_config(new_raw, base_path=base_p)
+
+    st = shared.get_store(db_path)
+    sync = shared.wait_for_bot_sync(st, mtime)
+    return {"ok": True, "config": config_view(root=root, db_path=db_path), **sync}
+
+
+def _simplify_feature_val(val):
+    """Collapse `{enabled: b}` with no extra overrides to plain bool `b`."""
+    if isinstance(val, dict):
+        keys = set(val.keys())
+        if keys <= {"enabled"}:
+            return bool(val.get("enabled", True))
+    return val
+
+
+def save_chat_config(body: dict, root: str = ROOT, db_path: str | None = None) -> dict:
+    """Apply structured edits (`watch_list`, `updates`, `resets`) to one chat's profile in `config.local.toml`."""
+    chat = (body.get("chat") or "").strip()
+    if not chat:
+        raise ValueError("chat 不能为空")
+    updates = body.get("updates") if body.get("updates") is not None else {}
+    resets = body.get("resets") if body.get("resets") is not None else []
+    has_watch = "watch_list" in body and body["watch_list"] is not None
+    if not isinstance(updates, dict) or not isinstance(resets, list):
+        raise ValueError("updates 必须是对象，resets 必须是数组")
+    if not updates and not resets and not has_watch:
+        raise ValueError("没有需要保存的更改")
+
+    st = shared.get_store(db_path)
+    known = shared.chat_name_map()
+    bot_names = st.get_state("chat_names", {}) or {}
+    info = known.get(chat) or {}
+    name = info.get("name") or bot_names.get(chat) or chat
+    is_group = bool(info["is_group"]) if "is_group" in info else is_group_chat(chat)
+
+    def _check_scope(segs: list[str]):
+        if not is_group and segs[0] in _GROUP_ONLY_KEYS:
+            raise ValueError(f"单聊会话不支持群聊专属配置项：{'.'.join(segs)}")
+
+    with CONFIG_LOCK:
+        base_p, raw, old_local, defaults = toml_edit.read_local_and_base(root)
+        new_local = copy.deepcopy(old_local)
+        prof_table = new_local.get("chat_profiles")
+        if not isinstance(prof_table, dict):
+            prof_table = {}
+        prof_key, _ = chats_api.profile_key_for(chat, prof_table, st, known, bot_names)
+        prof = copy.deepcopy(prof_table.get(prof_key)) if isinstance(prof_table.get(prof_key), dict) else {}
+
+        # Optional top-level watch_list update (chats / mention / listen / "")
+        if has_watch:
+            wl = str(body["watch_list"]).strip()
+            if wl not in ("", "chats", "mention", "listen"):
+                raise ValueError(f"无效的监听列表：{wl!r}")
+            drop_tokens = {chat}
+            if name and name != chat:
+                drop_tokens.add(name)
+            for list_name in ("chats", "mention", "listen"):
+                if list_name in new_local and isinstance(new_local[list_name], list):
+                    cleaned = [x for x in new_local[list_name] if x not in drop_tokens]
+                    if cleaned:
+                        new_local[list_name] = cleaned
+                    else:
+                        new_local.pop(list_name, None)
+            if wl:
+                cur_list = list(new_local.get(wl) or [])
+                if chat not in cur_list:
+                    cur_list.append(chat)
+                new_local[wl] = cur_list
+
+        # Resets within this chat's profile
+        for path in resets:
+            segs = toml_edit.split_dotted(path)
+            _check_scope(segs)
+            if len(segs) == 1 and segs[0] in _FLAT_SHADOWS:
+                prof.pop(segs[0], None)
+                sub_t, sub_k = _FLAT_SHADOWS[segs[0]]
+                toml_edit.nested_del(prof, [sub_t, sub_k])
+            elif segs[0] == "plugins" and len(segs) in (2, 3):
+                ptbl = prof.get("plugins") or {}
+                if len(segs) == 2:
+                    ptbl.pop(segs[1], None)
+                elif isinstance(ptbl.get(segs[1]), dict):
+                    ptbl[segs[1]].pop(segs[2], None)
+                    ptbl[segs[1]] = _simplify_feature_val(ptbl[segs[1]])
+                if not ptbl:
+                    prof.pop("plugins", None)
+            elif segs == ["emoji", "send_enabled"] and isinstance(prof.get("emoji"), bool):
+                prof.pop("emoji", None)
+            else:
+                toml_edit.nested_del(prof, segs)
+
+        # Updates within this chat's profile
+        for path, val in updates.items():
+            segs = toml_edit.split_dotted(path)
+            _check_scope(segs)
+            k0 = segs[0]
+            if len(segs) == 1 and k0 in _FLAT_SHADOWS:
+                if k0 == "search_location":
+                    if not isinstance(val, dict):
+                        raise ValueError("search_location 必须是表")
+                    clean_loc = {str(k): toml_edit.coerce_value(v) for k, v in val.items()
+                                 if v is not None and str(v).strip() != ""}
+                    prof["search_location"] = clean_loc
+                else:
+                    prof[k0] = toml_edit.coerce_value(val, "")
+                sub_t, sub_k = _FLAT_SHADOWS[k0]
+                toml_edit.nested_del(prof, [sub_t, sub_k])
+            elif len(segs) == 1 and k0 in ("members", "places"):  # "" leaves the key out
+                s = toml_edit.coerce_value(val, "").strip()
+                if s:
+                    prof[k0] = s
+                else:
+                    prof.pop(k0, None)
+            elif len(segs) == 1 and k0 == "stt_terms":
+                if not isinstance(val, list):
+                    raise ValueError("stt_terms 必须是字符串数组")
+                terms = [str(x).strip() for x in val if str(x).strip()]
+                if terms:
+                    prof["stt_terms"] = terms
+                else:
+                    prof.pop("stt_terms", None)
+            elif len(segs) == 1 and k0 == "location":
+                if not isinstance(val, dict):
+                    raise ValueError("location 必须是表")
+                clean_geo = {}
+                for gk, gv in val.items():
+                    if gv is None or (isinstance(gv, str) and not gv.strip()):
+                        continue
+                    if gk in ("lat", "lon"):
+                        try:
+                            clean_geo[gk] = float(gv)
+                        except (TypeError, ValueError):
+                            raise ValueError(f"location.{gk} 必须是数字") from None
+                    else:
+                        clean_geo[str(gk)] = toml_edit.coerce_value(gv)
+                if clean_geo:
+                    prof["location"] = clean_geo
+                else:
+                    prof.pop("location", None)
+            elif k0 == "plugins" and len(segs) in (2, 3):
+                pid = segs[1]
+                ptbl = prof.setdefault("plugins", {})
+                if len(segs) == 3:
+                    default = plugins_api.plugin_defaults(defaults, pid).get(segs[2])
+                    nxt = {**_plugin_table(ptbl.get(pid)), segs[2]: toml_edit.coerce_value(val, default)}
+                elif isinstance(val, bool):
+                    nxt = {**_plugin_table(ptbl.get(pid)), "enabled": val}
+                elif isinstance(val, dict):
+                    nxt = toml_edit.coerce_value(val, plugins_api.plugin_defaults(defaults, pid))
+                else:
+                    raise ValueError(f"plugins.{pid} 必须是布尔值或表")
+                ptbl[pid] = _simplify_feature_val(nxt)
+            elif len(segs) >= 2 and k0 in ("llm", "group", "summary", "emoji", "models"):
+                if isinstance(prof.get(k0), bool):  # `emoji = true/false` is short for its send_enabled
+                    prof[k0] = {"send_enabled": prof[k0]}
+                def_v = toml_edit.nested_get(defaults, segs)
+                coerced = toml_edit.coerce_value(val, def_v)
+                toml_edit.nested_set(prof, segs, coerced)
+            else:
+                def_v = None
+                if len(segs) == 1 and k0 in ("timezone", "quiet_hours"):
+                    def_v = toml_edit.nested_get(defaults, ["proactive", k0])
+                coerced = toml_edit.coerce_value(val, def_v)
+                toml_edit.nested_set(prof, segs, coerced)
+
+        if prof:
+            prof_table[prof_key] = prof
+            new_local["chat_profiles"] = prof_table
+        else:
+            prof_table.pop(prof_key, None)
+            if prof_table:
+                new_local["chat_profiles"] = prof_table
+            else:
+                new_local.pop("chat_profiles", None)
+
+        comments = {("chat_profiles", prof_key): name} if (name and name != prof_key) else {}
+        new_raw = toml_edit.patch_toml_text(raw, new_local, header_comments=comments)
+        mtime = write_local_config(new_raw, base_path=base_p)
+
+    sync = shared.wait_for_bot_sync(st, mtime)
+    fresh_cfg = load_config(base_p) if os.path.exists(base_p) else new_local
+    return {
+        "ok": True,
+        "detail": chats_api.get_chat_detail(chat, cfg=fresh_cfg, db_path=db_path),
+        "config": config_view(root=root, db_path=db_path),
+        **sync,
+    }
+
+
+# ---- routes (panel/server.py): GET handlers take the query, POST handlers the JSON body
+GET = {
+    "/api/agent/config": lambda q: config_view(),
+}
+POST = {
+    "/api/agent/config/system": save_system_config,
+    "/api/agent/config/chat": save_chat_config,
+}

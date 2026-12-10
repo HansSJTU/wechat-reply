@@ -20,6 +20,8 @@ import pypdf
 from fake_transport import fake_transport
 from helpers import close_panel_store
 
+from panel.api import config as config_api
+from panel.api import shared
 from wxbot.core import config as cfg_mod
 from wxbot.core.paths import ROOT
 from wxbot.core.store import Store
@@ -894,7 +896,6 @@ class TestWeChatFiles(unittest.TestCase):
                          [("找到文件", "ok"), ("读取文件", "ok"), ("写简介", "ok")])
 
     def test_validate_files_config_and_panel_save(self):
-        from panel import agent_panel
 
         self.addCleanup(close_panel_store)
         base = cfg_mod.load_config(os.path.join(ROOT, "config.toml"))
@@ -908,9 +909,9 @@ class TestWeChatFiles(unittest.TestCase):
         db_p = os.path.join(self.tmp.name, "panel.db")
         st = Store(db_p)
         self.addCleanup(st.db.close)
-        with patch.object(agent_panel, "_chat_name_map", return_value={}), \
-             patch.object(agent_panel, "get_store", return_value=st):
-            res = agent_panel.save_system_config(
+        with patch.object(shared, "chat_name_map", return_value={}), \
+             patch.object(shared, "get_store", return_value=st):
+            res = config_api.save_system_config(
                 {"updates": {"files.kinds": ["pdf", "docx"], "files.max_bytes": 10_000_000, "files.summary": False}},
                 root=self.tmp.name, db_path=db_p,
             )

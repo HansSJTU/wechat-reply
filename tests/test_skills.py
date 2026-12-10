@@ -16,7 +16,10 @@ from unittest.mock import patch
 from fake_transport import fake_transport
 from helpers import run_ui_js, temp_store
 
-from panel import agent_panel
+from panel.api import config as config_api
+from panel.api import plugins as plugins_api
+from panel.api import shared
+from panel.api import skills as skills_api
 from wxbot import features
 from wxbot.core import paths
 from wxbot.core.config import validate_config
@@ -290,8 +293,8 @@ class TestSkillsPanel(SkillCase):
         with open(os.path.join(self.cfgroot, "config.toml"), "w", encoding="utf-8") as f:
             f.write("[llm]\nsystem_prompt = \"sys\"\n")
         _, self.st = temp_store(self)
-        for p in (patch("panel.agent_panel._chat_name_map", return_value={}),
-                  patch.object(agent_panel, "get_store", return_value=self.st)):
+        for p in (patch("panel.api.shared.chat_name_map", return_value={}),
+                  patch.object(shared, "get_store", return_value=self.st)):
             p.start()
             self.addCleanup(p.stop)
 
@@ -303,56 +306,56 @@ class TestSkillsPanel(SkillCase):
             return tomllib.load(f)
 
     def test_create_attach_save_and_delete(self):
-        r = self.call(agent_panel.mutate_skill, action="create", name="home-recipes", title="家常菜谱",
+        r = self.call(skills_api.mutate_skill, action="create", name="home-recipes", title="家常菜谱",
                       description="问菜时用", body="正文")
         self.assertEqual(r["skill"]["id"], "skill-home-recipes")
         self.assertEqual([s["name"] for s in r["config"]["skills"]], ["home-recipes"])
         self.assertIn("skill-home-recipes", [p["id"] for p in r["config"]["available_plugins"]])
-        r = self.call(agent_panel.mutate_chat_plugin, action="add", chat=CHAT, plugin="skill-home-recipes")
+        r = self.call(plugins_api.mutate_chat_plugin, action="add", chat=CHAT, plugin="skill-home-recipes")
         self.assertTrue(r["detail"]["plugins"]["skill-home-recipes"]["enabled"])
         self.assertFalse(r["detail"]["proactive_enabled"])
-        self.call(agent_panel.mutate_chat_plugin, action="add", chat="wxid_b", plugin="skill-home-recipes")
-        self.call(agent_panel.save_chat_config, chat="wxid_b", updates={"plugins.amap": True})
-        r = self.call(agent_panel.mutate_skill, action="write_file", name="home-recipes", path="a.md", text="资料")
+        self.call(plugins_api.mutate_chat_plugin, action="add", chat="wxid_b", plugin="skill-home-recipes")
+        self.call(config_api.save_chat_config, chat="wxid_b", updates={"plugins.amap": True})
+        r = self.call(skills_api.mutate_skill, action="write_file", name="home-recipes", path="a.md", text="资料")
         self.assertEqual(r["skill"]["files"], [{"path": "a.md", "size": 6}])
-        self.assertEqual(agent_panel.get_skill_file("home-recipes", "a.md")["text"], "资料")
+        self.assertEqual(skills_api.get_skill_file("home-recipes", "a.md")["text"], "资料")
         with self.assertRaises(ValueError):
-            agent_panel.get_skill_file("home-recipes", "../../cfg/config.toml")
+            skills_api.get_skill_file("home-recipes", "../../cfg/config.toml")
         with self.assertRaises(ValueError):
-            self.call(agent_panel.mutate_skill, action="save", name="home-recipes", title="", description="", body="x")
-        r = self.call(agent_panel.mutate_skill, action="delete", name="home-recipes")
+            self.call(skills_api.mutate_skill, action="save", name="home-recipes", title="", description="", body="x")
+        r = self.call(skills_api.mutate_skill, action="delete", name="home-recipes")
         self.assertTrue(os.listdir(os.path.join(self.root, ".trash"))[0].startswith("home-recipes-"))
         profs = self.local()["chat_profiles"]
         self.assertNotIn("plugins", profs[CHAT])
         self.assertEqual(profs["wxid_b"]["plugins"], {"amap": True})
         self.assertEqual(r["config"]["skills"], [])
         with self.assertRaises(ValueError):
-            agent_panel.get_skill("home-recipes")
+            skills_api.get_skill("home-recipes")
 
     def test_an_unusable_skill_opens_and_is_fixed_from_its_page(self):
         self.put("half", {"SKILL.md": "---\nname: half\n---\n正文"})
-        got = agent_panel.get_skill("half")
+        got = skills_api.get_skill("half")
         self.assertEqual(set(got), {"skill"})  # no top-level error: the request worked
         self.assertIn("description", got["skill"]["error"])
-        r = self.call(agent_panel.mutate_skill, action="save", name="half", title="", description="问半个时用", body="正文")
+        r = self.call(skills_api.mutate_skill, action="save", name="half", title="", description="问半个时用", body="正文")
         self.assertEqual(r["skill"]["error"], "")
         self.assertIn("skill-half", [p["id"] for p in r["config"]["available_plugins"]])
 
     def test_import_paths(self):
-        r = self.call(agent_panel.mutate_skill, action="import", files={"SKILL.md": MD})
+        r = self.call(skills_api.mutate_skill, action="import", files={"SKILL.md": MD})
         self.assertEqual((r["skill"]["name"], r["skipped"]), ("home-recipes", []))
         z = io.BytesIO()
         with zipfile.ZipFile(z, "w") as zf:
             zf.writestr("SKILL.md", MD.replace("home-recipes", "zipped"))
             zf.writestr("x.exe", "MZ")
-        r = self.call(agent_panel.mutate_skill, action="import", zip=base64.b64encode(z.getvalue()).decode())
+        r = self.call(skills_api.mutate_skill, action="import", zip=base64.b64encode(z.getvalue()).decode())
         self.assertEqual((r["skill"]["name"], r["skipped"]), ("zipped", ["x.exe"]))
-        r = self.call(agent_panel.mutate_skill, action="import",
+        r = self.call(skills_api.mutate_skill, action="import",
                       files={"dir/SKILL.md": MD.replace("home-recipes", "dir"), "dir/a.md": "a", "dir/b.png": None})
         self.assertEqual((r["skill"]["name"], r["skipped"]), ("dir", ["dir/b.png"]))
         for body in ({"zip": "!!"}, {}, {"files": {"SKILL.md": "no front matter"}}):
             with self.assertRaises(ValueError):
-                self.call(agent_panel.mutate_skill, action="import", **body)
+                self.call(skills_api.mutate_skill, action="import", **body)
 
     def test_try_a_sentence_runs_the_tools_and_sends_nothing(self):
         self.put("home-recipes", {"SKILL.md": MD, "recipes.md": "红烧肉"})
@@ -367,8 +370,8 @@ class TestSkillsPanel(SkillCase):
                 kw["tool_handlers"]["read_skill_file"](name="home-recipes", path="../x.md", offset=None)
             return "做红烧肉吧"
 
-        with patch("panel.agent_panel.prompts.reply", side_effect=fake_reply):
-            r = agent_panel.test_skill({"chat": "wxid_new", "name": "home-recipes", "text": "今晚吃什么"}, cfg=cfg)
+        with patch("panel.api.skills.prompts.reply", side_effect=fake_reply):
+            r = skills_api.test_skill({"chat": "wxid_new", "name": "home-recipes", "text": "今晚吃什么"}, cfg=cfg)
         self.assertEqual(r["reply"], "做红烧肉吧")
         self.assertEqual([(c["tool"], c.get("chars"), "error" in c) for c in r["calls"]],
                          [("use_skill", len(skills.get("home-recipes").body), False), ("read_skill_file", 3, False),
@@ -376,14 +379,14 @@ class TestSkillsPanel(SkillCase):
         self.assertEqual((seen["text"], seen["max_tool_rounds"]), ("今晚吃什么", 4))
         self.assertIn("home-recipes（家常菜谱）", seen["extra"])
         with self.assertRaises(ValueError):
-            agent_panel.test_skill({"chat": CHAT, "name": "nope", "text": "x"}, cfg=cfg)
+            skills_api.test_skill({"chat": CHAT, "name": "nope", "text": "x"}, cfg=cfg)
 
     def test_pages_render(self):
         for i, name in enumerate(["a1", "a2", "a3", "a4", "a5", "a6"]):
             self.put(name, {"SKILL.md": f"---\nname: {name}\ntitle: 技能{i}\ndescription: 用法{i}\n---\n正文{i}"})
         self.put("pdf", {"SKILL.md": "---\nname: pdf\ndescription: PDF\n---\nx", "run.sh": "x"})
         self.put("zz-bad", {"SKILL.md": "---\nname: zz-bad\n---\nx"})
-        cfg = agent_panel.config_view(root=self.cfgroot)
+        cfg = config_api.config_view(root=self.cfgroot)
         detail = skills.detail(skills.get("a1"))
         run_ui_js(self, f"""
 state.config = {json.dumps(cfg, ensure_ascii=False)};
@@ -440,9 +443,9 @@ class TestSkillPageActions(SkillCase):
     def test_buttons_drafts_and_late_answers(self):
         self.put("a1", {"SKILL.md": "---\nname: a1\ntitle: 菜\ndescription: 用法\n---\n保存过的正文", "chef's-notes.md": "笔记"})
         _, st = temp_store(self)
-        with patch("panel.agent_panel._chat_name_map", return_value={}), patch.object(agent_panel, "get_store", return_value=st):
-            cfg = agent_panel.config_view(root=self.data)
-        detail = agent_panel.get_skill("a1")["skill"]
+        with patch("panel.api.shared.chat_name_map", return_value={}), patch.object(shared, "get_store", return_value=st):
+            cfg = config_api.config_view(root=self.data)
+        detail = skills_api.get_skill("a1")["skill"]
         run_ui_js(self, f"""
 const unesc = s => s.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 const els = {{}};

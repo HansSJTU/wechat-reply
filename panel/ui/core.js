@@ -130,7 +130,7 @@ async function flip(input, save) {
 }
 
 // The floating bubble for messages (errors, 已恢复默认, a login check…), centered at the bottom of the content
-// pane. A setting's own save says so in the top-right status instead (saved() in config.js).
+// pane. A setting's own save says so in the top-right status instead (saved() in autosave.js).
 function toast(msg, { ms = 2400 } = {}) {
   const el = $("#toast");
   const main = document.querySelector("main")?.getBoundingClientRect();
@@ -241,7 +241,7 @@ async function selectSystem(tab = state.sysTab) {
   if (!SYS_CATS.some(c => c.id === tab)) tab = "overview";
   const switching = state.view !== "system" || state.sysTab !== tab;
   if (switching && !confirmLeaveDirty()) return false;
-  if (switching && typeof stopSourceQr === "function") stopSourceQr();
+  if (switching) stopSourceQr();
   Object.assign(state, { view: "system", shown: null, sysTab: tab, ...(switching && { sub: null, fold: null, subParent: null }) });
   store("agentSysTab", tab);
   renderSidebar();
@@ -309,7 +309,7 @@ function sysNavClick(id) {
 
 // #body layout mode: default (padded scrollable), chatmode (flex log), sysmode (split Apple Settings), formmode (centered Apple form)
 function bodyEl(mode = "") {
-  if (typeof finishNav === "function") finishNav();  // a page transition (config.js) ends when anything redraws
+  finishNav();  // a page transition (nav.js) ends when anything redraws
   const b = $("#body");
   b.classList.toggle("chatmode", mode === "chatmode");
   b.classList.toggle("sysmode", mode === "sysmode");
@@ -333,7 +333,7 @@ function sysCategoryBadges(c) {
 }
 
 // each category's pane; 表情包库 and 用量统计 are wider (a card grid, charts and tables). Each looks its view
-// up when called: config.js, overview.js and stickers.js load after this file.
+// up when called: the settings scripts, overview.js and stickers.js load after this file.
 const SYS_VIEWS = {
   overview: () => overviewHtml(),
   models: c => viewSystemModels(c),

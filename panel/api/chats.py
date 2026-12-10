@@ -1,0 +1,176 @@
+"""/agent's chat list, the WeChat directory to add one from, a chat's detail page, and its 开启 switch."""
+import datetime
+import time
+
+from panel import chat_view
+from panel.api import models as models_api
+from panel.api import plugins as plugins_api
+from panel.api import shared
+from wxbot import transport
+from wxbot.core.config import (chat_group_cfg, chat_llm_cfg, chat_memory_enabled, chat_proactive_enabled, chat_profile,
+                               chat_quiet_hours, chat_timezone, is_group_chat, load_config)
+from wxbot.core.store import PROFILE_IDS_KEY, Store
+from wxbot.features import chat_attached_plugins, chat_plugin_cfg
+from wxbot.features.memory import MemoryManager
+
+
+def list_chats(cfg: dict | None = None, db_path: str | None = None) -> list[dict]:
+    cfg, st, profiles, known, bot_names = shared.request_context(cfg, db_path)
+
+    # Include chats from profiles, top-level watch lists, and any chat with facts/reminders/watch_items in DB
+    by_name = {**{n: c for c, n in bot_names.items() if n},
+               **{v["name"]: k for k, v in known.items() if v.get("name")}}
+    extra_ids = set(profiles)
+    for lk in ("chats", "mention", "listen"):
+        for item in (cfg.get(lk) or []):
+            s = str(item or "").strip()
+            if s:
+                extra_ids.add(s if s in known or s in bot_names else by_name.get(s, s))
+    with st.lock:
+        for tbl in ("memory_facts", "memory_episodes", "reminders", "watch_items", "proactive_log"):
+            for (c,) in st.db.execute(f"select distinct chat from {tbl}").fetchall():
+                extra_ids.add(c)
+
+    out = []
+    for cid in sorted(extra_ids):
+        info = known.get(cid) or {}
+        name = info.get("name") or bot_names.get(cid) or cid
+        is_group = bool(info["is_group"]) if "is_group" in info else is_group_chat(cid)
+        prof = profiles.get(cid) or {}
+        tz = chat_timezone(cfg, cid, resolved=profiles)
+        qh = chat_quiet_hours(cfg, cid, resolved=profiles)
+        on_row = st.enabled(cid)
+        on = (bool(on_row) if on_row is not None
+              else (bool(info["on"]) if "on" in info else chat_view._default_on(cfg, cid, name)))
+        facts_n = len(st.list_facts(cid, status="active"))
+        rems_n = len(st.list_reminders(cid, status="pending"))
+        attached_p = chat_attached_plugins(cfg, cid, resolved=profiles)
+        out.append({
+            "chat": cid,
+            "name": name,
+            "is_group": is_group,
+            "on": on,
+            "memory": bool(prof.get("memory", False)),
+            "proactive": bool(prof.get("proactive", False)),
+            "timezone": tz.key,
+            "quiet_hours": list(qh),
+            "location": prof.get("location") or {},
+            "facts_count": facts_n,
+            "reminders_count": rems_n,
+            "plugins": attached_p,
+            "plugins_count": len(attached_p),
+            # the attached ones that actually run: not paused, and the chat has 主动消息 on (a reply tool needs none)
+            "plugins_active": [p for p in attached_p if chat_plugin_cfg(cfg, cid, p, resolved=profiles)["enabled"]],
+        })
+    return sorted(out, key=lambda x: (not (x["memory"] or x["proactive"]), x["name"]))
+
+
+def chat_directory(cfg: dict | None = None, fetch=None) -> dict:
+    """The bot account's chats for the 「+」 picker: `{"chats": [{chat, name, is_group, at, watched}], "error"}`.
+    Read live from the transport (`wxbot.transport.chat_directory`); `watched`: already in chats / mention / listen."""
+    cfg = cfg or load_config()
+    fetch = fetch or transport.chat_directory
+    try:
+        rows = fetch(cfg)
+    except SystemExit as e:  # the transports' setup errors (no account, daemon unreachable)
+        return {"chats": [], "error": str(e)}
+    except Exception as e:
+        return {"chats": [], "error": f"读取微信通讯录失败：{e}"}
+    wanted = {str(w).strip() for k in ("chats", "mention", "listen") for w in (cfg.get(k) or [])}
+    return {"chats": [{**r, "watched": r["chat"] in wanted or r["name"] in wanted} for r in rows], "error": None}
+
+
+def profile_key_for(chat: str, local_profiles: dict, st: Store, known: dict, bot_names: dict) -> tuple[str, bool]:
+    """Find the existing key in `config.local.toml`'s `[chat_profiles]` that represents `chat`, else `(chat, False)`."""
+    if not isinstance(local_profiles, dict):
+        return chat, False
+    if chat in local_profiles:
+        return chat, True
+    bot_ids = st.get_state(PROFILE_IDS_KEY, {}) or {}
+    by_name = {**{n: c for c, n in bot_names.items() if n},
+               **{v["name"]: k for k, v in known.items() if v.get("name")}}
+    for k in local_profiles:
+        targets = bot_ids[k] if k in bot_ids else [k if k in known else by_name.get(k, k)]
+        if targets == [chat]:
+            return k, True
+    return chat, False
+
+
+def get_chat_detail(chat: str, cfg: dict | None = None, db_path: str | None = None) -> dict:
+    cfg, st, profiles, known, bot_names = shared.request_context(cfg, db_path)
+    info = known.get(chat) or {}
+    name = info.get("name") or bot_names.get(chat) or chat
+    is_group = bool(info["is_group"]) if "is_group" in info else is_group_chat(chat)
+    tz = chat_timezone(cfg, chat, resolved=profiles)
+    prof = chat_profile(cfg, chat, resolved=profiles)
+    mem = MemoryManager(cfg, st, profiles=profiles)
+    on_row = st.enabled(chat)
+    on = (bool(on_row) if on_row is not None
+          else (bool(info["on"]) if "on" in info else chat_view._default_on(cfg, chat, name)))
+
+    def _fmt_ts(ts, zone=None):
+        if not ts:
+            return ""
+        return datetime.datetime.fromtimestamp(ts, zone).strftime("%Y-%m-%d %H:%M")
+
+    # Panel audit timestamps follow the host clock; chat-scoped schedules/expiry dates stay in the chat's timezone.
+    facts = [{**f, "updated_local": _fmt_ts(f["updated_at"]), "valid_until_local": _fmt_ts(f["valid_until"], tz)}
+             for f in st.list_facts(chat, status=None)]
+    episodes = st.list_episodes(chat, limit=80)
+    reminders = [{**r, "trigger_local": _fmt_ts(r["trigger_at"], tz), "last_fired_local": _fmt_ts(r["last_fired_at"])}
+                 for r in st.list_reminders(chat, status=None, limit=120)]
+    watch_items = st.list_watch_items(chat)
+    logs = [{**l, "time_local": _fmt_ts(l["created_at"])} for l in st.list_proactive_log(chat, limit=120)]
+    eff_grp = chat_group_cfg(cfg, chat, resolved=profiles) if is_group else (cfg.get("group") or {})
+    return {
+        "chat": chat,
+        "name": name,
+        "is_group": is_group,
+        "on": on,
+        "timezone": tz.key,
+        "quiet_hours": list(chat_quiet_hours(cfg, chat, resolved=profiles)),
+        "profile": prof,
+        "bot_names": list(eff_grp.get("names") or []),
+        "reply_role": models_api.with_test(
+            models_api.role_view(
+                chat_llm_cfg(cfg, chat, resolved=profiles), "reply",
+                (prof.get("models") or {}).get("reply") if isinstance(prof.get("models"), dict) else None,
+                (cfg.get("models") or {}).get("reply")),
+            (st.get_state(models_api.MODEL_TESTS_KEY, {}) or {}).get(models_api.test_key("reply", chat))),
+        "memory_enabled": chat_memory_enabled(cfg, chat, resolved=profiles),
+        "proactive_enabled": chat_proactive_enabled(cfg, chat, resolved=profiles),
+        "available_plugins": plugins_api.list_plugins(),
+        "plugins": plugins_api.chat_plugins(cfg, chat, prof, profiles, st=st),
+        "facts": facts,
+        "episodes": episodes,
+        "reminders": reminders,
+        "watch_items": watch_items,
+        "proactive_log": logs,
+        "cursor": st.memory_cursor(chat),
+        "prompt_preview": mem.prompt_context(chat, allow_write_reminders=True),
+    }
+
+
+def set_chat_switch(body: dict, db_path: str | None = None) -> dict:
+    """Toggle a chat's live 开启 / 关闭 state in bot.db (takes effect immediately)."""
+    chat = (body.get("chat") or "").strip()
+    if not chat:
+        raise ValueError("chat 不能为空")
+    on = bool(body.get("on"))
+    now = time.time()
+    st = shared.get_store(db_path)
+    st.set_enabled(chat, on, now)
+    if on:
+        st.set_history_floor(chat, now)
+    return {"ok": True, "chat": chat, "on": on}
+
+
+# ---- routes (panel/server.py): GET handlers take the query, POST handlers the JSON body
+GET = {
+    "/api/agent/chats": lambda q: {"chats": list_chats()},
+    "/api/agent/directory": lambda q: chat_directory(),
+    "/api/agent/chat": lambda q: get_chat_detail(q.get("c", "")),
+}
+POST = {
+    "/api/agent/chat_switch": set_chat_switch,
+}

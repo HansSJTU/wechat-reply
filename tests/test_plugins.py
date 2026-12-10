@@ -10,7 +10,9 @@ from zoneinfo import ZoneInfo
 
 from helpers import close_panel_store, run_ui_js, temp_store
 
-from panel import agent_panel
+from panel.api import chats as chats_api
+from panel.api import config as config_api
+from panel.api import plugins as plugins_api
 from wxbot import features
 from wxbot.core import config
 from wxbot.core.paths import ROOT
@@ -563,14 +565,14 @@ market = { enabled = true, symbols = ["VOO"] }
                 "family@chatroom": {"chat": "family@chatroom", "name": "亲友群", "is_group": True, "on": True},
             }
             cfg0 = config.load_config(base_p)
-            with patch("panel.agent_panel._chat_name_map", return_value=known):
+            with patch("panel.api.shared.chat_name_map", return_value=known):
                 # Initial state: commute has no plugins attached; family has weather+market
-                self.assertEqual(list(agent_panel.get_chat_detail("commute@chatroom", cfg=cfg0, db_path=dbp)["plugins"]), [])
-                self.assertEqual(list(agent_panel.get_chat_detail("family@chatroom", cfg=cfg0, db_path=dbp)["plugins"]),
+                self.assertEqual(list(chats_api.get_chat_detail("commute@chatroom", cfg=cfg0, db_path=dbp)["plugins"]), [])
+                self.assertEqual(list(chats_api.get_chat_detail("family@chatroom", cfg=cfg0, db_path=dbp)["plugins"]),
                                  ["weather", "market"])
 
                 # 1) Add PATH plugin to commute@chatroom (with enable_proactive=True)
-                r_add = agent_panel.mutate_chat_plugin({
+                r_add = plugins_api.mutate_chat_plugin({
                     "action": "add", "chat": "commute@chatroom", "plugin": "path", "enable_proactive": True,
                 }, root=d, db_path=dbp)
                 self.assertTrue(r_add["ok"] and r_add["detail"]["proactive_enabled"])
@@ -581,7 +583,7 @@ market = { enabled = true, symbols = ["VOO"] }
                 self.assertFalse(features.chat_plugin_cfg(cfg1, "family@chatroom", "path", resolved=profs1)["enabled"])
 
                 # 2) Edit per-chat PATH parameters via save_chat_config
-                r_upd = agent_panel.save_chat_config({
+                r_upd = config_api.save_chat_config({
                     "chat": "commute@chatroom",
                     "updates": {
                         "plugins.path.windows": ["07:30-10:00 to_ny", "17:00-19:00 to_nj"],
@@ -600,7 +602,7 @@ market = { enabled = true, symbols = ["VOO"] }
                     ["Grove Street", "Newport"], ["NWK-WTC", "JSQ-33"]))
 
                 # 3) Pause (toggle false) keeps custom params & keeps plugin attached
-                r_tog = agent_panel.mutate_chat_plugin({
+                r_tog = plugins_api.mutate_chat_plugin({
                     "action": "toggle", "chat": "commute@chatroom", "plugin": "path", "enabled": False,
                 }, root=d, db_path=dbp)
                 self.assertTrue(r_tog["ok"] and not r_tog["detail"]["plugins"]["path"]["enabled"])
@@ -609,14 +611,14 @@ market = { enabled = true, symbols = ["VOO"] }
                 self.assertIn("# Personal config", open(local_p, encoding="utf-8").read())
 
                 # 4) Remove PATH plugin from commute@chatroom
-                r_rm = agent_panel.mutate_chat_plugin({
+                r_rm = plugins_api.mutate_chat_plugin({
                     "action": "remove", "chat": "commute@chatroom", "plugin": "path",
                 }, root=d, db_path=dbp)
                 self.assertTrue(r_rm["ok"] and list(r_rm["detail"]["plugins"]) == [])
                 self.assertNotIn("plugins", tomllib.loads(open(local_p, encoding="utf-8").read())["chat_profiles"]["commute@chatroom"])
 
                 # 5) Removing a plain `weather = true` leaves the other plugins
-                r_rm_leg = agent_panel.mutate_chat_plugin({
+                r_rm_leg = plugins_api.mutate_chat_plugin({
                     "action": "remove", "chat": "family@chatroom", "plugin": "weather",
                 }, root=d, db_path=dbp)
                 self.assertEqual(list(r_rm_leg["detail"]["plugins"]), ["market"])
@@ -627,7 +629,7 @@ market = { enabled = true, symbols = ["VOO"] }
                 raw = [_alert(888, 99, t_wknd, "PATHAlert", "12:00 PM: HOB-WTC suspended due to signal issue.")]
                 with patch("wxbot.features.path.fetch_path_alerts", return_value=raw), \
                      patch("wxbot.features.path.time.time", return_value=t_wknd.timestamp()):
-                    tres = agent_panel.test_plugin("commute@chatroom", "path", cfg=config.load_config(base_p), db_path=dbp)
+                    tres = plugins_api.test_plugin("commute@chatroom", "path", cfg=config.load_config(base_p), db_path=dbp)
                 self.assertEqual((tres["ok"], tres["in_window"], len(tres["matched_events"])), (True, False, 1))
 
     def test_chat_config_and_plugin_views_render(self):
@@ -636,9 +638,9 @@ market = { enabled = true, symbols = ["VOO"] }
         with tempfile.TemporaryDirectory() as d:
             base_p, _, dbp = self._setup(d)
             known = {"family@chatroom": {"chat": "family@chatroom", "name": "亲友群", "is_group": True, "on": True}}
-            with patch("panel.agent_panel._chat_name_map", return_value=known):
-                detail = agent_panel.get_chat_detail("family@chatroom", cfg=config.load_config(base_p), db_path=dbp)
-                cfg = agent_panel.config_view(root=d, db_path=dbp)
+            with patch("panel.api.shared.chat_name_map", return_value=known):
+                detail = chats_api.get_chat_detail("family@chatroom", cfg=config.load_config(base_p), db_path=dbp)
+                cfg = config_api.config_view(root=d, db_path=dbp)
         run_ui_js(self, f"""
 state.config = {json.dumps(cfg, ensure_ascii=False)};
 state.detail = {json.dumps(detail, ensure_ascii=False)};
@@ -769,11 +771,11 @@ must(headerStatusHtml({{ ...live, bot_reload_error: "x" }}).includes("加载失�
 
         with tempfile.TemporaryDirectory() as d:
             base_p, _, dbp = self._setup(d)
-            orig_mut = agent_panel.mutate_chat_plugin
-            orig_test = agent_panel.test_plugin
-            with patch("panel.agent_panel._chat_name_map", return_value={}), \
-                 patch.object(agent_panel, "mutate_chat_plugin", lambda r: orig_mut(r, root=d, db_path=dbp)), \
-                 patch.object(agent_panel, "test_plugin", lambda c, p: orig_test(c, p, cfg=config.load_config(base_p), db_path=dbp)):
+            orig_mut = plugins_api.mutate_chat_plugin
+            orig_test = plugins_api.test_plugin
+            with patch("panel.api.shared.chat_name_map", return_value={}), \
+                 patch.object(plugins_api, "mutate_chat_plugin", lambda r: orig_mut(r, root=d, db_path=dbp)), \
+                 patch.object(plugins_api, "test_plugin", lambda c, p: orig_test(c, p, cfg=config.load_config(base_p), db_path=dbp)):
                 code, raw, _ = _invoke("GET", "/api/agent/plugins")
                 self.assertEqual((code, [p["id"] for p in json.loads(raw)["plugins"]][:4]),
                                  (200, ["weather", "market", "news", "path"]))

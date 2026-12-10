@@ -23,6 +23,22 @@ from wxbot import bootstrap  # noqa: E402
 bootstrap.load_all()  # as monitor.py and the panel do: the readers' User-Agents etc.
 
 
+# ...nor into the live bot's config: the bot hot-reloads config.local.toml, so a test that writes it by mistake (a
+# handler left unpatched) would change what the running bot does. Fail the run if either file changed.
+_CONFIGS = [os.path.join(ROOT, n) for n in ("config.toml", "config.local.toml")]
+
+
+def _snapshot() -> dict:
+    out = {}
+    for p in _CONFIGS:
+        try:
+            with open(p, "rb") as f:
+                out[p] = f.read()
+        except FileNotFoundError:
+            out[p] = None
+    return out
+
+
 def main():
     args = sys.argv[1:]
     verbosity = 2 if "-v" in args else 1
@@ -32,8 +48,12 @@ def main():
         suite = unittest.TestSuite(loader.loadTestsFromName(p) for p in patterns)
     else:
         suite = loader.discover(os.path.dirname(os.path.abspath(__file__)), pattern="test_*.py")
+    before = _snapshot()
     res = unittest.TextTestRunner(verbosity=verbosity).run(suite)
-    sys.exit(0 if res.wasSuccessful() else 1)
+    touched = [os.path.relpath(p, ROOT) for p, v in _snapshot().items() if v != before[p]]
+    if touched:
+        print(f"FAILED: the tests changed {', '.join(touched)} (the live bot reads it)", file=sys.stderr)
+    sys.exit(0 if res.wasSuccessful() and not touched else 1)
 
 
 if __name__ == "__main__":

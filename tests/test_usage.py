@@ -12,8 +12,9 @@ from helpers import MP4_BYTES, close_panel_store, run_ui_js, temp_store
 
 import ai
 from ai import usage
-from panel import agent_panel, usage_stats
 from panel import server as panel_server
+from panel import usage_stats
+from panel.api import shared
 from wxbot import prompts
 from wxbot.core.config import chat_llm_cfg
 from wxbot.core.store import Store
@@ -393,9 +394,9 @@ class TestUsageAggregationAndAPI(unittest.TestCase):
         self.assertEqual((glob["summary"]["calls"], glob["by_chat"][0]["name"]), (1, "全局 / 后台任务"))
 
     def test_http_endpoint_usage(self):
-        with patch.object(agent_panel, "get_store", return_value=self.store), \
-             patch.object(agent_panel, "_chat_name_map", return_value={"g1@chatroom": {"name": "幸福里1号"}}), \
-             patch.object(agent_panel, "load_config", return_value={"proactive": {"timezone": "Pacific/Kiritimati"}}), \
+        with patch.object(shared, "get_store", return_value=self.store), \
+             patch.object(shared, "chat_name_map", return_value={"g1@chatroom": {"name": "幸福里1号"}}), \
+             patch.object(shared, "load_config", return_value={"proactive": {"timezone": "Pacific/Kiritimati"}}), \
              patch("panel.usage_stats.time.time", return_value=self.now):
             code, raw, _ = request(panel_server.Handler, "GET", "/api/agent/usage?days=7&chat=__global__")
             code1, raw1, _ = request(panel_server.Handler, "GET", "/api/agent/usage?days=1")

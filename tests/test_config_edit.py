@@ -10,7 +10,10 @@ from unittest.mock import patch
 
 from helpers import close_panel_store, temp_store
 
-from panel import agent_panel
+from panel import toml_edit
+from panel.api import chats as chats_api
+from panel.api import config as config_api
+from panel.api import shared
 from wxbot.core import config
 from wxbot.core.paths import ROOT
 from wxbot.core.store import CONFIG_APPLIED_KEY, PROFILE_IDS_KEY, Store
@@ -74,7 +77,7 @@ class TestTomlMaterialization(unittest.TestCase):
         new_data["chat_profiles"]["wxid_alice"]["proactive"] = True
         new_data["chat_profiles"]["wxid_new"] = {"memory": True, "system_prompt": "行一\n行二"}
 
-        patched = agent_panel.patch_toml_text(SAMPLE_LOCAL_TOML, new_data,
+        patched = toml_edit.patch_toml_text(SAMPLE_LOCAL_TOML, new_data,
                                          header_comments={("chat_profiles", "wxid_new"): "新朋友"})
         self.assertEqual(tomllib.loads(patched), new_data)
         # Existing comments & section headers stay intact
@@ -89,7 +92,7 @@ class TestTomlMaterialization(unittest.TestCase):
         self.assertIn('"""行一\n行二"""', patched)
 
     def test_plugin_tables_render_without_bare_headers(self):
-        out = agent_panel.patch_toml_text("", {
+        out = toml_edit.patch_toml_text("", {
             "plugins": {"weather": {"temp_drop_threshold": 6.0}},
             "models": {"reply": {"use": "openai/gpt-x"}},
             "providers": {"openai": {"base_url": "https://proxy.example/v1"}},
@@ -104,9 +107,9 @@ class TestTomlMaterialization(unittest.TestCase):
         self.assertIn("[chat_profiles.g.plugins]\nweather = true", out)  # a chat's own table keeps its header
 
     def test_int_list_coercion_rejects_bools(self):
-        self.assertEqual(agent_panel._coerce_value(["1", 2], [1, 2]), [1, 2])
+        self.assertEqual(toml_edit.coerce_value(["1", 2], [1, 2]), [1, 2])
         with self.assertRaises(ValueError):
-            agent_panel._coerce_value([True], [1, 2])
+            toml_edit.coerce_value([True], [1, 2])
 
     def test_patch_removes_empty_sections_and_handles_special_strings(self):
         old_data = tomllib.loads(SAMPLE_LOCAL_TOML)
@@ -115,7 +118,7 @@ class TestTomlMaterialization(unittest.TestCase):
         tricky = '\n含反斜杠 \\ 和三引号 """ 还有结尾引号"'
         new_data["chat_profiles"]["10001@chatroom"]["system_prompt"] = tricky
 
-        patched = agent_panel.patch_toml_text(SAMPLE_LOCAL_TOML, new_data)
+        patched = toml_edit.patch_toml_text(SAMPLE_LOCAL_TOML, new_data)
         parsed = tomllib.loads(patched)
         self.assertEqual(parsed, new_data)
         self.assertNotIn("[proactive]", patched)
@@ -126,17 +129,17 @@ class TestTomlMaterialization(unittest.TestCase):
                '[chat_profiles."b"]   # Bob\nmemory = true\n\nstart = 2026-01-01\n')
         new = tomllib.loads(raw)
         new["chat_profiles"]["b"]["memory"] = False
-        out = agent_panel.patch_toml_text(raw, new)
+        out = toml_edit.patch_toml_text(raw, new)
         self.assertEqual(tomllib.loads(out), new)
         self.assertIn("# Alice", out)  # a table split around [proactive] is edited in place, comments kept
         self.assertIn("# Bob", out)
         self.assertIn("start = 2026-01-01", out)  # a date value compares without crashing
-        self.assertTrue(agent_panel._pid_alive(1))
+        self.assertTrue(shared.pid_alive(1))
 
     def test_patch_keeps_dotted_keys(self):
         raw = 'llm.max_images = 3\n'
         new_data = {"llm": {"max_images": 5, "location": {}}}
-        patched = agent_panel.patch_toml_text(raw, new_data)
+        patched = toml_edit.patch_toml_text(raw, new_data)
         self.assertEqual(tomllib.loads(patched), new_data)
         self.assertIn("location = {}", patched)
 
@@ -310,8 +313,8 @@ class TestWebConfigEditing(unittest.TestCase):
     def test_save_system_config_materializes_resets_and_rejects_profiles(self):
         with tempfile.TemporaryDirectory() as d:
             base_p, local_p, dbp = self._setup_dir(d)
-            with patch("panel.agent_panel._chat_name_map", return_value={}):
-                res = agent_panel.save_system_config({
+            with patch("panel.api.shared.chat_name_map", return_value={}):
+                res = config_api.save_system_config({
                     "updates": {
                         "models.reply.use": "openai/gpt-6.3",
                         "llm.web_search": False,
@@ -335,7 +338,7 @@ class TestWebConfigEditing(unittest.TestCase):
                 self.assertIn("# Personal settings (gitignored).", raw)
 
                 # Resetting nested subtable key prunes empty parent table
-                res2 = agent_panel.save_system_config({
+                res2 = config_api.save_system_config({
                     "updates": {},
                     "resets": ["plugins.weather.temp_drop_threshold", "llm.location"],
                 }, root=d, db_path=dbp)
@@ -352,7 +355,7 @@ class TestWebConfigEditing(unittest.TestCase):
 
                 # System endpoint must refuse chat_profiles modifications
                 with self.assertRaises(ValueError):
-                    agent_panel.save_system_config({"updates": {"chat_profiles.wxid_alice.memory": False}},
+                    config_api.save_system_config({"updates": {"chat_profiles.wxid_alice.memory": False}},
                                                    root=d, db_path=dbp)
 
     def test_save_chat_config_1on1_and_group_and_new_chat(self):
@@ -363,16 +366,16 @@ class TestWebConfigEditing(unittest.TestCase):
                 "wxid_alice": {"chat": "wxid_alice", "name": "Alice", "is_group": False, "on": True},
                 "wxid_bob": {"chat": "wxid_bob", "name": "Bob", "is_group": False, "on": False},
             }
-            with patch("panel.agent_panel._chat_name_map", return_value=known):
+            with patch("panel.api.shared.chat_name_map", return_value=known):
                 # 1) 1:1 chat cannot set group-only keys
                 with self.assertRaises(ValueError):
-                    agent_panel.save_chat_config({
+                    config_api.save_chat_config({
                         "chat": "wxid_alice",
                         "updates": {"group_prompt": "不应允许"},
                     }, root=d, db_path=dbp)
 
                 # 2) Edit 1:1 chat: watch_list, prompts, search_location, llm override, weather
-                r1 = agent_panel.save_chat_config({
+                r1 = config_api.save_chat_config({
                     "chat": "wxid_alice",
                     "watch_list": "listen",
                     "updates": {
@@ -407,17 +410,17 @@ class TestWebConfigEditing(unittest.TestCase):
                                  {"enabled": True, "temp_drop_threshold": 5.5})
 
                 # `emoji = false` is short for send_enabled = false: resetting send_enabled drops it; editing another key expands it
-                agent_panel.save_chat_config({"chat": "wxid_alice", "updates": {"emoji": False}}, root=d, db_path=dbp)
-                agent_panel.save_chat_config({"chat": "wxid_alice", "resets": ["emoji.send_enabled"]}, root=d, db_path=dbp)
+                config_api.save_chat_config({"chat": "wxid_alice", "updates": {"emoji": False}}, root=d, db_path=dbp)
+                config_api.save_chat_config({"chat": "wxid_alice", "resets": ["emoji.send_enabled"]}, root=d, db_path=dbp)
                 disk = tomllib.loads(open(local_p, encoding="utf-8").read())
                 self.assertNotIn("emoji", disk["chat_profiles"]["wxid_alice"])
                 for upd in ({"emoji": False}, {"emoji.min_gap_seconds": 60}):
-                    agent_panel.save_chat_config({"chat": "wxid_alice", "updates": upd}, root=d, db_path=dbp)
+                    config_api.save_chat_config({"chat": "wxid_alice", "updates": upd}, root=d, db_path=dbp)
                 disk = tomllib.loads(open(local_p, encoding="utf-8").read())
                 self.assertEqual(disk["chat_profiles"]["wxid_alice"]["emoji"], {"send_enabled": False, "min_gap_seconds": 60})
 
                 # 3) Reset feature override collapses dict back to plain bool
-                r2 = agent_panel.save_chat_config({
+                r2 = config_api.save_chat_config({
                     "chat": "wxid_alice",
                     "resets": ["plugins.weather.temp_drop_threshold", "search_location"],
                 }, root=d, db_path=dbp)
@@ -427,7 +430,7 @@ class TestWebConfigEditing(unittest.TestCase):
                 self.assertNotIn("search_location", disk2["chat_profiles"]["wxid_alice"])
 
                 # 4) Group chat: edit group & summary params + members + reset market overrides
-                r3 = agent_panel.save_chat_config({
+                r3 = config_api.save_chat_config({
                     "chat": "10001@chatroom",
                     "updates": {
                         "members": "张三：爸爸\n李四：妈妈",
@@ -445,7 +448,7 @@ class TestWebConfigEditing(unittest.TestCase):
                 self.assertEqual(disk3["chat_profiles"]["10001@chatroom"]["plugins"]["market"]["symbols"], ["VOO", "QQQ"])
 
                 # 5) Brand-new chat (wxid_bob had no profile yet): creates [chat_profiles."wxid_bob"] # Bob
-                r4 = agent_panel.save_chat_config({
+                r4 = config_api.save_chat_config({
                     "chat": "wxid_bob",
                     "updates": {"memory": True, "timezone": "Asia/Tokyo"},
                 }, root=d, db_path=dbp)
@@ -453,7 +456,7 @@ class TestWebConfigEditing(unittest.TestCase):
                 raw4 = open(local_p, encoding="utf-8").read()
                 self.assertIn('[chat_profiles.wxid_bob] # Bob', raw4)
                 # list_chats includes top-level watch-list chats too
-                ids = {c["chat"] for c in agent_panel.list_chats(cfg=config.load_config(base_p), db_path=dbp)}
+                ids = {c["chat"] for c in chats_api.list_chats(cfg=config.load_config(base_p), db_path=dbp)}
                 self.assertIn("wxid_bob", ids)
 
     def test_list_chats_plugins_active_skips_paused_and_non_proactive(self):
@@ -464,8 +467,8 @@ class TestWebConfigEditing(unittest.TestCase):
                 f.write('[chat_profiles.wxid_on]\nproactive = true\n[chat_profiles.wxid_on.plugins]\nweather = true\n'
                         'market = false\n'
                         '[chat_profiles.wxid_quiet]\nproactive = false\n[chat_profiles.wxid_quiet.plugins]\nweather = true\n')
-            with patch("panel.agent_panel._chat_name_map", return_value={}):
-                chats = {c["chat"]: c for c in agent_panel.list_chats(cfg=config.load_config(base_p), db_path=dbp)}
+            with patch("panel.api.shared.chat_name_map", return_value={}):
+                chats = {c["chat"]: c for c in chats_api.list_chats(cfg=config.load_config(base_p), db_path=dbp)}
             self.assertEqual(chats["wxid_on"]["plugins"], ["weather", "market"])
             self.assertEqual(chats["wxid_on"]["plugins_active"], ["weather"])
             self.assertEqual(chats["wxid_quiet"]["plugins"], ["weather"])
@@ -476,21 +479,21 @@ class TestWebConfigEditing(unittest.TestCase):
             base_p, local_p, dbp = self._setup_dir(d)
             with open(local_p, "w", encoding="utf-8") as f:
                 f.write("[llm\nbroken\n")
-            with patch("panel.agent_panel._chat_name_map", return_value={}):
+            with patch("panel.api.shared.chat_name_map", return_value={}):
                 # Structured save refuses while file has TOML syntax error, and says which file to fix
                 with self.assertRaisesRegex(ValueError, "config.local.toml"):
-                    agent_panel.save_system_config({"updates": {"models.reply.use": "openai/x"}}, root=d, db_path=dbp)
-                self.assertTrue(agent_panel.config_view(root=d, db_path=dbp)["error"])
+                    config_api.save_system_config({"updates": {"models.reply.use": "openai/x"}}, root=d, db_path=dbp)
+                self.assertTrue(config_api.config_view(root=d, db_path=dbp)["error"])
                 with open(local_p, "w", encoding="utf-8") as f:  # fixed in an editor
                     f.write(SAMPLE_LOCAL_TOML)
-                res = agent_panel.save_system_config({"updates": {"models.reply.use": "openai/x"}}, root=d, db_path=dbp)
+                res = config_api.save_system_config({"updates": {"models.reply.use": "openai/x"}}, root=d, db_path=dbp)
                 self.assertTrue(res["ok"])
                 self.assertEqual(res["config"]["error"], "")
 
                 # Chat switch writes bot.db immediately
-                sw = agent_panel.set_chat_switch({"chat": "wxid_bob", "on": True}, db_path=dbp)
+                sw = chats_api.set_chat_switch({"chat": "wxid_bob", "on": True}, db_path=dbp)
                 self.assertTrue(sw["ok"] and sw["on"])
-                st = agent_panel.get_store(dbp)
+                st = shared.get_store(dbp)
                 self.assertIs(st.enabled("wxid_bob"), True)
                 self.assertGreater(st.history_floor("wxid_bob"), 0.0)
 
@@ -515,8 +518,8 @@ class TestWebConfigEditing(unittest.TestCase):
             reloader.record_status(ok=True)
             reloader.start()
             try:
-                with patch("panel.agent_panel._chat_name_map", return_value={}):
-                    res = agent_panel.save_system_config({
+                with patch("panel.api.shared.chat_name_map", return_value={}):
+                    res = config_api.save_system_config({
                         "updates": {"models.reply.use": "openai/gpt-live-reloaded", "proactive.dry_run": True},
                     }, root=d, db_path=dbp)
                     self.assertTrue(res["ok"])
@@ -526,7 +529,7 @@ class TestWebConfigEditing(unittest.TestCase):
                     self.assertEqual(pipe.cfg["models"]["reply"]["use"], "openai/gpt-live-reloaded")
                     self.assertTrue(sched.shadow)
 
-                    res2 = agent_panel.save_chat_config({
+                    res2 = config_api.save_chat_config({
                         "chat": "10001@chatroom",
                         "updates": {"system_prompt": "热更新后的群提示词"},
                     }, root=d, db_path=dbp)
@@ -548,13 +551,13 @@ class TestWebConfigEditing(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as d:
             base_p, local_p, dbp = self._setup_dir(d)
-            orig_sys = agent_panel.save_system_config
-            orig_chat = agent_panel.save_chat_config
-            orig_sw = agent_panel.set_chat_switch
-            with patch("panel.agent_panel._chat_name_map", return_value={}), \
-                 patch.object(agent_panel, "save_system_config", lambda r: orig_sys(r, root=d, db_path=dbp)), \
-                 patch.object(agent_panel, "save_chat_config", lambda r: orig_chat(r, root=d, db_path=dbp)), \
-                 patch.object(agent_panel, "set_chat_switch", lambda r: orig_sw(r, db_path=dbp)):
+            orig_sys = config_api.save_system_config
+            orig_chat = config_api.save_chat_config
+            orig_sw = chats_api.set_chat_switch
+            with patch("panel.api.shared.chat_name_map", return_value={}), \
+                 patch.object(config_api, "save_system_config", lambda r: orig_sys(r, root=d, db_path=dbp)), \
+                 patch.object(config_api, "save_chat_config", lambda r: orig_chat(r, root=d, db_path=dbp)), \
+                 patch.object(chats_api, "set_chat_switch", lambda r: orig_sw(r, db_path=dbp)):
                 payload = json.dumps({"updates": {"models.reply.use": "openai/gpt-http"}}).encode()
                 code, raw, _ = _invoke("POST", "/api/agent/config/system", payload)
                 self.assertEqual(code, 200)

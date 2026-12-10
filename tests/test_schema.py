@@ -5,7 +5,8 @@ from unittest.mock import patch
 
 from helpers import run_ui_js, temp_store
 
-from panel import agent_panel
+from panel.api import config as config_api
+from panel.api import shared
 from wxbot.core import config, schema
 from wxbot.core.paths import ROOT
 
@@ -53,9 +54,9 @@ class TestSchema(unittest.TestCase):
         """A chat's `system_prompt = …` is its llm.system_prompt: the page asks config_view (config.FLAT_KEYS)
         instead of keeping a copy of that table."""
         _, st = temp_store(self)
-        with patch("panel.agent_panel._chat_name_map", return_value={}), \
-             patch.object(agent_panel, "get_store", return_value=st):
-            view = agent_panel.config_view(root=ROOT)
+        with patch("panel.api.shared.chat_name_map", return_value={}), \
+             patch.object(shared, "get_store", return_value=st):
+            view = config_api.config_view(root=ROOT)
         self.assertEqual(view["flat_keys"], {k: ".".join(v) for k, v in config.FLAT_KEYS.items()})
         run_ui_js(self, f"""
 state.config = {json.dumps(view, ensure_ascii=False)};
@@ -68,9 +69,9 @@ must(chatOwn({{summary: {{prompt: "s"}}}}, "summary_prompt") === "s");
     def test_number_inputs_take_their_range_from_the_schema(self):
         """The page's number inputs are bounded as validate_config checks them, in the units they show."""
         _, st = temp_store(self)
-        with patch("panel.agent_panel._chat_name_map", return_value={}), \
-             patch.object(agent_panel, "get_store", return_value=st):
-            view = agent_panel.config_view(root=ROOT)
+        with patch("panel.api.shared.chat_name_map", return_value={}), \
+             patch.object(shared, "get_store", return_value=st):
+            view = config_api.config_view(root=ROOT)
         self.assertEqual(view["bounds"]["group.reply_threshold"], {"min": 0, "max": 1})
         run_ui_js(self, f"""
 state.config = {json.dumps(view, ensure_ascii=False)};

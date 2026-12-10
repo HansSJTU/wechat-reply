@@ -14,7 +14,10 @@ from fake_transport import fake_transport
 from helpers import isolate_keys, run_ui_js, temp_store
 
 from ai import keys
-from panel import agent_panel
+from panel import toml_edit
+from panel.api import config as config_api
+from panel.api import credentials, shared
+from panel.api import plugins as plugins_api
 from wxbot import features, sources
 from wxbot.core.config import validate_config
 from wxbot.core.paths import ROOT
@@ -437,36 +440,36 @@ class TestMapsPanel(unittest.TestCase):
             f.write("[amap]\nenabled = true\n[google_maps]\nenabled = true\n")
 
     def call(self, fn, **body):
-        with patch("panel.agent_panel._chat_name_map", return_value={}), \
-             patch.object(agent_panel, "get_store", return_value=self.st):
+        with patch("panel.api.shared.chat_name_map", return_value={}), \
+             patch.object(shared, "get_store", return_value=self.st):
             return fn(body, root=self.root)
 
     def test_keys_are_saved_masked_and_deleted_from_the_panel(self):
         for sid, k, v in (("amap", "amap_key", KEY), ("google_maps", "google_maps_key", GKEY)):
-            res = self.call(agent_panel.save_secret, key=k, value=f"  {v}\n")
+            res = self.call(credentials.save_secret, key=k, value=f"  {v}\n")
             self.assertEqual(keys.get(k), v)
             self.assertNotIn(v, json.dumps(res, ensure_ascii=False))
             desc = next(s for s in res["config"]["sources"] if s["id"] == sid)
             self.assertEqual((desc["auth"]["set"], desc["auth"]["paste"]["key"], desc["qr_login"]), (True, k, False))
-            self.call(agent_panel.logout_source, source=sid)
+            self.call(credentials.logout_source, source=sid)
             self.assertEqual(keys.get(k), "")
 
     def test_map_plugins_are_added_without_proactive_and_places_saved(self):
-        res = self.call(agent_panel.mutate_chat_plugin, action="add", chat=CHAT, plugin="google_maps")
+        res = self.call(plugins_api.mutate_chat_plugin, action="add", chat=CHAT, plugin="google_maps")
         self.assertTrue(res["detail"]["plugins"]["google_maps"]["enabled"])
         self.assertFalse(res["detail"]["proactive_enabled"])
-        self.call(agent_panel.save_chat_config, chat=CHAT, updates={"places": " 家 = XX市 \n"})
-        prof = agent_panel._read_local_and_base(self.root)[2]["chat_profiles"][CHAT]
+        self.call(config_api.save_chat_config, chat=CHAT, updates={"places": " 家 = XX市 \n"})
+        prof = toml_edit.read_local_and_base(self.root)[2]["chat_profiles"][CHAT]
         self.assertEqual((prof["plugins"], prof["places"], "proactive" in prof), ({"google_maps": True}, "家 = XX市", False))
-        self.call(agent_panel.save_chat_config, chat=CHAT, updates={"places": ""})
-        self.assertNotIn("places", agent_panel._read_local_and_base(self.root)[2]["chat_profiles"][CHAT])
+        self.call(config_api.save_chat_config, chat=CHAT, updates={"places": ""})
+        self.assertNotIn("places", toml_edit.read_local_and_base(self.root)[2]["chat_profiles"][CHAT])
 
     def test_media_page_and_chat_page_render(self):
         keys.set_value("amap_key", KEY)
-        with patch("panel.agent_panel._chat_name_map", return_value={}), \
-             patch.object(agent_panel, "get_store", return_value=self.st):
+        with patch("panel.api.shared.chat_name_map", return_value={}), \
+             patch.object(shared, "get_store", return_value=self.st):
             shutil.copy(os.path.join(ROOT, "config.toml"), self.root)  # the shipped defaults, not this machine's local
-            cfg = agent_panel.config_view(root=self.root)
+            cfg = config_api.config_view(root=self.root)
         run_ui_js(self, f"""
 state.config = {json.dumps(cfg, ensure_ascii=False)};
 const src = state.config.sources.find(s => s.id === "amap");

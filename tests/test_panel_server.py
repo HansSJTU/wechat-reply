@@ -15,6 +15,9 @@ from fake_http import request
 from helpers import close_panel_store, isolate_keys, run_ui_js, temp_store
 
 from panel import server
+from panel.api import chats as chats_api
+from panel.api import credentials, shared
+from panel.api import memory as memory_api
 from wxbot.core.paths import ROOT
 from wxbot.infra import runtime
 
@@ -52,7 +55,7 @@ for (const f of process.argv.slice(1)) vm.runInContext(fs.readFileSync(f, "utf8"
     def test_imports_without_the_bots_sender(self):
         """The panel runs in its own env (panel/server.py's script deps), without frida: nothing it imports may load
         the local transport's sender."""
-        code = "import sys; sys.modules['frida'] = None; import panel.server, panel.agent_panel"
+        code = "import sys; sys.modules['frida'] = None; import panel.server, panel.api"
         r = subprocess.run([sys.executable, "-c", code], cwd=os.path.dirname(os.path.dirname(server.UI)),
                            capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr[-1500:])
@@ -90,9 +93,10 @@ for (const f of process.argv.slice(1)) vm.runInContext(fs.readFileSync(f, "utf8"
                "proactive": {"timezone": "Asia/Shanghai"}}
         self.addCleanup(close_panel_store)
         with tempfile.TemporaryDirectory() as d, \
-             patch.object(server.agent_panel, "load_config", return_value=cfg), \
-             patch.object(server.agent_panel, "DATA", d), \
-             patch.object(server.agent_panel, "_chat_name_map",
+             patch.object(shared, "load_config", return_value=cfg), \
+             patch.object(chats_api, "load_config", return_value=cfg), \
+             patch.object(shared, "DATA", d), \
+             patch.object(shared, "chat_name_map",
                           return_value={chat: {"chat": chat, "name": "测试群", "on": True}}):
             close_panel_store()
             code, raw, _ = request(server.Handler, "GET", "/api/agent/chats")
@@ -125,12 +129,13 @@ for (const f of process.argv.slice(1)) vm.runInContext(fs.readFileSync(f, "utf8"
         self.assertNotEqual(host_fmt, chat_fmt)
         self.addCleanup(close_panel_store)
         with tempfile.TemporaryDirectory() as d, \
-             patch.object(server.agent_panel, "load_config", return_value=cfg), \
-             patch.object(server.agent_panel, "DATA", d), \
-             patch.object(server.agent_panel, "_chat_name_map",
+             patch.object(shared, "load_config", return_value=cfg), \
+             patch.object(chats_api, "load_config", return_value=cfg), \
+             patch.object(shared, "DATA", d), \
+             patch.object(shared, "chat_name_map",
                           return_value={chat: {"chat": chat, "name": "时区群", "on": True}}):
             close_panel_store()
-            st = server.agent_panel.get_store()
+            st = shared.get_store()
             mid = st.add(chat, "user", "甲：去医院复查", at=ts, local_id=1, type="text")
             st.add_memory_raw(mid, chat, ts, "user", "甲：去医院复查")
             st.add_fact(chat, "ongoing", "周五去医院复查", subject="妈妈", valid_until=ts, at=ts)
@@ -138,14 +143,14 @@ for (const f of process.argv.slice(1)) vm.runInContext(fs.readFileSync(f, "utf8"
             st.update_reminder(rid, last_fired_at=ts, at=ts)
             st.log_proactive(chat, "reminder", "k1", "sent", "已提醒", at=ts)
 
-            detail = server.agent_panel.get_chat_detail(chat, cfg=cfg)
+            detail = chats_api.get_chat_detail(chat, cfg=cfg)
             self.assertEqual(detail["facts"][0]["updated_local"], host_fmt)
             self.assertEqual(detail["facts"][0]["valid_until_local"], chat_fmt)
             self.assertEqual(detail["reminders"][0]["trigger_local"], chat_fmt)
             self.assertEqual(detail["reminders"][0]["last_fired_local"], host_fmt)
             self.assertEqual(detail["proactive_log"][0]["time_local"], host_fmt)
 
-            found = server.agent_panel.search_chat_memory(chat, query="医院", cfg=cfg)
+            found = memory_api.search_chat_memory(chat, query="医院", cfg=cfg)
             self.assertEqual(found["messages"][0]["time_local"], host_fmt)
 
 
@@ -309,7 +314,7 @@ class ChatPickerTest(unittest.TestCase):
 
     def test_marks_watched_chats_by_id_or_name(self):
         cfg = {"chats": ["妈妈"], "mention": [], "listen": ["g@chatroom"]}
-        d = server.agent_panel.chat_directory(cfg, fetch=lambda c: [dict(r) for r in self.ROWS])
+        d = chats_api.chat_directory(cfg, fetch=lambda c: [dict(r) for r in self.ROWS])
         self.assertIsNone(d["error"])
         self.assertEqual([r["watched"] for r in d["chats"]], [True, True, False])
 
@@ -319,7 +324,7 @@ class ChatPickerTest(unittest.TestCase):
         def down(c):
             raise ConnectionError("refused")
         for fetch, want in ((no_account, "agent-wechat has no account yet"), (down, "读取微信通讯录失败：refused")):
-            self.assertEqual(server.agent_panel.chat_directory({}, fetch=fetch), {"chats": [], "error": want})
+            self.assertEqual(chats_api.chat_directory({}, fetch=fetch), {"chats": [], "error": want})
 
     def test_row_html(self):
         run_ui_js(self, """
@@ -333,13 +338,30 @@ must(pickerRowHtml({ chat: "wxid_amy", name: "Amy", is_group: false, at: null })
 """)
 
 
+class ApiRoutesTest(unittest.TestCase):
+    def test_every_route_is_one_modules_and_reaches_a_patched_handler(self):
+        """Each path belongs to one panel/api module, and a route calls the module's function as it is when the
+        request comes: a test that patches it (to write into a temp dir) is what answers, never the real one."""
+        from panel import api
+        for table in ("GET", "POST"):
+            paths = [p for m in api.MODULES for p in getattr(m, table)]
+            self.assertEqual(len(paths), len(set(paths)), table)
+        seen = []
+        with patch.object(api.config, "save_system_config", lambda r: seen.append(r) or {"ok": True}), \
+             patch.object(api.chats, "list_chats", return_value=[{"chat": "x"}]):
+            code, raw, _ = request(server.Handler, "POST", "/api/agent/config/system", body=b'{"updates": {}}')
+            self.assertEqual((code, seen), (200, [{"updates": {}}]))
+            code, raw, _ = request(server.Handler, "GET", "/api/agent/chats")
+            self.assertEqual((code, json.loads(raw)), (200, {"chats": [{"chat": "x"}]}))
+
+
 class ServeTest(unittest.TestCase):
     def test_serve_creates_data_dir(self):
         with tempfile.TemporaryDirectory() as d:
             db = os.path.join(d, "data", "bot.db")
             sink = MagicMock()
-            with patch.object(server.agent_panel, "DATA", os.path.join(d, "data")), \
-                 patch.object(server.agent_panel, "_STORE", None), patch.object(server.usage, "set_sink", sink), \
+            with patch.object(shared, "DATA", os.path.join(d, "data")), \
+                 patch.object(shared, "_STORE", None), patch.object(server.usage, "set_sink", sink), \
                  patch("wxbot.housekeeping.start"), patch.object(server, "ThreadingHTTPServer") as srv:
                 server.serve(0)
                 self.addCleanup(sink.call_args[0][0].__self__.db.close)
@@ -358,9 +380,9 @@ class SourceQrEndpointsTest(unittest.TestCase):
         with open(os.path.join(self.root, "config.toml"), "w", encoding="utf-8") as f:
             f.write("[links]\nbili_enabled = true\nweibo_enabled = true\nzhihu_enabled = true\n")
         _, self.st = temp_store(self)
-        for p in (patch.object(server.agent_panel, "ROOT", self.root),
-                  patch.object(server.agent_panel, "get_store", return_value=self.st),
-                  patch.object(server.agent_panel, "_chat_name_map", return_value={})):
+        for p in (patch.object(credentials, "ROOT", self.root),
+                  patch.object(shared, "get_store", return_value=self.st),
+                  patch.object(shared, "chat_name_map", return_value={})):
             p.start()
             self.addCleanup(p.stop)
 

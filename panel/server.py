@@ -23,7 +23,8 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from ai import usage  # noqa: E402
-from panel import agent_panel, chat_view  # noqa: E402
+from panel import api, chat_view  # noqa: E402
+from panel.api import shared  # noqa: E402
 from wxbot import bootstrap, housekeeping  # noqa: E402
 from wxbot.core.config import load_config  # noqa: E402
 from wxbot.core.paths import DATA  # noqa: E402
@@ -124,31 +125,11 @@ class Handler(BaseHTTPRequestHandler):
     def _get_api(q: dict) -> dict:
         """GET /api routes -> the answer's maker (run under _answer: a bad parameter is a 400, not a dropped
         connection)."""
-        def usage_stats():
-            chat = q.get("chat")  # none: every chat; __global__: background calls (chat "")
-            return agent_panel.get_usage_stats(
-                days=int(q.get("days", 14)), day=q.get("day", ""), kind=q.get("kind", ""),
-                feature=q.get("feature", ""), model=q.get("model", ""), chat="" if chat == "__global__" else chat)
-
-        def search():
-            days = q.get("days", "").strip()
-            return agent_panel.search_chat_memory(q.get("c", ""), query=q.get("q", ""), speaker=q.get("speaker", ""),
-                                                  days_back=int(days) if days.isdigit() else None)
-
         return {
             "/api/chats": lambda: {"chats": chat_view.chats()},
             "/api/chat": lambda: chat_view.chat(q.get("c", "")),
             "/api/chat/stamp": lambda: {"stamp": chat_view.stamp()},
-            "/api/agent/config": agent_panel.config_view,
-            "/api/agent/plugins": lambda: {"plugins": agent_panel.list_plugins()},
-            "/api/agent/skill": lambda: agent_panel.get_skill(q.get("name", "")),
-            "/api/agent/skill/file": lambda: agent_panel.get_skill_file(q.get("name", ""), q.get("path", "")),
-            "/api/agent/stickers": lambda: {"stickers": agent_panel.list_stickers()},
-            "/api/agent/usage": usage_stats,
-            "/api/agent/chats": lambda: {"chats": agent_panel.list_chats()},
-            "/api/agent/directory": agent_panel.chat_directory,
-            "/api/agent/chat": lambda: agent_panel.get_chat_detail(q.get("c", "")),
-            "/api/agent/search": search,
+            **{path: (lambda fn=fn: fn(q)) for path, fn in api.GET.items()},
         }
 
     def do_GET(self):
@@ -176,28 +157,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, b"not found", "text/plain")
 
     def do_POST(self):
-        posts = {
-            "/api/agent/fact": agent_panel.mutate_fact,
-            "/api/agent/episode": agent_panel.mutate_episode,
-            "/api/agent/reminder": agent_panel.mutate_reminder,
-            "/api/agent/watch": agent_panel.mutate_watch,
-            "/api/agent/extract": lambda r: agent_panel.trigger_extract(r.get("chat", "")),
-            "/api/agent/plugin/test": lambda r: agent_panel.test_plugin(r.get("chat", ""), r.get("plugin", "")),
-            "/api/agent/config/system": agent_panel.save_system_config,
-            "/api/agent/config/chat": agent_panel.save_chat_config,
-            "/api/agent/config/chat/plugin": agent_panel.mutate_chat_plugin,
-            "/api/agent/source/check": agent_panel.check_source,
-            "/api/agent/source/qr/start": agent_panel.source_qr_start,
-            "/api/agent/source/qr/poll": agent_panel.source_qr_poll,
-            "/api/agent/source/qr/cancel": agent_panel.source_qr_cancel,
-            "/api/agent/source/logout": agent_panel.logout_source,
-            "/api/agent/secret": agent_panel.save_secret,
-            "/api/agent/model/test": lambda r: agent_panel.test_model(r.get("role", ""), r.get("chat", "")),
-            "/api/agent/chat_switch": agent_panel.set_chat_switch,
-            "/api/agent/sticker": agent_panel.mutate_sticker,
-            "/api/agent/skill": agent_panel.mutate_skill,
-            "/api/agent/skill/test": agent_panel.test_skill,
-        }
+        posts = api.POST
         path = urlparse(self.path).path
         if path not in posts:
             return self._send(404, b"not found", "text/plain")
@@ -211,7 +171,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def serve(port: int):
     bootstrap.load_all()
-    usage.set_sink(agent_panel.get_store().record_usage)  # 立即整理, plugin tests, login checks call models
+    usage.set_sink(shared.get_store().record_usage)  # 立即整理, plugin tests, login checks call models
     housekeeping.start(load_config, media=False)  # rotates data/panel.out (live-reloads [housekeeping])
     srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     print(f"panel: http://127.0.0.1:{port}/agent", flush=True)

@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 from unittest.mock import patch
 
+from panel.api import shared
 from wxbot.core.store import Store
 
 JPEG_BYTES = b"\xff\xd8\xff\xe0" + b"0" * 64
@@ -21,13 +22,12 @@ def temp_store(case) -> tuple[str, Store]:
 
 
 def close_panel_store():
-    """Close and reset `panel.agent_panel`'s cached SQLite handle."""
-    from panel import agent_panel
+    """Close and reset `panel.api.shared`'s cached SQLite handle."""
 
-    if agent_panel._STORE is not None:
-        agent_panel._STORE.db.close()
-        agent_panel._STORE = None
-    agent_panel._STORE_PATH = None
+    if shared._STORE is not None:
+        shared._STORE.db.close()
+        shared._STORE = None
+    shared._STORE_PATH = None
 
 
 def isolate_keys(case, *env_vars: str, initial: str | None = None) -> tuple[str, str]:

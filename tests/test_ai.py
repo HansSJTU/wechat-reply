@@ -11,6 +11,9 @@ from helpers import isolate_keys
 
 import ai
 from ai import registry
+from panel.api import config as config_api
+from panel.api import credentials, shared
+from panel.api import models as models_api
 from wxbot import prompts
 from wxbot.core.config import chat_llm_cfg, validate_config
 from wxbot.core.paths import ROOT
@@ -485,9 +488,8 @@ class TestModelsPanel(unittest.TestCase):
         provider's usual model, and 试一下 runs the role on a built-in sample, kept per role for the model set now."""
         import tempfile
 
-        from panel import agent_panel
 
-        v = agent_panel.models_view({"models": {"decide": {"use": "deepseek/deepseek-chat"}}})
+        v = models_api.models_view({"models": {"decide": {"use": "deepseek/deepseek-chat"}}})
         roles, provs = {r["id"]: r for r in v["roles"]}, {p["id"]: p for p in v["providers"]}
         self.assertTrue(roles["decide"]["emulated"])
         self.assertFalse(roles["stt"]["emulated"])
@@ -506,9 +508,9 @@ class TestModelsPanel(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             db = os.path.join(d, "bot.db")
             cfg = {"models": {"video": {"use": "gemini/gemini-flash"}, "decide": {"use": "deepseek/d"}}}
-            with patch("ai.keys.get", return_value="k"), patch.object(agent_panel, "DATA", d), \
+            with patch("ai.keys.get", return_value="k"), patch.object(models_api, "DATA", d), \
                  patch("httpx.post", return_value=json_response(gem)) as post:
-                t = agent_panel.test_model("video", cfg=cfg, db_path=db)
+                t = models_api.test_model("video", cfg=cfg, db_path=db)
             self.assertTrue(t["ok"], t)
             self.assertEqual((t["use"], t["text"]), ("gemini/gemini-flash", "彩色测试画面，有人约大家下午去公园散步。"))
             part = post.call_args.kwargs["json"]["contents"][0]["parts"][0]
@@ -516,18 +518,18 @@ class TestModelsPanel(unittest.TestCase):
             self.assertEqual(os.listdir(os.path.join(d, "media")), [])  # its copy is gone
             emu = json_response({"choices": [{"message": {"content": '{"greeting": 0.9, "kind": {"choice": "invite", "confidence": 0.7}}'}}]})
             with patch("ai.keys.get", return_value="k"), patch("httpx.post", return_value=emu):
-                t = agent_panel.test_model("decide", cfg=cfg, db_path=db)
+                t = models_api.test_model("decide", cfg=cfg, db_path=db)
             self.assertEqual((t["ok"], t["mode"], t["text"]), (True, "模拟打分", "打招呼的概率 0.90；类型 invite（0.70）"))
             with patch("ai.keys.get", return_value=""):
-                t = agent_panel.test_model("stt", cfg=cfg, db_path=db)
+                t = models_api.test_model("stt", cfg=cfg, db_path=db)
             self.assertFalse(t["ok"])
             self.assertIn("没有配置 API Key", t["error"])
             # kept per role; the list shows a test only while the role still uses that model
-            tests = agent_panel.get_store(db).get_state(agent_panel.MODEL_TESTS_KEY)
+            tests = shared.get_store(db).get_state(models_api.MODEL_TESTS_KEY)
             self.assertEqual(set(tests), {"video", "decide", "stt"})
-            shown = {r["id"]: r for r in agent_panel.models_view(cfg, tests=tests)["roles"]}
+            shown = {r["id"]: r for r in models_api.models_view(cfg, tests=tests)["roles"]}
             self.assertTrue(shown["video"]["test"]["ok"])
-            moved = {r["id"]: r for r in agent_panel.models_view(
+            moved = {r["id"]: r for r in models_api.models_view(
                 {"models": {**cfg["models"], "video": {"use": "ark/seed"}}}, tests=tests)["roles"]}
             self.assertNotIn("test", moved["video"])
 
@@ -536,9 +538,8 @@ class TestModelsPanel(unittest.TestCase):
         tested in that chat and kept under it."""
         import tempfile
 
-        from panel import agent_panel
 
-        self.assertEqual([agent_panel.test_kind(r) for r in ("reply", "vision", "judge", "memory", "summary", "video", "decide", "stt")],
+        self.assertEqual([models_api.test_kind(r) for r in ("reply", "vision", "judge", "memory", "summary", "video", "decide", "stt")],
                          ["tools", "image", "schema", "schema", "text", "video", "decisions:text", "transcribe"])
         chat = lambda text=None, call=False: json_response({"choices": [{"message": {  # noqa: E731
             "content": text, "tool_calls": [{"id": "c1", "function": {"name": "get_time", "arguments": "{}"}}] if call else None}}]})
@@ -547,47 +548,46 @@ class TestModelsPanel(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             db = os.path.join(d, "bot.db")
             with patch("ai.keys.get", return_value="k"), patch("httpx.post", side_effect=[chat(call=True), chat("15:30 了")]) as post:
-                t = agent_panel.test_model("reply", cfg=cfg, db_path=db)
+                t = models_api.test_model("reply", cfg=cfg, db_path=db)
             self.assertEqual((t["ok"], t["text"]), (True, "调用了 get_time → 15:30 了"))
             self.assertEqual(post.call_args_list[0].kwargs["json"]["tools"][0]["function"]["name"], "get_time")
             with patch("ai.keys.get", return_value="k"), patch("httpx.post", return_value=chat("我不查")):
-                t = agent_panel.test_model("reply", cfg=cfg, db_path=db)
+                t = models_api.test_model("reply", cfg=cfg, db_path=db)
             self.assertEqual((t["ok"], t["error"]), (False, "没有调用工具（回答：我不查）"))
             with patch("ai.keys.get", return_value="k"), patch("httpx.post", return_value=chat("彩条")) as post:
-                t = agent_panel.test_model("vision", cfg=cfg, db_path=db)
+                t = models_api.test_model("vision", cfg=cfg, db_path=db)
             self.assertTrue(t["ok"])
             self.assertTrue(post.call_args.kwargs["json"]["messages"][0]["content"][0]["image_url"]["url"].startswith("data:image/png"))
             with patch("ai.keys.get", return_value="k"), patch("httpx.post", return_value=chat('{"answer": 2}')) as post:
-                t = agent_panel.test_model("judge", cfg=cfg, db_path=db)
+                t = models_api.test_model("judge", cfg=cfg, db_path=db)
             self.assertEqual((t["ok"], t["text"]), (True, '按 JSON 格式回答：{"answer": 2}'))
             self.assertEqual(post.call_args.kwargs["json"]["response_format"]["type"], "json_schema")
             with patch("ai.keys.get", return_value="k"), patch("httpx.post", return_value=chat("两个")):
-                t = agent_panel.test_model("judge", cfg=cfg, db_path=db)
+                t = models_api.test_model("judge", cfg=cfg, db_path=db)
             self.assertIn("没按 JSON 格式回答", t["error"])
             with patch("ai.keys.get", return_value="k"), \
                  patch("httpx.post", side_effect=[chat(call=True), chat("好")]) as post:
-                t = agent_panel.test_model("reply", chat="c1", cfg=cfg, db_path=db)
+                t = models_api.test_model("reply", chat="c1", cfg=cfg, db_path=db)
             self.assertEqual((t["ok"], t["use"]), (True, "openrouter/x"))
             self.assertTrue(post.call_args.args[0].startswith("https://openrouter.ai/"))
-            tests = agent_panel.get_store(db).get_state(agent_panel.MODEL_TESTS_KEY)
+            tests = shared.get_store(db).get_state(models_api.MODEL_TESTS_KEY)
             self.assertEqual(tests["c1|reply"]["use"], "openrouter/x")
             self.assertEqual(tests["reply"]["use"], "deepseek/d")
 
     def test_view_and_key_save(self):
         from ai import keys
-        from panel import agent_panel
 
         isolate_keys(self, *keys.NAMES.values(), "LOCAL_API_KEY")
         cfg = {"models": {"reply": {"use": "deepseek/deepseek-chat", "thinking": True}, "extra": {"use": "reply"}},
                "providers": {"local": {"api": "chat", "base_url": "http://127.0.0.1:8000/v1"}}}
-        v = agent_panel.models_view(cfg)
+        v = models_api.models_view(cfg)
         roles = {r["id"]: r for r in v["roles"]}
         self.assertEqual((roles["reply"]["model"], roles["reply"]["key_set"]), ("DeepSeek · deepseek-chat", False))
         self.assertIs(roles["vision"]["params"]["thinking"], True)  # inherited from reply
         self.assertTrue(roles["vision"]["thinking"])
         self.assertEqual(roles["extra"]["label"], "extra")  # a role of the user's own shows too
         # inherited: what each param goes back to once the role's own value (config.local.toml) is reset
-        v3 = agent_panel.models_view(
+        v3 = models_api.models_view(
             {"models": {"reply": {"use": "deepseek/deepseek-chat", "effort": "low"},
                         "vision": {"use": "reply", "effort": "high"}}},
             {"models": {"vision": {"effort": "high"}}}, {"models": {}})
@@ -595,13 +595,13 @@ class TestModelsPanel(unittest.TestCase):
         self.assertEqual(r3["vision"]["params"]["effort"], "high")
         self.assertEqual(r3["vision"]["inherited"]["effort"], "low")  # from reply, not ""
         self.assertEqual(r3["reply"]["inherited"]["effort"], "low")
-        v4 = agent_panel.models_view(  # config.toml's own value is what a reset goes back to
+        v4 = models_api.models_view(  # config.toml's own value is what a reset goes back to
             {"models": {"reply": {"use": "deepseek/deepseek-chat", "effort": "low"},
                         "vision": {"use": "reply", "effort": "high"}}},
             {"models": {"vision": {"effort": "high"}}}, {"models": {"vision": {"effort": "medium"}}})
         self.assertEqual({r["id"]: r for r in v4["roles"]}["vision"]["inherited"]["effort"], "medium")
         # thinking off on DeepSeek: the panel shows that effort isn't sent
-        v5 = agent_panel.models_view({"models": {"summary": {"use": "deepseek/d", "effort": "high", "thinking": False}}})
+        v5 = models_api.models_view({"models": {"summary": {"use": "deepseek/d", "effort": "high", "thinking": False}}})
         self.assertTrue({r["id"]: r for r in v5["roles"]}["summary"]["effort_dropped"])
         self.assertFalse(roles["reply"]["effort_dropped"])
         # a provider with a Decisions API: its URL, derived from base_url unless decisions_url says otherwise
@@ -610,7 +610,7 @@ class TestModelsPanel(unittest.TestCase):
                          "https://generativelanguage.googleapis.com/v1beta/decisions")
         self.assertFalse(provs["gemini"]["decisions_url_local"])
         self.assertNotIn("decisions_url", provs["deepseek"])
-        v6 = agent_panel.models_view(
+        v6 = models_api.models_view(
             {"providers": {"gemini": {"base_url": "https://gw.example/g", "decisions_url": "https://gw.example/d/"}}},
             {"providers": {"gemini": {"decisions_url": "https://gw.example/d/"}}})
         g6 = {p["id"]: p for p in v6["providers"]}["gemini"]
@@ -618,25 +618,24 @@ class TestModelsPanel(unittest.TestCase):
                          ("https://gw.example/d", "https://gw.example/g/decisions", True))
         cfg2 = {"models": {"reply": {"use": "local/qwen"}},
                 "providers": {"local": {"api": "chat", "base_url": "http://127.0.0.1:8000/v1"}}}
-        v2 = agent_panel.models_view(cfg2)
+        v2 = models_api.models_view(cfg2)
         self.assertIn(v2["providers"][0]["id"], ("local", "deepseek", "ark"))  # ones in use first
         self.assertIn("local", [p["id"] for p in v2["providers"] if p["used_by"]])
         # Custom [providers.local] key is accepted by save_secret without being listed in ai.keys.NAMES
-        with patch.object(agent_panel, "load_config", return_value=cfg2), \
-             patch.object(agent_panel, "get_store"), patch.object(agent_panel.runtime, "forget_error"), \
-             patch.object(agent_panel, "config_view", return_value={}):
-            agent_panel.save_secret({"key": "local_api_key", "value": " sk-m \n"})
+        with patch.object(credentials, "load_config", return_value=cfg2), \
+             patch.object(shared, "get_store"), patch.object(credentials.runtime, "forget_error"), \
+             patch.object(config_api, "config_view", return_value={}):
+            credentials.save_secret({"key": "local_api_key", "value": " sk-m \n"})
             self.assertEqual(keys.get("local_api_key"), "sk-m")
-            agent_panel.save_secret({"key": "local_api_key", "remove": True})
+            credentials.save_secret({"key": "local_api_key", "remove": True})
             self.assertEqual(keys.get("local_api_key"), "")
 
     def test_roles_in_use_follow_the_modes_that_call_them(self):
         """模型与密钥 shows a role only while the bot calls it (any chat counting), and only those serve a provider."""
-        from panel import agent_panel
         from wxbot.core.config import _merge
         with open(os.path.join(ROOT, "config.toml"), "rb") as f:
             base = tomllib.load(f)
-        use = lambda local: agent_panel.roles_in_use(_merge(copy.deepcopy(base), local))  # noqa: E731
+        use = lambda local: models_api.roles_in_use(_merge(copy.deepcopy(base), local))  # noqa: E731
         everything_off = {"stt": {"provider": "http", "url": "http://127.0.0.1:1/t", "fallback": ""},
                           "group": {"auto": False}, "emoji": {"enabled": False},
                           "links": {"enabled": False}, "files": {"enabled": False}, "video": {"enabled": False}}
@@ -657,13 +656,13 @@ class TestModelsPanel(unittest.TestCase):
         # a role another one in use follows is in use too; a role of the user's own always is
         self.assertIn("vision", use({**everything_off, "models": {"summary": {"use": "vision"}}}))
         self.assertIn("mine", use({**everything_off, "models": {"mine": {"use": "reply"}}}))
-        self.assertIsNone(agent_panel.roles_in_use({"stt": "not a table"}))  # hand-edited: the panel still draws
+        self.assertIsNone(models_api.roles_in_use({"stt": "not a table"}))  # hand-edited: the panel still draws
         # only roles in use serve a provider (用于 / 缺 Key)
-        v = agent_panel.models_view(base, in_use={"reply", "summary"})
+        v = models_api.models_view(base, in_use={"reply", "summary"})
         rows = {r["id"]: r for r in v["roles"]}
         self.assertTrue(rows["reply"]["in_use"] and not rows["stt"]["in_use"])
         self.assertNotIn(rows["stt"]["label"], [x for p in v["providers"] for x in p["used_by"]])
-        self.assertTrue(all(r["in_use"] for r in agent_panel.models_view(base)["roles"]))  # None: all
+        self.assertTrue(all(r["in_use"] for r in models_api.models_view(base)["roles"]))  # None: all
 
 
 if __name__ == "__main__":

@@ -190,7 +190,7 @@ aside h1 { font-size: 14.5px; font-weight: 600; letter-spacing: -0.01em; margin:
 /* ---- Main Pane & Header ---- */
 main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg);
   overflow: hidden; }  /* a page sliding in (navTransition) never widens the window */
-/* navTransition (config.js): a still copy of the page being left, laid over the pane while the next one slides */
+/* navTransition (nav.js): a still copy of the page being left, laid over the pane while the next one slides */
 .nav-ghost { position: fixed; overflow: hidden; pointer-events: none; contain: strict; }
 .nav-ghost > .nav-snap { width: 100%; height: 100%; overflow: hidden !important; background: var(--bg); will-change: transform; }
 /* the dimming of the page underneath: a dark layer whose opacity animates (not a filter on the page) */
@@ -387,7 +387,7 @@ body.show-keys .set-key { display: inline; }
 
 @supports (field-sizing: content) {
   /* not .ios-inline-in: with text-align right, field-sizing cuts its last characters by the padding; inlineW()
-     in config.js sizes it (and resizes it while typing) */
+     in widgets.js sizes it (and resizes it while typing) */
   .ios-num-inline input, .ios-popup select { width: auto !important; field-sizing: content; }
 }
 

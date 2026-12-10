@@ -17,7 +17,11 @@ from fake_http import json_response
 from fake_transport import fake_transport
 from helpers import close_panel_store, temp_store
 
-from panel import agent_panel
+from panel.api import chats as chats_api
+from panel.api import config as config_api
+from panel.api import memory as memory_api
+from panel.api import reminders as reminders_api
+from panel.api import shared
 from wxbot import prompts
 from wxbot.core import config, lunar
 from wxbot.core import log as wxlog
@@ -237,11 +241,11 @@ class TestConfig(unittest.TestCase):
 
         dbp = os.path.join(d, "bot.db")
         st.set_state("chat_names", {"wxid_cn": "Alex王"})
-        with patch("panel.agent_panel._chat_name_map", return_value={}):
-            cv = agent_panel.config_view(root=d, db_path=dbp)
+        with patch("panel.api.shared.chat_name_map", return_value={}):
+            cv = config_api.config_view(root=d, db_path=dbp)
             self.assertEqual(cv["shared"]["llm"]["location"], {})
             self.assertEqual(cv["chat_names"]["wxid_cn"], "Alex王")
-            chats = agent_panel.list_chats(cfg=cfg, db_path=dbp)
+            chats = chats_api.list_chats(cfg=cfg, db_path=dbp)
             self.assertEqual(len(chats), 1)
             self.assertEqual((chats[0]["chat"], chats[0]["name"], chats[0]["on"], chats[0]["is_group"]),
                              ("wxid_cn", "Alex王", True, False))
@@ -554,10 +558,10 @@ class TestReminderTool(unittest.TestCase):
             self.assertEqual(r_mo["trigger_local"], "2026-12-09 08:00")
 
         # Panel one-shot lunar
-        with patch("panel.agent_panel._chat_name_map", return_value={chat: {"chat": chat, "name": "群", "on": True}}), \
-             patch("panel.agent_panel.time.time", return_value=now):
+        with patch("panel.api.shared.chat_name_map", return_value={chat: {"chat": chat, "name": "群", "on": True}}), \
+             patch("panel.api.reminders.time.time", return_value=now):
             close_panel_store()
-            pr = agent_panel.mutate_reminder({
+            pr = reminders_api.mutate_reminder({
                 "action": "add", "chat": chat, "kind": "explicit", "calendar_type": "lunar",
                 "repeat_type": "none", "title": "小年扫尘", "trigger_local": "2026-12-23 09:00",
             }, cfg=cfg, db_path=dbp)
@@ -1622,7 +1626,7 @@ class TestMarketAndNews(unittest.TestCase):
 
 
 class TestAgentPanel(unittest.TestCase):
-    """The /agent panel CRUD & chat view (panel/agent_panel.py, chat_view.py)."""
+    """The /agent panel CRUD & chat view (panel/api/, chat_view.py)."""
 
     def test_panel_crud_and_search(self):
         self.addCleanup(close_panel_store)
@@ -1630,16 +1634,16 @@ class TestAgentPanel(unittest.TestCase):
             dbp = os.path.join(d, "bot.db")
             chat = "g1@chatroom"
             cfg = _base_cfg(chat)
-            with patch("panel.agent_panel._chat_name_map", return_value={chat: {"chat": chat, "name": "一家人", "on": True}}):
+            with patch("panel.api.shared.chat_name_map", return_value={chat: {"chat": chat, "name": "一家人", "on": True}}):
                 # Add & edit fact
-                f = agent_panel.mutate_fact({"action": "add", "chat": chat, "category": "member",
+                f = memory_api.mutate_fact({"action": "add", "chat": chat, "category": "member",
                                              "subject": "妈妈", "content": "喜欢喝绿茶"}, cfg=cfg, db_path=dbp)
                 self.assertTrue(f["ok"])
-                agent_panel.mutate_fact({"action": "update", "id": f["id"], "chat": chat, "content": "喜欢喝龙井"},
+                memory_api.mutate_fact({"action": "update", "id": f["id"], "chat": chat, "content": "喜欢喝龙井"},
                                         cfg=cfg, db_path=dbp)
 
                 # Add lunar anniversary
-                r = agent_panel.mutate_reminder({
+                r = reminders_api.mutate_reminder({
                     "action": "add", "chat": chat, "kind": "anniversary", "calendar_type": "lunar",
                     "repeat_type": "yearly", "title": "妈妈生日", "month": 8, "day": 15,
                     "hour": 8, "minute": 0, "advance_days": "1,0",
@@ -1647,18 +1651,18 @@ class TestAgentPanel(unittest.TestCase):
                 self.assertTrue(r["ok"] and r["trigger_at"] > time.time())
 
                 # Add market & news watch items
-                w1 = agent_panel.mutate_watch({"action": "upsert", "chat": chat, "watcher": "market",
+                w1 = reminders_api.mutate_watch({"action": "upsert", "chat": chat, "watcher": "market",
                                                "item_key": "600519", "label": "茅台", "params": {"change_pct": 3.5}},
                                               db_path=dbp)
                 self.assertEqual(w1["item_key"], "sh600519")
-                agent_panel.mutate_watch({"action": "upsert", "chat": chat, "watcher": "news", "item_key": "AI"},
+                reminders_api.mutate_watch({"action": "upsert", "chat": chat, "watcher": "news", "item_key": "AI"},
                                          db_path=dbp)
 
                 # Detail & search
-                chats = agent_panel.list_chats(cfg=cfg, db_path=dbp)
+                chats = chats_api.list_chats(cfg=cfg, db_path=dbp)
                 self.assertEqual(len(chats), 1)
                 self.assertEqual((chats[0]["name"], chats[0]["facts_count"], chats[0]["reminders_count"]), ("一家人", 1, 1))
-                detail = agent_panel.get_chat_detail(chat, cfg=cfg, db_path=dbp)
+                detail = chats_api.get_chat_detail(chat, cfg=cfg, db_path=dbp)
                 self.assertIn("龙井", detail["prompt_preview"])
                 self.assertEqual(len(detail["watch_items"]), 2)
                 close_panel_store()
@@ -1965,15 +1969,15 @@ class TestCronReminders(unittest.TestCase):
             dbp = os.path.join(d, "bot.db")
             chat = "g1@chatroom"
             cfg = _base_cfg(chat)
-            with patch("panel.agent_panel._chat_name_map", return_value={chat: {"chat": chat, "name": "一家人", "on": True}}):
-                r = agent_panel.mutate_reminder({"action": "add", "chat": chat, "title": "交周报",
+            with patch("panel.api.shared.chat_name_map", return_value={chat: {"chat": chat, "name": "一家人", "on": True}}):
+                r = reminders_api.mutate_reminder({"action": "add", "chat": chat, "title": "交周报",
                                                  "repeat_type": "cron", "cron_expr": "0 17 * * fri",
                                                  "calendar_type": "lunar"}, cfg=cfg, db_path=dbp)
                 self.assertTrue(r["ok"] and r["trigger_at"] > time.time())
-                rem = agent_panel.get_store(dbp).get_reminder(r["id"])
+                rem = shared.get_store(dbp).get_reminder(r["id"])
                 self.assertEqual((rem["repeat_rule"], rem["calendar_type"]),
                                  ({"type": "cron", "expr": "0 17 * * fri"}, "solar"))
                 with self.assertRaises(ValueError):
-                    agent_panel.mutate_reminder({"action": "add", "chat": chat, "title": "x",
+                    reminders_api.mutate_reminder({"action": "add", "chat": chat, "title": "x",
                                                  "repeat_type": "cron", "cron_expr": "bad"}, cfg=cfg, db_path=dbp)
                 close_panel_store()

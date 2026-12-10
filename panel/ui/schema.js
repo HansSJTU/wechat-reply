@@ -15,7 +15,7 @@
 //   placeholder, list (a <datalist> id; "tzList" becomes the TZ_ENUM picker), step (a number's min / max
 //   come from the server's schema, wxbot/core/schema.py)
 //   when         shown only while the settings it depends on allow it: {path: value} must all hold (a list of
-//                values: any of them), and a list of such objects means any one of them. config.js checks it
+//                values: any of them), and a list of such objects means any one of them. nav.js checks it
 //                against the saved values, and again against the controls on the page as they change
 const f = (path, label, opts = {}) => ({ path, label, ...opts });
 

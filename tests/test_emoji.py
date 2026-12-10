@@ -18,7 +18,10 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from fake_transport import fake_transport
 from helpers import close_panel_store, run_ui_js, temp_store
 
-from panel import agent_panel, chat_view
+from panel import chat_view
+from panel.api import config as config_api
+from panel.api import shared
+from panel.api import stickers as stickers_api
 from wxbot.core import config as wxcfg
 from wxbot.core.paths import ROOT
 from wxbot.core.pb import field, parse
@@ -336,9 +339,9 @@ class TestConfigAndPanel(unittest.TestCase):
 
         close_panel_store()
         self.addCleanup(close_panel_store)
-        agent_panel.mutate_sticker({"md5": MD5_GIF, "sendable": False, "tags": "赞 666",
+        stickers_api.mutate_sticker({"md5": MD5_GIF, "sendable": False, "tags": "赞 666",
                                     "summary": " 猫猫\n点赞 "}, db_path=db_p)
-        item = agent_panel.list_stickers(db_path=db_p)[0]
+        item = stickers_api.list_stickers(db_path=db_p)[0]
         self.assertEqual((item["image"], item["sendable"], item["tags"]), (os.path.basename(img), False, "赞 666"))
         self.assertEqual(item["summary"], "猫猫 点赞")  # one line: the reply prompt lists one sticker per line
         self.assertEqual(item["last_seen_at"], 0.0)
@@ -359,10 +362,10 @@ class TestConfigAndPanel(unittest.TestCase):
         st.upsert_sticker(MD5_GIF, source="wechat_fav", file_len=10, summary="猫猫点赞", tags="赞", at=100.0)
         st.upsert_sticker(MD5_PNG, file_len=0, official_desc="哈哈", attached_text="笑死", bump_seen=True, at=200.0)
         st.upsert_sticker("c" * 32, file_len=20, at=300.0)
-        with patch("panel.agent_panel._chat_name_map", return_value={}), \
-             patch.object(agent_panel, "get_store", return_value=st):
-            cfg = agent_panel.config_view(root=ROOT)
-            stickers = agent_panel.list_stickers()
+        with patch("panel.api.shared.chat_name_map", return_value={}), \
+             patch.object(shared, "get_store", return_value=st):
+            cfg = config_api.config_view(root=ROOT)
+            stickers = stickers_api.list_stickers()
         run_ui_js(self, f"""
 state.config = {json.dumps(cfg, ensure_ascii=False)};
 state.stickers = {json.dumps(stickers, ensure_ascii=False)};
