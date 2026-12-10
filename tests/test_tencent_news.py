@@ -81,7 +81,7 @@ class TestTencentNewsParsingAndExtraction(unittest.TestCase):
         )
         # Prose article with an inline image: NOT image-only, so skip vision summary by default
         self.assertFalse(tencent_news.needs_image_summary(res))
-        self.assertTrue(tencent_news.needs_image_summary(res, {"links": {"tencent_image_text_threshold": 0}}))
+        self.assertTrue(tencent_news.needs_image_summary(res, {"links": {"tencent": {"image_text_threshold": 0}}}))
 
     def test_extract_rain_topic(self):
         url = "https://news.qq.com/rain/a/UTR2026113031376300"

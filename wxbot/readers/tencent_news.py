@@ -5,7 +5,7 @@ Mobile share URLs (`view.inews.qq.com/a|k/<id>`) render a heavy Next.js shell wi
 and `application/ld+json` (`CollectionPage` with related reports for `UTR...` hot-event topics) without cookies.
 
 Videos report title + description only (never downloaded). Body images are ignored unless the article is
-image-only (`body_length(text) < tencent_image_text_threshold`, default 50 chars), in which case `images.summarize_images`
+image-only (`body_length(text)` < [links.tencent] image_text_threshold, default 50 chars), in which case `images.summarize_images`
 summarizes them.
 """
 import re
@@ -167,7 +167,7 @@ def body_length(text: str) -> int:
 
 
 def needs_image_summary(res: dict, cfg=None) -> bool:
-    """True only when a Tencent News article is image-only (`body_length < tencent_image_text_threshold`)."""
+    """True only when a Tencent News article is image-only (`body_length` < [links.tencent] image_text_threshold)."""
     return sites.needs_image_summary(res, "tencent", sites.settings(cfg), "tencent", body_length,
                                      skip=lambda d: d.get("kind") == "video")
 
@@ -182,7 +182,7 @@ def media_keys(res: dict) -> dict[str, str]:
 
 
 def summarize_images(llm_cfg: dict, res: dict, cfg=None) -> str:
-    """Download up to `tencent_max_images` images from an image-only article and summarize with the vision LLM."""
+    """Download up to `[links.tencent] max_images` images from an image-only article and summarize with the vision LLM."""
     head = [f"{k}：{res[k]}" for k in ("title", "source", "date") if res.get(k)]
     if res.get("text"):
         head.append(f"正文：{res['text']}")

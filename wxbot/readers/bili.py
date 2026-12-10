@@ -7,11 +7,11 @@ Videos:
          / `SESSDATA` for login-gated `ai-zh` subtitles)
       3. Track priority: human Chinese (`zh` / `zh-Hans` / `zh-CN`) > AI Chinese (`ai-zh`) > first available
       4. Fetch BCC subtitle JSON (SSRF-checked, no cookies sent to CDN) and format `[mm:ss] ...`
-  - Long videos (`duration > [channels] max_duration_seconds` or unknown duration) are NEVER downloaded:
+  - Long videos (`duration > [video] max_duration_seconds` or unknown duration) are NEVER downloaded:
     when subtitles exist, summarize the subtitles; when no subtitles exist, do nothing (no download, no 简介).
-  - Short videos (`0 < duration <= [channels] max_duration_seconds`) without subtitles optionally download
+  - Short videos (`0 < duration <= [video] max_duration_seconds`) without subtitles optionally download
     the compact HTML5 progressive MP4 (`playurl` `fnval=1&platform=html5`, SSRF-checked) and summarize it
-    with the [channels] video model via `videos.summarize_video()`.
+    with the [video] model via `videos.summarize_video()`.
 
 Columns (`/read/cv...`) & Opus (`/opus/...`, `t.bilibili.com/...`):
   - Resolve `/read/cv{id}` -> `/opus/{opus_id}` when redirected, read structured paragraphs from
@@ -1006,7 +1006,7 @@ def summarize_video_subtitles(llm_cfg: dict, res: dict, cfg=None) -> str:
     if not transcript:
         return ""
     s = sites.settings(cfg)
-    budget = int(s.get("bili_subtitle_max_chars", 24000))
+    budget = int(s["bili"]["subtitle_max_chars"])
     body_text = textutil.sample_text(transcript, budget, "字幕")
     head_lines = [f"{k}：{res[k]}" for k in ("title", "source", "date") if res.get(k)]
     dur = int(bi.get("duration") or 0)
@@ -1022,9 +1022,9 @@ def summarize_video_subtitles(llm_cfg: dict, res: dict, cfg=None) -> str:
 
 # ---- Short-video-only fallback (NEVER called for long videos!) ---------------
 def short_video_max_seconds(cfg=None) -> int:
-    """Hard duration cap for Bilibili short-video fallback (even if [channels] max_duration_seconds is 0)."""
+    """Hard duration cap for Bilibili short-video fallback (even if [video] max_duration_seconds is 0)."""
     ch_max = int(videos.settings(cfg)["max_duration_seconds"])
-    bili_max = int(sites.settings(cfg)["bili_short_video_max_seconds"])
+    bili_max = int(sites.settings(cfg)["bili"]["short_video_max_seconds"])
     if ch_max > 0 and bili_max > 0:
         return min(ch_max, bili_max)
     return bili_max if bili_max > 0 else 300
@@ -1036,7 +1036,7 @@ def is_short_video_eligible(res: dict, cfg=None) -> bool:
     bi = res.get("bili")
     if not bi or bi.get("kind") != "video" or res.get("error") or bi.get("has_subtitles"):
         return False
-    if not (sites.settings(cfg)["bili_short_video"] and videos.settings(cfg)["enabled"]):
+    if not (sites.settings(cfg)["bili"]["short_video"] and videos.settings(cfg)["enabled"]):
         return False
     return 0 < int(bi.get("duration") or 0) <= short_video_max_seconds(cfg) and bool(bi.get("bvid") and bi.get("cid"))
 
@@ -1077,7 +1077,7 @@ def download_short_video(bi: dict, out_path: str, cfg=None) -> dict:
 
 
 def summarize_short_video(chat: str, local_id, res: dict, cfg=None, steps=runtime.NO_STEPS) -> tuple[str, str | None]:
-    """Download a SHORT Bilibili video without subtitles and summarize via the [channels] video model.
+    """Download a SHORT Bilibili video without subtitles and summarize via the [video] model.
     Never runs for long videos or videos that already have subtitles."""
     if not is_short_video_eligible(res, cfg):
         return "", None
@@ -1130,7 +1130,7 @@ def media_summary(u: str, res: dict, job: sites.Describe):
         else:
             job.note("字幕没能总结出内容")
         return text, None
-    # no subtitles: long videos are NEVER downloaded; short ones optionally go to the [channels] video model
+    # no subtitles: long videos are NEVER downloaded; short ones optionally go to the [video] model
     if job.allow_video and is_short_video_eligible(res, job.cfg):
         r = job.attempt("视频", u, lambda: summarize_short_video(job.chat, job.local_id, res, job.cfg, steps=job.steps))
         if r is not None and not r[0]:

@@ -152,8 +152,8 @@ class TestWeibo(unittest.TestCase):
     def test_posts_with_images_are_read_whatever_their_length(self):
         res = {"weibo": {"image_urls": ["https://wx1.sinaimg.cn/large/a.jpg"]}, "text": "长" * 300}
         self.assertTrue(weibo.needs_image_summary(res, {}))
-        self.assertFalse(weibo.needs_image_summary(res, {"links": {"weibo_image_text_threshold": 120}}))
-        self.assertTrue(weibo.needs_image_summary({**res, "text": "短"}, {"links": {"weibo_image_text_threshold": 120}}))
+        self.assertFalse(weibo.needs_image_summary(res, {"links": {"weibo": {"image_text_threshold": 120}}}))
+        self.assertTrue(weibo.needs_image_summary({**res, "text": "短"}, {"links": {"weibo": {"image_text_threshold": 120}}}))
         self.assertFalse(weibo.needs_image_summary({**res, "weibo": {"image_urls": [], "video_urls": ["v"]}}, {}))
 
     def test_weibo_image_heavy_and_short_video_describe_and_read_link(self):
@@ -269,7 +269,7 @@ class TestWeiboReviewFixes(unittest.TestCase):
             res["weibo"]["video_duration"] = 1800  # [channels] max_duration_seconds = 0 still caps at 300 s
             saved = []
             with self.assertRaises(runtime.TooLong):  # a skipped 下载视频 step in the chat view
-                weibo.summarize_video_post("c", 1, res, {"channels": {"max_duration_seconds": 0}},
+                weibo.summarize_video_post("c", 1, res, {"video": {"max_duration_seconds": 0}},
                                            steps=runtime.Steps(saved.append))
             self.assertEqual(saved[-1]["steps"][-1]["name"], "下载视频")
         gb.assert_not_called()

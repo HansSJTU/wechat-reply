@@ -1,6 +1,6 @@
 """Zhihu (知乎) shared answers (回答), columns (专栏文章), questions, pins (想法), and zvideos.
-A question reads its first `zhihu_question_answers` answers. An answer, article or pin with images gets a
-简介 of its text and up to `zhihu_max_images` images (only short ones when `zhihu_image_text_threshold` > 0)
+A question reads its first `[links.zhihu] question_answers` answers. An answer, article or pin with images gets a
+简介 of its text and up to `[links.zhihu] max_images` images (only short ones when `[links.zhihu] image_text_threshold` > 0)
 from the vision LLM; a zvideo is only its title and description (the video is not downloaded).
 
 Zhihu enforces WAF / login checks on unauthenticated HTTP clients. Authenticated reads use `zhihu_cookie`
@@ -214,8 +214,8 @@ def body_length(text: str) -> int:
 
 
 def answer_count(cfg=None) -> int:
-    """How many answers a question link reads: [links] zhihu_question_answers, 1-20 (the API's page size)."""
-    return max(1, min(20, int(sites.settings(cfg)["zhihu_question_answers"])))
+    """How many answers a question link reads: [links.zhihu] question_answers, 1-20 (the API's page size)."""
+    return max(1, min(20, int(sites.settings(cfg)["zhihu"]["question_answers"])))
 
 
 def answer_chars(cfg=None) -> int:
@@ -270,7 +270,7 @@ def read_label(res: dict) -> str:
 
 
 def needs_image_summary(res: dict, cfg=None) -> bool:
-    """True for a 知乎 answer, article or 想法 with images (only short ones when zhihu_image_text_threshold > 0)."""
+    """True for a 知乎 answer, article or 想法 with images (only short ones when [links.zhihu] image_text_threshold > 0)."""
     return sites.needs_image_summary(res, "zhihu", sites.settings(cfg), "zhihu", body_length,
                                      skip=lambda d: d.get("kind") in ("question", "zvideo"))
 
@@ -286,7 +286,7 @@ def media_keys(res: dict) -> dict[str, str]:
 
 
 def summarize_images(llm_cfg: dict, res: dict, cfg=None) -> str:
-    """Download up to `zhihu_max_images` images and summarize text + images with the vision LLM."""
+    """Download up to `[links.zhihu] max_images` images and summarize text + images with the vision LLM."""
     urls = list(res["zhihu"].get("image_urls") or [])
     head = [f"{k}：{res[k]}" for k in ("title", "source", "date") if res.get(k)]
     if res.get("text"):

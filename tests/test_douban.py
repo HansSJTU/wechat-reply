@@ -173,7 +173,7 @@ class TestDoubanFetch(unittest.TestCase):
             return u, 200, "application/json", json.dumps(TOPIC_BUNDLE["topic"], ensure_ascii=False)
 
         with patch.object(net, "request_text", side_effect=fake_req):
-            res = links.fetch(url, {"links": {"douban_topic_replies": 2}})
+            res = links.fetch(url, {"links": {"douban": {"topic_replies": 2}}})
         self.assertEqual(len(calls), 2)
         self.assertEqual(calls[0][1], net.UA_IOS)
         self.assertIn("m.douban.com/group/topic/506776461/", calls[0][2])

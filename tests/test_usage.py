@@ -167,7 +167,7 @@ class TestCallSiteInstrumentation(unittest.TestCase):
 
             with patch("httpx.post", side_effect=[ark_fail, ark_ok]):
                 with usage.scope(kind="builtin", feature="video", action="channels", chat="g1@chatroom"):
-                    txt = videos.summarize_video(mp4, "summarize", {"channels": {"compress_above_mb": 0}, "models": {
+                    txt = videos.summarize_video(mp4, "summarize", {"video": {"compress_above_mb": 0}, "models": {
                         "video": {"use": "ark/doubao-seed-2-1-lite-260915"}}},
                                                    duration=5, video_url="https://cdn.example/v.mp4")
                     self.assertIn("猫咪", txt)

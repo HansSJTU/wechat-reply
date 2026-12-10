@@ -13,10 +13,11 @@ from ai import usage
 from ..core.log import log
 from ..infra import runtime, textutil
 from ..media import videos
+from . import sites
 
 
 def summarize(mp4_path: str, finder: dict, cfg=None, duration: int = 0, steps=runtime.NO_STEPS) -> str:
-    """Summarize one downloaded Channels MP4 with the [channels] video model (summarize_video)."""
+    """Summarize one downloaded Channels MP4 with the [video] model (summarize_video)."""
     s = videos.settings(cfg)
     base_prompt = (s.get("summary_prompt") or videos.SUMMARY_PROMPT).strip()
     dur = int(duration or finder.get("duration") or 0)
@@ -29,11 +30,11 @@ def summarize(mp4_path: str, finder: dict, cfg=None, duration: int = 0, steps=ru
 
 def describe(download, chat: str, local_id, finder: dict, cfg, on_summary, steps=runtime.NO_STEPS) -> threading.Event | None:
     """In the background: `download(finder, out_path, cfg)` the Channels video to data/media, summarize it with the
-    [channels] video model, and call `on_summary(summary, video_path)`. Returns an Event set once finished (or None
+    [video] model, and call `on_summary(summary, video_path)`. Returns an Event set once finished (or None
     if skipped: off, or the transport cannot download Channels videos)."""
     s = videos.settings(cfg)
     key = finder.get("object_id") or finder.get("message_id") or ""
-    if not (s["enabled"] and s["finder_enabled"] and download is not None and key):
+    if not (s["enabled"] and sites.settings(cfg)["finder"]["enabled"] and download is not None and key):
         return None
     who = finder.get("biz_nickname") or finder.get("nickname") or ""
     desc = " ".join((finder.get("desc") or "").split())

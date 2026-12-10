@@ -577,22 +577,22 @@ class TestRun(Base):
         fetch = t.finder_downloader({"message_id": "v1"})
         with self.assertRaises(runtime.TooLong):
             fetch({"message_id": "v1", "duration": 900}, os.path.join(self.tmp.name, "v.mp4"),
-                  {"channels": {"max_duration_seconds": 300}})
+                  {"video": {"max_duration_seconds": 300}})
         out_mp4 = os.path.join(self.tmp.name, "chat_vid.mp4")
         # Channels video with understated card duration (30s) still gets ffprobe-checked and rejected
         with patch.object(aw_media, "_probe_duration", return_value=400.0):
             with self.assertRaises(runtime.TooLong):
-                fetch({"message_id": "v1", "duration": 30}, out_mp4, {"channels": {"max_duration_seconds": 300}})
+                fetch({"message_id": "v1", "duration": 30}, out_mp4, {"video": {"max_duration_seconds": 300}})
         self.assertFalse(os.path.exists(out_mp4))
         # Chat video (type 43) has no pre-download duration -> probed via ffprobe (unrounded) and skipped if unknown
         vfetch = t.video_downloader({"message_id": "v1"})
         with patch.object(aw_media, "_probe_duration", return_value=300.4):
             with self.assertRaises(runtime.TooLong):
-                vfetch({"message_id": "v1"}, out_mp4, {"channels": {"max_duration_seconds": 300}})
+                vfetch({"message_id": "v1"}, out_mp4, {"video": {"max_duration_seconds": 300}})
         self.assertFalse(os.path.exists(out_mp4))
         with patch.object(aw_media, "_probe_duration", return_value=0.0):
             with self.assertRaises(runtime.Skipped):
-                vfetch({"message_id": "v1"}, out_mp4, {"channels": {"max_duration_seconds": 300}})
+                vfetch({"message_id": "v1"}, out_mp4, {"video": {"max_duration_seconds": 300}})
         self.assertFalse(os.path.exists(out_mp4))
 
     def test_contact_updated_reloads_targets_and_worker_resilience(self):
@@ -1288,7 +1288,8 @@ class TestParityAndStickers(Base):
             ("GET", f"/accounts/{A}/media/vb/content"): Resp(content=MP4_BYTES),
         }))
         self.store.set_enabled("fam@chatroom", True, 0)
-        p = Pipeline(cfg(channels={"enabled": True, "chat_videos": True, "finder_enabled": True, "max_duration_seconds": 60}),
+        p = Pipeline(cfg(video={"enabled": True, "chat_videos": True, "max_duration_seconds": 60},
+                         links={"finder": {"enabled": True}}),
                      self.store, t)
         p.memory = SimpleNamespace(
             on_message=lambda c, rid, at, role, text, is_on=False: self.store.add_memory_raw(rid, c, at, role, text) if is_on else None,
@@ -1328,8 +1329,8 @@ class TestParityAndStickers(Base):
         cfgs = [
             {"models": {"video": {"use": "openrouter/bytedance-seed/seed-2.0-lite", "thinking": False}}},
             {"models": {"video": {"use": "ark/doubao-seed-2-1-lite", "thinking": True}}},
-            {"channels": {"summary_prompt": "提示B", "fps": 2.0, "max_frames": 20}},
-            {"channels": {"summary_prompt": "提示B", "max_duration_seconds": 10}},  # 15s > 10s -> skipped
+            {"video": {"summary_prompt": "提示B", "fps": 2.0, "max_frames": 20}},
+            {"video": {"summary_prompt": "提示B", "max_duration_seconds": 10}},  # 15s > 10s -> skipped
         ]
         with patch.object(aw_media, "_probe_duration", return_value=15.0), \
              patch.object(videos, "missing_key", return_value=False), \

@@ -214,7 +214,7 @@ class TestBiliParsingAndSubtitles(unittest.TestCase):
         url = "https://www.bilibili.com/video/BV1TestLong01"
         got = []
         # Even if [channels] max_duration_seconds is 0 (unlimited), Bilibili long videos must NEVER download
-        cfg = {"channels": {"enabled": True, "max_duration_seconds": 0}, "links": {"bili_short_video": True}}
+        cfg = {"video": {"enabled": True, "max_duration_seconds": 0}, "links": {"bili": {"short_video": True}}}
         with patch.object(net, "request_json", side_effect=fake_json), \
              patch.object(bili.keys, "get", side_effect=lambda k: "video-key" if k in ("ark_api_key", "openrouter_api_key") else ""), \
              patch.object(bili, "download_short_video") as dl_mock, \
@@ -681,7 +681,7 @@ class TestBiliQrLoginAndRefresh(unittest.TestCase):
         # Disabled in config: skips
         with patch("httpx.Client.stream", side_effect=AssertionError):
             self.assertEqual(
-                bili.maybe_refresh_cookie(self.st, {"links": {"bili_enabled": False}}, now=1000.0),
+                bili.maybe_refresh_cookie(self.st, {"links": {"bili": {"enabled": False}}}, now=1000.0),
                 {"status": "skipped", "reason": "disabled"},
             )
         # Env-provided cookie or refresh token: skips

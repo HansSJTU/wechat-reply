@@ -1,8 +1,8 @@
 """System plugins: the content sources shared links and videos are read from (公众号, 小红书, 抖音, 哔哩哔哩, 微博,
 知乎, 豆瓣, 今日头条, 腾讯新闻, 视频号), and what they share: 视频理解 (the video model every summary goes through) and 网页链接
 (how any page is read). Unlike the per-chat proactive plugins in `wxbot/plugins/`, these serve every chat; the
-/agent panel shows them under 系统设定 → 系统插件. A plugin's settings in its config section are its `keys`, or the
-keys starting with its `prefix`, or (neither) the keys no other plugin there claims; `switch` turns it on and off.
+/agent panel shows them under 系统设定 → 系统插件. A plugin's settings are its config table (`section`, e.g.
+"links.xhs"), or just its `keys` there when it shares the table; `switch` turns it on and off.
 Login sessions live in `secrets/keys.toml`, which the bot re-reads when it changes.
 """
 import re
@@ -26,10 +26,9 @@ class Source:
     description: str
     hosts: tuple = ()
     reader: sites.Reader | None = None           # site reader descriptor; fills `hosts` when set
-    section: str = "links"
-    prefix: str = ""
-    keys: tuple = ()                             # its settings, when not all of them start with `prefix`
-    switch: str = ""                             # default `<prefix>enabled`
+    section: str = ""                            # its config table, default "links.<id>"
+    keys: tuple = ()                             # its settings, when it shares its table (the rest: the table's own)
+    switch: str = "enabled"
     default_on: bool = True                      # the switch when the config leaves it out (the maps: off)
     labels: dict = field(default_factory=dict)   # setting -> {label, help} for the panel
     auth_keys: tuple[str, ...] = ()              # keys in secrets/keys.toml for this site's login session
@@ -48,12 +47,19 @@ class Source:
     relogin_needed: Callable[[object], str] | None = None  # (store) -> why its saved login must be redone, or ''
 
     def __post_init__(self):
-        self.switch = self.switch or self.prefix + "enabled"
+        self.section = self.section or f"links.{self.id}"
         if self.reader:
             self.hosts = self.reader.hosts
 
+    def table(self, cfg) -> dict:
+        """Its config table in `cfg` ({} when absent)."""
+        tbl = cfg or {}
+        for part in self.section.split("."):
+            tbl = tbl.get(part) if isinstance(tbl, dict) else None
+        return tbl if isinstance(tbl, dict) else {}
+
     def enabled(self, cfg) -> bool:
-        return bool(((cfg or {}).get(self.section) or {}).get(self.switch, self.default_on))
+        return bool(self.table(cfg).get(self.switch, self.default_on))
 
     @property
     def has_qr(self) -> bool:
@@ -67,13 +73,13 @@ ZERO_OFF = "0 = 不限"
 # How the /agent panel shows a setting: label, help, unit, advanced (folded under 高级设置), scale (stored value =
 # shown value × scale: bytes shown as MB), when (shown only while {"<section>.<key>": value} holds, as in
 # panel/ui/schema.js). 小红书, 微博 and 知乎 summarize posts with images the same way.
-def _image_labels(p: str, what: str) -> dict:
-    on = {"when": {f"links.{p}images": True}}
-    return {f"{p}images": {"label": "图片识别", "help": f"{what}连图片一起总结"},
-            f"{p}image_text_threshold": {"label": "识图字数阈值", "unit": "字", "advanced": True, "help": "0 = 有图就看", **on},
-            f"{p}max_images": {"label": "识图数量上限", "unit": "张", "advanced": True, **on},
-            f"{p}image_max_bytes": {"label": "单张图片大小上限", "unit": "MB", "scale": 1_000_000, "advanced": True, **on},
-            f"{p}max_summary_chars": {"label": "识图摘要长度上限", "unit": "字", "advanced": True, "help": ZERO_OFF, **on}}
+def _image_labels(site: str, what: str) -> dict:
+    on = {"when": {f"links.{site}.images": True}}
+    return {"images": {"label": "图片识别", "help": f"{what}连图片一起总结"},
+            "image_text_threshold": {"label": "识图字数阈值", "unit": "字", "advanced": True, "help": "0 = 有图就看", **on},
+            "max_images": {"label": "识图数量上限", "unit": "张", "advanced": True, **on},
+            "image_max_bytes": {"label": "单张图片大小上限", "unit": "MB", "scale": 1_000_000, "advanced": True, **on},
+            "max_summary_chars": {"label": "识图摘要长度上限", "unit": "字", "advanced": True, "help": ZERO_OFF, **on}}
 
 
 _MAP_LABELS = {"max_results": {"label": "结果条数", "unit": "条", "help": "每次搜索交给模型的地点数量（1～20）"},
@@ -82,7 +88,7 @@ _MAP_LABELS = {"max_results": {"label": "结果条数", "unit": "条", "help": "
 
 
 SOURCES: dict[str, Source] = {s.id: s for s in (
-    Source("web", "链接解析", "聊天里分享的所有链接都经过这里；关掉就一个都不读", keys=(
+    Source("web", "链接解析", "聊天里分享的所有链接都经过这里；关掉就一个都不读", section="links", keys=(
                "enabled", "summary", "prefetch", "max_chars", "max_per_message", "timeout_seconds", "max_bytes", "cache_minutes"),
            labels={"summary": {"label": "生成摘要", "help": "每个链接写一段 50–100 字的摘要，回复和记忆都能用（多一次模型调用）"},
                    "prefetch": {"label": "预读取", "help": "链接一发来就读取，回复时不用再等"},
@@ -126,29 +132,29 @@ SOURCES: dict[str, Source] = {s.id: s for s in (
                                 "help": "地名和地址用什么语言；没有中文名的地方照样是当地写法"},
                    "details": {"label": "评分、电话和营业时间", "advanced": True,
                                "help": "搜索结果多带这几项；Google 按更贵的档计费：每月免费 1000 次，不开是 5000 次"}}),
-    Source("mp", "公众号", "读文章正文", hosts=("mp.weixin.qq.com",), prefix="mp_"),
-    Source("xhs", "小红书", "读笔记正文；图文笔记连图一起看，视频笔记下载后总结", reader=xhs.READER, prefix="xhs_",
-           labels={"xhs_video": {"label": "视频笔记摘要", "help": _VIDEO_HELP}, **_image_labels("xhs_", "图文笔记")}),
+    Source("mp", "公众号", "读文章正文", hosts=("mp.weixin.qq.com",)),
+    Source("xhs", "小红书", "读笔记正文；图文笔记连图一起看，视频笔记下载后总结", reader=xhs.READER,
+           labels={"video": {"label": "视频笔记摘要", "help": _VIDEO_HELP}, **_image_labels("xhs", "图文笔记")}),
     Source("douyin", "抖音", "读抖音作品的标题和文案；抖音的反爬常让分享页读不到内容，视频不下载",
-           reader=douyin.READER, prefix="douyin_"),
+           reader=douyin.READER),
     Source("bili", "哔哩哔哩", "读视频信息和字幕；没有字幕的短视频下载后总结，长视频从不下载",
-           reader=bili.READER, prefix="bili_", check_login=bili.check_login,
+           reader=bili.READER, check_login=bili.check_login,
            qr_start=bili.qr_start, qr_poll=bili.qr_poll,
            on_login=bili.on_login, on_logout=bili.on_logout, relogin_needed=bili.relogin_needed,
            auth_keys=("bilibili_cookie", "bilibili_refresh_token"),
            auth_help="用来读需要登录的 AI 字幕；扫码后机器人维护独立会话并自动续期",
-           labels={"bili_short_video": {"label": "无字幕短视频摘要", "help": _VIDEO_HELP},
-                   "bili_short_video_max_seconds": {"label": "短视频时长上限", "unit": "秒", "advanced": True, "help": "更长的视频只读字幕",
-                                                    "when": {"links.bili_short_video": True}},
-                   "bili_subtitle_max_chars": {"label": "字幕长度上限", "unit": "字", "advanced": True}}),
-    Source("weibo", "微博", "读微博正文、文章和视频；带图的微博连图一起看", reader=weibo.READER, prefix="weibo_",
+           labels={"short_video": {"label": "无字幕短视频摘要", "help": _VIDEO_HELP},
+                   "short_video_max_seconds": {"label": "短视频时长上限", "unit": "秒", "advanced": True, "help": "更长的视频只读字幕",
+                                                    "when": {"links.bili.short_video": True}},
+                   "subtitle_max_chars": {"label": "字幕长度上限", "unit": "字", "advanced": True}}),
+    Source("weibo", "微博", "读微博正文、文章和视频；带图的微博连图一起看", reader=weibo.READER,
            check_login=weibo.check_login, qr_start=weibo.qr_start, qr_poll=weibo.qr_poll, qr_cancel=weibo.qr_cancel,
            qr_mode="window", on_logout=weibo.on_logout,
            auth_keys=("weibo_cookie",),
            auth_help="不登录默认用游客身份读取，一般够用；点击「扫码登录」弹出微博官方登录窗口扫码，登录后可读需要登录的内容",
-           labels={"weibo_video": {"label": "视频摘要", "help": _VIDEO_HELP}, **_image_labels("weibo_", "带图的微博")}),
+           labels={"video": {"label": "视频摘要", "help": _VIDEO_HELP}, **_image_labels("weibo", "带图的微博")}),
     Source("zhihu", "知乎", "读回答、文章、问题和想法；带图的连图一起看，视频只读标题和简介",
-           reader=zhihu.READER, prefix="zhihu_", check_login=zhihu.check_login,
+           reader=zhihu.READER, check_login=zhihu.check_login,
            qr_start=zhihu.qr_start, qr_poll=zhihu.qr_poll, qr_cancel=zhihu.qr_cancel,
            qr_mode="window", on_logout=zhihu.on_logout,
            auth_keys=("zhihu_cookie",),
@@ -158,23 +164,23 @@ SOURCES: dict[str, Source] = {s.id: s for s in (
                "help": "正常请使用上方「扫码登录」；仅在无法弹窗时作为备用：在浏览器登录 zhihu.com，复制 Cookie 里的 z_c0（只填值也行）",
            },
            clean_paste=zhihu.clean_pasted_cookie,
-           labels={"zhihu_question_answers": {"label": "问题回答数量", "unit": "个", "help": "1～20，按知乎默认排序"},
+           labels={"question_answers": {"label": "问题回答数量", "unit": "个", "help": "1～20，按知乎默认排序"},
                    **_image_labels("zhihu_", "带图的回答")}),
     Source("douban", "豆瓣", "读电影、读书、音乐条目，以及影评、书评、日记和小组帖子",
-           reader=douban.READER, prefix="douban_",
-           labels={"douban_topic_replies": {"label": "小组帖子回复数", "unit": "条", "help": "0～20，优先取热门回复"}}),
+           reader=douban.READER,
+           labels={"topic_replies": {"label": "小组帖子回复数", "unit": "条", "help": "0～20，优先取热门回复"}}),
     Source("toutiao", "今日头条", "读头条文章、微头条和视频标题；以图为主的帖子连图一起看，视频不下载",
-           reader=toutiao.READER, prefix="toutiao_",
+           reader=toutiao.READER,
            labels=_image_labels("toutiao_", "以图为主的帖子")),
     Source("tencent", "腾讯新闻", "读腾讯新闻文章、热点专题和视频标题；纯图文章连图一起看，视频不下载",
-           reader=tencent_news.READER, prefix="tencent_",
+           reader=tencent_news.READER,
            labels=_image_labels("tencent_", "纯图文章")),
     Source("finder", "视频号", "聊天里分享的视频号视频：下载后交给「视频理解」总结",
-           section="channels", keys=("finder_enabled",), switch="finder_enabled"),
+           section="links.finder"),
     # shared by the sources above
     Source("video", "视频理解", "所有视频总结都在这里：视频号、聊天视频、小红书 / 微博 / B站视频；关掉就都不总结。"
            "用哪个模型在「模型与密钥」里选",
-           section="channels", keyed=True,
+           section="video", keyed=True,
            labels={"chat_videos": {"label": "聊天视频摘要", "help": "直接发到聊天里的视频（不是分享链接）也下载后总结"},
                    "max_duration_seconds": {"label": "视频时长上限", "unit": "秒", "help": "更长的视频不总结；" + ZERO_OFF},
                    "max_bytes": {"label": "视频大小上限", "unit": "MB", "scale": 1_000_000},
@@ -204,22 +210,11 @@ def _map_check(provider: str) -> dict:
 
 
 READERS: tuple[sites.Reader, ...] = tuple(s.reader for s in SOURCES.values() if s.reader)
-# a source without keys / prefix takes the rest of its section (setting_keys): one per section, or they recurse
-assert all(sum(1 for o in SOURCES.values() if o.section == sec and not (o.keys or o.prefix)) <= 1
-           for sec in {o.section for o in SOURCES.values()})
-
-
 def setting_keys(src: Source, cfg) -> list[str]:
-    """The keys of `src`'s config section it shows, its switch first."""
-    sec = list((cfg or {}).get(src.section) or {})
-    if src.keys:
-        own = [k for k in src.keys if k in sec]
-    elif src.prefix:
-        own = [k for k in sec if k.startswith(src.prefix)]
-    else:  # the rest of the section
-        claimed = {k for o in SOURCES.values() if o is not src and o.section == src.section
-                   for k in setting_keys(o, cfg)}
-        own = [k for k in sec if k not in claimed]
+    """The keys of `src`'s config table it shows, its switch first: its `keys`, or every setting of the table
+    (not the tables inside it: [links] holds the sites' own)."""
+    tbl = src.table(cfg)
+    own = [k for k in src.keys if k in tbl] if src.keys else [k for k, v in tbl.items() if not isinstance(v, dict)]
     return [src.switch, *(k for k in own if k != src.switch)]
 
 

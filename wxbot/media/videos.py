@@ -1,6 +1,5 @@
 """L2: understanding a video: compress it if asked, send it to the `video` role's model (inline or
-uploaded), cache the 简介 by content, and do chat videos in the background. Settings: [channels]
-(becomes [video], docs/architecture-refactor.md step 4)."""
+uploaded), cache the 简介 by content, and do chat videos in the background. Settings: [video]."""
 import base64
 import contextlib
 import hashlib
@@ -15,9 +14,9 @@ import time
 import ai
 from ai import keys, usage
 
+from ..core import schema
 from ..core.log import log
 from ..infra import llm, runtime, textutil
-
 
 SUMMARY_PROMPT = (
     "用 150-300 个汉字较详细地概括这个视频：结合画面、屏幕字幕和语音内容，"
@@ -27,7 +26,6 @@ SUMMARY_PROMPT = (
 )
 DEFAULTS = {
     "enabled": True,          # every video summary (视频理解): off = no video is summarized
-    "finder_enabled": True,   # 视频号 shares
     "chat_videos": True,
     "fps": 1.0,
     "max_frames": 60,
@@ -49,8 +47,8 @@ DEFAULTS = {
 
 
 def settings(cfg) -> dict:
-    """The [channels] table with defaults."""
-    return {**DEFAULTS, **((cfg or {}).get("channels") or {})}
+    """The [video] table with defaults."""
+    return {**DEFAULTS, **((cfg or {}).get("video") or {})}
 
 
 def missing_key(cfg) -> bool:
@@ -320,7 +318,7 @@ def _limits_sig(s: dict) -> str:
 def describe_video(download, chat: str, local_id, video: dict, cfg, on_summary,
                    steps=runtime.NO_STEPS) -> threading.Event | None:
     """In the background: `download(video, out_path, cfg)` a user-sent chat video to data/media, summarize it with
-    the [channels] video model, and call `on_summary(summary, video_path)`. Returns an Event set once finished
+    the [video] model, and call `on_summary(summary, video_path)`. Returns an Event set once finished
     (or None if skipped: off, or the transport cannot download this video)."""
     s = settings(cfg)
     if not (s["enabled"] and s["chat_videos"] and video and download is not None):
@@ -353,3 +351,18 @@ def describe_video(download, chat: str, local_id, video: dict, cfg, on_summary,
         return _summarize_with_content_cache(ckey, info, s, steps, run_ai)
 
     return _in_background("videos", f"vid:{key_raw}:{prompt_sig}", cfg, on_summary, work, steps, on_meta=on_meta)
+
+
+def _channels_left(cfg: dict):
+    if "channels" in cfg:
+        raise ValueError("[channels] 已改名为 [video]（视频号的开关在 [links.finder] enabled）")
+
+
+schema.register(schema.Section("video", (
+    *(schema.Field(k, "bool") for k in ("enabled", "chat_videos")), schema.Field("summary_prompt", "str"),
+    *(schema.Field(k, "num", lo=0) for k in (
+        "fps", "max_frames", "max_duration_seconds", "max_bytes", "compress_above_mb", "compress_max_side",
+        "compress_fps", "compress_crf", "inline_max_mb", "timeout_seconds", "url_timeout_seconds",
+        "download_timeout_seconds", "wait_seconds", "cache_minutes", "max_summary_chars"))),
+    defaults=DEFAULTS))
+schema.register_check(_channels_left)

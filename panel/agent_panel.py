@@ -1091,7 +1091,7 @@ def roles_in_use(cfg: dict) -> set[str] | None:
             "proactive": any(chat_proactive_enabled(cfg, c, resolved=table) for c in table),
             "vision": any(chat_emoji_cfg(cfg, c, resolved=table)["enabled"] for c in every),
             "link_summary": sources.get("web").enabled(cfg) or sources.get("files").enabled(cfg),  # [links] or [files] enabled
-            "video": sources.get("video").enabled(cfg),  # [channels] enabled: every video summary
+            "video": sources.get("video").enabled(cfg),  # [video] enabled: every video summary
             "stt": "openai" in (s["provider"], s["fallback"]),  # 直接转写, or the HTTP service's fallback
         }
         used = {r for r in dict.fromkeys([*ai.ROLES, *(cfg.get("models") or {})]) if runs.get(r, True)}

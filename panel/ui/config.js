@@ -112,9 +112,10 @@ function paramMeta(path) {
     const list = state.detail?.available_plugins || state.config?.available_plugins || [];
     return tzPicker(list.find(x => x.id === segs[1])?.param_meta?.[segs[2]]);
   }
-  if (segs.length === 2) {
-    return tzPicker(state.config?.sources?.find(x => x.section === segs[0] && x.param_meta?.[segs[1]])?.param_meta?.[segs[1]]);
-  }
+  // a 系统插件 setting: its table is the source's `section` ("links", "links.xhs", "video"), the rest its key
+  const src = state.config?.sources?.find(x => path.startsWith(x.section + ".")
+    && x.param_meta?.[path.slice(x.section.length + 1)]);
+  if (src) return tzPicker(src.param_meta[path.slice(src.section.length + 1)]);
 }
 
 const fieldMeta = (path, field) => field || paramMeta(path) || {};

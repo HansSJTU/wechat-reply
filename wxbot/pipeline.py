@@ -156,7 +156,7 @@ class Pipeline:
 
     def _describe_video(self, chat, row_id, ev, prefix: str = ""):
         """User-sent chat video (base == 43) in a 开启 message: download via WeChat-debug (or read local
-        copy), summarize with the [channels] video model in the background, and append 简介 to bot.db."""
+        copy), summarize with the [video] model in the background, and append 简介 to bot.db."""
         video = ev.get("video")
         if not video or self.dry_run or not self._fresh(ev):
             return None

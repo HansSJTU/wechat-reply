@@ -5,10 +5,10 @@ carry an `xsec_token`. Fetching them with a plain iOS Safari User-Agent (without
 which triggers a broken WeChat OAuth redirect, and without a desktop UA, which hits a login wall)
 returns SSR HTML containing `window.__INITIAL_STATE__`:
   - Image/text notes: the full caption goes to `read_link`; the 简介 comes from the caption plus up to
-    `xhs_max_images` note images (SSRF-checked) through the vision LLM (`xhs_image_text_threshold` > 0
+    `[links.xhs] max_images` note images (SSRF-checked) through the vision LLM (`[links.xhs] image_text_threshold` > 0
     limits that to short captions, excluding #hashtags; the rest get the standard text 简介).
   - Video notes: downloads the compact H.264 MP4 (SSRF-checked) into `data/media/` and summarizes
-    it with the [channels] video model via `videos.summarize_video()`.
+    it with the [video] model via `videos.summarize_video()`.
 """
 import re
 from urllib.parse import urlsplit
@@ -159,7 +159,7 @@ def body_length(text: str) -> int:
 
 
 def needs_image_summary(res: dict, cfg=None) -> bool:
-    """True for image/text Xiaohongshu notes (all of them at xhs_image_text_threshold = 0, the default)."""
+    """True for image/text Xiaohongshu notes (all of them at [links.xhs] image_text_threshold = 0, the default)."""
     return sites.needs_image_summary(res, "xhs", sites.settings(cfg), "xhs", body_length,
                                      skip=lambda d: d.get("note_type") == "video")
 
@@ -174,7 +174,7 @@ def media_keys(res: dict) -> dict[str, str]:
 
 
 def summarize_images(llm_cfg: dict, res: dict, cfg=None) -> str:
-    """Download up to `xhs_max_images` images from a Xiaohongshu image note and summarize
+    """Download up to `[links.xhs] max_images` images from a Xiaohongshu image note and summarize
     caption + images together with the vision LLM."""
     urls = list(res["xhs"].get("image_urls") or [])
     head = [f"{k}：{res[k]}" for k in ("title", "source", "date") if res.get(k)]
@@ -201,12 +201,12 @@ def download_video(xhs: dict, out_path: str, cfg=None) -> dict:
 
 
 def summarize_video_note(chat: str, local_id, res: dict, cfg=None, steps=runtime.NO_STEPS) -> tuple[str, str | None]:
-    """Download a Xiaohongshu video note's MP4 and summarize it with the [channels] video model.
+    """Download a Xiaohongshu video note's MP4 and summarize it with the [video] model.
     Returns (summary, mp4_path) or ('', None) if disabled / unavailable."""
     x = res["xhs"]
     if x.get("note_type") != "video" or not x.get("video_urls"):
         return "", None
-    if not (sites.settings(cfg)["xhs_video"] and videos.settings(cfg)["enabled"]):
+    if not (sites.settings(cfg)["xhs"]["video"] and videos.settings(cfg)["enabled"]):
         return "", None
     desc = " ".join((res.get("text") or "").split())
     return sites.summarize_video(

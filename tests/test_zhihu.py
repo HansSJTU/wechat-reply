@@ -270,7 +270,7 @@ class TestZhihuImagesAndAnswers(unittest.TestCase):
             seen.append(u)
             return u, 200, "application/json", json.dumps(data)
 
-        cfg = {"links": {"zhihu_question_answers": 5}}
+        cfg = {"links": {"zhihu": {"question_answers": 5}}}
         with patch.object(zhihu.keys, "get", return_value="z_c0=valid"), \
              patch.object(net, "request_text", side_effect=fake_text):
             res = links.fetch(qurl, cfg)
@@ -284,14 +284,14 @@ class TestZhihuImagesAndAnswers(unittest.TestCase):
         text = zhihu.extract(qurl, html, n_answers=2)["text"]
         self.assertIn("答主2", text)
         self.assertNotIn("答主3", text)
-        self.assertEqual(zhihu.answer_count({"links": {"zhihu_question_answers": 99}}), 20)
+        self.assertEqual(zhihu.answer_count({"links": {"zhihu": {"question_answers": 99}}}), 20)
 
     def test_question_answers_share_max_chars_and_get_an_answerer_summary(self):
         qurl = "https://www.zhihu.com/question/9988"
         data = {"data": [{"id": i, "question": {"id": 9988, "title": "咖啡机怎么选？"}, "author": {"name": f"答主{i}"},
                           "content": f"<p>{'长' * 5000 if i == 1 else f'第{i}个回答。'}</p>"} for i in range(1, 4)],
                 "paging": {"totals": 42}}
-        cfg = {"links": {"zhihu_question_answers": 3, "max_chars": 3000}}
+        cfg = {"links": {"zhihu": {"question_answers": 3}, "max_chars": 3000}}
         with patch.object(zhihu.keys, "get", return_value="z_c0=valid"), \
              patch.object(net, "request_text", return_value=(qurl, 200, "application/json", json.dumps(data))):
             res = links.fetch(qurl, cfg)
@@ -384,9 +384,9 @@ class TestZhihuImagesAndAnswers(unittest.TestCase):
 
         # switched off: no image call; plenty of text: images still read, unless a text threshold is set
         res = {"zhihu": {"image_urls": ["https://pic1.zhimg.com/v2-1.jpg"]}, "text": "如图。"}
-        self.assertFalse(zhihu.needs_image_summary(res, {"links": {"zhihu_images": False}}))
+        self.assertFalse(zhihu.needs_image_summary(res, {"links": {"zhihu": {"images": False}}}))
         self.assertTrue(zhihu.needs_image_summary({**res, "text": "长" * 200}, {}))
-        self.assertFalse(zhihu.needs_image_summary({**res, "text": "长" * 200}, {"links": {"zhihu_image_text_threshold": 150}}))
+        self.assertFalse(zhihu.needs_image_summary({**res, "text": "长" * 200}, {"links": {"zhihu": {"image_text_threshold": 150}}}))
         self.assertTrue(zhihu.needs_image_summary(res, {}))
 
     def test_bare_zc0_cookie_normalization_and_check_login(self):

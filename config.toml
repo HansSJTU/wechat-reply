@@ -92,7 +92,7 @@ effort = "low"
 [models.proactive]          # [proactive]: reminders, plugin messages, weather timing
 use = "reply"
 effort = "low"
-[models.video]              # [channels]: every video summary (视频号, chat videos, 小红书 / 微博 / B站)
+[models.video]              # [video]: every video summary (视频号, chat videos, 小红书 / 微博 / B站)
 use = "ark/doubao-seed-2-1-lite-260915"  # Volcengine Ark Beijing (Files API for big ones, pulls domestic CDN links
                             # itself). From North America / abroad, "openrouter/bytedance-seed/seed-2.0-lite" avoids
                             # cross-Pacific upload stalls; "gemini/gemini-3.8-flash" uses Gemini's native API
@@ -124,49 +124,71 @@ prefetch = true
 summary = true              # also write a 50-100 字 简介 under the link in bot.db (history + memory): one
                             # [models.link_summary] call per shared link in 开启 chats
 max_per_message = 2         # links read per message
-# Each site below is a 系统插件 in /agent 系统设定 (wxbot/sources.py): its switch, settings and login.
-# A site switched off is not opened at all (the model is told reading it is off).
-mp_enabled = true           # 公众号
-xhs_enabled = true          # 小红书
-douyin_enabled = true       # 抖音
-bili_enabled = true         # 哔哩哔哩 (log in with 扫码登录 in /agent: the bot keeps that session fresh itself)
-weibo_enabled = true        # 微博 (works anonymously; optional 扫码登录 in /agent)
-zhihu_enabled = true        # 知乎 (扫码登录 in /agent → 媒体与内容 → 知乎; manual z_c0 paste fallback)
-douban_enabled = true       # 豆瓣
-toutiao_enabled = true      # 今日头条
-tencent_enabled = true      # 腾讯新闻
-xhs_video = true            # Xiaohongshu video notes: download MP4 and summarize with the [channels] video model
-xhs_images = true           # Xiaohongshu image notes: download up to xhs_max_images and summarize caption + images with vision LLM
-xhs_image_text_threshold = 0  # only notes with fewer clean caption chars (excluding #hashtags) get it; 0 = every image note
-xhs_max_images = 6          # max images fetched per Xiaohongshu note
-xhs_image_max_bytes = 5_000_000  # size cap per downloaded Xiaohongshu image
-xhs_max_summary_chars = 400 # max characters kept from the multi-image vision summary (0 = unlimited)
-bili_short_video = true     # short Bilibili videos (<= bili_short_video_max_seconds) without subtitles -> [channels] video model; long videos NEVER downloaded
-bili_short_video_max_seconds = 300  # hard cap above which Bilibili videos are treated as long (subtitles only, never downloaded)
-bili_subtitle_max_chars = 24000  # subtitle transcript budget passed to the summary LLM (read_link still clips to max_chars)
-weibo_video = true          # short Weibo videos (<= [channels] max_duration_seconds) -> the [channels] video model
-weibo_images = true         # Weibo posts with images -> download up to weibo_max_images and summarize text + images with vision LLM
-weibo_image_text_threshold = 0  # only posts with fewer clean chars (excluding #topics#, @mentions) get it; 0 = every post with images
-weibo_max_images = 6        # max images fetched per Weibo post
-weibo_image_max_bytes = 5_000_000
-weibo_max_summary_chars = 400
-zhihu_question_answers = 3  # a shared 知乎 question reads its first N answers (1-20; still clipped to max_chars)
-zhihu_images = true         # 知乎 answers / articles / 想法 with images -> vision LLM 简介 of text + images (questions: text only)
-zhihu_image_text_threshold = 0  # only posts with fewer text chars (excluding 图注) get it; 0 = every post with images
-zhihu_max_images = 6        # max images fetched per 知乎 post
-zhihu_image_max_bytes = 5_000_000  # size cap per downloaded 知乎 image
-zhihu_max_summary_chars = 400  # max characters kept from the image summary (0 = unlimited)
-douban_topic_replies = 5    # a shared 豆瓣小组帖子 reads up to N top replies (0-20; popular replies first)
-toutiao_images = true       # 今日头条 articles / 微头条 that are mostly images -> vision LLM 简介 (videos: title + description only)
-toutiao_image_text_threshold = 200  # only posts with fewer text chars get image summary (0 = every post with images)
-toutiao_max_images = 6      # max images fetched per 今日头条 image post
-toutiao_image_max_bytes = 5_000_000  # size cap per downloaded 今日头条 image
-toutiao_max_summary_chars = 400  # max characters kept from the 今日头条 image summary (0 = unlimited)
-tencent_images = true       # 腾讯新闻 image-only articles -> vision LLM 简介 (videos: title + description only)
-tencent_image_text_threshold = 50  # only articles with fewer text chars get image summary (0 = every article with images)
-tencent_max_images = 6      # max images fetched per 腾讯新闻 image-only article
-tencent_image_max_bytes = 5_000_000  # size cap per downloaded 腾讯新闻 image
-tencent_max_summary_chars = 400  # max characters kept from the 腾讯新闻 image summary (0 = unlimited)
+# Each site below is a 系统插件 in /agent 系统设定 (wxbot/sources.py): its own table [links.<site>], with its
+# switch (`enabled`), settings and login. A site switched off is not opened at all (the model is told
+# reading it is off).
+
+[links.mp]                  # 公众号
+enabled = true
+
+[links.xhs]                 # 小红书
+enabled = true
+video = true                # Xiaohongshu video notes: download MP4 and summarize with the [video] model
+images = true               # Xiaohongshu image notes: download up to max_images and summarize caption + images with vision LLM
+image_text_threshold = 0    # only notes with fewer clean caption chars (excluding #hashtags) get it; 0 = every image note
+max_images = 6              # max images fetched per Xiaohongshu note
+image_max_bytes = 5_000_000  # size cap per downloaded Xiaohongshu image
+max_summary_chars = 400     # max characters kept from the multi-image vision summary (0 = unlimited)
+
+[links.douyin]              # 抖音
+enabled = true
+
+[links.bili]                # 哔哩哔哩
+enabled = true              # 哔哩哔哩 (log in with 扫码登录 in /agent: the bot keeps that session fresh itself)
+short_video = true          # short Bilibili videos (<= short_video_max_seconds) without subtitles -> [video] model; long videos NEVER downloaded
+short_video_max_seconds = 300  # hard cap above which Bilibili videos are treated as long (subtitles only, never downloaded)
+subtitle_max_chars = 24000  # subtitle transcript budget passed to the summary LLM (read_link still clips to max_chars)
+
+[links.weibo]               # 微博
+enabled = true              # 微博 (works anonymously; optional 扫码登录 in /agent)
+video = true                # short Weibo videos (<= [video] max_duration_seconds) -> the [video] model
+images = true               # Weibo posts with images -> download up to max_images and summarize text + images with vision LLM
+image_text_threshold = 0    # only posts with fewer clean chars (excluding #topics#, @mentions) get it; 0 = every post with images
+max_images = 6              # max images fetched per Weibo post
+image_max_bytes = 5_000_000
+max_summary_chars = 400
+
+[links.zhihu]               # 知乎
+enabled = true              # 知乎 (扫码登录 in /agent → 媒体与内容 → 知乎; manual z_c0 paste fallback)
+question_answers = 3        # a shared 知乎 question reads its first N answers (1-20; still clipped to max_chars)
+images = true               # 知乎 answers / articles / 想法 with images -> vision LLM 简介 of text + images (questions: text only)
+image_text_threshold = 0    # only posts with fewer text chars (excluding 图注) get it; 0 = every post with images
+max_images = 6              # max images fetched per 知乎 post
+image_max_bytes = 5_000_000  # size cap per downloaded 知乎 image
+max_summary_chars = 400     # max characters kept from the image summary (0 = unlimited)
+
+[links.douban]              # 豆瓣
+enabled = true
+topic_replies = 5           # a shared 豆瓣小组帖子 reads up to N top replies (0-20; popular replies first)
+
+[links.toutiao]             # 今日头条
+enabled = true
+images = true               # 今日头条 articles / 微头条 that are mostly images -> vision LLM 简介 (videos: title + description only)
+image_text_threshold = 200  # only posts with fewer text chars get image summary (0 = every post with images)
+max_images = 6              # max images fetched per 今日头条 image post
+image_max_bytes = 5_000_000  # size cap per downloaded 今日头条 image
+max_summary_chars = 400     # max characters kept from the 今日头条 image summary (0 = unlimited)
+
+[links.tencent]             # 腾讯新闻
+enabled = true
+images = true               # 腾讯新闻 image-only articles -> vision LLM 简介 (videos: title + description only)
+image_text_threshold = 50   # only articles with fewer text chars get image summary (0 = every article with images)
+max_images = 6              # max images fetched per 腾讯新闻 image-only article
+image_max_bytes = 5_000_000  # size cap per downloaded 腾讯新闻 image
+max_summary_chars = 400     # max characters kept from the 腾讯新闻 image summary (0 = unlimited)
+
+[links.finder]              # 视频号 cards shared in a chat (wxbot/readers/channels.py), summarized by [video]
+enabled = true
 
 [files]                     # received files (base == 49, app_type == 6; wxbot/files.py & wxbot/media/docs.py): read_file tool + 简介
 enabled = true              # 开启 chats only: read WeChat's own unencrypted copies under msg/file/ (nothing copied to data/)
@@ -199,12 +221,11 @@ language = "zh-CN"          # names and addresses in Chinese where Google has th
 details = false             # rating, phone, open now in searches: billed as Text Search Enterprise (1,000 free a
                             # month) instead of Pro (5,000)
 
-[channels]                  # video summaries (wxbot/media/videos.py): 视频号, chat videos, and the 小红书 / 微博 /
+[video]                     # video summaries (wxbot/media/videos.py): 视频号, chat videos, and the 小红书 / 微博 /
                             # 哔哩哔哩 videos of [links]. /agent 媒体与内容 shows it as 视频理解 and 视频号; the model
                             # is [models.video]
 enabled = true              # every video summary; false = none (开启 chats only; MP4s go to data/media,
                             # expired by [housekeeping] video_days)
-finder_enabled = true       # 视频号 shares: native download via WeChat-debug, then summarized
 chat_videos = true          # also download & summarize regular user-sent chat videos (base == 43); 视频理解
 fps = 1.0                   # frame sampling rate; scaled down automatically so frames <= max_frames
 max_frames = 60

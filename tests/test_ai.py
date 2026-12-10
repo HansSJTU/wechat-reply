@@ -639,7 +639,7 @@ class TestModelsPanel(unittest.TestCase):
         use = lambda local: agent_panel.roles_in_use(_merge(copy.deepcopy(base), local))  # noqa: E731
         everything_off = {"stt": {"provider": "http", "url": "http://127.0.0.1:1/t", "fallback": ""},
                           "group": {"auto": False}, "emoji": {"enabled": False},
-                          "links": {"enabled": False}, "files": {"enabled": False}, "channels": {"enabled": False}}
+                          "links": {"enabled": False}, "files": {"enabled": False}, "video": {"enabled": False}}
         # config.toml as shipped: 直接转写, 主动发言 by 打分, stickers, links, files, videos; no chat has memory / 主动消息
         self.assertEqual(use({}), {"reply", "summary", "decide", "vision", "link_summary", "video", "stt"})
         self.assertEqual(use(everything_off), {"reply", "summary"})

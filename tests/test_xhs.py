@@ -131,7 +131,7 @@ class TestXhsParsing(unittest.TestCase):
         ])
         # images are read along with long captions too, unless a caption threshold is set
         self.assertTrue(xhs.needs_image_summary(res))
-        self.assertFalse(xhs.needs_image_summary(res, {"links": {"xhs_image_text_threshold": 250}}))
+        self.assertFalse(xhs.needs_image_summary(res, {"links": {"xhs": {"image_text_threshold": 250}}}))
 
     def test_extract_video_note_picks_compact_h264_and_ms_duration(self):
         res = links.extract("https://www.rednote.com/discovery/item/6b053ede000000002501e480", VIDEO_NOTE_HTML)
@@ -235,7 +235,7 @@ class TestXhsSummariesAndDescribe(unittest.TestCase):
             posted.append({"role": role, "instructions": instructions, "input": inp})
             return "**清单**：冲锋衣、登山杖、头灯与2升水。"
 
-        cfg = {"links": {"xhs_max_images": 4, "xhs_max_summary_chars": 300}}
+        cfg = {"links": {"xhs": {"max_images": 4, "max_summary_chars": 300}}}
         with patch.object(net, "get_bytes", side_effect=fake_get_bytes), \
              patch("wxbot.infra.llm.complete", side_effect=fake_post):
             s1 = xhs.summarize_images({}, res, cfg)
@@ -289,7 +289,7 @@ class TestXhsSummariesAndDescribe(unittest.TestCase):
             # Duration cap enforced before downloading
             too_long = {**res["xhs"], "video_duration": 999}
             with self.assertRaises(runtime.TooLong):
-                xhs.download_video(too_long, out_mp4, {"channels": {"max_duration_seconds": 300}})
+                xhs.download_video(too_long, out_mp4, {"video": {"max_duration_seconds": 300}})
 
     def test_describe_and_read_link_for_all_three_xhs_modes(self):
         # 1. Video note -> Doubao summary + video_path + read_link exposes video_summary & strips CDN arrays
@@ -364,7 +364,7 @@ class TestXhsSummariesAndDescribe(unittest.TestCase):
         with patch.object(web, "get_page", return_value=(turl.replace("xiaohongshu", "rednote"), "text/html", TEXT_RICH_HTML)), \
              patch.object(xhs, "summarize_images") as si, \
              patch.object(links, "summarize", return_value="整理了十篇递归自我改进核心论文。"):
-            done = links.describe([turl], {}, {"links": {"xhs_image_text_threshold": 250}},
+            done = links.describe([turl], {}, {"links": {"xhs": {"image_text_threshold": 250}}},
                                   lambda u, text: got_txt.append((u, text)))
             self.assertTrue(done.wait(5))
         si.assert_not_called()
@@ -405,7 +405,7 @@ class TestXhsPipelineAndChatView(unittest.TestCase):
             "group": {"auto": False, "names": ["小助"]},
             "summary": {"auto": False},
             "llm": {"system_prompt": "sys"},
-            "channels": {"enabled": True, "wait_seconds": 5},
+            "video": {"enabled": True, "wait_seconds": 5},
             "links": {"enabled": True, "summary": True},
         }
         sent = []
@@ -609,7 +609,7 @@ class TestXhsReviewFixes(unittest.TestCase):
         two_h_ago = time.time() - 7200
         runtime.MEDIA.data["xhs_vid:v1"] = (two_h_ago, {"kind": "video", "summary": "视频", "path": None})
         runtime.MEDIA.data["xhs_img:i1"] = (two_h_ago, {"kind": "image", "summary": "图片", "path": None})
-        cfg = {"channels": {"cache_minutes": 180}, "links": {"cache_minutes": 60}}
+        cfg = {"video": {"cache_minutes": 180}, "links": {"cache_minutes": 60}}
         self.assertEqual(sites.media_state({"xhs_vid:v1": "video"}, cfg)[0]["summary"], "视频")
         self.assertEqual(sites.media_state({"xhs_img:i1": "image"}, cfg), (None, None))
 
@@ -641,7 +641,7 @@ class TestOversizedVideo(unittest.TestCase):
         res["xhs"]["video_size"] = 54_000_000
         res["text"] = "自由潜赛事解说：最丝滑的女子无蹼世界纪录，带你看世界第一选手的划手、蹬腿和出水节奏。" * 2
         url = res["url"]
-        cfg = {"channels": {"max_bytes": 50_000_000}}
+        cfg = {"video": {"max_bytes": 50_000_000}}
         got, saved = [], []
         with patch.object(links, "fetch", return_value=res), \
              patch.object(videos.keys, "get", return_value="ark-key"), \

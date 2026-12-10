@@ -10,33 +10,55 @@ from urllib.parse import urlsplit
 
 from ai import usage
 
+from ..core import schema
 from ..core.log import log
 from ..infra import net, runtime
 from ..media import videos
 
 # ---- [links] settings -------------------------------------------------------------
 DEFAULTS = {"enabled": True, "max_chars": 6000, "timeout_seconds": 15, "max_bytes": 8_000_000,
-            "cache_minutes": 60, "prefetch": True, "summary": True,
-            "max_per_message": 2, "xhs_video": True, "xhs_images": True,
-            "xhs_image_text_threshold": 0, "xhs_max_images": 6,
-            "xhs_image_max_bytes": 5_000_000, "xhs_max_summary_chars": 400,
-            "bili_short_video": True, "bili_short_video_max_seconds": 300,
-            "bili_subtitle_max_chars": 24000,
-            "weibo_video": True, "weibo_images": True,
-            "weibo_image_text_threshold": 0, "weibo_max_images": 6,
-            "weibo_image_max_bytes": 5_000_000, "weibo_max_summary_chars": 400,
-            "zhihu_question_answers": 3, "zhihu_images": True, "zhihu_image_text_threshold": 0,
-            "zhihu_max_images": 6, "zhihu_image_max_bytes": 5_000_000, "zhihu_max_summary_chars": 400,
-            "douban_topic_replies": 5,
-            "toutiao_images": True, "toutiao_image_text_threshold": 200,
-            "toutiao_max_images": 6, "toutiao_image_max_bytes": 5_000_000, "toutiao_max_summary_chars": 400,
-            "tencent_images": True, "tencent_image_text_threshold": 50,
-            "tencent_max_images": 6, "tencent_image_max_bytes": 5_000_000, "tencent_max_summary_chars": 400}
+            "cache_minutes": 60, "prefetch": True, "summary": True, "max_per_message": 2}
+_IMAGES = {"images": True, "image_text_threshold": 0, "max_images": 6, "image_max_bytes": 5_000_000,
+           "max_summary_chars": 400}
+# each site's own table, [links.<site>] (its switch is `enabled`)
+SITE_DEFAULTS = {
+    "mp": {"enabled": True},
+    "xhs": {"enabled": True, "video": True, **_IMAGES},
+    "douyin": {"enabled": True},
+    "bili": {"enabled": True, "short_video": True, "short_video_max_seconds": 300, "subtitle_max_chars": 24000},
+    "weibo": {"enabled": True, "video": True, **_IMAGES},
+    "zhihu": {"enabled": True, "question_answers": 3, **_IMAGES},
+    "douban": {"enabled": True, "topic_replies": 5},
+    "toutiao": {"enabled": True, **_IMAGES, "image_text_threshold": 200},
+    "tencent": {"enabled": True, **_IMAGES, "image_text_threshold": 50},
+    "finder": {"enabled": True},  # 视频号 cards (readers/channels.py)
+}
 
 
 def settings(cfg=None) -> dict:
-    """The [links] table with defaults (all defaults without a config): the readers' settings live there."""
-    return {**DEFAULTS, **((cfg or {}).get("links") or {})}
+    """[links] with defaults: its own settings, and each site's table under the site's id (`s["xhs"]["images"]`)."""
+    links = (cfg or {}).get("links") or {}
+    out = {**DEFAULTS, **{k: v for k, v in links.items() if not isinstance(v, dict)}}
+    for site, d in SITE_DEFAULTS.items():
+        out[site] = {**d, **(links.get(site) or {})}
+    return out
+
+
+def _flat_keys_left(tbl: dict, label: str):
+    for k in tbl:
+        site = k.split("_", 1)[0]
+        if site in SITE_DEFAULTS and not isinstance(tbl[k], dict) and k != site:
+            raise ValueError(f"{label}.{k} 已移到 {label}.{site}.{k.split('_', 1)[1]}（每个站点一张表）")
+
+
+schema.register(schema.Section("links", (
+    *(schema.Field(k, "bool") for k in ("enabled", "prefetch", "summary")),
+    *(schema.Field(k, "num", lo=lo) for k, lo in (("max_chars", 100), ("timeout_seconds", 1), ("max_bytes", 1000),
+                                                  ("cache_minutes", 0), ("max_per_message", 1)))),
+    defaults=DEFAULTS, check=_flat_keys_left))
+for _site, _d in SITE_DEFAULTS.items():
+    schema.register(schema.Section(f"links.{_site}", tuple(
+        schema.Field(k, "bool" if isinstance(v, bool) else "num", lo=0) for k, v in _d.items()), defaults=_d))
 
 
 def summarize_video(cfg, *, site, key, path, download, context=(), steps=runtime.NO_STEPS) -> tuple[str, str | None]:
@@ -115,12 +137,12 @@ def image_summary_prompt(what: str, fields: str, opening: str, material: str, *,
 
 def needs_image_summary(res: dict, site: str, settings: dict, prefix: str, length, *, skip=lambda d: False) -> bool:
     """Whether a post's images get a 看图 简介: `res[site]` lists image_urls, `skip(res[site])` is false (a video
-    post, a question), `{prefix}_images` is on, and the text's `length` (the site's body_length) is under
-    `{prefix}_image_text_threshold` (0: every post with images)."""
+    post, a question), [links.<prefix>] images is on, and the text's `length` (the site's body_length) is under
+    its image_text_threshold (0: every post with images)."""
     d = res.get(site)
-    if not d or res.get("error") or not settings[f"{prefix}_images"] or not d.get("image_urls") or skip(d):
+    if not d or res.get("error") or not settings[prefix]["images"] or not d.get("image_urls") or skip(d):
         return False
-    limit = int(settings[f"{prefix}_image_text_threshold"])
+    limit = int(settings[prefix]["image_text_threshold"])
     return limit <= 0 or length(res.get("text") or "") < limit
 
 

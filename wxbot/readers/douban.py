@@ -102,8 +102,8 @@ def parse_url(url: str) -> dict | None:
 
 
 def reply_count(cfg=None) -> int:
-    """How many top replies a 豆瓣小组帖子 reads: [links] douban_topic_replies, 0-20."""
-    return max(0, min(20, int(sites.settings(cfg)["douban_topic_replies"])))
+    """How many top replies a 豆瓣小组帖子 reads: [links.douban] topic_replies, 0-20."""
+    return max(0, min(20, int(sites.settings(cfg)["douban"]["topic_replies"])))
 
 
 def read_label(res: dict) -> str:

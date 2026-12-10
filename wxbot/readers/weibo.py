@@ -8,11 +8,11 @@ session (`weibo_cookie` in `secrets/keys.toml`, obtained via the native macOS WK
     `retweeted_status` and embedded article cards).
   - Articles (`weibo.com/ttarticle/p/show?id=...`, `card.weibo.com/article/m/show/...`,
     `media.weibo.cn/article?id=...`): fetched via `card.weibo.com/article/m/aj/detail` (with HTML fallback).
-  - Posts with images: download up to `weibo_max_images` images (SSRF-checked) and summarize them with the
-    post text through the vision LLM (`weibo_image_text_threshold` > 0 limits that to short posts, excluding
+  - Posts with images: download up to `[links.weibo] max_images` images (SSRF-checked) and summarize them with the
+    post text through the vision LLM (`[links.weibo] image_text_threshold` > 0 limits that to short posts, excluding
     #topics#, @mentions, boilerplate).
-  - Short video posts (`0 < duration <= [channels] max_duration_seconds`): download compact MP4 into
-    `data/media/` (SSRF-checked) and summarize with the [channels] video model.
+  - Short video posts (`0 < duration <= [video] max_duration_seconds`): download compact MP4 into
+    `data/media/` (SSRF-checked) and summarize with the [video] model.
 """
 import email.utils
 import html as htmlmod
@@ -589,7 +589,7 @@ def body_length(text: str) -> int:
 
 
 def needs_image_summary(res: dict, cfg=None) -> bool:
-    """True for Weibo posts with images (only short ones when weibo_image_text_threshold > 0)."""
+    """True for Weibo posts with images (only short ones when [links.weibo] image_text_threshold > 0)."""
     return sites.needs_image_summary(res, "weibo", sites.settings(cfg), "weibo", body_length,
                                      skip=lambda d: bool(d.get("video_urls")))
 
@@ -605,7 +605,7 @@ def media_keys(res: dict) -> dict[str, str]:
 
 
 def summarize_images(llm_cfg: dict, res: dict, cfg=None) -> str:
-    """Download up to `weibo_max_images` images and summarize text + images with the vision LLM."""
+    """Download up to `[links.weibo] max_images` images and summarize text + images with the vision LLM."""
     urls = list(res["weibo"].get("image_urls") or [])
     head = [f"{k}：{res[k]}" for k in ("source", "date") if res.get(k)]
     if res.get("text"):
@@ -616,7 +616,7 @@ def summarize_images(llm_cfg: dict, res: dict, cfg=None) -> str:
 
 
 def _video_max_seconds(cfg=None) -> int:
-    """Duration cap for downloading a 微博 video: [channels] max_duration_seconds, 300 s when that is 0."""
+    """Duration cap for downloading a 微博 video: [video] max_duration_seconds, 300 s when that is 0."""
     return int(videos.settings(cfg)["max_duration_seconds"]) or 300
 
 
@@ -638,11 +638,11 @@ def download_video(wb: dict, out_path: str, cfg=None) -> dict:
 
 
 def summarize_video_post(chat: str, local_id, res: dict, cfg=None, steps=runtime.NO_STEPS) -> tuple[str, str | None]:
-    """Download a short Weibo video post's MP4 and summarize with the [channels] video model."""
+    """Download a short Weibo video post's MP4 and summarize with the [video] model."""
     wb = res["weibo"]
     if not wb.get("video_urls"):
         return "", None
-    if not (sites.settings(cfg)["weibo_video"] and videos.settings(cfg)["enabled"]):
+    if not (sites.settings(cfg)["weibo"]["video"] and videos.settings(cfg)["enabled"]):
         return "", None
     if int(wb.get("video_duration") or 0) <= 0:  # unknown length may be long: never downloaded
         return "", None

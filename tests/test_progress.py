@@ -114,7 +114,7 @@ class TestDescribeSteps(unittest.TestCase):
 
     def test_bili_cap_is_the_one_the_download_uses(self):
         res = {"url": URL, "title": "t", "text": "", "bili": {"kind": "video", "duration": 200, "has_subtitles": False}}
-        _, pic = run_describe(res, {"channels": {"max_duration_seconds": 120}, "links": {"bili_short_video_max_seconds": 300}})
+        _, pic = run_describe(res, {"video": {"max_duration_seconds": 120}, "links": {"bili": {"short_video_max_seconds": 300}}})
         self.assertEqual(pic["note"], "没有字幕，视频 200 秒超过短视频上限 120 秒，长视频不下载")
 
     def test_skipped_bili_video_has_one_reason(self):
@@ -137,7 +137,7 @@ class TestDescribeSteps(unittest.TestCase):
     def test_video_switched_off_shows_no_video_step(self):
         res = {"url": XHS, "title": "t", "text": "一段足够长的笔记正文，讲了很多细节。" * 3,
                "xhs": {"note_type": "video", "video_urls": ["https://v.xhscdn.com/a.mp4"], "image_urls": []}}
-        _, pic = run_describe(res, {"links": {"xhs_video": False}})
+        _, pic = run_describe(res, {"links": {"xhs": {"video": False}}})
         self.assertEqual(chain(pic), [("读取链接", "ok"), ("写简介", "ok")])  # no "下载并理解视频 ✓ 0.0s"
 
     def test_xhs_video_steps_come_from_the_download(self):

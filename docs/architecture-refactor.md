@@ -1,6 +1,6 @@
 # wxbot 架构重构方案（2026-12-10）
 
-> 修订：已并入 2026-12-10 三轮讨论定下的决定，见第 5 节。第 1–3 步和第 4 步的第一批已完成，实际落地情况见第 6 节。
+> 修订：已并入 2026-12-10 三轮讨论定下的决定，见第 5 节。第 1–3 步和第 4 步的前两批已完成，实际落地情况见第 6 节。
 
 ## 1. 现状：病根在哪
 
@@ -422,4 +422,34 @@ wxbot/
 **和计划不同之处**
 
 `Configurable` / `Auth` 还没有放进 `core/schema.py`：它们要取代 `sources.Source`，属于第 5 步。4a 先用 `Section` 描述「一张表长什么样」，第 5 步再把 `Section` 挂到 `Configurable` 上。
+
+### 第 4 步 · 第二批（4b）：每个站点一张表，`[channels]` 改为 `[video]`
+
+**做了什么**
+
+- 配置格式（`config.toml` 已改，注释保留）：
+  - `[links]` 下按前缀平铺的站点设置拆成 `[links.mp]`、`[links.xhs]`、`[links.douyin]`、`[links.bili]`、`[links.weibo]`、`[links.zhihu]`、`[links.douban]`、`[links.toutiao]`、`[links.tencent]`，去掉前缀，比如 `xhs_images` 变成 `[links.xhs] images`。
+  - `[channels]` 改名为 `[video]`。
+  - 视频号的开关 `finder_enabled` 移到 `[links.finder] enabled`。
+- 代码读法：
+  - `sites.settings(cfg)` 返回 `[links]` 的通用设置，每个站点作为嵌套字典挂在下面（`s["xhs"]["images"]`）。站点默认值在 `sites.SITE_DEFAULTS`。
+  - `videos.settings` 读 `[video]`。
+- `sources.py`：`prefix` / `keys` / 「没写前缀的认领剩下的键」这套逻辑整段删掉。每个来源的 `section` 就是它那张表（默认 `links.<id>`），开关统一叫 `enabled`。「链接解析」卡片显示 `[links]` 里不属于任何子表的通用设置。
+- Schema 登记了 `[links]`、每个 `[links.<site>]` 和 `[video]`：
+  - 原来这两段完全没有校验。
+  - 没转换的旧写法会被明确指出，例如「`links.zhihu_question_answers` 已移到 `links.zhihu.question_answers`」「`[channels]` 已改名为 `[video]`」。
+- 前端 `paramMeta` 改成按来源的 `section` 前缀匹配，支持 `links.xhs` 这样的多级路径。面板实测：在小红书卡片关掉「图片识别」，写入的是 `[links.xhs] images = false`。
+- 一次性转换脚本 `scripts/convert_config_tables.py`：
+  - 用 tomlkit 改写，保留注释，重复运行不会再改动。
+  - 在本机 `config.local.toml` 的副本上验证过：3 个键正确迁移，结果通过新校验；没转换的原文件会被明确报错。
+- 测试：约 120 处配置字面量按新格式改写（只替换变化的那一小段，原有排版不动）。565 个测试全过。
+
+**上线时要做的事**
+
+`config.local.toml` 在 main 目录，正在运行的旧版 bot 会热加载它，所以这一步没有动它。合并上线时按这个顺序：
+
+1. 停 bot；
+2. 合并；
+3. 运行 `uv run scripts/convert_config_tables.py`；
+4. 启动 bot 和面板。
 

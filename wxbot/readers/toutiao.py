@@ -7,7 +7,7 @@ whereas mobile endpoints work anonymously without cookies:
   - `m.toutiao.com/is/<code>` short links resolve via HTTP 302 (`net.resolve_url`).
 
 Videos report title + description only (never downloaded). Images go through `images.summarize_images` only when
-the post is mostly images (`body_length(text) < toutiao_image_text_threshold`, default 200 chars).
+the post is mostly images (`body_length(text)` < [links.toutiao] image_text_threshold, default 200 chars).
 """
 import html as htmlmod
 import re
@@ -345,7 +345,7 @@ def body_length(text: str) -> int:
 
 
 def needs_image_summary(res: dict, cfg=None) -> bool:
-    """True only when a Toutiao article / 微头条 is mostly images (`body_length < toutiao_image_text_threshold`)."""
+    """True only when a Toutiao article / 微头条 is mostly images (`body_length` < [links.toutiao] image_text_threshold)."""
     return sites.needs_image_summary(res, "toutiao", sites.settings(cfg), "toutiao", body_length,
                                      skip=lambda d: d.get("kind") == "video")
 
@@ -361,7 +361,7 @@ def media_keys(res: dict) -> dict[str, str]:
 
 
 def summarize_images(llm_cfg: dict, res: dict, cfg=None) -> str:
-    """Download up to `toutiao_max_images` images from a mostly-image Toutiao post and summarize with the vision LLM."""
+    """Download up to `[links.toutiao] max_images` images from a mostly-image Toutiao post and summarize with the vision LLM."""
     urls = list(res["toutiao"].get("image_urls") or [])
     head = [f"{k}：{res[k]}" for k in ("title", "source", "date") if res.get(k)]
     if res.get("text"):

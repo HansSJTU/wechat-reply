@@ -43,13 +43,13 @@ class TestSources(unittest.TestCase):
         self.assertEqual(sources.for_url("https://www.xiaohongshu.com/explore/abc").id, "xhs")
         self.assertIsNone(sources.for_url("https://t.cn/abc"))  # Sina's general shortener: no source of its own
         self.assertEqual(sources.for_url("https://b23.tv/abc").id, "bili")  # B站's own
-        self.assertIn("哔哩哔哩", sources.blocked("https://b23.tv/abc", {"links": {"bili_enabled": False}}))
-        off = {"links": {"zhihu_enabled": False, "weibo_enabled": False}}
+        self.assertIn("哔哩哔哩", sources.blocked("https://b23.tv/abc", {"links": {"bili": {"enabled": False}}}))
+        off = {"links": {"zhihu": {"enabled": False}, "weibo": {"enabled": False}}}
         self.assertIn("知乎", sources.blocked("https://www.zhihu.com/question/1", off))
         self.assertEqual(sources.blocked("https://t.cn/abc", off), "")
-        self.assertFalse(sources.get("video").enabled({"channels": {"enabled": False}}))
-        self.assertFalse(sources.get("finder").enabled({"channels": {"finder_enabled": False}}))
-        self.assertTrue(sources.get("video").enabled({"channels": {"finder_enabled": False}}))
+        self.assertFalse(sources.get("video").enabled({"video": {"enabled": False}}))
+        self.assertFalse(sources.get("finder").enabled({"links": {"finder": {"enabled": False}}}))
+        self.assertTrue(sources.get("video").enabled({"links": {"finder": {"enabled": False}}}))
         with patch.object(links, "_platform_fetch", side_effect=AssertionError), \
              patch.object(web, "get_page", side_effect=AssertionError):
             self.assertIn("已在「媒体与内容」里关闭", links.fetch("https://www.zhihu.com/question/42", off)["error"])
@@ -140,7 +140,7 @@ class TestSources(unittest.TestCase):
         with patch("wxbot.sources.time.time", return_value=400):
             runtime.record(zh.id)
         self.assertFalse(att())                                  # ... and so does a later good read
-        self.assertFalse(sources.descriptor(zh, {"links": {"zhihu_enabled": False}}, self.st)["attention"])
+        self.assertFalse(sources.descriptor(zh, {"links": {"zhihu": {"enabled": False}}}, self.st)["attention"])
 
     def test_bili_expired_cookie_and_ark_failures_are_recorded(self):
         res = {"url": "https://www.bilibili.com/video/BV1", "title": "t", "text": "", "description": "d",
@@ -169,18 +169,21 @@ class TestSources(unittest.TestCase):
         from wxbot.core.config import load_config
         cfg = load_config(os.path.join(ROOT, "config.toml"))
         keys_of = {sid: sources.setting_keys(src, cfg) for sid, src in sources.SOURCES.items()}
-        self.assertEqual(keys_of["finder"], ["finder_enabled"])
+        self.assertEqual(keys_of["finder"], ["enabled"])  # [links.finder]
         self.assertEqual(keys_of["video"][:2], ["enabled", "chat_videos"])  # a chat's own videos: 视频理解, not 视频号
-        self.assertEqual(keys_of["douyin"], ["douyin_enabled"])
-        self.assertIn("max_chars", keys_of["web"])
-        self.assertCountEqual([k for sid in ("finder", "video") for k in keys_of[sid]], cfg["channels"])
+        self.assertEqual(keys_of["douyin"], ["enabled"])
+        self.assertCountEqual(keys_of["video"], cfg["video"])
         self.assertCountEqual(keys_of["files"], cfg["files"])
-        shown_links = [k for sid, src in sources.SOURCES.items() if src.section == "links" for k in keys_of[sid]]
-        self.assertCountEqual(shown_links, cfg["links"])  # every [links] key on exactly one card
+        # [links]' own settings are the 链接解析 card's; each site's table is its own card, all of it
+        self.assertCountEqual(keys_of["web"], [k for k, v in cfg["links"].items() if not isinstance(v, dict)])
+        for site, tbl in cfg["links"].items():
+            if isinstance(tbl, dict):
+                self.assertEqual(sources.get(site).section, f"links.{site}")
+                self.assertCountEqual(keys_of[site], tbl, site)
 
     def test_readers_table_covers_every_site_source(self):
         # every links source with hosts (other than inline 公众号 `mp`) has a site reader in sources.READERS
-        expected = {s.id for s in sources.SOURCES.values() if s.section == "links" and s.hosts and s.id != "mp"}
+        expected = {s.id for s in sources.SOURCES.values() if s.section.startswith("links.") and s.hosts and s.id != "mp"}
         self.assertEqual({r.id for r in sources.READERS}, expected)
         seen_appids = set()
         for r in sources.READERS:
@@ -205,11 +208,11 @@ class TestSources(unittest.TestCase):
     def test_finder_switch_leaves_other_videos_alone(self):
         from wxbot.readers import channels
         finder = {"object_id": "1", "nonce_id": "2"}
-        self.assertIsNone(channels.describe(object(), "c", 1, finder, {"channels": {"finder_enabled": False}}, None))
+        self.assertIsNone(channels.describe(object(), "c", 1, finder, {"links": {"finder": {"enabled": False}}}, None))
         with patch.object(videos, "_in_background", return_value="started"):
             self.assertEqual(channels.describe(object(), "c", 1, finder, {}, None), "started")
             video = {"cdn_url": "https://cdn.example/v", "aes_key": "k"}  # chat videos don't ask the 视频号 switch
-            self.assertEqual(videos.describe_video(object(), "c", 1, video, {"channels": {"finder_enabled": False}}, None),
+            self.assertEqual(videos.describe_video(object(), "c", 1, video, {"links": {"finder": {"enabled": False}}}, None),
                              "started")
 
     def test_sources_view_renders(self):
@@ -232,8 +235,8 @@ for (const want of ["图片与表情包", "小红书", "抖音", "豆瓣", "今�
 const page = id => {{ state.sub = `source:${{id}}`; _folds.clear(); const h = viewSystemMedia(state.config);
   return h + [..._folds.values()].map(f => f.body).join(""); }};
 const out = ["xhs", "douyin", "douban", "toutiao", "tencent", "finder", "video", "web", "files", "zhihu", "bili", "weibo"].map(page).join("");
-for (const want of ["links.xhs_video", "links.douban_topic_replies", "links.toutiao_images", "links.tencent_images",
-                    "channels.chat_videos", 'data-path="channels.summary_prompt"', "links.max_chars",
+for (const want of ["links.xhs.video", "links.douban.topic_replies", "links.toutiao.images", "links.tencent.images",
+                    "video.chat_videos", 'data-path="video.summary_prompt"', "links.max_chars",
                     "files.summary", "files.kinds", "检测登录", "账号登录", "重新扫码", "扫码登录", "退出登录",
                     "ios-switch", "高级设置", "视频时长上限", '<span class="unit">MB</span>'])
   must(out.includes(want), "missing " + want);

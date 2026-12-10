@@ -60,7 +60,7 @@ class TestToutiaoParsingAndExtraction(unittest.TestCase):
         self.assertEqual(res["toutiao"]["image_urls"], ["https://p3.toutiaoimg.example/subway/1.jpeg"])
         # Long prose article with decorative image: NOT mostly images, so skip vision summary by default
         self.assertFalse(toutiao.needs_image_summary(res))
-        self.assertTrue(toutiao.needs_image_summary(res, {"links": {"toutiao_image_text_threshold": 0}}))
+        self.assertTrue(toutiao.needs_image_summary(res, {"links": {"toutiao": {"image_text_threshold": 0}}}))
 
     def test_extract_weitoutiao_mostly_images_triggers_image_summary(self):
         url = "https://m.toutiao.com/w/1810000000000001/"
