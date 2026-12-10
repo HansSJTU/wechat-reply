@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 
+from . import __version__
 from .config import chat_llm_cfg, load_config, local_config_path, validate_config
 from .log import log
 from .paths import DATA, ROOT
@@ -348,6 +349,7 @@ def sync_emoji_cmd(cfg, tag_limit, no_vision):
 
 def main():
     ap = argparse.ArgumentParser(prog="monitor.py")
+    ap.add_argument("--version", action="version", version=f"wechat-reply {__version__}")
     ap.add_argument("--config", default=os.path.join(ROOT, "config.toml"))
     sub = ap.add_subparsers(dest="cmd")
     r = sub.add_parser("run", help="run the bot (default)")

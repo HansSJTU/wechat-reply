@@ -4,6 +4,7 @@
 
 **跑在你自己电脑上的微信 AI 助手 —— 听懂语音、看懂图文与视频、记住每段对话，只在恰当时机自然开口**
 
+[![Release](https://img.shields.io/github/v/release/HansSJTU/wechat-reply?style=flat-square)](https://github.com/HansSJTU/wechat-reply/releases)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-1E293B?style=flat-square)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/Platform-macOS-1E293B?style=flat-square)](https://www.apple.com/macos/)
 [![Providers](https://img.shields.io/badge/模型厂商-14_国内外主流-059669?style=flat-square)](#模型推荐)
@@ -385,6 +386,12 @@ macOS 官方微信不提供机器人 API，`local` 通道从桌面客户端两�
 | `tests/` | 离线单元测试，运行 `uv run tests/run.py` |
 
 ---
+
+## 版本与发布
+
+[GitHub Releases](https://github.com/HansSJTU/wechat-reply/releases) 提供各版本的中文更新说明和源码下载。运行 `uv run monitor.py --version` 可查看本地 wechat-reply 的版本。上面安装的 `@agent-wechat/cli` 有独立的版本号。
+
+维护者发布新版时，更新 [`wxbot/__init__.py`](wxbot/__init__.py) 中的 `__version__`，在 `docs/releases/v主版本.次版本.修订号.md` 写好更新说明，并提交两处改动。推送对应的 Git 标签（如 `v0.1.0`）后，GitHub Actions 会核对版本号并用该说明创建 Release。
 
 ## 开源协议
 

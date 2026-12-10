@@ -1,0 +1,33 @@
+name: Publish release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  release:
+    if: github.event.created && !github.event.deleted
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check version and release notes
+        shell: bash
+        run: |
+          version=$(python3 -c 'from wxbot import __version__; print(__version__)')
+          number='(0|[1-9][0-9]*)'
+          if ! [[ "$version" =~ ^${number}\.${number}\.${number}$ && "$GITHUB_REF_NAME" == "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME must match the project version v$version (vMAJOR.MINOR.PATCH)"
+            exit 1
+          fi
+          test -s "docs/releases/$GITHUB_REF_NAME.md"
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md"
