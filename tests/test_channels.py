@@ -525,19 +525,19 @@ class TestSummarizeSteps(unittest.TestCase):
 
         def shrink(src, dst, cfg=None, duration=0):
             with open(dst, "wb") as f:
-                f.write(b"\x00" * (300 << 10))
+                f.write(b"\x00" * 300_000)
             return True
 
-        out, got = self._run({**OR_M, "channels": {"compress_above_mb": 1}}, 3 << 20, compress=shrink, posts=[ok])
+        out, got = self._run({**OR_M, "channels": {"compress_above_mb": 1}}, 3_000_000, compress=shrink, posts=[ok])
         self.assertEqual(out, "好。")
-        self.assertEqual(got, [("压缩视频", "ok", "3.0 MB → 300 KB"),
+        self.assertEqual(got, [("压缩视频", "ok", "3 MB → 300 KB"),
                                ("视频理解", "ok", "OpenRouter · bytedance-seed/seed-2.0-lite，内嵌上传 300 KB")])
 
         # ffmpeg fails (or doesn't shrink it): a ✗ with the reason, the original goes up
         _, got = self._run({"channels": {"compress_above_mb": 1}, "models": {"video": {
-            "use": "openrouter/bytedance-seed/seed-2.0-lite", "thinking": True}}}, 3 << 20, posts=[ok])
-        self.assertEqual(got, [("压缩视频", "bad", "压缩失败或没变小（见日志），原样上传 3.0 MB"),
-                               ("视频理解", "ok", "OpenRouter · bytedance-seed/seed-2.0-lite（深度思考），内嵌上传 3.0 MB")])
+            "use": "openrouter/bytedance-seed/seed-2.0-lite", "thinking": True}}}, 3_000_000, posts=[ok])
+        self.assertEqual(got, [("压缩视频", "bad", "压缩失败或没变小（见日志），原样上传 3 MB"),
+                               ("视频理解", "ok", "OpenRouter · bytedance-seed/seed-2.0-lite（深度思考），内嵌上传 3 MB")])
 
         # compression switched off, or a video under compress_above_mb: no 压缩视频 step at all
         for cfg in ({**OR_M, "channels": {"compress_above_mb": 0}}, {**OR_M, "channels": {}}):

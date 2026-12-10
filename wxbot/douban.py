@@ -102,7 +102,7 @@ def parse_url(url: str) -> dict | None:
 def reply_count(cfg=None) -> int:
     """How many top replies a 豆瓣小组帖子 reads: [links] douban_topic_replies, 0-20."""
     from . import links
-    return max(0, min(20, int(links.settings(cfg or {})["douban_topic_replies"])))
+    return max(0, min(20, int(links.settings(cfg)["douban_topic_replies"])))
 
 
 def read_label(res: dict) -> str:
@@ -171,7 +171,7 @@ def _format_topic_replies(comments_data: dict | None, n_replies: int) -> list[st
 def extract_api_json(url: str, data: dict, info: dict, *, comments: dict | None = None, n_replies: int = 5) -> dict:
     """Turn a `m.douban.com/rexxar/api/v2` JSON response into a `links.extract`-compatible dict."""
     if not isinstance(data, dict) or data.get("code") in (404, 1004, 1005) or data.get("msg") == "traversal_error":
-        raise RuntimeError("豆瓣内容不存在或已被删除")
+        raise sites.Gone("豆瓣内容不存在或已被删除")
 
     kind = info["kind"]
     oid = str(data.get("id") or info.get("id") or "")
@@ -333,20 +333,7 @@ def _check_wall(url: str, page: str) -> None:
     if ptitle in ("没有访问权限", "登录豆瓣") or "检测到有异常请求" in page or "有异常请求从你的 IP 发出" in page:
         raise RuntimeError("豆瓣触发访问限制或要求登录，暂时读不到这个页面；可按标题上网搜索")
     if "页面不存在" in ptitle or "你想访问的页面不存在" in page:
-        raise RuntimeError("豆瓣内容不存在或已被删除")
-
-
-def _extract_div_by_id(page: str, elem_id: str) -> str:
-    """Extract inner HTML of `<div id=elem_id>` (handles nested divs cleanly)."""
-    m = re.search(r'(?is)<div[^>]+id=["\']' + re.escape(elem_id) + r'["\'][^>]*>', page or "")
-    if not m:
-        return ""
-    pos, depth = m.end(), 1
-    for tag in re.finditer(r"(?is)<(/?)div\b[^>]*>", page[pos:]):
-        depth += -1 if tag.group(1) else 1
-        if depth == 0:
-            return page[pos:pos + tag.start()]
-    return page[pos:pos + 20000]
+        raise sites.Gone("豆瓣内容不存在或已被删除")
 
 
 def _extract_html_subject(url: str, page: str, info: dict) -> dict:
@@ -371,7 +358,7 @@ def _extract_html_subject(url: str, page: str, info: dict) -> dict:
     if (m := re.search(r'(?is)class="year"[^>]*>\((\d{4})\)', page)):
         year = m.group(1)
 
-    info_html = _extract_div_by_id(page, "info")
+    info_html = sites.div_inner(page, id="info")
     info_lines = []
     for raw_seg in re.split(r"(?i)<br\s*/?>", re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", "", info_html)):
         clean = " ".join(htmlmod.unescape(re.sub(r"<[^>]+>", " ", raw_seg)).replace("\xa0", " ").split())
@@ -382,7 +369,7 @@ def _extract_html_subject(url: str, page: str, info: dict) -> dict:
                 if ym := re.search(r"\d{4}", clean):
                     year = ym.group(0)
 
-    report = _extract_div_by_id(page, "link-report") or _extract_div_by_id(page, "link-report-intra")
+    report = sites.div_inner(page, id="link-report") or sites.div_inner(page, id="link-report-intra")
     if (m_all := re.search(r'(?is)<span[^>]+class="[^"]*\ball\b[^"]*\bhidden\b[^"]*"[^>]*>(.*?)</span>', report)):
         summary = _clean_rich_html(m_all.group(1))
     else:
@@ -440,20 +427,15 @@ def extract(url: str, page: str, *, info: dict | None = None, n_replies: int = 5
 
     body = ""
     if kind == "review":
-        if (m := re.search(r'(?is)<div[^>]+class="[^"]*\breview-content\b[^"]*"[^>]*>(.*?)</div>', page)):
-            body = _clean_rich_html(m.group(1))
+        body = _clean_rich_html(sites.div_inner(page, cls="review-content"))
         src = _REVIEW_LABELS.get(info.get("subtype") or "", "豆瓣评论")
         source = f"{src}：{author}" if author else src
     elif kind == "note":
-        frag = _extract_div_by_id(page, "link-report")
-        if not frag and (m := re.search(r'(?is)<div[^>]+class="[^"]*\bnote\b[^"]*"[^>]*>(.*?)</div>', page)):
-            frag = m.group(1)
+        frag = sites.div_inner(page, id="link-report") or sites.div_inner(page, cls="note")
         body = _clean_rich_html(frag)
         source = f"豆瓣日记：{author}" if author else "豆瓣日记"
     else:  # topic
-        frag = _extract_div_by_id(page, "link-report")
-        if not frag and (m := re.search(r'(?is)<div[^>]+class="[^"]*\btopic-content\b[^"]*"[^>]*>(.*?)</div>', page)):
-            frag = m.group(1)
+        frag = sites.div_inner(page, id="link-report") or sites.div_inner(page, cls="topic-content")
         body = _clean_rich_html(frag)
         replies = []
         if n_replies > 0:
@@ -526,7 +508,7 @@ def fetch(url: str, cfg=None) -> dict:
     """Fetch a Douban subject, review, note, or group topic (Rexxar JSON API first, desktop HTML fallback)."""
     from . import links
 
-    s = links.settings(cfg or {})
+    s = links.settings(cfg)
     info = parse_url(url)
     if info is None:
         raise RuntimeError("暂不支持该豆瓣链接类型")
@@ -541,7 +523,7 @@ def fetch(url: str, cfg=None) -> dict:
             log(f"douban: rexxar fetch failed ({info['kind']}/{info['id']}): {type(e).__name__}: {e}")
             status, data = 0, None
         if status in (404, 410):
-            raise RuntimeError("豆瓣内容不存在或已被删除")
+            raise sites.Gone("豆瓣内容不存在或已被删除")
         if data is not None:
             comments = None
             if cmt_url:
@@ -565,7 +547,7 @@ def fetch(url: str, cfg=None) -> dict:
         clip=True,
     )
     if status in (404, 410):
-        raise RuntimeError("豆瓣内容不存在或已被删除")
+        raise sites.Gone("豆瓣内容不存在或已被删除")
     if status == 403:
         _check_wall(final, page)
         raise RuntimeError("豆瓣拒绝访问（HTTP 403），暂时读不到这个页面；可按标题上网搜索")

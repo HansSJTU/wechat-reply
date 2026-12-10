@@ -8,14 +8,18 @@ IMAGE_MAGICS = {
     b"\x89PNG": "png",
     b"GIF8": "gif",
     b"wxgf": "wxgf",
-    b"RIFF": "webp",
 }
+MIME = {"jpg": "image/jpeg", "png": "image/png", "gif": "image/gif", "webp": "image/webp"}
 
 
 def image_kind(head: bytes):
+    """"jpg" / "png" / "gif" / "wxgf" / "webp" from the first 12 bytes, else None (also how a decrypted
+    WeChat image is told from garbage, so a RIFF that is not WEBP, e.g. a WAV, is none)."""
     for magic, kind in IMAGE_MAGICS.items():
         if head.startswith(magic):
             return kind
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "webp"
     return None
 
 

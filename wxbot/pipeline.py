@@ -17,7 +17,6 @@ import datetime
 import json
 import os
 import queue
-import re
 import threading
 import time
 
@@ -30,10 +29,8 @@ from .log import log
 from .paths import DATA, ROOT
 from .notify import notice
 from .transport import NotReady, Unsupported
-from .understand import card_url, format_file, spot_offline, understand, voice_waiting
+from .understand import card_url, command, format_file, spot_offline, understand, voice_waiting
 
-MENTION = re.compile(r"@[^\s\u2005]+[\s\u2005]*")
-FILLER = " \u2005。.!！~～，,、？?：:"  # around a spoken 开启 / 关闭
 # what the reply model is told about why it is speaking up unasked (the Decisions API gives no reason text)
 AUTO_HINT = {"bot": "有人没 @ 你但在跟你说话，回应他。",
              "question": "新消息里有个对大家提的问题，还没人回答：能答准就答；答不全就说你知道的、给个看法，"
@@ -669,32 +666,9 @@ class Pipeline:
         on_words, off_words = switch_words(self.cfg)
         names = g.get("names") or []
         summary_words = s.get("words", ["总结", "总结一下"])
-        if ev.get("type") == "text":
-            text = ev.get("text") or ""
-            if ev.get("is_group"):
-                if not ev.get("mentions_me"):
-                    return None
-                text = MENTION.sub("", text)
-            word = text.strip(" 。.!！~～")
-        elif ev.get("type") == "voice":  # "小助手 关闭" said out loud; in a 1:1 chat the word alone
-            text = ev.get("_heard") or ev.get("_text") or ""
-            if not text.startswith("[语音] "):
-                return None
-            text = text[len("[语音] "):]
-            if ev.get("is_group") and not any(n in text for n in names):
-                return None
-            for n in names:
-                text = text.replace(n, " ")
-            word = text.strip(FILLER)
-        else:
-            return None
-        if word in off_words:
-            return "off"
-        if word in on_words:
-            return "on"
-        if word in summary_words and ev.get("is_group"):  # 1:1 chats just ask the LLM
-            return "summary"
-        return None
+        heard = ev.get("_heard") or ev.get("_text") or ""  # a voice: "[语音] <what was heard>"
+        return command(ev, heard[len("[语音] "):] if heard.startswith("[语音] ") else None, on_words, off_words,
+                       names, summary_words)
 
     def _command(self, chat, live, fresh):
         """开启 / 关闭: a whole text message in a 1:1 chat, "@<me> 开启" in a group, or the same said in a voice
@@ -824,7 +798,7 @@ class Pipeline:
             log(f"[{chat}] (dry run, {source}) would send {text!r}")
             return "dry_run"
         try:
-            if ikey and getattr(self.transport, "supports_idempotency_key", False):
+            if ikey and self.transport.supports_idempotency_key:
                 r = self.transport.send_text(chat, text, idempotency_key=ikey)
             else:
                 r = self.transport.send_text(chat, text)
@@ -855,13 +829,11 @@ class Pipeline:
             if self._stopped():
                 log(f"[{chat}] dropped a held reply (stop file present)")
                 continue
-            mode_map = getattr(self.transport, "mode", None)
-            if isinstance(mode_map, dict) and chat not in mode_map:
+            chat_mode = self.transport.mode.get(chat)
+            if chat_mode is None:
                 log(f"[{chat}] dropped a held reply (chat no longer watched)")
                 continue
-            if not meta.get("allow_off"):
-                chat_mode = mode_map.get(chat) if isinstance(mode_map, dict) else None
-                if chat_mode is not None and not self.store.is_on(chat, chat_mode):
-                    log(f"[{chat}] dropped a held reply (chat switched off)")
-                    continue
+            if not meta.get("allow_off") and not self.store.is_on(chat, chat_mode):
+                log(f"[{chat}] dropped a held reply (chat switched off)")
+                continue
             self._deliver(chat, text, held_at=created, **meta)

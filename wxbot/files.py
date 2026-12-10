@@ -99,8 +99,23 @@ def _match_rank(entry_name: str, patterns: list[tuple[str, str]]) -> int | None:
     return None
 
 
+_MD5S: dict[tuple, str] = {}  # (path, size, mtime_ns) -> md5: locate's check, reused by read
+_MD5S_LOCK = threading.Lock()
+
+
 def _file_md5(path: str, max_bytes: int = 0) -> str | None:
-    """Streaming MD5 hex digest, or None if unreadable / larger than `max_bytes`."""
+    """Streaming MD5 hex digest, or None if unreadable / larger than `max_bytes`. Remembered per file version,
+    so a file locate just checked is not read again to name its cache entry."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    if max_bytes > 0 and st.st_size > max_bytes:
+        return None
+    key = (path, st.st_size, st.st_mtime_ns)
+    with _MD5S_LOCK:
+        if (hit := _MD5S.get(key)) is not None:
+            return hit
     h = hashlib.md5()
     seen = 0
     try:
@@ -112,7 +127,11 @@ def _file_md5(path: str, max_bytes: int = 0) -> str | None:
                 h.update(chunk)
     except OSError:
         return None
-    return h.hexdigest()
+    with _MD5S_LOCK:
+        if len(_MD5S) >= 64:
+            _MD5S.pop(next(iter(_MD5S)))
+        _MD5S[key] = digest = h.hexdigest()
+    return digest
 
 
 def _candidate_dirs(file_info: dict) -> list[str]:
@@ -442,21 +461,6 @@ def read(file_info: dict, cfg=None, *, wait_seconds: float | None = None, clip: 
     return _clip(res, s) if clip else dict(res)
 
 
-def _sample_text(text: str, budget: int) -> str:
-    """Fit a long document into `budget` chars by keeping head, middle, and tail evenly."""
-    if budget <= 0 or len(text) <= budget:
-        return text
-    third = budget // 3
-    mid_start = max(third, (len(text) - third) // 2)
-    return (
-        text[:third].rstrip()
-        + "\n…（中间省略部分内容）…\n"
-        + text[mid_start:mid_start + third].strip()
-        + "\n…（中间省略部分内容）…\n"
-        + text[-third:].lstrip()
-    )
-
-
 def summarize(llm_cfg, res: dict, cfg=None) -> str:
     """Write a short 简介 of an extracted document via `[models.link_summary]`, '' when unreadable."""
     from . import llm
@@ -471,7 +475,7 @@ def summarize(llm_cfg, res: dict, cfg=None) -> str:
         head.append(f"页数：{res['slides']} 页")
     elif res.get("sheets"):
         head.append(f"工作表：{res['sheets']} 个")
-    body = _sample_text(res["text"], 24_000)
+    body = sites.sample_text(res["text"], 24_000)
     with usage.scope(action="file_summary"):
         out = llm.complete(llm_cfg, "link_summary", SUMMARY_PROMPT, "\n".join(head) + "\n\n" + body)
     summary = " ".join(llm._clean(out).split())

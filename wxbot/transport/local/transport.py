@@ -15,6 +15,7 @@ from .source import Source, list_chats
 class LocalTransport:
     kind = "local"
     can_send_stickers = True
+    supports_idempotency_key = False  # send_text(chat, text) only
     held_notice = "微信机器人有待发的回复：请在调试版微信里手动发一条文字"
 
     def __init__(self, cfg, store, *, dry_run=False, on_ready=None, on_status=None):
@@ -43,8 +44,8 @@ class LocalTransport:
     def targets(self):
         return self.source.targets
 
-    def reload_config(self, cfg) -> dict:
-        return self.source.reload_config(cfg)
+    def reload_config(self, cfg, *, refresh_contacts: bool = True) -> dict:
+        return self.source.reload_config(cfg, refresh_contacts=refresh_contacts)
 
     def _dispatch(self, ev):
         if self._on_message is not None:

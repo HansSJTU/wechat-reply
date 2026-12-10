@@ -30,7 +30,6 @@ UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.
 # that usually follows a pasted link
 URL_RE = re.compile(r"https?://[^\s　-〿一-鿿＀-￯<>\"'()（）【】\[\]]+")
 # WeChat's own placeholders (转账, "版本不支持" for 视频号 / new card types): nothing to read there
-SKIP_HOSTS = {"support.weixin.qq.com", "weixin110.qq.com"}
 # Clash / Surge "fake-ip" DNS answers: a proxy carries those, they are not local services
 FAKE_IP = ipaddress.ip_network("198.18.0.0/15")
 MAX_REDIRECTS = 5
@@ -55,9 +54,9 @@ DEFAULTS = {"enabled": True, "max_chars": 6000, "timeout_seconds": 15, "max_byte
 _pages = sites.Cache()  # url -> fetch() result; not errors, so the next read (read_link) tries again
 
 
-def settings(cfg) -> dict:
-    """The [links] table with defaults."""
-    return {**DEFAULTS, **(cfg.get("links") or {})}
+def settings(cfg=None) -> dict:
+    """The [links] table with defaults (all defaults without a config)."""
+    return {**DEFAULTS, **((cfg or {}).get("links") or {})}
 
 
 def find_urls(text) -> list[str]:
@@ -70,18 +69,7 @@ def find_urls(text) -> list[str]:
     return out
 
 
-def readable(url) -> bool:
-    """Worth opening: http(s) with a host that is not one of WeChat's placeholder pages."""
-    try:
-        p = urlsplit(url)
-    except ValueError:
-        return False
-    host = (p.hostname or "").lower()
-    if p.scheme not in ("http", "https") or not host or host in SKIP_HOSTS:
-        return False
-    if host == "mp.weixin.qq.com" and (p.path or "").startswith("/mp/waerrpage"):
-        return False
-    return True
+readable = sites.readable  # links worth opening (not WeChat placeholder pages)
 
 
 def _public(host) -> bool:
@@ -340,7 +328,7 @@ def _wait_seconds(url, s) -> float:
 def fetch(url, cfg=None, *, max_wait=None) -> dict:
     """{url, title, source, date, description, text, truncated} or {url, error}; cached.
     max_wait caps how long to wait for someone else's fetch of `url` (read_link waits less than a prefetch)."""
-    s = settings(cfg or {})
+    s = settings(cfg)
     if not readable(url):
         return {"url": url, "error": "不是可以打开的网页链接"}
     if off := sources.blocked(url, cfg):
@@ -437,7 +425,7 @@ def describe(urls, llm_cfg, cfg, on_summary, *, chat="", local_id=None, allow_vi
     Each step, and why a link got no 简介, goes to `steps` (sites.Steps) for the /agent chat view.
     Returns a completion Event when any URL is a media-capable platform share (小红书 / 哔哩哔哩 / 微博 / 知乎 / 今日头条 / 腾讯新闻)
     so the pipeline can wait briefly before replying, else None."""
-    s = settings(cfg or {})
+    s = settings(cfg)
     urls = [u for u in urls if readable(u) and not sources.blocked(u, cfg)][:int(s["max_per_message"])]
     if not (s["enabled"] and urls and (s["prefetch"] or s["summary"])):
         return None
@@ -585,7 +573,7 @@ INSTRUCTIONS = ("聊天里有人分享了链接、公众号文章、小红书、
 
 def tool(urls, cfg=None):
     """(tool spec, handler) of read_link for these chat URLs, or (None, None) when there are none / it is off."""
-    s = settings(cfg or {})
+    s = settings(cfg)
     urls = [u for u in urls if readable(u)]
     if not (s["enabled"] and urls):
         return None, None

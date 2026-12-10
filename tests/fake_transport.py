@@ -2,8 +2,18 @@
 from types import SimpleNamespace
 
 
+class _EveryChat(dict):
+    """`mode` of a transport that watches every chat, always on (tests that care pass their own)."""
+
+    def get(self, chat, default=None):
+        return super().get(chat, "always")
+
+    def __contains__(self, chat):
+        return True
+
+
 def fake_transport(**kw):
-    t = dict(kind="test", can_send_stickers=True, held_notice="held", settle_ready=lambda timeout: None,
+    t = dict(kind="test", can_send_stickers=True, supports_idempotency_key=False, held_notice="held", mode=_EveryChat(), settle_ready=lambda timeout: None,
              send_text=lambda chat, text: {"client_msg_id": 1, "task_id": 1, "detail": "ok"},
              send_emoji=lambda chat, st: {"client_msg_id": "em", "new_msg_id": 1},
              video_downloader=lambda video: None, finder_downloader=lambda finder: None,

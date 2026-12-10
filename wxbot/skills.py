@@ -18,7 +18,7 @@ import threading
 import zipfile
 from dataclasses import dataclass, field
 
-from . import paths, reply_steps
+from . import paths, reply_steps, sites
 
 PREFIX = "skill-"                      # plugin id = PREFIX + name
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -296,12 +296,9 @@ def tools(cfg, chat: str, resolved=None):
 
 # ---- writes (the /agent panel) ----
 def _write(full: str, text: str):
-    """Through a temporary file, so the bot never reads half of one."""
-    os.makedirs(os.path.dirname(full), exist_ok=True)
-    tmp = os.path.join(os.path.dirname(full), f".{os.path.basename(full)}.tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(tmp, full)
+    """Through a temporary file of its own (two saves at once can't share one), so the bot never reads half
+    of a file."""
+    sites.atomic_write(full, text.encode("utf-8"))
 
 
 def _new(name: str) -> str:

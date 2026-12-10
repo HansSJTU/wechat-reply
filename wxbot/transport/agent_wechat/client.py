@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 import httpx
 
-from ...log import log
+from ...log import log, log_throttled
 from ..base import (BaseContacts, DEFAULT_AGENT_WECHAT_URL as DEFAULT_URL, NotReady, Unsupported, is_loopback_url,
                     chat_directory_rows, member_label, print_chat_list, validate_agent_wechat_url as validate_url)
 
@@ -397,8 +397,8 @@ class Contacts(BaseContacts):
             try:
                 c = self.client.get(f"/accounts/{a}/contacts/{quote(self.me, safe='')}")
                 by[self.me] = {"remark": "", "nick": c.get("nickname") or c.get("displayName") or "", "alias": ""}
-            except Exception:
-                pass
+            except Exception as e:  # the bot's own name only: the contacts load without it
+                log(f"agent-wechat: own contact not loaded ({type(e).__name__}: {e})")
         return by
 
     def invalidate_members(self, *, group_id: str | None = None, contact_id: str | None = None):
@@ -425,7 +425,9 @@ class Contacts(BaseContacts):
             try:
                 r = self.client.get(f"/accounts/{self.account}/groups/{quote(room, safe='')}/members/"
                                     f"{quote(user, safe='')}")
-            except Exception:
+            except Exception as e:
+                log_throttled("agent-wechat:member", f"agent-wechat: group member lookup failed ({type(e).__name__}: {e})",
+                              every=300)
                 return self.name(user)  # not cached: a later message tries again
             # NativeGroupMemberLookup wraps the member under "member" (null when state is "unconfirmed")
             m = r.get("member") if "member" in r else r

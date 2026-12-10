@@ -11,9 +11,13 @@ import posixpath
 import re
 import shutil
 import subprocess
+import traceback
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
+
+from .log import log
+from .sites import format_size  # noqa: F401  (docs.format_size: callers and tests)
 
 SUPPORTED_KINDS = ("pdf", "docx", "pptx", "xlsx", "doc", "rtf", "txt", "md", "csv")
 UNSUPPORTED_LEGACY = {
@@ -62,18 +66,6 @@ def kind_for(name: str = "", ext: str = "") -> str:
         if suf:
             return normalize_kind(suf)
     return ""
-
-
-def format_size(n: int) -> str:
-    """Human-readable SI file size: B / KB / MB (matches wxbot/sites.py and config.toml byte caps)."""
-    if not n or n <= 0:
-        return ""
-    if n >= 1_000_000:
-        mb = n / 1_000_000
-        return f"{mb:.1f} MB" if mb < 10 else f"{mb:.0f} MB"
-    if n >= 1000:
-        return f"{max(1, round(n / 1000))} KB"
-    return f"{n} B"
 
 
 def _local(tag: str) -> str:
@@ -220,10 +212,10 @@ def _read_rels(zf: zipfile.ZipFile, rels_path: str, base_dir: str, *, max_member
 def _extract_pdf(path: str, name: str, *, max_chars: int, max_pdf_pages: int) -> dict:
     import pypdf
 
-    try:
+    try:  # pypdf raises all kinds of errors on a malformed file: each is "this PDF is bad"
         reader = pypdf.PdfReader(path)
-    except Exception:
-        return _res(name, "pdf", error="PDF 文件损坏或无法解析")
+    except Exception as e:
+        return _res(name, "pdf", error=f"PDF 文件损坏或无法解析（{type(e).__name__}）")
 
     if reader.is_encrypted:
         try:
@@ -234,8 +226,8 @@ def _extract_pdf(path: str, name: str, *, max_chars: int, max_pdf_pages: int) ->
 
     try:
         n_pages = len(reader.pages)
-    except Exception:
-        return _res(name, "pdf", error="PDF 文件损坏或无法解析")
+    except Exception as e:
+        return _res(name, "pdf", error=f"PDF 文件损坏或无法解析（{type(e).__name__}）")
 
     if n_pages == 0:
         return _res(name, "pdf", pages=0, error="PDF 没有页面内容")
@@ -900,5 +892,6 @@ def extract(
         return _extract_plain(path, display, kind, max_bytes=max_bytes, max_chars=max_chars)
     except _ExtractError as e:
         return _res(display, kind, error=str(e))
-    except Exception as e:
+    except Exception as e:  # not a known way for a file to be bad: keep the trace, it may be a bug here
+        log(f"docs: extract {display[:60]!r} failed:\n{traceback.format_exc().rstrip()}")
         return _res(display, kind, error=f"读取文件失败：{type(e).__name__}: {e}"[:200])

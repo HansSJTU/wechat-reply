@@ -1,6 +1,7 @@
 """Turn one source event into what the LLM sees: a line of text plus an optional image."""
 import json
 import os
+import re
 import threading
 import time
 
@@ -23,18 +24,6 @@ VIEWABLE = {"jpg", "jpeg", "png", "gif", "webp"}
 PLACEHOLDER = {"emoji": "[表情]", "video": "[视频]", "location": "[位置]", "card": "[名片]", "call": "[通话]"}
 
 
-def _fmt_file_size(n: int) -> str:
-    """Human-readable SI file size (B / KB / MB) for `[文件] name（…）`."""
-    if not n or n <= 0:
-        return ""
-    if n >= 1_000_000:
-        mb = n / 1_000_000
-        return f"{mb:.1f} MB" if mb < 10 else f"{mb:.0f} MB"
-    if n >= 1000:
-        return f"{max(1, round(n / 1000))} KB"
-    return f"{n} B"
-
-
 def format_file(info: dict, *, summary: str = "") -> str:
     """Render a WeChat file attachment for the LLM: `[文件] name.pdf（12 页，340 KB）` plus optional 简介."""
     name = " ".join((info.get("name") or "").split()) or "未命名文件"
@@ -45,11 +34,46 @@ def format_file(info: dict, *, summary: str = "") -> str:
         meta.append(f"{slides} 页")
     elif (sheets := int(info.get("sheets") or 0)) > 0:
         meta.append(f"{sheets} 个工作表")
-    if (sz := _fmt_file_size(int(info.get("size") or 0))):
+    if (sz := sites.format_size(int(info.get("size") or 0))):
         meta.append(sz)
     head = f"[文件] {name}（{'，'.join(meta)}）" if meta else f"[文件] {name}"
     brief = " ".join((summary or info.get("summary") or "").split())
     return f"{head}\n简介：{brief}" if brief else head
+
+
+MENTION = re.compile(r"@[^\s\u2005]+[\s\u2005]*")
+FILLER = " \u2005。.!！~～，,、？?：:"  # around a spoken 开启 / 关闭
+
+
+def command(ev, voice_text: str | None, on_words, off_words, names=(), summary_words=()) -> str | None:
+    """'on' / 'off' / 'summary' when `ev` is a control command, else None: the whole text of a 1:1 message,
+    "@<me> 开启" in a group, or the same said in a voice (`voice_text`, what it was heard as: in a group it must
+    name the bot, one of `names`). 总结 only counts in a group (1:1 chats just ask the LLM)."""
+    if ev.get("is_self"):
+        return None
+    if ev.get("type") == "text":
+        text = ev.get("text") or ""
+        if ev.get("is_group"):
+            if not ev.get("mentions_me"):
+                return None
+            text = MENTION.sub("", text)
+        word = text.strip(" 。.!！~～")
+    elif ev.get("type") == "voice" and voice_text:
+        text = voice_text
+        if ev.get("is_group") and not any(n in text for n in names):
+            return None
+        for n in names:
+            text = text.replace(n, " ")
+        word = text.strip(FILLER)
+    else:
+        return None
+    if word in off_words:
+        return "off"
+    if word in on_words:
+        return "on"
+    if word in summary_words and ev.get("is_group"):
+        return "summary"
+    return None
 
 
 def card_url(ev) -> str:
@@ -60,11 +84,8 @@ def card_url(ev) -> str:
     if not url.startswith(("http://", "https://")):
         return ""
     at = ev.get("app_type")
-    if at in (4, 5):
+    if at in (4, 5) or (at in (33, 36) and sites.readable(url)):  # a Mini Program may point at a placeholder page
         return url
-    if at in (33, 36):
-        if not ("support.weixin.qq.com" in url or "weixin110.qq.com" in url or "mp.weixin.qq.com/mp/waerrpage" in url):
-            return url
     return ""
 
 

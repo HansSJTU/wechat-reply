@@ -4,26 +4,7 @@ A transport connects the bot to one WeChat account. It reads that account's new 
 (fields in README.md, "Reply bot"), sends text (and stickers where it can), and fetches the media a
 message refers to. The pipeline, memory and scheduler only ever talk to a transport, never to WeChat.
 
-Interface (duck-typed; `wxbot/transport/local/transport.py` and `wxbot/transport/agent_wechat/transport.py`):
-
-    kind: str                         "local" | "agent-wechat"
-    me: str                           the bot account's username
-    contacts                          .name(user), .resolve(names) -> set, .by_user, .reload(force=False)
-    mode: dict[str, str]; targets     watched chats -> "always" | "mention" | "never" (Watch)
-    can_send_stickers: bool
-    reload_config(cfg) -> dict        apply a new config's chat lists without a restart
-    run(on_message)                   block, calling on_message(ev) for every new message of a watched chat
-    ensure(); status() -> dict; close()
-    settle_ready(timeout)             wait briefly for a send context that is about to appear (local only)
-    send_text(chat, text) -> dict     {"client_msg_id", "task_id"?, "detail"}; raises NotReady when nothing
-                                      was submitted (the pipeline holds the reply), anything else is final
-    send_emoji(chat, sticker) -> dict {"client_msg_id", "new_msg_id"}; raises Unsupported where it can't
-    held_notice: str                  the macOS notification while replies wait for NotReady to clear
-    video_downloader(video)           a chat video's download(video, out_path, cfg) -> {"path", "size", "duration",
-    finder_downloader(finder)         "origin"}, or None when it cannot be downloaded; likewise a 视频号 card's
-    fetch_file(file_info, max_bytes, timeout) -> local path | None, for a file not on this disk
-    list_chats(query)                 print the account's chats (monitor.py chats; chat_directory_rows)
-    start_background(get_cfg, is_chat_on)  optional: work alongside run() (local: the sticker catalog)
+The interface is `Transport` below (`wxbot/transport/local/transport.py`, `wxbot/transport/agent_wechat/transport.py`).
 
 Callbacks given at construction: on_ready(first: bool, at: float) when sending becomes possible (first: the
 very first send context after WeChat started, which the local transport takes from a manual send), and
@@ -37,6 +18,8 @@ import os
 import threading
 import time
 import wave
+from collections.abc import Callable
+from typing import Protocol
 from urllib.parse import urlsplit
 
 from ..config import is_group_chat
@@ -51,6 +34,59 @@ TYPES = {1: "text", 3: "image", 34: "voice", 42: "card", 43: "video", 47: "emoji
          49: "app", 50: "call", 10000: "system", 10002: "system"}
 QUOTED = {3: "[图片]", 34: "[语音]", 42: "[名片]", 43: "[视频]", 47: "[表情]", 48: "[位置]", 49: "[链接/文件]"}
 BUILD_ATTEMPTS = 3
+
+
+class Transport(Protocol):
+    """What the pipeline, memory and scheduler use of a transport."""
+    kind: str                         # "local" | "agent-wechat"
+    can_send_stickers: bool
+    supports_idempotency_key: bool    # send_text takes idempotency_key=
+    held_notice: str                  # the macOS notification while replies wait for NotReady to clear
+
+    @property
+    def me(self) -> str: ...          # the bot account's username
+    @property
+    def contacts(self): ...           # .name(user), .resolve(names) -> set, .by_user, .reload(force=False)
+    @property
+    def mode(self) -> dict[str, str]: ...  # watched chats -> "always" | "mention" | "never" (Watch)
+    @property
+    def targets(self): ...
+
+    def reload_config(self, cfg, *, refresh_contacts: bool = True) -> dict:
+        """Apply a new config's chat lists without a restart."""
+
+    def run(self, on_message: Callable[[dict], None]) -> None:
+        """Block, calling on_message(ev) for every new message of a watched chat."""
+
+    def ensure(self) -> None: ...
+    def status(self) -> dict: ...
+    def close(self) -> None: ...
+
+    def settle_ready(self, timeout: float) -> None:
+        """Wait briefly for a send context that is about to appear (local only)."""
+
+    def send_text(self, chat: str, text: str) -> dict:
+        """{"client_msg_id", "task_id"?, "detail"}; raises NotReady when nothing was submitted (the pipeline
+        holds the reply), anything else is final."""
+
+    def send_emoji(self, chat: str, sticker) -> dict:
+        """{"client_msg_id", "new_msg_id"}; raises Unsupported where it can't."""
+
+    def video_downloader(self, video):
+        """A chat video's download(video, out_path, cfg) -> {"path", "size", "duration", "origin"}, or None
+        when it cannot be downloaded."""
+
+    def finder_downloader(self, finder):
+        """Likewise for a 视频号 card."""
+
+    def fetch_file(self, file_info: dict, max_bytes: int, timeout: float) -> str | None:
+        """A local path for a file not on this disk."""
+
+    def list_chats(self, query) -> None:
+        """Print the account's chats (monitor.py chats; chat_directory_rows)."""
+
+    def start_background(self, get_cfg, is_chat_on) -> None:
+        """Work alongside run() (local: the sticker catalog)."""
 
 
 def is_loopback_url(url: str) -> bool:

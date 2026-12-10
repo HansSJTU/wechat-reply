@@ -23,8 +23,9 @@ from wxbot.transport import base as transport_base
 from wxbot.config import (CONFIG_LOCK, _merge, chat_attached_plugins, chat_emoji_cfg, chat_group_cfg, chat_llm_cfg,
                           chat_memory_enabled, chat_models_cfg, chat_plugin_cfg, chat_proactive_enabled, chat_profile,
                           chat_quiet_hours, chat_timezone, is_group_chat, load_config, local_config_path,
-                          merge_profiles, plugin_global_cfg, write_local_config)
+                          plugin_global_cfg, write_local_config)
 from wxbot.cron import CronError, build_rule as build_cron_rule
+from wxbot.log import log
 from wxbot.lunar import next_trigger_at, parse_local_iso, parse_lunar_iso, repeat_rule
 from wxbot.memory import MemoryManager
 from wxbot.paths import DATA, ROOT
@@ -43,30 +44,26 @@ def get_store(db_path: str | None = None) -> Store:
     return _STORE
 
 
-def _chat_name_map() -> dict[str, dict]:
+def _chat_name_map(cfg: dict | None = None) -> dict[str, dict]:
+    """The chats of messages.jsonl by id. A config.local.toml with a syntax error (or a bad bot.db) leaves it
+    empty rather than failing the request: config_view shows that error so it can be fixed in the panel."""
     try:
-        return {c["chat"]: c for c in chat_view.chats()}
-    except Exception:  # no WeChat data on this machine (yet): the panel still shows what bot.db has
+        return {c["chat"]: c for c in chat_view.chats(cfg)}
+    except Exception as e:
+        log(f"panel: chat list unavailable: {type(e).__name__}: {e}")
         return {}
 
 
 def _resolve_profiles_for_ui(cfg: dict, known_chats: dict[str, dict], bot_names: dict[str, str],
                              st: Store) -> dict[str, dict]:
-    """Match [chat_profiles] keys to chat IDs the way the running bot did (it saves its map at startup:
-    remarks / nicknames / aliases resolve through WeChat's contacts, which this process can't read);
-    for keys the bot hasn't seen, fall back to known chat IDs and display names."""
-    bot_ids = st.get_state(PROFILE_IDS_KEY, {}) or {}
-    by_name = {**{n: c for c, n in bot_names.items() if n},
-               **{v["name"]: k for k, v in known_chats.items() if v.get("name")}}
-    return merge_profiles(cfg.get("chat_profiles"),
-                          lambda k: bot_ids[k] if k in bot_ids else [k if k in known_chats else by_name.get(k, k)])
+    return chat_view.resolve_profiles(cfg, known_chats, bot_names, st.get_state(PROFILE_IDS_KEY, {}) or {})
 
 
 def _ctx(cfg: dict | None, db_path: str | None):
     """(config, store, resolved profiles, known chats, chat names the bot saved) for one request."""
     cfg = cfg or load_config()
     st = get_store(db_path)
-    known = _chat_name_map()
+    known = _chat_name_map(cfg)
     bot_names = st.get_state("chat_names", {}) or {}
     return cfg, st, _resolve_profiles_for_ui(cfg, known, bot_names, st), known, bot_names
 
@@ -172,18 +169,17 @@ def config_view(root: str = ROOT, db_path: str | None = None) -> dict:
     out["available_plugins"] = list_plugins()
     out["skills"] = [skills.summary(sk) for sk in skills.all_skills().values()]
     out["skill_limits"] = skills.LIMITS
-    out["profile_count"] = len(out["local"].get("chat_profiles") or {}) if isinstance(out["local"], dict) else 0
+    out["profile_count"] = len(out["local"].get("chat_profiles") or {})
     st = get_store(db_path)
     out["chat_names"] = {**(st.get_state("chat_names", {}) or {}), **out["chat_names"]}
     out["sources"] = [sources.descriptor(src, out["shared"], st) for src in sources.SOURCES.values()]
-    profiles = out["local"].get("chat_profiles") if isinstance(out["local"], dict) else None
+    profiles = out["local"].get("chat_profiles")
     out["models"] = models_view(out["shared"], shared_local, shared_defaults,
                                 in_use=roles_in_use({**out["shared"], "chat_profiles": profiles or {}}),
                                 tests=st.get_state(MODEL_TESTS_KEY, {}))
     out["plugin_secrets"] = {pl.id: [sources.secret_status(c) for c in pl.secrets] for pl in plugins.list_plugins() if pl.secrets}
     out["sender"] = st.get_state(SENDER_STATUS_KEY)
-    out["transport"] = ((out["shared"].get("wechat") or {}).get("transport")
-                        if isinstance(out["shared"], dict) else None) or transport_base.DEFAULT_KIND
+    out["transport"] = (out["shared"].get("wechat") or {}).get("transport") or transport_base.DEFAULT_KIND
     applied = st.get_state(CONFIG_APPLIED_KEY)
     if applied:
         out["config_applied"] = applied

@@ -9,9 +9,8 @@ In practice, Douyin's Argus pre-handler usually strips `videoInfoRes` from anony
 signing / cookies); when that happens, `extract()` reports the block honestly so the reply model can fall back to
 searching by title instead of guessing.
 """
-import json
 import re
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from . import sites
 from .sites import UA_IOS, meta
@@ -21,7 +20,6 @@ DOUYIN_SHORT_HOSTS = ("v.douyin.com",)
 _VIDEO_RE = re.compile(r"^/(?:share/)?video/(\d+)")
 _NOTE_RE = re.compile(r"^/(?:share/)?(?:note|slides)/(\d+)")
 _ROUTER_RE = re.compile(r"window\._ROUTER_DATA\s*=\s*")
-_RENDER_DATA_RE = re.compile(r'<script[^>]+id=["\']RENDER_DATA["\'][^>]*>(.*?)</script>', re.I | re.S)
 _HASHTAG_RE = re.compile(r"#[^\s#]+")
 _GENERIC_TITLES = ("在抖音记录美好生活", "抖音-记录美好生活", "抖音短视频", "抖音")
 
@@ -52,27 +50,7 @@ def parse_url(url: str) -> dict | None:
 
 def _router_data(page: str) -> dict | None:
     """Decode `window._ROUTER_DATA = {...}` (or fallback URL-encoded `<script id="RENDER_DATA">`)."""
-    m = _ROUTER_RE.search(page or "")
-    if m:
-        end = page.find("</script>", m.end())
-        if end != -1:
-            raw = sites._JS_UNDEF_RE.sub(lambda x: x.group(0) if x.group(0).startswith('"') else "null", page[m.end():end])
-            try:
-                obj, _ = json.JSONDecoder().raw_decode(raw.lstrip())
-                if isinstance(obj, dict):
-                    return obj
-            except ValueError:
-                pass
-    if (rm := _RENDER_DATA_RE.search(page or "")):
-        raw = rm.group(1).strip()
-        for cand in (unquote(raw), raw):
-            try:
-                obj = json.loads(cand)
-                if isinstance(obj, dict):
-                    return obj
-            except ValueError:
-                continue
-    return None
+    return sites.js_object(page, _ROUTER_RE) or sites.render_data(page)
 
 
 def _find_item(router: dict) -> tuple[dict | None, str, bool]:
@@ -215,7 +193,7 @@ def fetch(url: str, cfg=None) -> dict:
     """Fetch a Douyin post via its mobile share page (`iesdouyin.com/share/...`, iOS UA)."""
     from . import links
 
-    s = links.settings(cfg or {})
+    s = links.settings(cfg)
     info = parse_url(url)
     if info is None:
         raise RuntimeError("暂不支持该抖音链接类型")
@@ -233,7 +211,7 @@ def fetch(url: str, cfg=None) -> dict:
         clip=True,
     )
     if status in (404, 410):
-        raise RuntimeError("抖音作品不存在或已被删除")
+        raise sites.Gone("抖音作品不存在或已被删除")
     if status == 403:
         raise RuntimeError("抖音触发访问限制，暂时读不到这条内容；可按标题上网搜索")
     return extract(final, page)

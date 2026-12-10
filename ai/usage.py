@@ -123,6 +123,16 @@ def body_error(data) -> bool:
         isinstance(c, dict) and (c.get("error") or c.get("finish_reason") == "error") for c in choices))
 
 
+def error_text(err) -> str:
+    """A provider's "error" in one line: a string as it is; an object as its string code (Ark:
+    "InvalidParameter …") and message, without Ark's " Request id: …" tail."""
+    if isinstance(err, dict):
+        code = err.get("code") if isinstance(err.get("code"), str) else ""
+        message = str(err.get("message") or "").split(" Request id")[0]
+        return f"{code} {message}".strip()
+    return str(err or "")
+
+
 def answer_error(r, data=None) -> str:
     """Why an answer is not ok, in one line: the HTTP status (unless 200) and the provider's message, from the
     body's "error" (a string, or an object's code and message) or a choice's error, else the body's start."""
@@ -135,10 +145,7 @@ def answer_error(r, data=None) -> str:
     if not err and isinstance(data, dict) and isinstance(data.get("choices"), list):
         err = next((c.get("error") or "finish_reason=error" for c in data["choices"]
                     if isinstance(c, dict) and (c.get("error") or c.get("finish_reason") == "error")), None)
-    if isinstance(err, dict):
-        code = err.get("code") if isinstance(err.get("code"), str) else ""
-        err = f"{code} {err.get('message') or ''}".strip() or str(err)
-    detail = str(err or "") or getattr(r, "text", "")
+    detail = error_text(err) or getattr(r, "text", "")
     head = "" if r.status_code == 200 else f"HTTP {r.status_code}"
     return f"{head}: {detail}" if head and detail else head or detail
 

@@ -20,34 +20,31 @@ def field(n: int, v) -> bytes:
     return varint((n << 3) | 2) + varint(len(v)) + v
 
 
+def _varint(buf: bytes, i: int, what: str) -> tuple[int, int]:
+    """(value, next index) of the varint at `buf[i]`; ValueError past 64 bits."""
+    val = shift = 0
+    while i < len(buf):
+        b = buf[i]
+        i += 1
+        val |= (b & 0x7F) << shift
+        if not (b & 0x80):
+            break
+        shift += 7
+        if shift > 63:
+            raise ValueError(f"malformed protobuf {what}")
+    return val, i
+
+
 def parse(buf: bytes) -> list[tuple[int, int, object]]:
     """[(field_no, wire_type, value)] of a protobuf message; ValueError when malformed."""
     i, n, out = 0, len(buf), []
     while i < n:
-        tag = shift = 0
-        while i < n:
-            b = buf[i]
-            i += 1
-            tag |= (b & 0x7F) << shift
-            if not (b & 0x80):
-                break
-            shift += 7
-            if shift > 63:
-                raise ValueError("malformed protobuf tag")
+        tag, i = _varint(buf, i, "tag")
         fn, wt = tag >> 3, tag & 7
         if fn == 0:
             raise ValueError("invalid protobuf field 0")
         if wt == 0:
-            val = shift = 0
-            while i < n:
-                b = buf[i]
-                i += 1
-                val |= (b & 0x7F) << shift
-                if not (b & 0x80):
-                    break
-                shift += 7
-                if shift > 63:
-                    raise ValueError("malformed protobuf varint")
+            val, i = _varint(buf, i, "varint")
             out.append((fn, wt, val))
         elif wt == 1:
             if i + 8 > n:
@@ -55,16 +52,7 @@ def parse(buf: bytes) -> list[tuple[int, int, object]]:
             out.append((fn, wt, buf[i : i + 8]))
             i += 8
         elif wt == 2:
-            ln = shift = 0
-            while i < n:
-                b = buf[i]
-                i += 1
-                ln |= (b & 0x7F) << shift
-                if not (b & 0x80):
-                    break
-                shift += 7
-                if shift > 63:
-                    raise ValueError("malformed protobuf length")
+            ln, i = _varint(buf, i, "length")
             if i + ln > n:
                 raise ValueError("truncated length-delimited field")
             out.append((fn, wt, buf[i : i + ln]))

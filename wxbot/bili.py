@@ -816,12 +816,12 @@ def _fetch_video(url: str, info: dict, s: dict) -> dict:
 
 
 def _extract_opus_modules(modules: list, url: str) -> dict:
-    """Extract title, author, publish date, clean text, and image URLs from Bilibili opus modules."""
+    """Extract title, author, publish date and clean text from Bilibili opus modules (its pictures are not read:
+    Bilibili has no 看图 简介)."""
     title = ""
     author = ""
     date = ""
     paras_out: list[str] = []
-    images: list[str] = []
 
     def _nodes_text(nodes) -> str:
         parts = []
@@ -867,12 +867,6 @@ def _extract_opus_modules(modules: list, url: str) -> dict:
                                 paras_out.append(f"• {t}")
                 if isinstance(para.get("code"), dict) and para["code"].get("content"):
                     paras_out.append(str(para["code"]["content"]).strip())
-                if isinstance(para.get("pic"), dict):
-                    for pic in para["pic"].get("pics") or []:
-                        if isinstance(pic, dict) and pic.get("url"):
-                            u = https(str(pic["url"]))
-                            if u.startswith("https://") and u not in images:
-                                images.append(u)
 
     text = "\n\n".join(p for p in paras_out if p)
     source = f"哔哩哔哩：{author}" if author else "哔哩哔哩"
@@ -886,7 +880,7 @@ def _extract_opus_modules(modules: list, url: str) -> dict:
         "date": date,
         "description": desc,
         "text": text,
-        "bili": {"kind": "opus", "author": author, "image_urls": images},
+        "bili": {"kind": "opus", "author": author},
     }
 
 
@@ -994,7 +988,7 @@ def fetch(url: str, cfg=None) -> dict:
     """Fetch a Bilibili video (metadata + subtitles), column, or opus post."""
     from . import links
 
-    s = links.settings(cfg or {})
+    s = links.settings(cfg)
     info = parse_url(url)
     if info is None:
         raise RuntimeError("暂不支持该 B站链接类型")
@@ -1018,21 +1012,6 @@ def fetch(url: str, cfg=None) -> dict:
     }
 
 
-def _sample_transcript(text: str, max_chars: int) -> str:
-    """Fit a long subtitle transcript into `max_chars` by keeping head, middle, and tail evenly."""
-    if len(text) <= max_chars or max_chars <= 0:
-        return text
-    third = max_chars // 3
-    mid_start = max(third, (len(text) - third) // 2)
-    return (
-        text[:third].rstrip()
-        + "\n…（中间省略部分字幕）…\n"
-        + text[mid_start:mid_start + third].strip()
-        + "\n…（中间省略部分字幕）…\n"
-        + text[-third:].lstrip()
-    )
-
-
 def summarize_video_subtitles(llm_cfg: dict, res: dict, cfg=None) -> str:
     """Summarize a Bilibili video from its extracted subtitle transcript (never downloads video)."""
     from . import links, llm
@@ -1043,9 +1022,9 @@ def summarize_video_subtitles(llm_cfg: dict, res: dict, cfg=None) -> str:
     transcript = (bi.get("full_transcript") or res.get("text") or "").strip()
     if not transcript:
         return ""
-    s = links.settings(cfg or {})
+    s = links.settings(cfg)
     budget = int(s.get("bili_subtitle_max_chars", 24000))
-    body_text = _sample_transcript(transcript, budget)
+    body_text = sites.sample_text(transcript, budget, "字幕")
     head_lines = [f"{k}：{res[k]}" for k in ("title", "source", "date") if res.get(k)]
     dur = int(bi.get("duration") or 0)
     if dur > 0:
@@ -1063,7 +1042,7 @@ def short_video_max_seconds(cfg=None) -> int:
     """Hard duration cap for Bilibili short-video fallback (even if [channels] max_duration_seconds is 0)."""
     from . import channels, links
     ch_max = int(channels.settings(cfg)["max_duration_seconds"])
-    bili_max = int(links.settings(cfg or {})["bili_short_video_max_seconds"])
+    bili_max = int(links.settings(cfg)["bili_short_video_max_seconds"])
     if ch_max > 0 and bili_max > 0:
         return min(ch_max, bili_max)
     return bili_max if bili_max > 0 else 300
@@ -1076,7 +1055,7 @@ def is_short_video_eligible(res: dict, cfg=None) -> bool:
     bi = res.get("bili")
     if not bi or bi.get("kind") != "video" or res.get("error") or bi.get("has_subtitles"):
         return False
-    if not (links.settings(cfg or {})["bili_short_video"] and channels.settings(cfg)["enabled"]):
+    if not (links.settings(cfg)["bili_short_video"] and channels.settings(cfg)["enabled"]):
         return False
     return 0 < int(bi.get("duration") or 0) <= short_video_max_seconds(cfg) and bool(bi.get("bvid") and bi.get("cid"))
 

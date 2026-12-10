@@ -378,8 +378,7 @@ class NativeSender:
                 with self._cgi_lock:
                     self._cgi_waiters.pop(cid, None)
                 raise
-        res = int(r.get("result") or 0)
-        res = res - (1 << 32) if res >= 1 << 31 else res
+        res = _signed32(int(r.get("result") or 0))
         if res < 0:  # submit's error codes are negative (sends log result 0); no cgi_done will follow
             with self._cgi_lock:
                 self._cgi_waiters.pop(cid, None)
@@ -407,20 +406,55 @@ class NativeSender:
         Refused when WeChat refuses the request (-20003: the same image was requested a
         moment ago, e.g. by the client itself while the chat is open).
         """
+        def ready(path, size, stable):
+            data = _read(path)
+            complete = _image_complete(data) if data else False
+            return data if (complete is True or (complete is None and stable >= 2) or (data and stable >= 4)) else None
+
+        return self._download(me, cdn_url, aes_key, 2, f"wxbot_img_{secrets.token_hex(8)}", timeout, ready)
+
+    def download_video(self, me: str, cdn_url: str, aes_key: str, expected_size: int = 0,
+                       timeout: float = 30.0, max_bytes: int = 50_000_000) -> bytes | None:
+        """Have WeChat fetch a received chat video (the `cdnvideourl` / `aeskey` of its <videomsg>,
+        fileType=4). WeChat writes the decrypted MP4 to a file in its container; returns its bytes,
+        or None on timeout. Raises NotReady without WeChat-debug, Refused on -20003."""
+        if expected_size and max_bytes and expected_size > max_bytes:
+            raise TooBig(expected_size, max_bytes)
+
+        def ready(path, size, stable):
+            if max_bytes and size > max_bytes:
+                raise TooBig(size, max_bytes)
+            if not stable:  # still growing
+                return None
+            if not ((expected_size > 0 and size >= expected_size) or (expected_size <= 0 and stable >= 4)
+                    or stable >= 8):
+                return None
+            data = _read(path)
+            return data if len(data) >= 16 and data[4:8] == b"ftyp" else None
+
+        return self._download(me, cdn_url, aes_key, 4, f"wxbot_vid_{secrets.token_hex(8)}.mp4", timeout, ready,
+                              check_every_poll=True)
+
+    def _download(self, me: str, cdn_url: str, aes_key: str, file_type: int, name: str, timeout: float, ready,
+                  check_every_poll: bool = False) -> bytes | None:
+        """Ask WeChat to download a CDN file into its container, then poll the file until `ready(path, size,
+        stable)` gives its bytes (stable: polls the size has not changed). `ready` runs once the size holds,
+        or on every poll with `check_every_poll` (a video checks its size cap while it grows). The file goes
+        afterwards; one WeChat may still write after a timeout goes a minute later."""
         self.ensure()
-        path = str(WECHAT_TMP / f"wxbot_img_{secrets.token_hex(8)}")
+        path = str(WECHAT_TMP / name)
         with self.lock:
             if self.script is None:
                 raise NotReady("WeChat-debug went away")
             self._active_downloads += 1
             try:
-                r = self.script.exports_sync.download(me, cdn_url, aes_key, 2, path)
+                r = self.script.exports_sync.download(me, cdn_url, aes_key, file_type, path)
             except Exception:
                 self._active_downloads -= 1
                 raise
             if r["result"]:
                 self._active_downloads -= 1
-                raise Refused(f"WeChat refused the download ({r['result'] - (1 << 32) if r['result'] >= 1 << 31 else r['result']})")
+                raise Refused(f"WeChat refused the download ({_signed32(r['result'])})")
         deadline, last, stable = time.monotonic() + timeout, -1, 0
         got = None
         try:
@@ -430,20 +464,12 @@ class NativeSender:
                     size = os.path.getsize(path)
                 except OSError:
                     size = -1
-                if size > 0 and size == last:
-                    stable += 1
-                    try:
-                        data = Path(path).read_bytes()
-                    except OSError:
-                        data = b""
-                    if data:
-                        complete = _image_complete(data)
-                        if complete is True or (complete is None and stable >= 2) or stable >= 4:
-                            got = data
-                            return got
-                else:
-                    stable = 0
+                steady = size > 0 and size == last
+                stable = stable + 1 if steady else 0
                 last = size
+                if (steady or (check_every_poll and size > 0)) and (data := ready(path, size, stable if steady else 0)):
+                    got = data
+                    return got
             return None
         finally:
             with self.lock:
@@ -456,64 +482,12 @@ class NativeSender:
                 late.daemon = True
                 late.start()
 
-    def download_video(self, me: str, cdn_url: str, aes_key: str, expected_size: int = 0,
-                       timeout: float = 30.0, max_bytes: int = 50_000_000) -> bytes | None:
-        """Have WeChat fetch a received chat video (the `cdnvideourl` / `aeskey` of its <videomsg>,
-        fileType=4). WeChat writes the decrypted MP4 to a file in its container; returns its bytes,
-        or None on timeout. Raises NotReady without WeChat-debug, Refused on -20003."""
-        if expected_size and max_bytes and expected_size > max_bytes:
-            raise TooBig(expected_size, max_bytes)
-        self.ensure()
-        path = str(WECHAT_TMP / f"wxbot_vid_{secrets.token_hex(8)}.mp4")
-        with self.lock:
-            if self.script is None:
-                raise NotReady("WeChat-debug went away")
-            self._active_downloads += 1
-            try:
-                r = self.script.exports_sync.download(me, cdn_url, aes_key, 4, path)
-            except Exception:
-                self._active_downloads -= 1
-                raise
-            if r["result"]:
-                self._active_downloads -= 1
-                raise Refused(f"WeChat refused the download ({r['result'] - (1 << 32) if r['result'] >= 1 << 31 else r['result']})")
-        deadline, last, stable = time.monotonic() + timeout, -1, 0
-        got = None
-        try:
-            while time.monotonic() < deadline:
-                time.sleep(0.25)
-                try:
-                    size = os.path.getsize(path)
-                except OSError:
-                    size = -1
-                if max_bytes and size > max_bytes:
-                    raise TooBig(size, max_bytes)
-                if size > 0 and size == last:
-                    stable += 1
-                    ready = ((expected_size > 0 and size >= expected_size)
-                             or (expected_size <= 0 and stable >= 4)
-                             or stable >= 8)
-                    if ready:
-                        try:
-                            data = Path(path).read_bytes()
-                        except OSError:
-                            data = b""
-                        if len(data) >= 16 and data[4:8] == b"ftyp":
-                            got = data
-                            return got
-                else:
-                    stable = 0
-                last = size
-            return None
-        finally:
-            with self.lock:
-                self._active_downloads -= 1
-                self._keep_until = max(self._keep_until, time.monotonic() + (2.0 if got is not None else 60.0))
-            Path(path).unlink(missing_ok=True)
-            if got is None:
-                late = threading.Timer(60, lambda: Path(path).unlink(missing_ok=True))
-                late.daemon = True
-                late.start()
+
+def _read(path: str) -> bytes:
+    try:
+        return Path(path).read_bytes()
+    except OSError:
+        return b""
 
 
 def main():

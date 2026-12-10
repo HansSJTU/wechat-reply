@@ -1,0 +1,292 @@
+# wxbot 架构重构方案（2026-12-10）
+
+> 修订：已并入 2026-12-10 三轮讨论定下的决定，见第 5 节。
+
+## 1. 现状：病根在哪
+
+把 `wxbot/` 的 import（顶层 import 加函数内 import）画成依赖图，结果是 **20 个模块落在同一个强连通环里**：
+
+```
+config  plugins  transport  sites  links  sources  channels  emoji  skills  reply_steps
+weblogin  maps  bili  zhihu  weibo  xhs  douban  douyin  toutiao  tencent_news
+```
+
+函数内（延迟）import 一共 108 处。最多的几条反向边：`bili→links` 15 处，`weibo→links` 8 处，`zhihu→links` 6 处，`toutiao→links` 5 处，`config→plugins` 4 处，`sites→links/channels/llm` 6 处。
+
+**环里连 `config` 都有。** 全库被 import 最多的模块，反过来又在函数里 import `plugins`、`emoji`、`transport`。
+
+这不是某几个文件写得乱，而是三个结构性原因叠加。
+
+### 根因 1：底层模块混进了编排逻辑，形成反向依赖
+
+`sites.py`（约 700 行）被当成「工具箱」，里面混着三个层次的东西：
+
+| 层次 | 内容 | 依赖 |
+|---|---|---|
+| 纯工具 | `strip_html`、`meta`、`div_inner`、`js_object`、cookie 解析、`format_size` | 无 |
+| 运行时设施 | `Cache` 单飞缓存、`Steps`、`media_path`、`atomic_write`、live 文件 | paths |
+| **编排** | `summarize_images`（下载图片 → 调视觉模型）、`summarize_video`、`Reader` / `Post` 描述符 | **links、llm、channels** |
+
+最后一行让本该在最底层的 `sites` 依赖了最上层的 `links`。
+
+`links.py` 的问题方向相反、性质相同：它既是**最高层的编排**（fetch → describe → read_link 工具），又是**最底层的 HTTP 设施**（`_request`、SSRF 检查、UA、重定向）。所有爬虫都要发请求，于是全都得 import `links`；而 `links` 顶层又 import 了全部爬虫（经由 `sources`），只能靠延迟 import 绕开循环。
+
+### 根因 2：注册表 import 具体实现，没有反过来让实现去注册
+
+- `sources.py` 在顶层 import 全部 8 个爬虫，好收集它们的 `READER`。
+- `config.validate_config` 在函数里 import `plugins`、`emoji`、`transport`，好校验它们各自的配置段。
+- `links.py` 直接 import `bili`，在 fetch / describe / tool 三处写死 B 站分支。
+
+依赖方向全反了：**通用层知道具体实现**。每加一个站点或插件，都得回头改通用层。
+
+### 根因 3：按「机制」组织代码，而不是按「功能」组织
+
+一个功能被拆在好几个按机制划分的注册表里：
+
+| 功能 | 分散在 |
+|---|---|
+| 高德地图 | `sources.py`（Key、全局开关、检测）+ `plugins/amap.py` + `plugins/_maps.py`（按聊天挂载、回复工具）+ `maps/amap.py`（实现）+ `config.toml`（`[amap]`）+ `panel/ui/schema.js`（表单） |
+| 小红书 | `xhs.py`（爬虫）+ `sources.py`（开关、标签）+ `links.py` 的 `DEFAULTS`（`xhs_images`、`xhs_max_images` 等 6 个键）+ `schema.js` |
+| 视频理解 | `channels.py`（引擎和视频号混在一起）+ `sites.summarize_video` + `sources.py` 的 `video` / `finder` |
+
+「系统插件（`Source`）」和「聊天插件（`ProactivePlugin`）」其实是**同一类东西的两个侧面**：前者是全局设置、Key 和健康状态，后者是按聊天挂载和行为。现在却是两套互不相干的类层次，于是地图只能用 `reply_tool = True` 硬塞进一个叫 Proactive 的基类。
+
+---
+
+## 2. 目标架构
+
+### 2.1 分层（依赖只能向下）
+
+```
+ L5  app       main · bootstrap · pipeline · scheduler · understand · chat(回复/裁判/群聊总结)
+ L4  features  content(链接) · files · emoji(挑选/冷却/send_sticker) · memory · skills · maps
+               · news · weather · market · path
+ L3  readers   web(通用文章) · bili · zhihu · weibo · xhs · douban · douyin · toutiao · tencent_news · finder
+ L2  media     video(压缩+视频模型) · images(识别+看图) · stickers(表情包文件/校验/打标) · docs · stt
+ L1  infra     net(HTTP/SSRF/UA/cookie) · html(解析工具) · runtime(Cache/Steps/media 路径/原子写/健康记录)
+               · llm(单轮调用/清洗) · reply_steps · weblogin(+web_login.m)
+ L0  core      paths · log · notify · config(加载/合并/按聊天取值) · store · schema · lunar · cron · pb
+     ai/       (已是独立底层包，不动)
+ ─────────────────────────────────────────────────────────────
+ transport/    只依赖 L0–L2（表情包改走 media/stickers，聊天视频设置改走 media/video）
+ panel/        L6，最高层：可以往下 import L0–L5 和 transport，只是不得 import wxbot.transport.local；
+               wxbot/ 里任何模块都不得 import panel
+```
+
+**规则**：上层可以 import 下层，反过来一律不行；同层之间尽量不互相 import。下层需要上层的东西时，靠**注册**（上层把自己登记进下层的注册表），不靠 import。注册由唯一的 `app/bootstrap.py` 统一完成（见 2.10）。
+
+几个容易放错层的模块，归属按实际调用方来定：
+
+| 模块 | 放在 | 理由 |
+|---|---|---|
+| `llm.py` 的 `complete`、`structured`、`decide_predicates`、`_clean`、`MEMBERS_HEAD`、`members_note` | L1 `infra/llm.py` | 只依赖 `ai` 和 `log`；被 L2（看图、视频）、L3（B 站字幕）、L4（content、files、emoji、memory）调用。`members_note` 被 memory、pipeline、scheduler 共用 |
+| `llm.py` 的 `reply`、`generate`、`judge`、`summarize`、`build_input`、`finish`、`wechat_emoji`、`EMOJI_HINT`、`policy` 等 | L5 `app/chat.py` | 拼聊天历史、群聊裁判、微信表情替换，只有 pipeline 和 scheduler 用。`generate` 只有 scheduler 调用（插件拿到的是运行时传进来的 `scheduler.generate`，不是 import），而且依赖 `EMOJI_HINT` → `finish` → `wechat_emoji` 这一串，跟 `reply` 放在一起 |
+| `llm.WEEKDAYS` | 删掉 | 与 L0 的 `lunar.WEEKDAYS` 重复；`memory` 改用 `lunar.WEEKDAYS`（weather 已经在用） |
+| `reply_steps.py` | L1 | 只依赖 `paths`、`log` 和 `update_live`，跟 `Steps` 同属步骤追踪设施；L4 的工具和面板的 `chat_view` 都读它 |
+| `weblogin.py` + `web_login.m` | L1 | 只依赖 `paths`，被 L3 的 weibo、zhihu 调用 |
+| `notify.py` | L0 | 被两套 transport 和 pipeline 调用 |
+| 健康记录（现 `sources.tracking` / `record`） | L1 `infra/runtime.py` | L2 的 `media/video` 要用 `@tracking("video")`。`Configurable` 切片只声明要不要记，面板负责读出来展示 |
+| 表情包的存储、MD5 校验、视觉打标 | L2 `media/stickers.py` | transport 有 8 处 import emoji（`emoticon`、`source`、`stickers`、`media`、`send` 都在用）。拆下去以后 transport 对它的依赖就是顺向的 |
+
+### 2.2 目录结构
+
+```
+wxbot/
+  core/        paths.py log.py notify.py config.py store.py schema.py(Field / Configurable / Auth + 注册表)
+               lunar.py cron.py pb.py
+  infra/       net.py html.py runtime.py llm.py reply_steps.py weblogin.py web_login.m
+  media/       video.py images.py stickers.py docs.py stt.py
+  readers/     __init__.py(Reader 协议 + Post 默认实现 + 注册表)  web.py  bili/  zhihu.py  weibo.py
+               xhs.py  douban.py  douyin.py  toutiao.py  tencent_news.py  finder.py
+  features/    __init__.py(ChatAttachable / ToolProvider / Pusher + 注册表)
+               content.py(现 links 的编排部分)  files.py  emoji.py  memory.py  skills.py
+               maps/(amap.py google.py common.py)  news.py  weather.py  market.py  path.py
+  app/         bootstrap.py main.py pipeline.py scheduler.py understand.py chat.py housekeeping.py
+  transport/   (结构不变)
+```
+
+6 个子包全部建，分层直接体现在目录上。**跟着迁移步骤逐个建**，不一次性全搬：第 1 步建 `core/`、`infra/`，第 2 步建 `media/`，第 3 步建 `readers/`、`features/`，`app/` 随之收尾。用 `git mv` 搬文件，`git log --follow` 能接上历史（仓库 2026-12-04 刚压成一个提交，可丢的历史本来就不多）。每一步都要同步改测试里 `patch("wxbot.links....")` 这类路径，工作量不小，但都是机械替换。
+
+`ai/`、`transport/`、`pipeline` / `memory` / `scheduler` 的内部逻辑基本不用动，要动的主要是它们**依赖谁**。
+
+### 2.3 拆分：三个「两面派」模块一分为二
+
+| 现在 | 拆成 | 说明 |
+|---|---|---|
+| `sites.py` | `infra/html.py` + `infra/runtime.py` + `media/images.py`（看图）+ `readers/__init__.py`（Reader / Post） | 编排部分移到上层，`sites` 这个名字不再保留 |
+| `links.py` | `infra/net.py`（`_request`、`resolve_url`、`get_bytes`、`_public`、cookie）+ `readers/web.py`（通用文章抽取：`extract`、`_body`、公众号）+ `features/content.py`（fetch / describe / read_link 编排） | `net` 的 UA 不再反查 `sources`，改由各 Reader 把 `host → ua` 登记进 `net` 的注册表 |
+| `channels.py` | `media/video.py`（压缩、视频模型、内容缓存）+ `readers/finder.py`（视频号卡片） | 聊天视频走 `media/video` 加 transport 提供的下载函数，不再算到视频号头上 |
+| `llm.py` | `infra/llm.py`（通用单轮调用）+ `app/chat.py`（回复、裁判、群聊总结） | 见 2.1 的归属表 |
+| `emoji.py` | `media/stickers.py`（文件、校验、打标）+ `features/emoji.py`（挑选、冷却、`send_sticker` 工具） | transport 只依赖前者 |
+
+### 2.4 融合 1：按 `id` 关联的切片协议，取代 Source + ProactivePlugin + 多处注册
+
+**不做一个 7 个字段的大 `Feature` 类。** 那样定义它的模块就得认识所有机制的类型，成为新的耦合中心。改成几个窄的切片，消费方只依赖自己那一面：
+
+| 切片 | 内容 | 谁消费 |
+|---|---|---|
+| `Configurable` | 名字、分类、全局设置 Schema、`auth`（Key 粘贴 / 扫码 / Cookie，`check()`、`logout()`）、要不要记健康状态 | `validate_config`、系统设定页 |
+| `ChatAttachable` | 每个聊天的设置 Schema、默认开不开 | 聊天插件页、`config.chat_*` |
+| `ToolProvider` | 给回复模型的工具（地图、技能、read_link） | `pipeline` |
+| `Pusher` | 主动推送（新闻、天气、行情、PATH） | `scheduler` |
+| `Reader` | 内容来源（站点） | `content` |
+
+- **切片是轻量的 frozen dataclass，不是厚重的类。** 原本是纯函数的爬虫和工具保持纯函数，切片里只放对它们的引用。
+- **同一个功能的几个切片共用一个 `id`，写在同一个文件里。** 例如 `maps/amap.py` 同时注册 `Configurable("amap", …)`、`ChatAttachable("amap", …)`、`ToolProvider("amap", …)`。面板按 `id` 把系统设定页上的 Key 和开关状态，与聊天插件页上的挂载卡片关联起来。地图从此只在一个文件里，`_maps.py` 这样的适配层可以删掉。
+- **注册表做一致性检查。** 名字和分类放在 `Configurable` 上（没有设置的功能，由 `ChatAttachable` 自带）。同一个 `id` 的几个切片，名字或分类冲突就在启动时报错。
+- **站点设置跟着各自的 Reader 走。** 例如小红书的字段在 `readers/xhs.py` 里，用 L0 的 `core/schema` 声明一个 `Configurable`，L3 不需要 import L4。TOML 路径改成 `[links.xhs]`（见 2.6）。
+
+**切片按层归位**：谁要用，就放在不高于所有使用者的那一层。
+
+| 放在 | 定义的切片和注册表 | 为什么在这层 |
+|---|---|---|
+| L0 `core/schema.py` | `Configurable`、`Auth`，以及全局设置的注册表 | L0 的 `validate_config`、L2 的 `media/video` 和 `media/stt`、L3 各站点的设置和扫码登录都要用。`Auth` 里只放 `check`、`logout` 这类回调，放在 L0 没问题 |
+| L3 `readers/__init__.py` | `Reader`、`Post`，以及站点注册表 | L3 的各站点和 L4 的 `content` 要用 |
+| L4 `features/__init__.py` | `ChatAttachable`、`ToolProvider`、`Pusher` | 都是按聊天挂载的行为，只有 L4 和 L5 用 |
+
+一条硬规则：这三个文件只定义协议和注册表，**不 import 任何具体功能**；收集交给 `app/bootstrap.py`（见 2.10）。
+
+### 2.5 融合 2：Reader 协议补齐钩子，`content` 不再认识任何站点
+
+`links` 里现在所有的 `if bili` / `if zhihu` 都改成 Reader 上的可选钩子：
+
+| 钩子 | 取代的特判 |
+|---|---|
+| `extract(url, page)` | 现在靠「模块里有没有叫 `extract` 的函数」隐式路由，`tencent_news` 只好改名 `extract_rain` |
+| `fetch(url, cfg)` | 已有 |
+| `media_summary(res, cfg, steps)` | B 站字幕简介 / 短视频、小红书和微博的视频或图片（现在 `describe` 里 140 行嵌套闭包） |
+| `summary_prompt(res)` | 知乎问题切换成问答 Prompt |
+| `after_fetch(res)` | B 站 Cookie 失效检测（`bili.cookie_error`、`on_cookie_error`） |
+| `media_keys(res)` / `read_label(res)` | 已有，统一挂到协议上 |
+
+`features/content.py` 只剩一个通用循环：找 Reader → fetch → 若有 `media_summary` 就调 → 写简介。
+
+**`Post` 提供 `media_summary` 的默认实现，公共流程不散回各站点。** 小红书、微博、知乎、头条、腾讯新闻现在共用 `links.describe` 里的 `post_media`：先试短视频，再试看图，配文短于 `SHORT_CAPTION` 就不写文字简介（防止模型凭标签编内容），并把 `Skipped` 记进步骤。
+
+- 这段流程放进 `readers/__init__.py` 里 `Post` 的默认 `media_summary(res, llm_cfg, cfg, chat, local_id, allow_video, steps)`，往下调 `media/video` 和 `media/images`。
+- 5 个图文 / 短视频站点仍然只填声明式的 `Post(...)`，只有 B 站覆盖自己的 `media_summary`（字幕 → 短视频 → 长视频不下载）。
+- 先定好返回约定，比如 `(简介, 视频路径, 失败原因)`。现在 `post_media` 靠 `describe` 里闭包共享的 `notes` 和 `attempt` 传递这些，搬出来以后要显式化。
+
+### 2.6 融合 3：配置 Schema 只保留一份
+
+`core/schema.py` 定义 `Field(path, type, default, min, max, label, help, per_chat, flat_alias, check)`。字段表的真正价值是**前后端同源**：默认值、类型和范围校验、面板写回、前端表单渲染，都用同一份元数据。
+
+- core 和每个 `Configurable` / `ChatAttachable` 切片声明自己的字段，由 bootstrap 汇总成一张表。
+- **不做成迷你 Pydantic。** 约八成配置项是标准的标量或列表，靠 `Field` 的类型和范围就能覆盖。剩下两成是多态或跨字段的逻辑，交给 `Field` 和 `Schema` 上可选的 `check: Callable[[Any], None]` 钩子写成普通代码，例如：
+  - `[models.<role>].use` 的引用环检测；
+  - `[plugins.path].windows` 的时间窗语法。
+
+  这样 `core/schema.py` 能控制在 150 行左右。跨字段约束前端表单本来就用不上，硬做成表达式 DSL 只会造出难读的迷你 Pydantic。
+- **只内建一种复合类型 `bool_or_table`**：「写成 bool 就是开关，写成表就是覆盖」，如 `[chat_profiles.<chat>.plugins.<id>]`、`[chat_profiles.<chat>.emoji]`。十几行代码，其余特殊规则全进 `check` 钩子。
+- **配置格式一次性理顺：站点设置改用二级子表 `[links.<site>]`，`[channels]` 拆成 `[video]` 加 `[links.finder]`。**
+  - 现在 `[links]` 下平铺了 49 个键，逼出了 `sources.py` 里 `prefix` / `keys` / 「没写前缀的认领剩下的键」这套绕弯的认领逻辑。`[channels]` 的 19 个键里，除了 `finder_enabled`，都是通用的视频理解设置。
+  - 改成 `[links.xhs] enabled = true`、`images = true` 这样，每个 `Configurable` 恰好对应一个 TOML 表路径，`prefix` 认领逻辑整段删掉。`[links]` 自己只留通用键（`enabled`、`max_chars`、`timeout_seconds`……）。
+  - 选二级子表，不选在顶层平铺 `[xhs]`、`[zhihu]`：顶层已经有 `[plugins.<id>]`、`[models.<role>]`、`[providers.<id>]` 这种二级惯例，顶层命名空间也更干净。
+  - 迁移：按 no-legacy-compat，用 `tomlkit` 写一次性脚本转换本机的 `config.local.toml`，注释完整保留，不留兼容读取。目前本机只有 3 个相关键（`[channels] max_duration_seconds`、`[links] zhihu_question_answers`、`bili_enabled`），`[chat_profiles]` 里也没有按聊天覆盖 `links` 或 `channels` 的写法。真正的成本在约 15 个测试文件里的配置字典，以及 `config.toml` 里注释和默认值的重排。
+  - 放在第 4 步和 Schema 一起做，让路径只变一次。
+- `validate_config`（现 231 行手写分支）改成遍历这张表。`config` 不再需要 import `plugins`、`emoji`、`transport`，**环从根上断开**。
+- 面板保存（`save_chat_config` 的 170 行 if/elif）改成按表应用。`_FLAT_SHADOWS` 就是 `flat_alias`。
+- 前端通过 `/api/agent/schema` 拿这张表，`schema.js` 里手写的字段、范围和 `FLAT` 都删掉。
+
+### 2.7 面板
+
+- **后端** `panel/agent_panel.py`（1,479 行）按资源拆开：`panel/api/{config,chats,memory,reminders,features,skills,models,stickers}.py`，加 `panel/toml_edit.py`（`_sync` / `_toml_item`，这部分设计本身没问题，只是挪个位置）。`server.py` 的路由表从各模块的 `ROUTES` 汇总。
+- **前端只拆文件，先不改 ES modules。** `config.js`（2,256 行）拆成 `widgets/`（表单控件）、`nav.js`（折叠和推页动画）、`autosave.js`、`qr.js`、`contacts.js`、`logos.js`（约 23KB 品牌 SVG）。新文件照现在的做法加进 `index.html` 的 `<script>` 列表，表单改由后端的 Schema 驱动。这两步就能解决前端维护痛点的大部分。
+- 不改 ES modules 的原因：
+  1. `server.py` 的 `STATIC` 白名单是用正则从 `index.html` 的 `<script src>` 里提取的。改 ESM 后 `index.html` 只剩一个入口，其他模块的请求会全部 404，静态路由要重写。
+  2. 测试里有 24 处调用 `run_ui_js`，分布在 11 个文件。ESM 的静态 `import` 会先于入口顶部挂上的 `document` / `window` 桩求值，测试要用到的内部函数也都得被迫 `export`。
+  3. `test_panel_server.py` 已经有 `test_scripts_load_one_by_one_in_page_order`，在 Node 的 `vm` 里按顺序逐个执行脚本，加载顺序问题已经有测试兜着。
+
+  脚本里多余的 `typeof x === "function"` 判断直接删掉就行。
+
+### 2.8 依赖与打包
+
+**不按进程分组，也不改启动命令。** 两个 `.app` 启动器（`scripts/launcher.c`、`scripts/panel_launcher.c`）里写死的是 `uv run -q <脚本>`。`install.sh` 刻意在源码没变时不重编，因为重编、重签以后，macOS 绑在签名上的「完全磁盘访问」和「文稿文件夹」授权会失效，要手动重新授权。分组的方案还有一个坑：两个 KeepAlive 进程用不同的组跑 `uv run`，会往同一个 `.venv` 里互相装、卸依赖。
+
+做法：
+
+- 全部运行时依赖（含 `frida==17.26.3`、`pilk`、`trafilatura`、`pypdf`、`segno`……）放进 `pyproject.toml` 的 `[project.dependencies]`；测试和开发依赖放进 `[dependency-groups] dev`；生成一份 `uv.lock` 并提交。
+- 删掉 `monitor.py`、`panel/server.py`、`tests/run.py`、`derive_image_key.py` 脚本头里的 `# /// script` 块。启动器、`setup.sh` 和 LaunchAgent 原有的 `uv run -q monitor.py`、`uv run -q panel/server.py serve` 一字不改，不用重编，授权全部保住。两个进程共用同一个锁定的 `.venv`。
+- 同时把 `monitor.py`、`panel/server.py`、`tests/run.py` 第一行的 shebang 从 `#!/usr/bin/env -S uv run --script` 改成 `#!/usr/bin/env -S uv run`（`derive_image_key.py` 没有 shebang）。留着 `--script` 的话，uv 会把文件当独立脚本跑、不读 `pyproject.toml`，直接执行 `./tests/run.py` 会进入一个没装依赖的环境。改完用 `./tests/run.py` 实际跑一次确认。
+- 「面板不得引入 `local.sender`」本来就不靠环境里没装 frida：`test_imports_without_the_bots_sender` 是用 `sys.modules['frida'] = None` 在内存里模拟缺包，它本身就跑在装了 frida 的测试环境里。所以统一一个 `.venv` 不影响这条隔离；分层测试再加一条断言「`panel/` 不得 import `wxbot.transport.local`」，双重保险。
+
+要注意的三点：
+
+- `uv run` 默认会带上 `dev` 组，测试依赖也会装进运行环境。无害，但心里要有数。
+- 以后改了 `pyproject.toml` 却忘了更新 `uv.lock`，下次启动时 uv 会自己重新锁定，可能需要联网。提交时记得把 `uv.lock` 一起更新。
+- 环境会从 uv 缓存搬到项目里的 `.venv`。首次启动要下载 frida 等依赖、重建环境，会慢一些。
+
+### 2.9 守住结构：加一个分层测试
+
+`tests/test_layers.py` 解析所有 import，断言两件事：
+
+1. 没有向上的 import。`panel/` 按 L6（最高层）处理：可以往下 import L0–L5 和 `transport`，只禁止 import `wxbot.transport.local`；反过来，`wxbot/` 里任何模块都不得 import `panel`。面板现在实际就 import 了 `understand`、`housekeeping`（L5）、`memory`（L4）、`stt`、`channels`（L2）、`reply_steps`（L1）和 `transport.base`，原先「只通过 L4 和 L0」的限制不符合实际，也没有必要。
+2. 没有函数内 import，或者只出现在一份**只减不增**的白名单里。
+
+重构期间白名单逐步清零；之后谁再写出反向依赖，测试就会失败。没有这一步，几个月后又会长回现在的样子。
+
+### 2.10 注册表：唯一的启动入口
+
+如果各个注册表（`net` 的 UA 表、`readers`、`core/schema`、`features`）分别由 `main.py` 和 `panel/server.py` 去 import、去填，会有两个问题：
+
+- 两份清单早晚会改漏一份。
+- 单元测试或离线脚本直接调用 `validate_config(cfg)`、`net.request_text(url, ua=None)` 时，注册表是空的，会悄悄退化：用错 UA，或者漏掉没加载的配置段的校验。
+
+做法：
+
+- `app/bootstrap.py` 提供幂等的 `load_all()`，这里维护**唯一一份**内置 readers 和 features 的模块清单。`main.py`、`panel/server.py`、`tests/run.py` 都调用它。
+- L0–L4 的模块在顶层绝不向上 import，这条硬规则不变。
+- `validate_config`、`content.fetch` 这类入口检查注册表是否已经加载，没加载就 `raise RuntimeError("registries not loaded: call bootstrap.load_all()")`。**不用 `assert`**，因为 `python -O` 会把它去掉。
+- 检查的对象是「注册表已加载」，不是「这个 host 已注册」。没注册的普通网站本来就该用默认 UA，这是正常行为。
+
+---
+
+## 3. 迁移步骤
+
+每一步都能单独合并，合并时测试全绿。按 [no-legacy-compat] 的约定，模块搬家后直接改所有 import，不留转发用的兼容层。
+
+| 步 | 内容 | 消掉什么 | 风险 / 工作量 |
+|---|---|---|---|
+| 1 | **分层测试**（先带白名单）+ `app/bootstrap.py`；拆 `sites` → `infra/html`、`infra/runtime`（含健康记录）；把 HTTP 从 `links` 抽到 `infra/net`，加 UA 注册表；`llm` 的通用部分 → `infra/llm`；`reply_steps`、`weblogin` → infra，`notify` → core | 爬虫和 `sites` 里 50 处延迟 `import links/channels` 的大部分；`sites↔links` 的环；各层 → `llm` 的反向依赖 | 低 / 中。纯搬家，行为不变 |
+| 2 | `media/`：`channels` 的引擎 → `media/video`，`sites.summarize_images` → `media/images`，表情包的存储、校验、打标 → `media/stickers`；视频号 → `readers/finder` | `sites→channels/llm`、爬虫→`channels`、transport→`emoji` / `channels` | 低 / 中。表情包拆分涉及 transport 的 8 处 import |
+| 3 | `readers/` 包、Reader 协议钩子、`Post` 的默认 `media_summary`；`links` 余下部分 → `readers/web` + `features/content` | `links` 里的 B 站、知乎特判，`extract_rain` 这种命名约定，140 行的 `describe` | 中 / 中。`describe` 的行为要靠现有测试兜住 |
+| 4 | `core/schema` + 声明式字段（带 `check` 钩子和 `bool_or_table`）；`validate_config`、面板保存、前端表单都改由它驱动；配置改成 `[links.<site>]` + `[video]` + `[links.finder]`，附一次性转换脚本 | `config→plugins/emoji/transport` 的环；配置维护三份；`sources.py` 的 `prefix` 认领逻辑 | 中 / 大。字段要逐个迁移，可以按配置段分批做；本机配置只需转 3 个键，测试约 15 个文件要改配置字典 |
+| 5 | 切片协议（`Configurable` / `ChatAttachable` / `ToolProvider` / `Pusher` / `Reader`）取代 `Source` + `ProactivePlugin`；地图、站点设置各回各的文件 | 两套插件概念，地图分在三处 | 中 / 中。面板的两个页面要改成按 `id` 读同一个注册表 |
+| 6 | 面板后端按资源拆分；前端拆 `config.js`（`logos.js`、表单控件等），不改 ES modules | 两个巨石文件 | 低 / 中 |
+| 7 | `pyproject.toml`（运行时依赖统一放一处，`dev` 组放测试依赖）+ `uv.lock`；删掉 4 个脚本头的 `# /// script`，3 个 shebang 去掉 `--script` | 依赖列表漂移，版本没锁 | 低 / 小。启动命令不变，`.app` 不用重编，授权保留；首次启动要重建 `.venv` |
+
+**建议的顺序是 1 → 2 → 3**：这三步完成后环基本就断了，延迟 import 也会从 108 处降到个位数（启动组装集中在 `bootstrap`，那里本来就该按需 import）。第 4、5 步是收益最大、也最费工夫的「融合」，等前三步把边界理清以后再做会顺很多。第 6、7 步跟其他步骤独立，什么时候做都行。
+
+## 4. 不需要动的地方
+
+- `ai/`：已经是干净的底层包，统一处理 14 家厂商和 4 种模态。
+- `transport/` 的两套实现：结构合理，只需要收紧依赖（表情包改走 `media/stickers`，视频设置改走 `media/video`）。
+- `pipeline`、`memory`、`scheduler` 的内部逻辑：它们的问题只在依赖了谁，不在自身。
+- `pb.py`、`wxcrypto.py`、`livedb.py` 这些协议层的「轮子」：造得值，保留。
+
+## 5. 修订记录
+
+**2026-12-10**：并入讨论定下的六条意见。
+
+1. `llm.py` 拆成两半：通用单轮调用下沉到 L1 `infra/llm.py`，聊天相关的放进 L5 `app/chat.py`。`reply_steps` 改放 L1。原方案把两者整块放在 L5，会让 L2–L4 反向依赖它们。
+2. 表情包的存储、校验、视觉打标拆到 L2 `media/stickers.py`，让 transport 的依赖变成顺向。补上 `weblogin`（L1）、`notify`（L0）和健康记录（L1 `infra/runtime`）的归属。
+3. 打包：运行时依赖统一放进 `[project.dependencies]`，删掉脚本头的 `# /// script`，启动命令一字不改。原来按进程分组的方案会让两个进程在同一个 `.venv` 里互相装卸依赖，改启动命令还要重编 `.app`、丢掉 macOS 授权。
+4. 新增唯一的启动入口 `app/bootstrap.py: load_all()`；注册表没加载就 `raise`，不用 `assert`。
+5. `Post` 提供 `media_summary` 的默认实现，只有 B 站自己覆盖；返回约定要显式化。
+6. Schema 留 `check` 钩子，不做成迷你 Pydantic；`Field.path` 保持现有的 TOML 路径，用户配置文件不用迁移（收回「站点设置搬到 `[xhs]` 段」的提议）。
+
+**2026-12-10（第二轮）**：
+
+1. 6 个子包全部建，跟着迁移步骤逐个建，不一次性全搬。
+2. Feature 拆成按 `id` 关联的切片协议（`Configurable`、`ChatAttachable`、`ToolProvider`、`Pusher`、`Reader`），切片是轻量的 frozen dataclass；注册表检查同一 `id` 的名字和分类一致。原 2.4 的待定项就此定下。
+3. **推翻第一轮第 6 条「TOML 路径不变」**：站点设置改为 `[links.<site>]`，`[channels]` 拆成 `[video]` + `[links.finder]`，删掉 `prefix` 认领逻辑；用一次性 `tomlkit` 脚本转换本机配置，放在第 4 步做。
+4. Schema 内建 `bool_or_table` 这一种复合类型，其余特殊规则进 `check` 钩子。
+5. 前端只拆文件、由 Schema 驱动表单，先不改 ES modules。
+6. 打包方案不变。更正 2.8 里的一句错误说法：面板与 frida 的隔离靠的是测试在内存里模拟缺包，不是环境里没装。
+
+**2026-12-10（第三轮）**：
+
+1. 切片按层归位：`Configurable` 和 `Auth` 放 L0 `core/schema.py`，`Reader` 和 `Post` 放 L3 `readers/__init__.py`，`ChatAttachable`、`ToolProvider`、`Pusher` 放 L4 `features/__init__.py`。修正了原文「站点用 L0 声明 `Configurable`」和「`features/__init__.py` 定义全部切片」两处说法的矛盾。
+2. `llm.generate` 改放 L5 `app/chat.py`；`MEMBERS_HEAD`、`members_note` 改放 L1 `infra/llm.py`；`llm.WEEKDAYS` 与 `lunar.WEEKDAYS` 重复，直接删掉，memory 改用 `lunar.WEEKDAYS`。
+3. 分层测试把 `panel/` 按 L6 处理：可以往下 import L0–L5 和 transport，只禁止 `wxbot.transport.local`；`wxbot` 不得反向 import `panel`。
+4. 第 7 步同时把三个入口的 shebang 去掉 `--script`。

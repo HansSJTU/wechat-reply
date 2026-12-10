@@ -31,12 +31,7 @@ def error(m, r, what: str = "", err=None) -> RuntimeError:
             err = r.json().get("error")
         except (ValueError, AttributeError):
             err = None
-    if isinstance(err, dict):
-        code = err.get("code") if isinstance(err.get("code"), str) else ""
-        message = str(err.get("message") or "").split(" Request id")[0]
-        detail = f"{code} {message}".strip()
-    else:
-        detail = str(err or "")
+    detail = usage.error_text(err)
     return RuntimeError(f"{m.brand}{what} HTTP {r.status_code}: {detail or ' '.join(r.text.split())[:300]}")
 
 

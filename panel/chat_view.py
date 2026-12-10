@@ -10,24 +10,23 @@ Merges, per watched chat:
 开启 / 关闭 markers are read back from the command messages, parsed as wxbot/pipeline.py does.
 Stdlib only (config via wxbot/config.py); everything stays on this machine.
 """
-import hashlib
 import json
 import os
 import re
 import sqlite3
+import threading
 import time
 import xml.etree.ElementTree as ET
 
-from wxbot.config import is_group_chat, load_config, switch_words
+from wxbot.config import chat_group_cfg, is_group_chat, load_config, merge_profiles, switch_words
 from wxbot.paths import DATA
 from wxbot.reply_steps import LIVE_KEEP, REPLY_LIVE
-from wxbot.sites import read_live
-from wxbot.understand import format_file
+from wxbot.sites import media_name, read_live
+from wxbot.store import PROFILE_IDS_KEY
+from wxbot.understand import card_url, command, format_file
 
 VOICE_STT = os.path.join(DATA, "voice_stt.jsonl")
 VOICE_LIVE = os.path.join(DATA, "voice_stt_live.json")
-MENTION = re.compile(r"@[^\s ]+[\s ]*")
-FILLER = " \u2005。.!！~～，,、？?：:"  # around a spoken 开启 / 关闭 (matches wxbot/pipeline.py)
 
 
 def _jsonl(path: str) -> list[dict]:
@@ -48,6 +47,25 @@ def _jsonl(path: str) -> list[dict]:
 
 
 
+_MESSAGES: list = [None, []]  # [(mtime_ns, size) read, its messages]
+_MESSAGES_LOCK = threading.Lock()
+
+
+def _messages() -> list[dict]:
+    """data/messages.jsonl, parsed again only once the file changed (every panel request names chats by it).
+    The dicts are shared: read them, never change them."""
+    path = os.path.join(DATA, "messages.jsonl")
+    try:
+        st = os.stat(path)
+        sig = (path, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return []
+    with _MESSAGES_LOCK:
+        if _MESSAGES[0] != sig:
+            _MESSAGES[:] = [sig, _jsonl(path)]
+        return list(_MESSAGES[1])
+
+
 BRIEF = re.compile(r"\n简介(?:（[^）]*）)?：([^\n]+)")  # appended by wxbot/links.py
 
 def _db():
@@ -63,35 +81,33 @@ def _default_on(cfg, chat, name):
     return False
 
 
-def _command(ev, on_words, off_words, names=(), voice_text=None):
-    if ev.get("is_self"):
-        return None
-    if ev.get("type") == "text":
-        text = ev.get("text") or ""
-        if ev.get("is_group"):
-            if not ev.get("mentions_me"):
-                return None
-            text = MENTION.sub("", text)
-        word = text.strip(" 。.!！~～")
-    elif ev.get("type") == "voice" and voice_text:
-        text = voice_text
-        if ev.get("is_group") and not any(n in text for n in names):
-            return None
-        for n in names:
-            text = text.replace(n, " ")
-        word = text.strip(FILLER)
-    else:
-        return None
-    return "on" if word in on_words else "off" if word in off_words else None
-
-
 def _switch_row(con, chat):
     return con.execute("select on_, at from switches where chat = ?", (chat,)).fetchone()
 
 
-def chats() -> list[dict]:
-    cfg = load_config()
-    msgs = _jsonl(os.path.join(DATA, "messages.jsonl"))
+def _state(con, key: str, default=None):
+    """A value the bot saved in bot.db's watcher_state (wxbot/store.py Store.get_state)."""
+    row = con.execute("select value from watcher_state where key = ?", (key,)).fetchone() if con else None
+    try:
+        return json.loads(row[0]) if row else default
+    except json.JSONDecodeError:
+        return default
+
+
+def resolve_profiles(cfg: dict, known_chats: dict[str, dict], bot_names: dict[str, str],
+                     bot_ids: dict[str, list]) -> dict[str, dict]:
+    """[chat_profiles] keyed by chat id, matched the way the running bot did: it saves its key -> ids map at
+    startup (`bot_ids`, remarks / nicknames / aliases resolve through WeChat's contacts, which the panel can't
+    read); keys the bot hasn't seen fall back to known chat ids and display names."""
+    by_name = {**{n: c for c, n in bot_names.items() if n},
+               **{v["name"]: k for k, v in known_chats.items() if v.get("name")}}
+    return merge_profiles(cfg.get("chat_profiles"),
+                          lambda k: bot_ids[k] if k in bot_ids else [k if k in known_chats else by_name.get(k, k)])
+
+
+def chats(cfg: dict | None = None) -> list[dict]:
+    cfg = cfg or load_config()
+    msgs = _messages()
     by_chat = {}
     for m in msgs:
         c = by_chat.setdefault(m["chat"], {"chat": m["chat"], "name": m.get("chat_name") or m["chat"],
@@ -151,32 +167,18 @@ def _find_video_file(chat_id: str, m: dict, meta_path: str | None = None) -> str
     lid = m.get("local_id")
     if lid is None:
         return None
-    tag = hashlib.md5((chat_id or "").encode()).hexdigest()[:8]
     candidates = []
     if (f := _finder_info(m)):
-        oid = "".join(c for c in f["object_id"] if c.isalnum())[:32] or "ch"  # as sites.media_path names it
-        candidates.append(f"{lid}_{tag}_ch_{oid}.mp4")
+        candidates.append(media_name(chat_id, lid, "ch", f["object_id"]))
     if m.get("type") == "video":
         v = m.get("video") or {}
-        for k in dict.fromkeys(k for k in (v.get("md5"), v.get("new_md5"), v.get("file_id"), v.get("message_id")) if k):
-            safe = "".join(c for c in str(k) if c.isalnum())[:32]
-            candidates.append(f"{lid}_{tag}_vid_{safe}.mp4")
+        candidates += [media_name(chat_id, lid, "vid", k)
+                       for k in dict.fromkeys(k for k in (v.get("md5"), v.get("new_md5"), v.get("file_id"),
+                                                          v.get("message_id")) if k)]
     for name in candidates:
         if os.path.isfile(os.path.join(media_dir, name)):
             return name
     return None
-
-
-def _is_link_card(m: dict) -> bool:
-    u = (m.get("url") or "").strip()
-    if not u.startswith(("http://", "https://")):
-        return False
-    at = m.get("app_type")
-    if at in (4, 5):
-        return True
-    if at in (33, 36):
-        return not ("support.weixin.qq.com" in u or "weixin110.qq.com" in u or "mp.weixin.qq.com/mp/waerrpage" in u)
-    return False
 
 
 def _preview(m):
@@ -194,7 +196,7 @@ def _preview(m):
         if (f := m.get("file")) or m.get("app_type") == 6:
             name = (f.get("name") if isinstance(f, dict) else None) or m.get("title") or ""
             return f"[文件] {name}" if name else "[文件]"
-        if (m.get("app_type") in (4, 5) or _is_link_card(m)) and m.get("title"):
+        if (m.get("app_type") in (4, 5) or card_url(m)) and m.get("title"):
             return f"[链接] {m['title']}"
     return {"voice": "[语音]", "image": "[图片]", "video": "[视频]", "emoji": "[表情]"}.get(t, f"[{t}]")
 
@@ -273,7 +275,7 @@ def _decisions(chat_id, msgs):
 def chat(chat_id: str) -> dict:
     cfg = load_config()
     on_words, off_words = switch_words(cfg)
-    msgs = [m for m in _jsonl(os.path.join(DATA, "messages.jsonl")) if m["chat"] == chat_id]
+    msgs = [m for m in _messages() if m["chat"] == chat_id]
     stt = {r["key"]: r for r in _jsonl(VOICE_STT) if r.get("chat") == chat_id}
     live = read_live(VOICE_LIVE)
     bot_msgs, switch_row, briefs, video_paths, emoji_meta, file_meta, stickers, progress = [], None, {}, {}, {}, {}, {}, {}
@@ -305,14 +307,18 @@ def chat(chat_id: str) -> dict:
             bot_msgs = con.execute("select time, role, text, meta from messages where chat = ? and role = 'assistant' "
                                    "and json_extract(meta, '$.manual') is null", (chat_id,)).fetchall()
             switch_row = _switch_row(con, chat_id)
+            bot_names = _state(con, "chat_names", {}) or {}
+            bot_ids = _state(con, PROFILE_IDS_KEY, {}) or {}
         finally:
             con.close()
-    g = cfg.get("group") or {}
+    else:
+        bot_names, bot_ids = {}, {}
+    name = msgs[0].get("chat_name") if msgs else chat_id
+    g = chat_group_cfg(cfg, chat_id, resolved=resolve_profiles(cfg, {chat_id: {"name": name}}, bot_names, bot_ids))
     names = g.get("names") or []
     bot_name = names[0] if names else "机器人"
     bot_sender = f"{bot_name}（机器人）" if bot_name != "机器人" else "机器人"
     decisions = _decisions(chat_id, msgs)
-    name = msgs[0].get("chat_name") if msgs else chat_id
     is_group = is_group_chat(chat_id)
     items, switches = [], []
     # on or off before any switch: the chat's reply mode when its first message was recorded (the transport)
@@ -377,7 +383,7 @@ def chat(chat_id: str) -> dict:
                 finfo = file_meta.get(m.get("local_id")) or (m.get("file") if isinstance(m.get("file"), dict) else {"name": m.get("title") or ""})
                 it["text"] = format_file(finfo)
             else:
-                if _is_link_card(m):
+                if card_url(m):
                     it["text"] = m.get("text") or m.get("title") or "[链接/文件]"
                     it["link"] = {"url": m["url"], "title": m.get("title") or m["url"],
                                   "description": m.get("description") or "", "source": m.get("source_name") or ""}
@@ -397,7 +403,7 @@ def chat(chat_id: str) -> dict:
         if m.get("local_id") in progress:
             it["progress"] = progress[m["local_id"]]
         items.append(it)
-        cmd = _command(m, on_words, off_words, names, heard)
+        cmd = command(m, heard, on_words, off_words, names)
         if cmd:
             it.pop("named", None)  # a spoken 开启 / 关闭 is a command, not a message the bot answers
             live_on = cmd == "on"

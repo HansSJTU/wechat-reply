@@ -78,10 +78,6 @@ def _effective_fps(duration: int, s: dict) -> float:
     return base
 
 
-def _mb(n: int) -> str:
-    return f"{n / (1 << 20):.1f} MB" if n >= (1 << 20) else f"{max(1, n >> 10)} KB"
-
-
 @contextlib.contextmanager
 def _upload_copy(mp4_path: str, s: dict, cfg, duration: int, steps=sites.NO_STEPS):
     """The file to send: a compact transcode when the video is over compress_above_mb (and ffmpeg makes it
@@ -89,7 +85,7 @@ def _upload_copy(mp4_path: str, s: dict, cfg, duration: int, steps=sites.NO_STEP
     (with the sizes) only when ffmpeg runs: a small video or compression switched off shows none."""
     size = os.path.getsize(mp4_path)
     compress_above = float(s.get("compress_above_mb", 0.5))
-    if not (compress_above > 0 and size > int(compress_above * (1 << 20))):
+    if not (compress_above > 0 and size > int(compress_above * 1_000_000)):
         yield mp4_path, size
         return
     with tempfile.TemporaryDirectory(prefix="wxbot_vid_") as td:
@@ -97,10 +93,10 @@ def _upload_copy(mp4_path: str, s: dict, cfg, duration: int, steps=sites.NO_STEP
         steps.start("压缩视频")
         if compress_video(mp4_path, comp, cfg, duration=duration):
             new = os.path.getsize(comp)
-            steps.note(f"{_mb(size)} → {_mb(new)}")
+            steps.note(f"{sites.format_size(size)} → {sites.format_size(new)}")
             yield comp, new
         else:
-            steps.fail(f"压缩失败或没变小（见日志），原样上传 {_mb(size)}")
+            steps.fail(f"压缩失败或没变小（见日志），原样上传 {sites.format_size(size)}")
             yield mp4_path, size
 
 
@@ -200,19 +196,19 @@ def summarize_video(mp4_path: str, prompt: str, cfg=None, duration: int = 0, vid
     if not raw:
         with _upload_copy(mp4_path, s, cfg, int(duration or 0), steps) as (use_path, size):
             inline_max = min(float(s["inline_max_mb"]), float(m.options.get("inline_max_mb") or "inf"))
-            if m.options.get("files") and size > int(inline_max * (1 << 20)):
+            if m.options.get("files") and size > int(inline_max * 1_000_000):
                 steps.start("上传文件")
-                steps.note(f"{m.brand} /files，{_mb(size)}")
+                steps.note(f"{m.brand} /files，{sites.format_size(size)}")
                 with ai.uploaded_video(cfg, "video", use_path, fps, timeout_s) as part:
                     steps.start("视频理解")
                     steps.note(model_note)
                     raw = ask(part, timeout_s)
             else:
                 steps.start("视频理解")
-                if size > int(inline_max * (1 << 20)):  # base64 of a big file would hit request limits
-                    raise RuntimeError(f"视频 {_mb(size)} 超过内嵌上传上限 {inline_max:g} MB（{m.brand} 只能内嵌上传），"
+                if size > int(inline_max * 1_000_000):  # base64 of a big file would hit request limits
+                    raise RuntimeError(f"视频 {sites.format_size(size)} 超过内嵌上传上限 {inline_max:g} MB（{m.brand} 只能内嵌上传），"
                                        "检查压缩是否开启、ffmpeg 是否可用")
-                steps.note(f"{model_note}，内嵌上传 {_mb(size)}")
+                steps.note(f"{model_note}，内嵌上传 {sites.format_size(size)}")
                 with open(use_path, "rb") as f:
                     uri = "data:video/mp4;base64," + base64.b64encode(f.read()).decode()
                 raw = ask({"type": "input_video", "video_url": uri, "fps": fps}, timeout_s)
@@ -332,7 +328,7 @@ def _video_model_sig(cfg) -> str:
     """Stable identifier for the chat's effective [models.video] role (so per-chat overrides don't collide)."""
     try:
         m = ai.resolve(cfg, "video")
-    except Exception:
+    except ValueError:  # [models.video] not set up: summarize_video says so
         return ""
     return json.dumps({"p": m.provider, "m": m.name, "a": m.api, "u": m.base_url, "params": m.params},
                       sort_keys=True, ensure_ascii=False)
@@ -360,10 +356,9 @@ def describe_video(download, chat: str, local_id, video: dict, cfg, on_summary,
         if dur > 0 and not int(video.get("duration") or 0):
             video["duration"] = dur
 
-    def work():  # the download counts for 视频号; the AI summary for 视频理解 (summarize_video)
+    def work():  # a chat video is no source's download (not 视频号's); the AI summary counts for 视频理解
         t0 = time.monotonic()
-        with sources.tracking("finder"):
-            info = download(video, sites.media_path(chat, local_id, "vid", key_raw), cfg)
+        info = download(video, sites.media_path(chat, local_id, "vid", key_raw), cfg)
         t1 = time.monotonic()
         sha = (info.get("sha256") or "").strip().lower() or _file_sha256(info.get("path") or "")
         ckey = f"vid_sha:{sha}:{prompt_sig}" if sha else ""

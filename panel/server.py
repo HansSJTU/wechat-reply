@@ -90,22 +90,64 @@ class Handler(BaseHTTPRequestHandler):
             return None
 
     def _send_file(self, fpath: str | None, ctype: str | None):
-        """A file with Range support (without it the browser can't seek audio or video); 404 without one."""
+        """A file with Range support (without it the browser can't seek audio or video); 404 without one. Sent in
+        chunks: a video's first request is `bytes=0-`, the whole file. A player that seeks drops the connection
+        mid-send, which is no error."""
         if not fpath or not os.path.isfile(fpath):
             return self._send(404, b"not found", "text/plain")
         size = os.path.getsize(fpath)
+        a, b, code, extra = 0, size - 1, 200, {"Accept-Ranges": "bytes"}
         m = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", "").strip())
         if m and (m[1] or m[2]):
             a, b = (int(m[1]), int(m[2] or size - 1)) if m[1] else (max(0, size - int(m[2])), size - 1)
             b = min(b, size - 1)
             if a > b or a >= size:
                 return self._send(416, b"", ctype, {"Content-Range": f"bytes */{size}"})
+            code, extra = 206, {**extra, "Content-Range": f"bytes {a}-{b}/{size}"}
+        self.send_response(code)
+        for k, v in {"Content-Type": ctype, **extra, "Content-Length": str(b - a + 1), "Cache-Control": "no-store"}.items():
+            self.send_header(k, v)
+        self.end_headers()
+        try:
             with open(fpath, "rb") as f:
                 f.seek(a)
-                chunk = f.read(b - a + 1)
-            return self._send(206, chunk, ctype, {"Content-Range": f"bytes {a}-{b}/{size}", "Accept-Ranges": "bytes"})
-        with open(fpath, "rb") as f:
-            self._send(200, f.read(), ctype, {"Accept-Ranges": "bytes"})
+                left = b - a + 1
+                while left > 0 and (chunk := f.read(min(left, 1 << 16))):
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+
+    @staticmethod
+    def _get_api(q: dict) -> dict:
+        """GET /api routes -> the answer's maker (run under _answer: a bad parameter is a 400, not a dropped
+        connection)."""
+        def usage_stats():
+            chat = q.get("chat")  # none: every chat; __global__: background calls (chat "")
+            return agent_panel.get_usage_stats(
+                days=int(q.get("days", 14)), day=q.get("day", ""), kind=q.get("kind", ""),
+                feature=q.get("feature", ""), model=q.get("model", ""), chat="" if chat == "__global__" else chat)
+
+        def search():
+            days = q.get("days", "").strip()
+            return agent_panel.search_chat_memory(q.get("c", ""), query=q.get("q", ""), speaker=q.get("speaker", ""),
+                                                  days_back=int(days) if days.isdigit() else None)
+
+        return {
+            "/api/chats": lambda: {"chats": chat_view.chats()},
+            "/api/chat": lambda: chat_view.chat(q.get("c", "")),
+            "/api/chat/stamp": lambda: {"stamp": chat_view.stamp()},
+            "/api/agent/config": agent_panel.config_view,
+            "/api/agent/plugins": lambda: {"plugins": agent_panel.list_plugins()},
+            "/api/agent/skill": lambda: agent_panel.get_skill(q.get("name", "")),
+            "/api/agent/skill/file": lambda: agent_panel.get_skill_file(q.get("name", ""), q.get("path", "")),
+            "/api/agent/stickers": lambda: {"stickers": agent_panel.list_stickers()},
+            "/api/agent/usage": usage_stats,
+            "/api/agent/chats": lambda: {"chats": agent_panel.list_chats()},
+            "/api/agent/directory": agent_panel.chat_directory,
+            "/api/agent/chat": lambda: agent_panel.get_chat_detail(q.get("c", "")),
+            "/api/agent/search": search,
+        }
 
     def do_GET(self):
         if self._foreign():
@@ -122,37 +164,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(404, b"not found", "text/plain")
             with open(os.path.join(UI, name), "rb") as f:
                 self._send(200, f.read(), STATIC[name])
-        elif path == "/api/chats":
-            self._json({"chats": chat_view.chats()})
-        elif path == "/api/chat":
-            self._json(chat_view.chat(q.get("c", "")))
-        elif path == "/api/chat/stamp":
-            self._json({"stamp": chat_view.stamp()})
-        elif path == "/api/agent/config":
-            self._json(agent_panel.config_view())
-        elif path == "/api/agent/plugins":
-            self._json({"plugins": agent_panel.list_plugins()})
-        elif path == "/api/agent/skill":
-            self._answer(lambda: agent_panel.get_skill(q.get("name", "")))
-        elif path == "/api/agent/skill/file":
-            self._answer(lambda: agent_panel.get_skill_file(q.get("name", ""), q.get("path", "")))
-        elif path == "/api/agent/stickers":
-            self._json({"stickers": agent_panel.list_stickers()})
-        elif path == "/api/agent/usage":
-            chat = q.get("chat")  # none: every chat; __global__: background calls (chat "")
-            self._json(agent_panel.get_usage_stats(
-                days=int(q.get("days", 14)), day=q.get("day", ""), kind=q.get("kind", ""),
-                feature=q.get("feature", ""), model=q.get("model", ""), chat="" if chat == "__global__" else chat))
-        elif path == "/api/agent/chats":
-            self._json({"chats": agent_panel.list_chats()})
-        elif path == "/api/agent/directory":
-            self._json(agent_panel.chat_directory())
-        elif path == "/api/agent/chat":
-            self._json(agent_panel.get_chat_detail(q.get("c", "")))
-        elif path == "/api/agent/search":
-            days = q.get("days", "").strip()
-            self._json(agent_panel.search_chat_memory(q.get("c", ""), query=q.get("q", ""), speaker=q.get("speaker", ""),
-                                                      days_back=int(days) if days.isdigit() else None))
+        elif path in (api := self._get_api(q)):
+            self._answer(api[path])
         elif path.startswith("/media/"):  # images and videos saved by the bot (data/media only)
             name = os.path.basename(unquote(path.removeprefix("/media/")))
             ctype = MEDIA_TYPES.get(os.path.splitext(name)[1][1:].lower())
@@ -183,14 +196,15 @@ class Handler(BaseHTTPRequestHandler):
             "/api/agent/skill": agent_panel.mutate_skill,
             "/api/agent/skill/test": agent_panel.test_skill,
         }
-        if self.path not in posts:
+        path = urlparse(self.path).path
+        if path not in posts:
             return self._send(404, b"not found", "text/plain")
         if self._foreign():
             return self._send(403, b"forbidden", "text/plain")
         r = self._read_json()
         if r is None:
             return
-        self._answer(lambda: posts[self.path](r))
+        self._answer(lambda: posts[path](r))
 
 
 def serve(port: int):

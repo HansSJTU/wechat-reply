@@ -166,7 +166,8 @@ class AgentWeChat(Watch):
             return {}
         try:
             return dict.fromkeys(str(x) for x in json.loads(raw)[-SEEN_LIMIT:] if x)
-        except Exception:
+        except (ValueError, TypeError) as e:
+            log(f"agent-wechat: seen-message list unreadable, starting empty ({type(e).__name__}: {e})")
             return {}
 
     def _remember_seen(self, mid: str):
@@ -226,7 +227,8 @@ class AgentWeChat(Watch):
         """Detect a reset daemon (new serverId, or saved cursor ahead of newest_cursor) before opening SSE."""
         try:
             sid = self.client.get("/status", timeout=5.0).get("serverId")
-        except Exception:
+        except Exception as e:  # the stream's own connect reports an unreachable daemon
+            log(f"agent-wechat: /status for the reset check failed ({type(e).__name__}: {e})")
             sid = None
         if sid:
             prev_sid = self.store.get_state(self._server_id_key)
