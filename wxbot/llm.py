@@ -115,10 +115,13 @@ def _web_search(cfg):
 
 
 def _log_searches(out):
-    searches, pages = ai.web_evidence(out)
+    searches, opened, pages = ai.web_evidence(out)
     if searches:
         log(f"llm web search x{len(searches)}: " + " | ".join(s["query"] for s in searches if s["query"])[:200]
             + (f" ({sum(s['failed'] for s in searches)} failed)" if any(s["failed"] for s in searches) else ""))
+    if opened:
+        log(f"llm opened {len(opened)} page(s): " + " ".join(p["url"] for p in opened)[:200]
+            + (f" ({sum(p['failed'] for p in opened)} failed)" if any(p["failed"] for p in opened) else ""))
     if pages:
         log(f"llm cited {len(pages)} page(s): " + " ".join(p["url"] for p in pages)[:200])
 

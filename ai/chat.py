@@ -132,4 +132,27 @@ def call(m, key: str, req, timeout: float, tool_choice: str | None = None, actio
             out[-1]["extra_content"] = tc["extra_content"]
     if out and (extra := {k: msg[k] for k in REASONING if msg.get(k)}):
         out[0][CHAT_EXTRA] = extra
+    out += _server_searches(msg)  # after CHAT_EXTRA's item: messages() drops these
     return text, out
+
+
+def _server_searches(msg: dict) -> list[dict]:
+    """DeepSeek's server-side search rounds (message.server_tool_calls: [{calls: [{id, status, action}]}], an
+    action {type: "search", queries} or {type: "open_page", url}) as the Responses API's web_search_call items.
+    A call that did not complete is shown failed."""
+    items = []
+    for group in msg.get("server_tool_calls") or ():
+        for c in (group.get("calls") or ()) if isinstance(group, dict) else ():
+            a = c.get("action") if isinstance(c, dict) else None
+            if not isinstance(a, dict):
+                continue
+            if a.get("type") == "search":
+                queries = [q for q in a.get("queries") or () if isinstance(q, str) and q.strip()]
+                action = {"type": "search", "query": a.get("query") or " / ".join(queries), "queries": queries}
+            elif a.get("type") == "open_page" and a.get("url"):
+                action = {"type": "open_page", "url": a["url"]}
+            else:
+                continue
+            items.append({"type": "web_search_call", "id": c.get("id") or "",
+                          "status": "completed" if c.get("status") == "completed" else "failed", "action": action})
+    return items

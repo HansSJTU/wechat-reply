@@ -191,6 +191,52 @@ class TestChatCompletionsCitations(unittest.TestCase):
         self.assertEqual(chain(got), [("引用 2 个网页", "ok"), ("写回复", "ok")])
         self.assertEqual(got[0]["note"], "灵隐素斋推荐\nhttps://b.example/2")
 
+    def test_deepseek_server_searches_reach_the_chain(self):
+        """DeepSeek searches on its side and lists each round in message.server_tool_calls (a search with its
+        queries, then the pages it opened): web_search_call items, so the chain shows them like OpenAI's; the
+        next round's messages leave them out but keep the reasoning and the tool call."""
+        def server(*calls):
+            return [{"index": 0, "reasoning_content": "要搜一下", "calls": [
+                {"id": f"srv{i}", "type": "deepseek_web_search", "kind": "deep_search", "status": st, "action": a,
+                 "sources": []} for i, (a, st) in enumerate(calls)]}]
+        search = {"type": "search", "queries": ["灵隐 素斋", "Lingyin vegetarian"]}
+        call = {"id": "t1", "type": "function", "function": {"name": "f", "arguments": "{}"}}
+        r1 = json_response({"choices": [{"message": {"content": None, "reasoning_content": "想", "tool_calls": [call],
+                                                     "server_tool_calls": server((search, "completed"))}}]})
+        r2 = json_response({"choices": [{"message": {
+            "content": "法云弄素斋", "annotations": [
+                {"type": "url_citation", "url_citation": {"url": "https://a.example/1", "title": "灵隐素斋"}}],
+            "server_tool_calls": server(({"type": "open_page", "url": "https://a.example/1"}, "completed"),
+                                        ({"type": "open_page", "url": "https://b.example/2"}, "error"))}}]})
+        steps = reply_steps.ReplySteps("c3")
+        self.addCleanup(steps.close)
+        with patch("ai.keys.get", return_value="k"), patch("httpx.post", side_effect=[r1, r2]) as post:
+            ai.generate({}, "deepseek/deepseek-flash", "s", [{"role": "user", "content": "素斋"}],
+                        web_search={"type": "web_search"}, tools=[{"type": "function", "name": "f"}],
+                        handlers=steps.wrap({"f": lambda: {"ok": 1}}), trace=steps)
+        first, second = (c.kwargs["json"] for c in post.call_args_list)
+        self.assertIn({"type": "deepseek_web_search", "name": "deepseek_web_search"}, first["tools"])
+        self.assertEqual([m["role"] for m in second["messages"]], ["system", "user", "assistant", "tool"])
+        self.assertEqual(second["messages"][2]["reasoning_content"], "想")
+        self.assertEqual(second["messages"][2]["tool_calls"][0]["id"], "t1")
+        got = steps.progress()["steps"]
+        self.assertEqual(chain(got), [("搜索 灵隐 素斋 / Lingyin vegetar…", "ok"), ("f", "ok"), ("打开 2 个网页", "ok"),
+                                      ("引用 1 个网页", "ok"), ("写回复", "ok")])
+        self.assertEqual(got[0]["note"], "灵隐 素斋 / Lingyin vegetarian")
+        self.assertEqual(got[2]["note"], "1 个没打开\na.example\nb.example")
+
+    def test_pages_opened_or_searched_in_are_not_searches(self):
+        """The Responses API's own open_page / find_in_page calls are not blank 搜索 steps."""
+        steps = reply_steps.ReplySteps("c4")
+        self.addCleanup(steps.close)
+        steps.model_done([{"type": "web_search_call", "status": "completed",
+                           "action": {"type": "search", "query": "素斋"}},
+                          {"type": "web_search_call", "status": "failed",
+                           "action": {"type": "open_page", "url": "https://a.example/1"}},
+                          {"type": "web_search_call", "status": "completed",
+                           "action": {"type": "find_in_page", "url": "https://a.example/1", "pattern": "素"}}], True)
+        self.assertEqual(chain(steps.steps), [("搜索 素斋", "ok"), ("打开 1 个网页", "bad"), ("写回复", "ok")])
+
 
 class TestChatView(unittest.TestCase):
     def test_pending_reply_then_the_sent_rows_chain(self):

@@ -44,23 +44,29 @@ class Result:
     model: Model
 
 
-def web_evidence(items: list) -> tuple[list[dict], list[dict]]:
-    """What output items show of a web search: (searches [{query, failed}] from web_search_call items, pages
-    [{url, title}] from the url_citation annotations on the answer's text). The chat adapter keeps a provider's
-    citations in that same shape; a provider that searched and says nothing of it shows neither."""
-    searches, pages = [], []
+def web_evidence(items: list) -> tuple[list[dict], list[dict], list[dict]]:
+    """What output items show of a web search: (searches [{query, failed}] and opened pages [{url, failed}]
+    from web_search_call items, by their action's type (one without an action is a search; find_in_page is
+    neither), cited pages [{url, title}] from the url_citation annotations on the answer's text). The chat
+    adapter keeps a provider's searches and citations in these same shapes; a provider that searched and
+    says nothing of it shows none."""
+    searches, opened, pages = [], [], []
     for it in items or ():
         if not isinstance(it, dict):
             continue
         if it.get("type") == "web_search_call":
-            searches.append({"query": ((it.get("action") or {}).get("query") or "").strip(),
-                             "failed": it.get("status") == "failed"})
+            action, failed = it.get("action") or {}, it.get("status") == "failed"
+            kind = action.get("type") or "search"
+            if kind == "search":
+                searches.append({"query": (action.get("query") or "").strip(), "failed": failed})
+            elif kind == "open_page" and action.get("url") and action["url"] not in (p["url"] for p in opened):
+                opened.append({"url": action["url"], "failed": failed})
         for part in it.get("content") or () if it.get("type") == "message" else ():
             for a in (part.get("annotations") or ()) if isinstance(part, dict) else ():
                 if isinstance(a, dict) and a.get("type") == "url_citation" and a.get("url") \
                         and a["url"] not in (p["url"] for p in pages):
                     pages.append({"url": a["url"], "title": (a.get("title") or "").strip()})
-    return searches, pages
+    return searches, opened, pages
 
 
 def key_for(m: Model) -> str:

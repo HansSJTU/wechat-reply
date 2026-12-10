@@ -15,6 +15,7 @@ import inspect
 import json
 import os
 import time
+from urllib.parse import urlparse
 
 import ai
 
@@ -94,14 +95,14 @@ class ReplySteps:
             self._save()
 
     def model_done(self, items, final: bool):
-        """A round came back: its web searches become steps (a failed one red), then the pages the answer cites;
-        the last round ends as 写回复, with its own time. The running 写回复 stays until a round shows something
-        (a search here, a shown tool in _wrapped): an earlier round's time is not shown, it only decided which
-        tools to call."""
+        """A round came back: its web searches become steps (a failed one red), then the pages it opened, then
+        the pages the answer cites; the last round ends as 写回复, with its own time. The running 写回复 stays
+        until a round shows something (a search here, a shown tool in _wrapped): an earlier round's time is not
+        shown, it only decided which tools to call."""
         now = self._time()
         self.rounds += 1
-        searches, pages = ai.web_evidence(items)
-        if not (searches or pages or final):
+        searches, opened, pages = ai.web_evidence(items)
+        if not (searches or opened or pages or final):
             return
         if self._writing():
             self.steps.pop()
@@ -111,6 +112,12 @@ class ReplySteps:
             self.steps.append({"name": f"搜索 {short(q)}" if q else "搜索", "tag": "联网", "kind": "web",
                                "start": now, "end": now, "state": "bad" if s["failed"] else "ok",
                                **({"note": note[:200]} if note else {})})
+        if opened:
+            bad = sum(p["failed"] for p in opened)
+            self.steps.append({"name": f"打开 {len(opened)} 个网页", "tag": "联网", "kind": "web",
+                               "start": now, "end": now, "state": "bad" if bad == len(opened) else "ok",
+                               "note": ((f"{bad} 个没打开\n" if bad else "")
+                                        + "\n".join(dict.fromkeys(urlparse(p["url"]).netloc or p["url"] for p in opened)))[:200]})
         if pages:
             self.steps.append({"name": f"引用 {len(pages)} 个网页", "tag": "联网", "kind": "web",
                                "start": now, "end": now, "state": "ok",
