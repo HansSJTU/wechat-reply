@@ -424,6 +424,12 @@ class TestPipeline(unittest.TestCase):
                 self.assertEqual(wait(ev("u1", "c")), 0.15)  # too long after the reply
                 pipe._record_sent(chat, "好的", {"client_msg_id": 12}, at=now, to="u1", uncertain=True)
                 self.assertEqual(wait(ev("u1", "d")), 0.15)  # the reply may not have gone out
+                # sent after the reply, in whole seconds: one sent while the reply was being written (recorded after
+                # it, sent 10 s before) still waits; the same second (the bot's time has a fraction) is a follow-up
+                base = now - 130
+                for gap, want in ((-10, 0.15), (0, 0), (120, 0), (121, 0.15)):
+                    pipe._record_sent(chat, "好的", {"client_msg_id": 20 + gap}, at=base + 0.6, to="u1")
+                    self.assertEqual(wait(ev("u1", f"gap {gap}", t=base + gap)), want, gap)
             finally:
                 st.db.close()
 

@@ -242,8 +242,12 @@ class Pipeline:
         if len(senders) != 1 or None in senders or not rows:
             return False
         prev = self.store.previous(chat, rows[0])
-        return bool(prev and prev["role"] == "assistant" and prev["meta"].get("to") == batch[0]["sender"]
-                    and not prev["meta"].get("uncertain") and batch[0]["time"] - prev["time"] <= FOLLOW_UP_SECONDS)
+        if not (prev and prev["role"] == "assistant" and prev["meta"].get("to") == batch[0]["sender"]
+                and not prev["meta"].get("uncertain")):
+            return False
+        # sent after the reply, not just recorded after it: a message that waited in the queue while the reply was
+        # written lands in the history behind it. Whole seconds: WeChat's times are, the bot's own are not.
+        return 0 <= int(batch[0]["time"]) - int(prev["time"]) <= FOLLOW_UP_SECONDS
 
     # ---- per-chat worker ---------------------------------------------------
     def _chat_loop(self, chat, q):
