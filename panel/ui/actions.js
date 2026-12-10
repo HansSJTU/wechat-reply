@@ -146,7 +146,8 @@ async function addChatPlugin(pid, btn) {
   }
 }
 
-async function removeChatPlugin(pid, name, btn) {
+async function removeChatPlugin(pid, btn) {
+  const name = state.detail.plugins[pid]?.name || pid;  // not in the onclick: a skill's name is anyone's text
   if (!confirm(`确定从「${state.detail.name}」移除插件「${name}」吗？（移除后可随时重新添加）`)) return;
   btn.disabled = true;
   try {

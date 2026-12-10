@@ -413,7 +413,7 @@ body.show-keys .set-key { display: inline; }
 .ios-field { height: 32px; padding: 0 10px; border-radius: 7px; border: 0.5px solid var(--field-border);
   background: var(--field-bg); color: var(--ink); font: inherit; font-size: 13px; outline: none;
   transition: background .15s, border-color .15s, box-shadow .15s; }
-.ios-field.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+:is(.ios-field, .ios-ta).mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 .ios-field::placeholder { color: var(--placeholder); }
 .ios-field:focus { background: var(--card); border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus-ring); }
 

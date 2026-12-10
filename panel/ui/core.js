@@ -55,6 +55,7 @@ const UI_ICONS = {
   news: _svg('<path d="M4 4h12a2 2 0 0 1 2 2v14H6a2 2 0 0 1-2-2V4z"/><path d="M18 9h2a1 1 0 0 1 1 1v8a2 2 0 0 1-2 2h-1"/><line x1="8" y1="9" x2="14" y2="9"/><line x1="8" y1="13" x2="14" y2="13"/>'),
   train: _svg('<rect x="5" y="3" width="14" height="14" rx="3"/><line x1="5" y1="11" x2="19" y2="11"/><circle cx="8.5" cy="14" r="1" fill="currentColor" stroke="none"/><circle cx="15.5" cy="14" r="1" fill="currentColor" stroke="none"/><path d="M8 17l-2 4M16 17l2 4"/>'),
   plus: _svg('<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>'),
+  book: _svg('<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>'),
   plug: _svg('<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a6 6 0 0 1-12 0V8z"/>'),
 };
 
@@ -283,7 +284,7 @@ function renderSystemHeader() {
     </div>`;
 }
 
-// The open sub-page's name (provider:*, role:*, source:*, plugin:*), as its own page title shows it
+// The open sub-page's name (provider:*, role:*, source:*, plugin:*, skill:*, newskill:), as its own page title shows it
 function sysSubTitle() {
   const s = state.sub, c = state.config;
   if (state.view !== "system" || !s || !c || c.fetchError) return "";
@@ -294,6 +295,8 @@ function sysSubTitle() {
   if (kind === "role") return find(c.models?.roles)?.label || id;
   if (kind === "source") return find(c.sources)?.name || id;
   if (kind === "plugin") return find(c.available_plugins)?.name || id;
+  if (kind === "skill") return skillOf(id)?.label || id;
+  if (kind === "newskill") return "新建技能";
   return "";
 }
 

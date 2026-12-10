@@ -11,7 +11,7 @@ friends, the watched ones marked 已添加, with a typed ID as the fallback) and
 the bottom, and per chat the tabs 聊天, 核心记忆, 情景日志,
 提醒与纪念日, 插件 (a list on the left as 系统设定 has: 添加插件, then each plugin the chat has, whose
 settings open on the right), 推送日志, 配置. 系统设定 has 概览, 模型与密钥, 对话与人设, 群聊与语音, 媒体与内容 (链接解析 / 文件 / 视频理解 / 公众号 / 小红书 / 抖音 / B站 / 微博 / 知乎 / 豆瓣 / 今日头条 / 腾讯新闻 / 视频号:
-switches, parameters, QR-code login and their last read), 记忆, 提醒与插件 (推送插件, and 回复工具: 高德地图 / Google 地图 with their key), 存储与高级, 表情包库 (the sticker catalog in
+switches, parameters, QR-code login and their last read), 记忆, 提醒与插件 (推送插件; 回复工具: 高德地图 / Google 地图 with their key; 技能: the skills in data/skills, made, imported and edited here), 存储与高级, 表情包库 (the sticker catalog in
 bot.db: each sticker's description, tags and whether the bot may send it) and 用量统计 (model calls and tokens).
 
 - **聊天** is a WeChat-style view of the chat (`chat_view.py`): each chat's 开启/关闭 state, the messages and the

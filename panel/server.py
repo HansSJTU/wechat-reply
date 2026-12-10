@@ -59,6 +59,15 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, obj, code=200):
         self._send(code, json.dumps(obj, ensure_ascii=False).encode(), "application/json; charset=utf-8")
 
+    def _answer(self, fn):
+        """An API answer: `fn()`'s result, a ValueError as a 400 the page shows, anything else as a 502."""
+        try:
+            self._json(fn())
+        except ValueError as e:
+            self._json({"error": str(e)}, 400)
+        except Exception as e:
+            self._json({"error": f"{type(e).__name__}: {e}"}, 502)
+
     def _hostname(self) -> str:
         return self.headers.get("Host", "").rsplit(":", 1)[0]
 
@@ -123,6 +132,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json(agent_panel.config_view())
         elif path == "/api/agent/plugins":
             self._json({"plugins": agent_panel.list_plugins()})
+        elif path == "/api/agent/skill":
+            self._answer(lambda: agent_panel.get_skill(q.get("name", "")))
+        elif path == "/api/agent/skill/file":
+            self._answer(lambda: agent_panel.get_skill_file(q.get("name", ""), q.get("path", "")))
         elif path == "/api/agent/stickers":
             self._json({"stickers": agent_panel.list_stickers()})
         elif path == "/api/agent/usage":
@@ -167,6 +180,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/agent/model/test": lambda r: agent_panel.test_model(r.get("role", ""), r.get("chat", "")),
             "/api/agent/chat_switch": agent_panel.set_chat_switch,
             "/api/agent/sticker": agent_panel.mutate_sticker,
+            "/api/agent/skill": agent_panel.mutate_skill,
+            "/api/agent/skill/test": agent_panel.test_skill,
         }
         if self.path not in posts:
             return self._send(404, b"not found", "text/plain")
@@ -175,12 +190,7 @@ class Handler(BaseHTTPRequestHandler):
         r = self._read_json()
         if r is None:
             return
-        try:
-            self._json(posts[self.path](r))
-        except ValueError as e:
-            self._json({"error": str(e)}, 400)
-        except Exception as e:
-            self._json({"error": f"{type(e).__name__}: {e}"}, 502)
+        self._answer(lambda: posts[self.path](r))
 
 
 def serve(port: int):

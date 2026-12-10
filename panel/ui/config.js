@@ -92,7 +92,7 @@ const PLUGIN_STYLE = {
   google_maps: [UI_ICONS.globe, "#4285F4"],
 };
 const iconBadge = (map, id, fallbackIcon, fallbackBg, off = false) => {
-  const [ic, bg, light] = map[id] || [fallbackIcon, fallbackBg];  // light: a white tile with a coloured mark
+  const [ic, bg, light] = map[id] || (map === PLUGIN_STYLE && isSkillId(id) ? SKILL_STYLE : [fallbackIcon, fallbackBg]);  // light: a white tile with a coloured mark
   return sqIcon(ic, off && !light ? "#8E8E93" : bg, `md${light ? " light" : ""}${off ? " off" : ""}`);
 };
 
@@ -949,7 +949,8 @@ function onConfigKeydown(e) {
 
 const dirtyFields = () => [...document.querySelectorAll(".cfg-field[data-dirty='1']")];
 const hasUnsavedFields = () => dirtyFields().length > 0 || [...document.querySelectorAll(".secret input")].some(i => i.value);
-const hasDirtyConfig = () => hasUnsavedFields() || Boolean(document.querySelector(".stk[data-dirty='1']"));
+const hasDirtyConfig = () => hasUnsavedFields()
+  || Boolean(document.querySelector(".stk[data-dirty='1'], .sk-form[data-dirty='1']"));
 
 function markField(field, state_, msg = "") {
   field.dataset.dirty = state_ === "saved" || state_ === null ? "0" : "1";
@@ -1880,7 +1881,7 @@ function pluginPage(p) {
 function viewSystemProactive(c) {
   const err = configErrorHtml(c);
   if (err) return err;
-  const avail = (c.available_plugins || []).filter(p => !p.reply_tool);  // the maps: their provider's page below
+  const avail = (c.available_plugins || []).filter(p => !p.reply_tool);  // the maps and skills: their own groups below
   if (state.sub?.startsWith("source:")) {
     const src = (c.sources || []).find(s => `source:${s.id}` === state.sub && isToolSource(s.id));
     if (src) return notice() + subPageHtml("提醒与插件", src.name, sourcePage(src));
@@ -1889,6 +1890,9 @@ function viewSystemProactive(c) {
     const pl = avail.find(p => `plugin:${p.id}` === state.sub);
     if (pl) return notice() + subPageHtml("提醒与插件", pl.name, pluginPage(pl));
   }
+  if (state.sub?.startsWith("skill:")) return notice() + subPageHtml("提醒与插件", sysSubTitle(), skillPage(state.sub.slice(6)));
+  if (state.sub === "newskill:") return notice() + subPageHtml("提醒与插件", sysSubTitle(), newSkillPage());
+  state.skill = state.skillFile = null;  // a skill page opens on what is on disk now
   const plugRows = avail.map(p => {
     const n = (state.chats || []).filter(x => (x.plugins || []).includes(p.id)).length;
     const st = p.secrets_ready === false && pluginUsers(p.id).length
@@ -1908,6 +1912,7 @@ function viewSystemProactive(c) {
     + (avail.length ? secHtml("推送插件", plugRows, "这里是全局默认参数与凭据；要给某个群添加插件，请在该会话的「插件」页操作。") : "")
     + (tools.length ? secHtml("回复工具", toolRows,
         "回复时按需查询，不用开主动消息。国内用高德，国外用 Google。") : "")
+    + skillsSection(c)
     + renderSchemaSections("proactive", [advSection]);
 }
 

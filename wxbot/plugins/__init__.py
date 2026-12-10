@@ -4,7 +4,8 @@ daily caps, min gap, drafting, scheduled reminders) and the /agent panel (per-ch
 dry-run test). Global settings live in `[plugins.<id>]`, per-chat ones in `[chat_profiles.<chat>.plugins.<id>]`.
 
 Most push messages and need the chat's 主动消息 on. A `reply_tool` plugin (the maps: `_maps.py`) never pushes: it
-gives the reply model tools while it is attached, needs no 主动消息, and the scheduler leaves it alone.
+gives the reply model tools while it is attached, needs no 主动消息, and the scheduler leaves it alone. The skills
+in data/skills are reply-tool plugins too (`_skills.py`): one per skill, listed after the built-in ones.
 """
 import importlib
 import pkgutil
@@ -81,13 +82,16 @@ for _m in sorted((m.name for m in pkgutil.iter_modules(__path__) if not m.name.s
     PLUGINS[_p.id] = _p
 
 
+from . import _skills  # noqa: E402  (needs ProactivePlugin)
+
+
 def get_plugin(plugin_id: str) -> ProactivePlugin | None:
-    return PLUGINS.get(plugin_id)
+    return PLUGINS.get(plugin_id) or _skills.plugins().get(plugin_id)
 
 
 def list_plugins() -> list[ProactivePlugin]:
-    return list(PLUGINS.values())
+    return [*PLUGINS.values(), *_skills.plugins().values()]
 
 
 def plugin_ids() -> tuple[str, ...]:
-    return tuple(PLUGINS)
+    return (*PLUGINS, *_skills.plugins())

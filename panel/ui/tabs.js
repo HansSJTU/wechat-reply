@@ -273,6 +273,7 @@ const watchOps = x => `<td class="ops">${switchHtml(x.enabled, `onchange="toggle
   <button class="btn danger" onclick="delWatch(${x.id})">删</button></td>`;
 
 function renderPluginBody(d, pid, p) {
+  if (isSkillId(pid)) return skillPluginBody(d, pid, p);
   if (p.reply_tool) {  // 高德地图 / Google 地图: what it does, and the chat's 常用地点 (one list for both)
     const places = d.profile?.places || "";
     // the other map counts only when this chat could really use it: not paused here, on in 系统设定, has a Key
@@ -482,7 +483,8 @@ const proactiveOffBanner = d => d.proactive_enabled ? "" : `
 
 // where a plugin's global settings and key are in 提醒与插件: its own page, or (the maps) its provider's
 const plugHome = p => p.settings_page ? p.settings_page.split("|") : ["proactive", `plugin:${p.id}`];
-const plugHomeName = p => p.reply_tool ? "系统设定 → 提醒与插件 → 回复工具" : "系统设定 → 提醒与插件";
+const plugHomeName = p => isSkillId(p.id) ? "系统设定 → 提醒与插件 → 技能"
+  : p.reply_tool ? "系统设定 → 提醒与插件 → 回复工具" : "系统设定 → 提醒与插件";
 const plugHomeLink = (p, text) => {
   const [tab, sub] = plugHome(p);
   return `<a href="#" onclick="goSub('${esc(tab)}', '${esc(sub)}');return false">${text}</a>`;
@@ -491,17 +493,23 @@ const plugHomeLink = (p, text) => {
 function viewPluginCatalog(d) {
   const attached = d.plugins || {};
   const avail = (d.available_plugins || []).filter(p => !(p.id in attached));
-  const rows = avail.length ? avail.map(p => rowHtml(
+  const row = p => rowHtml(
       `<div class="set-title-row"><span class="set-title">${esc(p.name)}</span>`
         + `${p.category ? `<span class="set-tag">${esc(p.category)}</span>` : ""}</div>${helpHtml(esc(p.description || p.id))}`,
       `<button type="button" class="ios-btn tint" onclick="addChatPlugin('${esc(p.id)}', this)">添加</button>`,
-      "", "", iconBadge(PLUGIN_STYLE, p.id, UI_ICONS.plug, "#5856D6"))).join("")
-    : rowHtml('<span class="set-title muted-title">所有插件都已经加到这个会话了</span>', "");
-  return pageHead("添加插件", "给这个会话加上要主动推送的内容，或回复时能用的工具；加完在左边调它自己的设置")
+      "", "", iconBadge(PLUGIN_STYLE, p.id, UI_ICONS.plug, "#5856D6"));
+  const sysLink = text => `<a href="#" onclick="selectSystem('proactive');return false">${text}</a>`;
+  const groups = [
+    ["推送插件", avail.filter(p => !p.reply_tool), `全局默认参数和凭据在 ${sysLink("系统设定 → 提醒与插件")}`],
+    ["回复工具", avail.filter(p => p.reply_tool && !isSkillId(p.id)),
+      `地图的 Key 在 ${sysLink("系统设定 → 提醒与插件")} 的「回复工具」里，地图不用开主动消息`],
+    ["技能", avail.filter(p => isSkillId(p.id)),
+      `技能不用开主动消息，也不会让机器人更爱说话：只在它决定回复之后，影响怎么回答。新建和编辑技能在 ${sysLink("系统设定 → 提醒与插件 → 技能")}`],
+  ].filter(g => g[1].length);
+  return pageHead("添加插件", "给这个会话加上要主动推送的内容、回复时能用的工具，或回复时参考的技能；加完在左边调它自己的设置")
     + (avail.some(p => !p.reply_tool) ? proactiveOffBanner(d) : "")
-    + secHtml(avail.length ? "可添加的插件" : "", rows,
-        `推送插件的全局默认参数和凭据在 <a href="#" onclick="selectSystem('proactive');return false">系统设定 → 提醒与插件</a>；`
-        + `地图的 Key 在同一页的「回复工具」里，地图不用开主动消息`);
+    + (groups.length ? groups.map(([title, list, ft]) => secHtml(title, list.map(row).join(""), ft)).join("")
+      : secHtml("", rowHtml('<span class="set-title muted-title">所有插件都已经加到这个会话了</span>', "")));
 }
 
 function viewPluginPage(d, pid) {
@@ -513,6 +521,7 @@ function viewPluginPage(d, pid) {
   const params = keys.filter(k => !advKeys.includes(k)).map(rowOf).join("");
   const advParams = advKeys.map(rowOf).join("");
   const push = !p.reply_tool;  // a reply tool needs no 主动消息
+  const skill = isSkillId(pid) && p.category === "技能";  // a skill that is still in data/skills
   return (push ? proactiveOffBanner(d) : "") + `
     <div class="card${p.raw_enabled ? "" : " off"}">
       <h3>
@@ -523,7 +532,7 @@ function viewPluginPage(d, pid) {
         </span>
         <span class="card-actions">
           ${p.supports_test ? `<button class="btn" onclick="testPlugin('${esc(pid)}', this)" title="立刻检查一次，结果显示在下面，不会发到微信">试运行</button>` : ''}
-          <button class="btn danger" onclick="removeChatPlugin('${esc(pid)}', '${esc(p.name || pid)}', this)">移除</button>
+          <button class="btn danger" onclick="removeChatPlugin('${esc(pid)}', this)">移除</button>
           ${switchHtml(p.raw_enabled, `onchange="toggleChatPlugin('${esc(pid)}', this)"`, { title: "启用" })}
         </span>
       </h3>
@@ -533,10 +542,11 @@ function viewPluginPage(d, pid) {
       ${renderPluginBody(d, pid, p)}
       <div id="pTestOut_${esc(pid)}" class="pre test-out" hidden></div>
       ${params ? `<div class="set-list">${params}</div>` : ""}
+      ${skill ? skillTestHtml(pid) : ""}
       ${advParams ? moreHtml(`${state.sel}|plugins|${pid}`, "高级设置", advParams, `${p.name || pid} · 高级设置`) : ''}
     </div>
-    <div class="ios-sec-ft plug-ft">${push ? "没单独改过的参数跟着全局默认；全局默认和凭据在" : "Key、结果条数和搜索半径这些通用设置在"}
-      ${plugHomeLink(p, `${plugHomeName(p)} → ${esc(p.name || pid)}`)}</div>`;
+    <div class="ios-sec-ft plug-ft">${skill ? "正文和附带文件在" : push ? "没单独改过的参数跟着全局默认；全局默认和凭据在" : "Key、结果条数和搜索半径这些通用设置在"}
+      ${plugHomeLink(p, `${plugHomeName(p)} → ${esc(p.name || pid)}`)}${skill ? " 编辑，改了所有用它的会话都跟着变" : ""}</div>`;
 }
 
 function viewLogs(d) {

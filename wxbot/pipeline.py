@@ -23,7 +23,7 @@ import time
 
 from ai import usage
 
-from . import channels, emoji, files, links, llm, maps, sites, stt
+from . import channels, emoji, files, links, llm, maps, sites, skills, stt
 from .config import (chat_emoji_cfg, chat_group_cfg, chat_llm_cfg, chat_members, chat_models_cfg, chat_stt_terms,
                      chat_summary_cfg, chat_timezone, resolve_chat_profiles, switch_words)
 from .log import log
@@ -424,34 +424,36 @@ class Pipeline:
         if group and members:
             extra = llm.MEMBERS_HEAD + "\n" + members + ("\n" + extra if extra else "")
         reply_kw = {"tz": chat_timezone(self.cfg, chat, resolved=profiles)}
+        guides, tools, handlers = [extra], [], {}
+
+        def offer(specs, fns, guide):  # tools the reply model may call this time, and how to use them
+            guides.append(guide)
+            tools.extend(specs)
+            handlers.update(fns)
+
         if self.memory:  # each part is empty unless the chat has memory / proactive on
             allow_write = ((not group) or addressed) and not self.dry_run
-            guide = self.memory.tool_instructions(chat, now=now, allow_write_reminders=allow_write)
-            extra = "\n\n".join(p for p in (extra, guide) if p) or None
-            tools, handlers = self.memory.build_tools(chat, allow_write_reminders=allow_write, now=now)
-            reply_kw.update(context=self.memory.memory_data(chat, now=now), tools=tools, tool_handlers=handlers)
+            offer(*self.memory.build_tools(chat, allow_write_reminders=allow_write, now=now),
+                  self.memory.tool_instructions(chat, now=now, allow_write_reminders=allow_write))
+            reply_kw["context"] = self.memory.memory_data(chat, now=now)
         spec, read_link = links.tool([u for h in history for u in links.find_urls(h["text"])], self.cfg)
         if spec:  # someone shared a link in the window: the model may open it
-            extra = "\n\n".join(p for p in (extra, links.INSTRUCTIONS) if p)
-            reply_kw["tools"] = list(reply_kw.get("tools") or []) + [spec]
-            reply_kw["tool_handlers"] = {**(reply_kw.get("tool_handlers") or {}), "read_link": read_link}
+            offer([spec], {"read_link": read_link}, links.INSTRUCTIONS)
         fspec, read_file = files.tool([h["file"] for h in history if h.get("file")], self.cfg)
         if fspec:  # someone sent a file in the window: the model may read it
-            extra = "\n\n".join(p for p in (extra, files.INSTRUCTIONS) if p)
-            reply_kw["tools"] = list(reply_kw.get("tools") or []) + [fspec]
-            reply_kw["tool_handlers"] = {**(reply_kw.get("tool_handlers") or {}), "read_file": read_file}
-        m_tools, m_handlers, m_guide = maps.tools(self.cfg, chat, resolved=profiles)
-        if m_tools:  # 高德 / Google 地图, chosen for this chat
-            extra = "\n\n".join(p for p in (extra, m_guide) if p)
-            reply_kw["tools"] = list(reply_kw.get("tools") or []) + m_tools
-            reply_kw["tool_handlers"] = {**(reply_kw.get("tool_handlers") or {}), **m_handlers}
+            offer([fspec], {"read_file": read_file}, files.INSTRUCTIONS)
+        offer(*maps.tools(self.cfg, chat, resolved=profiles))  # 高德 / Google 地图, chosen for this chat
+        s_tools, s_handlers, s_guide = skills.tools(self.cfg, chat, resolved=profiles)  # the chat's skills
+        offer(s_tools, s_handlers, s_guide)
+        if s_tools:  # opening a skill takes a tool round of its own
+            reply_kw["max_tool_rounds"] = skills.TOOL_ROUNDS
         e_tools, e_handlers, e_guide, e_ctx, planned = emoji.build_tools(
             chat, self.store, self._emoji_cfg(chat, profiles), live_batch=live, now=now)
-        if e_tools:
-            extra = "\n\n".join(p for p in (extra, e_guide) if p)
-            reply_kw["tools"] = list(reply_kw.get("tools") or []) + e_tools
-            reply_kw["tool_handlers"] = {**(reply_kw.get("tool_handlers") or {}), **e_handlers}
-            reply_kw["context"] = "\n\n".join(p for p in (reply_kw.get("context"), e_ctx) if p)
+        offer(e_tools, e_handlers, e_guide)
+        reply_kw["context"] = "\n\n".join(p for p in (reply_kw.get("context"), e_ctx) if p) or None
+        extra = "\n\n".join(g for g in guides if g) or None
+        if tools:
+            reply_kw.update(tools=tools, tool_handlers=handlers)
         t = time.monotonic()
         reply_action = "auto" if auto else ("mention" if group else "direct")
         with usage.scope(feature="reply", action=reply_action, chat=chat):
