@@ -36,9 +36,6 @@ ALLOWED = {
     "wxbot.transport -> wxbot.transport.agent_wechat.transport (lazy)",
     "wxbot.transport -> wxbot.transport.local.source (lazy)",
     "wxbot.transport -> wxbot.transport.local.transport (lazy)",
-    # step 4c (schema in the panel): the transport reads its settings through config helpers at call time
-    "wxbot.transport.agent_wechat.cli -> wxbot.core.config (lazy)",
-    "wxbot.transport.agent_wechat.stickers -> wxbot.core.config (lazy)",
     # step 5 (slices): a reader asks the settings registry whether it is on, not the 系统插件 table
     "wxbot.readers.bili -> wxbot.sources (lazy)", "wxbot.readers.bili -> wxbot.sources (up)",
     "wxbot.skills -> wxbot.plugins (lazy)",

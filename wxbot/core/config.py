@@ -119,6 +119,26 @@ def chat_quiet_hours(cfg, chat: str, resolved=None) -> tuple[str, str]:
     return str(start), str(end)
 
 
+# A chat profile's flat keys and the table key each stands for: `system_prompt = "…"` in [chat_profiles.<chat>]
+# is that chat's llm.system_prompt. One table for the bot, the panel's saving and its page (config_view).
+FLAT_KEYS = {
+    "system_prompt": ("llm", "system_prompt"),
+    "group_prompt": ("llm", "group_prompt"),
+    "search_location": ("llm", "location"),
+    "judge_prompt": ("group", "judge_prompt"),
+    "mention_prompt": ("group", "mention_prompt"),
+    "auto_prompt": ("group", "auto_prompt"),
+    "summary_prompt": ("summary", "prompt"),
+}
+
+
+def _flat_over(out: dict, prof: dict, table: str) -> None:
+    """`prof`'s flat keys for `table` written into `out` (a dict value replaces the whole one: a location)."""
+    for flat, (tbl, key) in FLAT_KEYS.items():
+        if tbl == table and prof.get(flat) is not None:
+            out[key] = copy.deepcopy(prof[flat])
+
+
 def chat_llm_cfg(cfg, chat: str, resolved=None) -> dict:
     """Effective [llm] config for `chat`: global [llm] overridden by [chat_profiles.<chat>.llm]
     and flat convenience keys (`system_prompt`, `group_prompt`, `search_location`), plus what `ai` needs to
@@ -132,11 +152,7 @@ def chat_llm_cfg(cfg, chat: str, resolved=None) -> dict:
     prof = chat_profile(cfg, chat, resolved=resolved)
     if isinstance(prof.get("llm"), dict):
         _merge(out, prof["llm"])
-    for key in ("system_prompt", "group_prompt"):
-        if prof.get(key) is not None:
-            out[key] = prof[key]
-    if prof.get("search_location") is not None:
-        out["location"] = copy.deepcopy(prof["search_location"])
+    _flat_over(out, prof, "llm")
     out["models"] = copy.deepcopy(cfg.get("models") or {})
     if isinstance(prof.get("models"), dict):
         _merge(out["models"], prof["models"])
@@ -157,9 +173,7 @@ def chat_group_cfg(cfg, chat: str, resolved=None) -> dict:
     prof = chat_profile(cfg, chat, resolved=resolved)
     if isinstance(prof.get("group"), dict):
         _merge(out, prof["group"])
-    for key in ("judge_prompt", "mention_prompt", "auto_prompt"):
-        if prof.get(key) is not None:
-            out[key] = prof[key]
+    _flat_over(out, prof, "group")
     return out
 
 
@@ -170,8 +184,7 @@ def chat_summary_cfg(cfg, chat: str, resolved=None) -> dict:
     prof = chat_profile(cfg, chat, resolved=resolved)
     if isinstance(prof.get("summary"), dict):
         _merge(out, prof["summary"])
-    if prof.get("summary_prompt") is not None:
-        out["prompt"] = prof["summary_prompt"]
+    _flat_over(out, prof, "summary")
     return out
 
 
@@ -347,8 +360,7 @@ def _validate_profile(cfg: dict, cid: str, prof: dict) -> None:
             ai_registry.check(chat_llm_cfg({**cfg, "chat_profiles": {cid: prof}}, cid))
         except ValueError as e:
             raise ValueError(f"[{pfx}] {e}") from None
-    for sk in ("system_prompt", "group_prompt", "members", "places", "judge_prompt",
-               "mention_prompt", "auto_prompt", "summary_prompt"):
+    for sk in ("members", "places", *(k for k in FLAT_KEYS if k != "search_location")):
         if sk in prof and not isinstance(prof[sk], str):
             raise ValueError(f"{pfx}.{sk} 必须是字符串")
 

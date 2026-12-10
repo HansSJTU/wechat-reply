@@ -1,8 +1,13 @@
 """The config schema (wxbot/core/schema.py): tables declared by their modules, checked in one place."""
+import json
 import unittest
 from unittest.mock import patch
 
+from helpers import run_ui_js, temp_store
+
+from panel import agent_panel
 from wxbot.core import config, schema
+from wxbot.core.paths import ROOT
 
 
 class TestSchema(unittest.TestCase):
@@ -43,6 +48,38 @@ class TestSchema(unittest.TestCase):
                 config.validate_config({})
             with self.assertRaisesRegex(RuntimeError, "bootstrap.load_all"):
                 schema.defaults("emoji")
+
+    def test_the_panel_reads_a_chats_flat_keys_from_the_server(self):
+        """A chat's `system_prompt = …` is its llm.system_prompt: the page asks config_view (config.FLAT_KEYS)
+        instead of keeping a copy of that table."""
+        _, st = temp_store(self)
+        with patch("panel.agent_panel._chat_name_map", return_value={}), \
+             patch.object(agent_panel, "get_store", return_value=st):
+            view = agent_panel.config_view(root=ROOT)
+        self.assertEqual(view["flat_keys"], {k: ".".join(v) for k, v in config.FLAT_KEYS.items()})
+        run_ui_js(self, f"""
+state.config = {json.dumps(view, ensure_ascii=False)};
+must(chatOwn({{system_prompt: "flat"}}, "system_prompt") === "flat");
+must(chatOwn({{llm: {{system_prompt: "nested"}}}}, "system_prompt") === "nested", "the nested form counts too");
+must(chatOwn({{summary: {{prompt: "s"}}}}, "summary_prompt") === "s");
+""")
+        self.assertEqual(config.chat_summary_cfg({"chat_profiles": {"c": {"summary_prompt": "s"}}}, "c")["prompt"], "s")
+
+    def test_number_inputs_take_their_range_from_the_schema(self):
+        """The page's number inputs are bounded as validate_config checks them, in the units they show."""
+        _, st = temp_store(self)
+        with patch("panel.agent_panel._chat_name_map", return_value={}), \
+             patch.object(agent_panel, "get_store", return_value=st):
+            view = agent_panel.config_view(root=ROOT)
+        self.assertEqual(view["bounds"]["group.reply_threshold"], {"min": 0, "max": 1})
+        run_ui_js(self, f"""
+state.config = {json.dumps(view, ensure_ascii=False)};
+const g = fieldMeta("group.reply_threshold", SYS_SCHEMA["group.reply_threshold"]);
+must(g.min === 0 && g.max === 1 && g.step === 0.05, JSON.stringify(g));
+const mb = fieldMeta("links.max_bytes");  // stored in bytes, shown in MB: 1000 bytes = 0.001 MB
+must(mb.min === 0.001 && mb.unit === "MB", JSON.stringify(mb));
+must(fieldMeta("memory.daily_compact_hour", SYS_SCHEMA["memory.daily_compact_hour"]).max === 23);
+""")
 
 
 if __name__ == "__main__":

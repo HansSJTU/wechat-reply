@@ -12,7 +12,8 @@
 //   nav          true to render a chat longstr as a 1-line disclosure row opening its own editor sub-page
 //   chat         the key in a chat's [chat_profiles.<chat>] when a chat can set it for itself
 //   chatOnly     only exists per chat (no global default); pair with `empty` (value when unset)
-//   placeholder, list (a <datalist> id; "tzList" becomes the TZ_ENUM picker), min / max / step
+//   placeholder, list (a <datalist> id; "tzList" becomes the TZ_ENUM picker), step (a number's min / max
+//   come from the server's schema, wxbot/core/schema.py)
 //   when         shown only while the settings it depends on allow it: {path: value} must all hold (a list of
 //                values: any of them), and a list of such objects means any one of them. config.js checks it
 //                against the saved values, and again against the controls on the page as they change
@@ -85,8 +86,8 @@ const SYS_PAGES = {
       { title: "群聊主动发言", footer: "被 @ 或引用时一定会回；每个群可以在自己的「配置」里单独调整阈值。", fields: [
         f("group.auto", "主动发言", { help: "关掉后只在被 @ 或引用时回复" }),
         f("group.judge_api", "判断模式", { seg: true, when: GROUP_AUTO, enum: { decisions: "打分", responses: "模型判断" } }),
-        f("group.reply_threshold", "发言阈值", { min: 0, max: 1, step: 0.05, when: GROUP_SCORED, help: "0～1，越高越安静" }),
-        f("group.voice_reply_threshold", "语音消息阈值", { min: 0, max: 1, step: 0.01, when: GROUP_SCORED,
+        f("group.reply_threshold", "发言阈值", { step: 0.05, when: GROUP_SCORED, help: "0～1，越高越安静" }),
+        f("group.voice_reply_threshold", "语音消息阈值", { step: 0.01, when: GROUP_SCORED,
           help: "新消息全是语音时用更高阈值，少打断大家" }),
         f("group.wait_seconds", "发言延迟", { unit: "秒", when: GROUP_AUTO, help: "给群里其他人先回答的时间" }),
       ] },
@@ -106,7 +107,7 @@ const SYS_PAGES = {
         f("stt.languages", "语言提示", { kind: "strlist", placeholder: "如 zh、en，留空自动识别…", when: STT_CLOUD,
           help: "传给内置转写模型的语言代码；留空由模型自动识别" }),
         f("stt.prompt", "转写提示词", { when: STT_CLOUD, help: "用于引导标点和简繁体风格；会话的人名词表会自动追加在后面" }),
-        f("stt.timeout_seconds", "识别超时", { unit: "秒", min: 1 }),
+        f("stt.timeout_seconds", "识别超时", { unit: "秒" }),
       ] },
       { title: "群语音总结", fields: [
         f("summary.auto", "自动总结", { help: "攒够语音且大家停下来后自动发一条总结" }),
@@ -135,7 +136,7 @@ const SYS_PAGES = {
     title: "媒体与内容", sub: "机器人如何查看聊天里的图片、表情包、网页链接、文件和视频",
     sections: [
       { title: "图片与表情包", fields: [
-        f("llm.max_images", "附带图片数量", { unit: "张", min: 0, help: "回复时带上聊天里最新的几张图" }),
+        f("llm.max_images", "附带图片数量", { unit: "张", help: "回复时带上聊天里最新的几张图" }),
         f("media.fetch_full", "自动下载原图", {
           help: "打开后自动拉聊天原图看得更清；关掉只看缩略图或已有缓存" }),
         f("emoji.enabled", "识别收到的表情包", { help: "看懂表情包画面和文字；关掉后也不收录、不发送表情包。管理素材请去左侧「表情包库」" }),
@@ -167,7 +168,7 @@ const SYS_PAGES = {
       { title: "整理", footer: "长期记忆按会话开关：在会话的「配置 → 基本开关」里打开。", fields: [
         f("memory.extract_idle_seconds", "整理静默时长", { unit: "秒", help: "聊天安静这么久之后整理一次" }),
         f("memory.extract_max_messages", "整理消息条数", { unit: "条", help: "没等到安静，攒够这么多条也整理" }),
-        f("memory.daily_compact_hour", "每日整理时间", { unit: "点", min: 0, max: 23, help: "每天这个时候把当天的经历汇总成一段" }),
+        f("memory.daily_compact_hour", "每日整理时间", { unit: "点", help: "每天这个时候把当天的经历汇总成一段" }),
       ] },
       { title: "回复时带入", fields: [
         f("memory.core_max_items", "核心记忆上限", { unit: "条", help: "回复时最多带上这么多条关于这个会话的事实" }),
@@ -186,11 +187,11 @@ const SYS_PAGES = {
         f("proactive.dry_run", "主动消息试运行", { help: "只记录到「推送日志」不真发到微信（不影响正常对话回复）" }),
         f("proactive.timezone", "默认时区", { enum: TZ_ENUM, help: "会话没设时区时用这个" }),
         f("proactive.quiet_hours", "免打扰时段", { kind: "quiet_hours", help: "红橙色天气预警和明确要求的夜间提醒除外" }),
-        f("memory.default_reminder_hour", "默认提醒时间", { unit: "点", min: 0, max: 23, help: "没说具体几点时按这个时间提醒" }),
+        f("memory.default_reminder_hour", "默认提醒时间", { unit: "点", help: "没说具体几点时按这个时间提醒" }),
         f("proactive.min_gap_minutes", "插件消息间隔", { unit: "分钟", help: "同一会话里降雨、行情、新闻这类推送之间的间隔" }),
       ] },
       { title: "高级提醒与轮询设置", folded: true, summary: "隐式提醒置信度、提醒前检查、重复提醒间隔与轮询间隔", fields: [
-        f("memory.implicit_min_confidence", "隐式提醒置信度", { min: 0, max: 1, step: 0.05, help: "群聊里没明说的提醒，把握超过这个才记下；0～1，越高越少误记" }),
+        f("memory.implicit_min_confidence", "隐式提醒置信度", { step: 0.05, help: "群聊里没明说的提醒，把握超过这个才记下；0～1，越高越少误记" }),
         f("proactive.pre_check_hours", "提醒前检查时长", { unit: "小时", help: "发提醒前先看这段时间的聊天，事情已办就不再提醒" }),
         f("proactive.cron_min_gap_minutes", "重复提醒最小间隔", { unit: "分钟" }),
         f("proactive.check_interval_seconds", "插件轮询间隔", { unit: "秒" }),
@@ -256,12 +257,12 @@ const CHAT_SECTIONS = [
   ] },
   { id: "group", title: "群聊规则", group: true, fields: [
     f("group.auto", "主动发言", { chat: "group.auto", help: "关掉后只在被 @ 或引用时回复" }),
-    f("group.reply_threshold", "发言阈值", { chat: "group.reply_threshold", min: 0, max: 1, step: 0.05, when: GROUP_SCORED,
+    f("group.reply_threshold", "发言阈值", { chat: "group.reply_threshold", step: 0.05, when: GROUP_SCORED,
       help: "0～1，越高越安静" }),
     f("summary.auto", "自动总结语音", { chat: "summary.auto" }),
     f("summary.min_voices", "语音总结触发条数", { chat: "summary.min_voices", unit: "条", when: SUMMARY_AUTO }),
     f("group.names", "机器人别名", { chat: "group.names", kind: "strlist", placeholder: "输入别名后回车添加…", advanced: true }),
-    f("group.voice_reply_threshold", "语音消息阈值", { chat: "group.voice_reply_threshold", min: 0, max: 1, step: 0.01,
+    f("group.voice_reply_threshold", "语音消息阈值", { chat: "group.voice_reply_threshold", step: 0.01,
       advanced: true, when: GROUP_SCORED }),
     f("group.wait_seconds", "发言延迟", { chat: "group.wait_seconds", unit: "秒", advanced: true, when: GROUP_AUTO }),
     f("group.cooldown_minutes", "发言冷却时间", { chat: "group.cooldown_minutes", unit: "分钟", advanced: true, when: GROUP_AUTO }),

@@ -22,9 +22,11 @@ from ai import registry as ai_registry
 from ai import usage
 from panel import chat_view, usage_stats
 from wxbot import plugins, prompts, skills, sources, transport
-from wxbot.core.config import (CONFIG_LOCK, _merge, chat_emoji_cfg, chat_group_cfg, chat_llm_cfg, chat_memory_enabled,
-                               chat_models_cfg, chat_proactive_enabled, chat_profile, chat_quiet_hours, chat_timezone,
-                               is_group_chat, load_config, local_config_path, write_local_config)
+from wxbot.core import schema
+from wxbot.core.config import (CONFIG_LOCK, FLAT_KEYS, _merge, chat_emoji_cfg, chat_group_cfg, chat_llm_cfg,
+                               chat_memory_enabled, chat_models_cfg, chat_proactive_enabled, chat_profile,
+                               chat_quiet_hours, chat_timezone, is_group_chat, load_config, local_config_path,
+                               write_local_config)
 from wxbot.core.cron import CronError
 from wxbot.core.cron import build_rule as build_cron_rule
 from wxbot.core.log import log
@@ -175,6 +177,8 @@ def config_view(root: str = ROOT, db_path: str | None = None) -> dict:
     out["available_plugins"] = list_plugins()
     out["skills"] = [skills.summary(sk) for sk in skills.all_skills().values()]
     out["skill_limits"] = skills.LIMITS
+    out["flat_keys"] = {k: ".".join(v) for k, v in FLAT_KEYS.items()}  # a chat's flat key -> the setting it is
+    out["bounds"] = schema.bounds()  # each number's range, as wxbot/core/schema.py checks it
     out["profile_count"] = len(out["local"].get("chat_profiles") or {})
     st = get_store(db_path)
     out["chat_names"] = {**(st.get_state("chat_names", {}) or {}), **out["chat_names"]}
@@ -513,15 +517,7 @@ def get_usage_stats(db_path: str | None = None, **filters) -> dict:
 
 _GROUP_ONLY_KEYS = {"group_prompt", "members", "judge_prompt", "mention_prompt",
                     "auto_prompt", "summary_prompt", "group", "summary"}
-_FLAT_SHADOWS = {
-    "system_prompt": ("llm", "system_prompt"),
-    "group_prompt": ("llm", "group_prompt"),
-    "search_location": ("llm", "location"),
-    "judge_prompt": ("group", "judge_prompt"),
-    "mention_prompt": ("group", "mention_prompt"),
-    "auto_prompt": ("group", "auto_prompt"),
-    "summary_prompt": ("summary", "prompt"),
-}
+_FLAT_SHADOWS = FLAT_KEYS  # a chat profile's flat keys -> (table, key): reset both together
 
 
 def _same(a, b) -> bool:

@@ -118,14 +118,23 @@ function paramMeta(path) {
   if (src) return tzPicker(src.param_meta[path.slice(src.section.length + 1)]);
 }
 
-const fieldMeta = (path, field) => field || paramMeta(path) || {};
+// a number's range comes from the server (wxbot/core/schema.py, in stored units: shown ÷ scale); the page
+// states only how to show a setting
+function withBounds(path, m) {
+  const b = state.config?.bounds?.[path];
+  if (!b) return m;
+  const k = m.scale || 1;
+  return { ...(b.min != null ? { min: b.min / k } : {}), ...(b.max != null ? { max: b.max / k } : {}), ...m };
+}
+
+const fieldMeta = (path, field) => withBounds(path, field || paramMeta(path) || {});
 
 function fieldMetaOf(f) {
   const { scope, path } = f.dataset;
   if (path.startsWith("models.")) return ROLE_FIELD_META[path.split(".")[2]] || {};
   if (path.startsWith("providers.") && path.endsWith(".base_url")) return { label: "接口地址" };
   if (path.startsWith("providers.") && path.endsWith(".decisions_url")) return { label: "打分接口地址" };
-  return (scope === "chat" ? CHAT_SCHEMA[path] : SYS_SCHEMA[path]) || paramMeta(path) || {};
+  return withBounds(path, (scope === "chat" ? CHAT_SCHEMA[path] : SYS_SCHEMA[path]) || paramMeta(path) || {});
 }
 
 function detectKind(m, val, def) {
@@ -1932,13 +1941,12 @@ function viewSystemStorage(c) {
 }
 
 // ---- Per-Chat Single-Page 配置 (Zero '跟随全局' callouts, zero per-row '恢复默认' links!) ----
-const FLAT = { system_prompt: "llm.system_prompt", group_prompt: "llm.group_prompt", search_location: "llm.location",
-               judge_prompt: "group.judge_prompt", mention_prompt: "group.mention_prompt", auto_prompt: "group.auto_prompt",
-               summary_prompt: "summary.prompt" };
+// a chat profile's flat keys (system_prompt = …) and the settings they stand for: the server's (config.FLAT_KEYS)
+const flatKeys = () => state.config?.flat_keys || {};
 
 function chatOwn(prof, key) {
   if (key === "emoji.send_enabled" && typeof prof?.emoji === "boolean") return prof.emoji;
-  return getPath(prof, key) ?? (FLAT[key] ? getPath(prof, FLAT[key]) : undefined);
+  return getPath(prof, key) ?? (flatKeys()[key] ? getPath(prof, flatKeys()[key]) : undefined);
 }
 
 function chatItem(prof, fd) {

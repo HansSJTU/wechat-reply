@@ -71,6 +71,18 @@ def sections() -> dict[str, Section]:
     return dict(_SECTIONS)
 
 
+def bounds() -> dict[str, dict]:
+    """{"<table>.<key>": {"min": lo, "max": hi}} of every bounded number, for the panel's inputs (stored units)."""
+    require_loaded()
+    out = {}
+    for path, sec in _SECTIONS.items():
+        for f in sec.fields:
+            b = {k: v for k, v in (("min", f.lo), ("max", f.hi)) if v is not None}
+            if f.kind == "num" and b:
+                out[f"{path}.{f.key}"] = b
+    return out
+
+
 # ---- checking values ------------------------------------------------------------------------------------
 def check_num(val, label: str, *, lo=None, hi=None):
     if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):

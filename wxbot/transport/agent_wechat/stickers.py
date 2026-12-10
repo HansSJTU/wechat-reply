@@ -4,6 +4,7 @@ import time
 import uuid
 from urllib.parse import quote
 
+from ...core.config import chat_llm_cfg
 from ...core.log import log
 from ...media import emoticons
 from .client import JOB_OK, STICKER_JOB_WAIT_SECONDS, call_with_auth, wait_media_job
@@ -243,7 +244,6 @@ def sync_stickers(client, account: str, store, cfg=None, llm_cfg: dict | None = 
 
 def sync_loop(client, account: str, store, closed, get_cfg, *, is_ready, on_auth_error=None):
     """Background 60s loop keeping Saved stickers and added official packs synced with bot.db."""
-    from ...core.config import chat_llm_cfg
 
     last_remote = -STICKER_REMOTE_SYNC_INTERVAL
     last_sig = None

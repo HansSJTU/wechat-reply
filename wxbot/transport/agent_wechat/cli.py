@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 import httpx
 
+from ...core.config import chat_llm_cfg
 from ...infra import runtime
 from .. import base
 from . import client as client_mod
@@ -60,7 +61,6 @@ class AgentWeChatCli:
         print(send.send_sticker(self.client, self._account()["id"], to, st))
 
     def sync_emoji(self, store, cfg, tag_limit, no_vision):
-        from ...core.config import chat_llm_cfg
         lcfg = None if no_vision else chat_llm_cfg(cfg, "")
         stats = stickers.sync_stickers(self.client, self._account()["id"], store, cfg, llm_cfg=lcfg,
                                        tag_limit=tag_limit, remote_sync=True, max_attempts=0)
