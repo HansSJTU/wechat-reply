@@ -18,6 +18,7 @@ from helpers import run_ui_js, temp_store
 from panel import agent_panel
 from wxbot import paths, plugins, skills
 from wxbot.config import chat_plugin_cfg, validate_config
+from wxbot.paths import ROOT
 from wxbot.pipeline import Pipeline
 
 CHAT = "wxid_family"
@@ -125,6 +126,11 @@ class TestSkillFiles(SkillCase):
             with self.assertRaises(ValueError, msg=bad):
                 skills.write_file("home-recipes", bad, "x")
         self.assertEqual(skills.files(skills.delete_file("home-recipes", "notes/menu.csv")), [])
+
+    def test_the_shipped_example_is_a_usable_skill(self):
+        sk = skills.load(os.path.join(ROOT, "examples", "skills", "writing-help"))
+        self.assertEqual((sk.error, sk.warning, sk.label), ("", "", "帮忙写文字"))
+        self.assertEqual([f["path"] for f in skills.files(sk)], ["festivals.md", "occasions.md"])
 
     def test_remove_goes_to_trash(self):
         for _ in range(2):
