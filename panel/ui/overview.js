@@ -27,7 +27,7 @@ function setupTodo() {
   else if (snd === "needs_login") out.push({ title: "助手号还没登录", detail: "在项目目录运行 uv run monitor.py login，用助手号的微信扫码" });
   else if (snd === "detached") out.push({ title: "没连上微信", detail: local
     ? "需要用 WeChat-debug 打开微信，机器人才能发送消息"
-    : "agent-wechat 没在运行：先安装并启动它（npm install -g @agent-wechat/cli@3.7.0 && wx daemon start）" });
+    : "agent-wechat 没在运行：先安装并启动它（npm install -g @agent-wechat/cli@4.2.0 && wx daemon start）" });
   const byProvider = new Map();
   for (const r of (c.models?.roles || []).filter(roleInUse)) {
     if (r.error) out.push({ title: `「${r.label}」的模型设置有问题`, detail: r.error, go: { label: "去改", act: "role", arg: r.id } });

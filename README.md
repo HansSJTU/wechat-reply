@@ -139,7 +139,7 @@ git clone https://github.com/HansSJTU/wechat-reply.git && cd wechat-reply
 ### 2. 启动 `agent-wechat` 并扫码登录
 
 ```bash
-npm install -g @agent-wechat/cli@3.7.0
+npm install -g @agent-wechat/cli@4.2.0
 wx daemon start                 # 默认监听 127.0.0.1:6174，同机自动读 token
 uv run monitor.py login         # 手机扫码登录助手号
 ```

@@ -14,7 +14,7 @@ from .. import base
 from . import client as client_mod, send, stickers
 from .client import ApiError, Client, NoAccountError, list_chats, pick_account, unwrap
 
-_DAEMON_HINT = "Install and start it: npm install -g @agent-wechat/cli@3.7.0 && wx daemon start"
+_DAEMON_HINT = "Install and start it: npm install -g @agent-wechat/cli@4.2.0 && wx daemon start"
 
 
 def _unreachable(url: str, err) -> SystemExit:
@@ -81,7 +81,7 @@ class AgentWeChatCli:
         if acc.get("authenticated") and not force_qr:
             print(f"already signed in as {acc.get('ownUsername')} (account {a}); --qr to sign in again")
             return
-        op = unwrap(self.client.post(f"/accounts/{a}/login-attempts",
+        op = unwrap(self.client.post(f"/accounts/{a}/auth/login",
                                      {"strategy": "qr" if force_qr else "auto", "timeoutSeconds": timeout,
                                       "qrRefresh": {"mode": "auto", "maxRefreshes": 3}}, key=uuid.uuid4().hex),
                     "operation")
@@ -92,7 +92,7 @@ class AgentWeChatCli:
         os.makedirs(base.DATA, mode=0o700, exist_ok=True)
         shown = None
         deadline = time.monotonic() + timeout + 30
-        op_path = f"/accounts/{a}/login-attempts/{quote(str(op_id), safe='')}"
+        op_path = f"/accounts/{a}/operations/{quote(str(op_id), safe='')}"  # 4.0 dropped login-attempts
         while time.monotonic() < deadline:
             op = unwrap(self.client.get(op_path), "operation")
             state = op.get("state")

@@ -18,7 +18,7 @@ SEND_WAIT_SECONDS = 20
 STICKER_SEND_WAIT_SECONDS = 30
 _STICKER_MIME = {"gif": "image/gif", "png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}
 
-# Upstream v3.7.0 errors emitted before network submission when a Saved / Pack sticker cannot be sent directly:
+# Upstream errors (found in v3.7.0, all still in v4.2.0) emitted before network submission when a Saved / Pack sticker cannot be sent directly:
 # - sticker_source_not_allowed: Saved item has empty/disallowed CDN URL (sticker_send.rs:62, lib.rs:246)
 # - unsupported_media: async worker maps unsupported_sticker_send_format -> unsupported_media (media.rs:3159)
 _SAVED_FALLBACK_CODES = {"custom_sticker_not_found", "sticker_source_unavailable", "sticker_source_not_allowed",

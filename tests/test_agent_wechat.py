@@ -19,7 +19,7 @@ from helpers import MP4_BYTES
 from wxbot import config as wxcfg, transport
 from wxbot.store import Store
 from wxbot.transport import NotReady, agent_wechat as aw
-from wxbot.transport.agent_wechat import client as aw_client, media as aw_media, messages as aw_messages, send as aw_send, transport as aw_transport
+from wxbot.transport.agent_wechat import cli as aw_cli, client as aw_client, media as aw_media, messages as aw_messages, send as aw_send, transport as aw_transport
 from wxbot.transport.base import KINDS
 
 A = "acc1"
@@ -831,8 +831,8 @@ class TestSend(unittest.TestCase):
     def test_cli_login_needs_review_and_fresh_alias_creation(self):
         c = self.client({
             ("GET", "/accounts"): Resp(body={"items": [{"id": A, "authenticated": False}]}),
-            ("POST", f"/accounts/{A}/login-attempts"): Resp(202, {"id": "op1", "state": "pending"}),
-            ("GET", f"/accounts/{A}/login-attempts/op1"): Resp(body={
+            ("POST", f"/accounts/{A}/auth/login"): Resp(202, {"id": "op1", "state": "pending"}),
+            ("GET", f"/accounts/{A}/operations/op1"): Resp(body={
                 "id": "op1", "state": "needs_review", "result": {"reason": "verify_device"}})})
         cli = aw.AgentWeChatCli(cfg(), client=c)
         with self.assertRaisesRegex(SystemExit, "needs_review.*verify_device"):
@@ -846,6 +846,24 @@ class TestSend(unittest.TestCase):
         cli2 = aw.AgentWeChatCli(cfg(wechat={"transport": "agent-wechat", "agent_wechat_account": "mybot"}), client=c2)
         cli2.login(timeout=10)
         self.assertEqual(self.fake.posted("/accounts")[0]["json"], {"alias": "mybot"})
+
+    def test_cli_qr_login_uses_the_auth_and_operations_routes(self):
+        png = b"\x89PNG\r\n\x1a\n" + b"0" * 20
+        c = self.client({
+            ("GET", "/accounts"): Resp(body={"items": [{"id": A, "authenticated": False}]}),
+            ("POST", f"/accounts/{A}/auth/login"): Resp(202, {"id": "op1", "state": "pending"}),
+            ("GET", f"/accounts/{A}/operations/op1"): [Resp(body={"id": "op1", "state": "pending"}),
+                                                       Resp(body={"id": "op1", "state": "succeeded"})],
+            ("GET", f"/accounts/{A}/operations/op1/qr"): Resp(content=png),
+            ("GET", f"/accounts/{A}"): Resp(body={"id": A, "authenticated": True, "ownUsername": ME})})
+        cli = aw.AgentWeChatCli(cfg(), client=c)
+        with tempfile.TemporaryDirectory() as td, patch.object(aw_cli.base, "DATA", td), \
+             patch.object(aw_cli.time, "sleep"), patch.object(aw_cli.shutil, "which", return_value=None):
+            cli.login(timeout=10, force_qr=True)
+            with open(os.path.join(td, "agent-wechat-login-qr.png"), "rb") as f:
+                self.assertEqual(f.read(), png)
+        self.assertEqual(self.fake.posted(f"/accounts/{A}/auth/login")[0]["json"]["strategy"], "qr")
+        self.assertFalse([p for _, p, _ in self.fake.calls if "login-attempts" in p])  # gone in agent-wechat 4.0
 
 
 class TestEdges(Base):
