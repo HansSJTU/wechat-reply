@@ -669,6 +669,6 @@ def tool(urls, cfg=None):
                            "properties": {"url": {"type": "string", "description": "聊天里出现的完整网址"}}},
             "strict": True}
     return spec, reply_steps.label(
-        read_link, lambda a: {"name": f"读取链接 {(urlsplit(a.get('url') or '').hostname or '').removeprefix('www.')}",
+        read_link, lambda a: {"name": f"读取链接 {(urlsplit(a.get('url') or '').hostname or '').removeprefix('www.')}".strip(),
                               "note": a.get("url") or ""},
         lambda res: reply_steps.short(res.get("title"), 60) or res.get("partial") or "")

@@ -116,6 +116,12 @@ def call(m, key: str, req, timeout: float, tool_choice: str | None = None, actio
     if isinstance(text, list):  # content parts: [{"type": "text", "text": ...}, ...]
         text = "".join(p.get("text") or "" for p in text if isinstance(p, dict))
     out = [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]}] if text else []
+    # the pages a web search answer cites (OpenRouter's web plugin): as the Responses API's url_citation annotations
+    cites = [{"type": "url_citation", "url": c["url"], "title": c.get("title") or ""}
+             for a in msg.get("annotations") or () if isinstance(a, dict) and a.get("type") == "url_citation"
+             for c in [a.get("url_citation") or a] if isinstance(c, dict) and c.get("url")]
+    if out and cites:
+        out[0]["content"][0]["annotations"] = cites
     for tc in msg.get("tool_calls") or []:
         fn = tc.get("function") or {}
         args = fn.get("arguments")

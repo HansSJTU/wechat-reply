@@ -668,7 +668,7 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: va
 .chain .st .tg.map { background: rgba(52, 199, 89, 0.14); color: #248A3D; }
 .chain .st .tg.skill { background: rgba(175, 82, 222, 0.14); color: #8944AB; }
 .chain .st.bad .tg { background: rgba(255, 59, 48, 0.12); color: var(--warn); }
-.bub.pend { background: var(--bubble) !important; color: var(--muted) !important; border: 0.5px dashed var(--chevron); }
+.m.right .bub.pend { background: var(--bubble); color: var(--muted); border: 0.5px dashed var(--chevron); }
 @media (prefers-color-scheme: dark) {
   .chain .st .tg.map { color: #30D158; }
   .chain .st .tg.skill { color: #DA8FFF; }

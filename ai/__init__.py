@@ -23,7 +23,7 @@ from .log import log, log_throttled
 from .registry import ROLES, Model, _cfg, providers, resolve
 
 __all__ = ["ROLES", "Model", "Result", "audio", "decide", "generate", "http", "key_for", "keys", "providers", "ready",
-           "resolve", "transcribe", "uploaded_video", "usage"]
+           "resolve", "transcribe", "uploaded_video", "usage", "web_evidence"]
 ADAPTERS = {"responses": responses, "chat": chat}
 
 
@@ -42,6 +42,25 @@ class Result:
     text: str
     items: list   # the output items of every round
     model: Model
+
+
+def web_evidence(items: list) -> tuple[list[dict], list[dict]]:
+    """What output items show of a web search: (searches [{query, failed}] from web_search_call items, pages
+    [{url, title}] from the url_citation annotations on the answer's text). The chat adapter keeps a provider's
+    citations in that same shape; a provider that searched and says nothing of it shows neither."""
+    searches, pages = [], []
+    for it in items or ():
+        if not isinstance(it, dict):
+            continue
+        if it.get("type") == "web_search_call":
+            searches.append({"query": ((it.get("action") or {}).get("query") or "").strip(),
+                             "failed": it.get("status") == "failed"})
+        for part in it.get("content") or () if it.get("type") == "message" else ():
+            for a in (part.get("annotations") or ()) if isinstance(part, dict) else ():
+                if isinstance(a, dict) and a.get("type") == "url_citation" and a.get("url") \
+                        and a["url"] not in (p["url"] for p in pages):
+                    pages.append({"url": a["url"], "title": (a.get("title") or "").strip()})
+    return searches, pages
 
 
 def key_for(m: Model) -> str:
@@ -81,7 +100,7 @@ def generate(cfg, role: str, instructions: str, input: list, *, tools=(), handle
     web search answers without it); schema: a strict JSON schema for the answer; params: the role's settings
     overridden for this call (e.g. {"temperature": 0}). After max_tool_rounds rounds of tool calls, the
     last round is told not to call any. trace: told of each model round, model_start() before it and
-    model_done(output items, final) after (wxbot/reply_steps.py shows them in the panel)."""
+    model_done(output items, final) after (e.g. to show a reply's progress)."""
     m = resolve(cfg, role)
     if params:
         m = dataclasses.replace(m, params={**m.params, **params})

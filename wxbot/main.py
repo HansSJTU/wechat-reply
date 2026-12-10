@@ -269,6 +269,8 @@ def run(cfg, dry_run, config_path: str = os.path.join(ROOT, "config.toml")):
     signal.signal(signal.SIGTERM, stop)
     if profiles:
         scheduler.start()
+    from .reply_steps import clear
+    clear()  # no reply in flight yet: a 正在回复 left by a bot killed mid-reply goes
     if hasattr(wechat, "start_background"):
         wechat.start_background(lambda: live_cfg[0], is_chat_on)
     log(f"bot running on {kind}" + (" (dry run: replies are logged, not sent)" if dry_run else ""))

@@ -156,6 +156,8 @@ function fmtDur(s) {
 }
 // a running step's clock: filled in now and kept counting by the 1 s ticker
 const tick = t0 => `<span class="ptick" data-t0="${t0}">${fmtDur(Date.now() / 1000 - t0)}</span>`;
+// what a chain looks like now, for the reload check: a quick step can go run → ok within one `at`
+const chainSig = p => p && [p.state, p.at, progressRunning(p), (p.steps || []).map(s => s.name + s.state).join()];
 // the processing chain under the bubble: each step with its time, the running one counting up
 function chainHtml(p) {
   if (!p?.steps?.length) return "";
@@ -177,7 +179,7 @@ function msgHtml(i, c) {
   const who = i.bot ? (c.bot_name || "机器人") : i.self ? "本账号（手动）" : i.sender;
   let inner;
   if (i.pending) {  // a reply still being written: its steps so far (panel/chat_view.py reply_pending)
-    inner = `<div class="bub pend">${progStale(i.progress) ? "回复中断" : "正在回复…"}</div>`;
+    inner = `<div class="bub pend">正在回复…</div>`;
   } else if (i.type === "voice") {
     const w = Math.min(260, 70 + (i.seconds || 0) * 6);
     // how the bot transcribed it (stt_chain, panel/chat_view.py), then what came out
@@ -225,8 +227,7 @@ async function loadChatLog(scroll) {
     c.items.filter(i => i.decision).length, c.items.filter(i => i.decision?.skipped).length,
     c.items.filter(i => i.briefs).length, c.items.filter(i => i.video).length,
     c.items.filter(i => i.emoji_img || i.emoji_desc).length,
-    c.items.map(i => i.progress && [i.progress.state, i.progress.at, i.progress.steps?.length, progressRunning(i.progress)]),
-    c.items.map(i => i.stt_chain && [i.stt_chain.state, i.stt_chain.at, i.stt_chain.steps.map(s => s.name + s.state).join()])]);
+    c.items.map(i => chainSig(i.progress)), c.items.map(i => chainSig(i.stt_chain))]);
   // while a message is still being read, refresh every 2 s instead of the 10 s poll
   clearTimeout(cv.fast);
   if (c.items.some(i => progressRunning(i.progress) || progressRunning(i.stt_chain)))

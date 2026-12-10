@@ -21,6 +21,7 @@ import xml.etree.ElementTree as ET
 from wxbot.config import is_group_chat, load_config, switch_words
 from wxbot.paths import DATA
 from wxbot.reply_steps import LIVE_KEEP, REPLY_LIVE
+from wxbot.sites import read_live
 from wxbot.understand import format_file
 
 VOICE_STT = os.path.join(DATA, "voice_stt.jsonl")
@@ -225,23 +226,10 @@ def live_chain(e) -> dict:
             "steps": steps or [{"name": "排队等转写", "state": "run", "start": e.get("since") or 0, "note": ""}]}
 
 
-def _live_file(path) -> dict:
-    try:
-        with open(path, encoding="utf-8") as f:
-            live = json.load(f)
-    except (OSError, ValueError):  # none yet
-        return {}
-    return {k: v for k, v in live.items() if isinstance(v, dict)} if isinstance(live, dict) else {}
-
-
-def _voice_live() -> dict:
-    return _live_file(VOICE_LIVE)
-
-
 def reply_pending(chat_id: str, bot_sender: str) -> dict | None:
     """The reply the bot is writing in this chat now, as a 正在回复 item with its steps so far (a running chain);
     None when there is none, or the bot left one behind (stopped mid-reply) more than LIVE_KEEP ago."""
-    e = _live_file(REPLY_LIVE).get(chat_id)
+    e = read_live(REPLY_LIVE).get(chat_id)
     if not e or time.time() - (e.get("at") or 0) > LIVE_KEEP:
         return None
     return {"kind": "msg", "time": e.get("since") or e["at"], "type": "text", "sender": bot_sender, "bot": True,
@@ -287,7 +275,7 @@ def chat(chat_id: str) -> dict:
     on_words, off_words = switch_words(cfg)
     msgs = [m for m in _jsonl(os.path.join(DATA, "messages.jsonl")) if m["chat"] == chat_id]
     stt = {r["key"]: r for r in _jsonl(VOICE_STT) if r.get("chat") == chat_id}
-    live = _voice_live()
+    live = read_live(VOICE_LIVE)
     bot_msgs, switch_row, briefs, video_paths, emoji_meta, file_meta, stickers, progress = [], None, {}, {}, {}, {}, {}, {}
     con = _db()
     if con:
@@ -417,33 +405,22 @@ def chat(chat_id: str) -> dict:
                              "by": m.get("sender_name") or m.get("sender")})
     for t, role, text, meta in bot_msgs:
         mm = json.loads(meta or "{}") if meta else {}
-        if mm.get("type") == "emoji":
-            md5 = (mm.get("emoji_md5") or "").lower()
-            st_row = stickers.get(md5) or {}
+        uncertain = bool(mm.get("uncertain"))
+        bi = {"kind": "msg", "time": t, "type": "emoji" if mm.get("type") == "emoji" else "text", "sender": bot_sender,
+              "bot": True, "text": f"[发送状态未确认] {text}" if uncertain else text}
+        if uncertain:
+            bi["uncertain"] = True
+        if mm.get("progress"):  # the reply's tool steps (wxbot/reply_steps.py)
+            bi["progress"] = mm["progress"]
+        if bi["type"] == "emoji":
+            st_row = stickers.get((mm.get("emoji_md5") or "").lower()) or {}
             epath = mm.get("emoji_path") or st_row.get("media_path") or ""
             desc = st_row.get("summary") or st_row.get("official_desc") or re.sub(r"^\[表情包\]\s*", "", text or "")
-            uncertain = bool(mm.get("uncertain"))
-            bi = {"kind": "msg", "time": t, "type": "emoji", "sender": bot_sender, "bot": True,
-                  "text": f"[发送状态未确认] {text}" if uncertain else text}
-            if uncertain:
-                bi["uncertain"] = True
             if epath and os.path.isfile(epath):
                 bi["emoji_img"] = os.path.basename(epath)
-            if desc:
-                bi["emoji_desc"] = f"[发送状态未确认] {desc}" if uncertain else desc
-            elif uncertain:
-                bi["emoji_desc"] = "[发送状态未确认]"
-            if mm.get("progress"):  # the reply's tool steps (wxbot/reply_steps.py)
-                bi["progress"] = mm["progress"]
-            items.append(bi)
-        else:
-            bi = {"kind": "msg", "time": t, "type": "text", "sender": bot_sender, "bot": True,
-                  "text": f"[发送状态未确认] {text}" if mm.get("uncertain") else text}
-            if mm.get("uncertain"):
-                bi["uncertain"] = True
-            if mm.get("progress"):
-                bi["progress"] = mm["progress"]
-            items.append(bi)
+            if desc or uncertain:
+                bi["emoji_desc"] = ("[发送状态未确认] " if uncertain else "") + desc if desc else "[发送状态未确认]"
+        items.append(bi)
     if (pend := reply_pending(chat_id, bot_sender)):
         items.append(pend)
     if switch_row and not any(abs(s["time"] - switch_row[1]) < 5 for s in switches):  # set outside a chat command

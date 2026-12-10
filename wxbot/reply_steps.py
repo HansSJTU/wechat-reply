@@ -14,16 +14,18 @@ map, skill, web, or any other word). Bookkeeping only: nothing here raises into 
 import inspect
 import json
 import os
-import threading
 import time
 
+import ai
+
+from . import sites
 from .log import log
 from .paths import DATA
 
 REPLY_LIVE = os.path.join(DATA, "reply_live.json")
-LIVE_KEEP = 900  # an entry the bot left behind (killed mid-reply) goes after this long; the chat view's PROG_STALE_S
+LIVE_KEEP = 900  # an entry the bot left behind goes after this long (the bot also clears the file when it starts)
 WRITE = "写回复"
-_LOCK = threading.Lock()
+MODEL = "model"  # the kind of the 写回复 step: a tool step may be named anything (a skill titled 写回复)
 
 
 def label(fn, step=None, result=None):
@@ -37,26 +39,21 @@ def short(s, n=24) -> str:
     return s if len(s) <= n else s[:n - 1] + "…"
 
 
+def clear() -> None:
+    """No reply is being written: the bot is starting, so an entry left by the one before it (killed mid-reply)
+    would show a 正在回复 bubble that never ends."""
+    try:
+        os.remove(REPLY_LIVE)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        log(f"reply steps not cleared: {type(e).__name__}: {e}")
+
+
 def _live(chat: str, entry: dict | None) -> None:
     """Set (entry) or drop (None) `chat`'s reply in REPLY_LIVE."""
     try:
-        with _LOCK:
-            try:
-                with open(REPLY_LIVE, encoding="utf-8") as f:
-                    live = json.load(f)
-            except (OSError, ValueError):
-                live = {}
-            if entry is None and chat not in live:
-                return
-            now = time.time()
-            live = {k: v for k, v in (live.items() if isinstance(live, dict) else ())
-                    if isinstance(v, dict) and now - (v.get("at") or 0) < LIVE_KEEP and k != chat}
-            if entry is not None:
-                live[chat] = entry
-            tmp = REPLY_LIVE + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(live, f, ensure_ascii=False)
-            os.replace(tmp, REPLY_LIVE)  # the panel reads it while the bot writes
+        sites.update_live(REPLY_LIVE, chat, entry, LIVE_KEEP)
     except Exception as e:
         log(f"[{chat}] reply steps not kept: {type(e).__name__}: {e}")
 
@@ -80,32 +77,46 @@ class ReplySteps:
     def _time(self):
         return round(self._clock(), 1)
 
-    def _save(self):
-        _live(self.chat, {"since": self.since, "at": self._time(), "steps": [dict(s) for s in self.steps]})
+    def _save(self):  # `at` on the real clock: REPLY_LIVE drops entries by it
+        _live(self.chat, {"since": self.since, "at": round(time.time(), 1), "steps": [dict(s) for s in self.steps]})
 
     def close(self):
         _live(self.chat, None)
 
     # ---- model rounds (ai.generate) ------------------------------------------
+    def _writing(self) -> bool:
+        return bool(self.steps) and self.steps[-1].get("kind") == MODEL and self.steps[-1]["state"] == "run"
+
     def model_start(self):
         self._round_at = now = self._time()
-        self.steps.append({"name": WRITE, "start": now, "state": "run"})
-        self._save()
+        if not self._writing():  # still spinning from a round that only called hidden tools: left as it is
+            self.steps.append({"name": WRITE, "kind": MODEL, "start": now, "state": "run"})
+            self._save()
 
     def model_done(self, items, final: bool):
-        """A round came back: its web searches become steps; the last round ends as 写回复, with its own time.
-        An earlier round's time is not shown (it only decided which tools to call)."""
+        """A round came back: its web searches become steps (a failed one red), then the pages the answer cites;
+        the last round ends as 写回复, with its own time. The running 写回复 stays until a round shows something
+        (a search here, a shown tool in _wrapped): an earlier round's time is not shown, it only decided which
+        tools to call."""
         now = self._time()
         self.rounds += 1
-        if self.steps and self.steps[-1]["name"] == WRITE and self.steps[-1]["state"] == "run":
+        searches, pages = ai.web_evidence(items)
+        if not (searches or pages or final):
+            return
+        if self._writing():
             self.steps.pop()
-        for it in items or ():
-            if isinstance(it, dict) and it.get("type") == "web_search_call":
-                q = ((it.get("action") or {}).get("query") or "").strip()
-                self.steps.append({"name": f"搜索 {short(q)}" if q else "搜索", "tag": "联网", "kind": "web",
-                                   "start": now, "end": now, "state": "ok", **({"note": q[:200]} if q else {})})
+        for s in searches:
+            q = s["query"]
+            note = "搜索失败" + (f"：{q}" if q else "") if s["failed"] else q
+            self.steps.append({"name": f"搜索 {short(q)}" if q else "搜索", "tag": "联网", "kind": "web",
+                               "start": now, "end": now, "state": "bad" if s["failed"] else "ok",
+                               **({"note": note[:200]} if note else {})})
+        if pages:
+            self.steps.append({"name": f"引用 {len(pages)} 个网页", "tag": "联网", "kind": "web",
+                               "start": now, "end": now, "state": "ok",
+                               "note": "\n".join(p["title"] or p["url"] for p in pages)[:200]})
         if final:
-            self.steps.append({"name": WRITE, "start": self._round_at, "end": now, "state": "ok",
+            self.steps.append({"name": WRITE, "kind": MODEL, "start": self._round_at, "end": now, "state": "ok",
                                "note": f"共 {self.rounds} 轮模型调用，{now - self.since:.1f}s"})
         self._save()
 
@@ -126,6 +137,10 @@ class ReplySteps:
                 step = {"name": name}
             step = {k: v for k, v in step.items() if v} | {"start": self._time(), "state": "run"}
             step.setdefault("name", name)
+            if step.get("note"):
+                step["note"] = str(step["note"])[:200]
+            if self._writing():
+                self.steps.pop()
             self.steps.append(step)
             self._save()
             try:
@@ -149,6 +164,6 @@ class ReplySteps:
 
     def progress(self) -> dict | None:
         """The finished chain for the sent row's meta, or None when only the model wrote (no tool, no search)."""
-        if not any(s.get("name") != WRITE for s in self.steps):
+        if all(s.get("kind") == MODEL for s in self.steps):
             return None
         return {"state": "done", "at": self._time(), "steps": [dict(s) for s in self.steps]}

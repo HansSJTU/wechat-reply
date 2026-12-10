@@ -288,7 +288,7 @@ def tools(cfg, chat: str, resolved=None):
                            "path": {"type": "string", "description": "文件在技能里的路径，如 recipes.md"},
                            "offset": {"type": ["integer", "null"], "description": "从第几个字开始读；从头读传 null"}}))
         handlers["read_skill_file"] = reply_steps.label(
-            read_skill_file, lambda a: {"name": f"读 {reply_steps.short(a.get('path'))}", "tag": "技能", "kind": "skill",
+            read_skill_file, lambda a: {"name": f"读 {reply_steps.short(a.get('path'))}".strip(), "tag": "技能", "kind": "skill",
                                         "note": f"{a.get('name')}/{a.get('path')}"},
             lambda res: f"{len(res.get('content') or '')} 字" + ("，没读完" if res.get("next_offset") else ""))
     return specs, handlers, "\n\n".join(parts)

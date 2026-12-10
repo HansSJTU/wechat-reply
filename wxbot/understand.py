@@ -6,7 +6,7 @@ import time
 
 from ai import usage
 
-from . import stt
+from . import sites, stt
 from .log import log
 from .paths import DATA
 
@@ -18,7 +18,6 @@ _VOICE_STT_LOCK = threading.Lock()
 # A voice leaves once understand() is done with it; one left behind by a crash goes after VOICE_LIVE_KEEP.
 VOICE_LIVE = os.path.join(DATA, "voice_stt_live.json")
 VOICE_LIVE_KEEP = 3600
-_VOICE_LIVE_LOCK = threading.Lock()
 
 VIEWABLE = {"jpg", "jpeg", "png", "gif", "webp"}
 PLACEHOLDER = {"emoji": "[表情]", "video": "[视频]", "location": "[位置]", "card": "[名片]", "call": "[通话]"}
@@ -75,23 +74,7 @@ VOICE_META = ("chat", "chat_name", "sender", "sender_name", "time", "voice_ms", 
 def _live(key: str, entry: dict | None) -> None:
     """Set (entry) or drop (None) one voice in VOICE_LIVE. Bookkeeping: never raises."""
     try:
-        with _VOICE_LIVE_LOCK:
-            try:
-                with open(VOICE_LIVE, encoding="utf-8") as f:
-                    live = json.load(f)
-            except (OSError, ValueError):
-                live = {}
-            if entry is None and key not in live:
-                return
-            now = time.time()
-            live = {k: v for k, v in (live.items() if isinstance(live, dict) else ())
-                    if isinstance(v, dict) and now - (v.get("at") or 0) < VOICE_LIVE_KEEP and k != key}
-            if entry is not None:
-                live[key] = {**entry, "at": now}
-            tmp = VOICE_LIVE + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(live, f, ensure_ascii=False)
-            os.replace(tmp, VOICE_LIVE)  # the panel reads it while the bot writes
+        sites.update_live(VOICE_LIVE, key, None if entry is None else {**entry, "at": time.time()}, VOICE_LIVE_KEEP)
     except Exception as e:
         log(f"voice progress {key} not kept: {type(e).__name__}: {e}")
 

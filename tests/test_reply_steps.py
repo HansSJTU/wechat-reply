@@ -84,6 +84,43 @@ class TestReplySteps(unittest.TestCase):
         self.assertEqual(self.steps.wrap({"t": fn})["t"](), {"ok": 1})
         self.assertEqual(chain(self.steps.steps), [("t", "ok")])
 
+    def test_a_failed_search_is_red_and_the_reply_still_green(self):
+        self.steps.model_start()
+        self.steps.model_done([{"type": "web_search_call", "status": "failed", "action": {"query": "灵隐 素斋"}},
+                               {"type": "message", "content": [{"type": "output_text", "text": "答"}]}], final=True)
+        self.assertEqual(chain(self.steps.steps), [("搜索 灵隐 素斋", "bad"), ("写回复", "ok")])
+        self.assertEqual(self.steps.steps[0]["note"], "搜索失败：灵隐 素斋")
+
+    def test_a_tool_named_like_the_reply_step_is_kept(self):
+        fn = reply_steps.label(lambda name: {"instructions": "…"}, lambda a: {"name": "写回复", "tag": "技能"})
+        self.steps.wrap({"use_skill": fn})["use_skill"](name="reply-help")
+        self.steps.model_start()
+        self.steps.model_done([], final=True)
+        self.assertEqual(chain(self.steps.progress()["steps"]), [("写回复", "ok"), ("写回复", "ok")])
+
+    def test_hidden_tools_keep_the_reply_spinning(self):
+        """A round that only called tools the chain doesn't show (memory, stickers) leaves 写回复 running: no empty
+        chain while they run, and the next round carries on with it."""
+        self.steps.model_start()
+        self.steps.model_done([{"type": "function_call", "name": "search_memory"}], final=False)
+        self.assertEqual(chain(live()["c1"]["steps"]), [("写回复", "run")])
+        self.now[0] = 103.0
+        self.steps.model_start()
+        self.steps.model_done([], final=True)
+        self.assertEqual(chain(self.steps.steps), [("写回复", "ok")])
+        self.assertEqual(self.steps.steps[0]["start"], 103.0)  # the last round's time
+
+    def test_two_chats_live_at_once(self):
+        other = reply_steps.ReplySteps("c9", clock=lambda: 5.0)  # a test clock: `at` stays on the real one
+        self.addCleanup(other.close)
+        self.steps.model_start()
+        other.model_start()
+        self.assertEqual(set(live()), {"c1", "c9"})
+
+    def test_a_long_note_is_cut(self):
+        self.steps.wrap({"t": lambda url: {}})["t"](url="https://x.example/" + "a" * 5000)
+        self.assertLessEqual(len(self.steps.steps[0]["note"]), 200)
+
     def test_a_plain_reply_has_no_chain(self):
         self.steps.model_start()
         self.steps.model_done([], final=True)
@@ -98,6 +135,7 @@ class TestToolLabels(unittest.TestCase):
              patch.object(maps.google, "search", return_value={"places": [{"name": "Shake Shack"}]}):
             _, handlers, _ = maps.tools({}, "c1")
             steps = reply_steps.ReplySteps("c1")
+            self.addCleanup(steps.close)
             h = steps.wrap(handlers)
             h["map_route"](origin="家", destination="灵隐寺", mode="driving", city="杭州", in_china=True)
             h["map_search"](query="burger", city="London", near=None, in_china=False)
@@ -105,6 +143,19 @@ class TestToolLabels(unittest.TestCase):
         self.assertEqual([(x["tag"], x["name"]) for x in s], [("高德", "驾车路线"), ("Google 地图", "搜地点 burger")])
         self.assertEqual(s[0]["note"], "家 → 灵隐寺 → 18.4 公里 · 约 35 分钟")
         self.assertEqual(s[1]["note"], "London burger → 1 个：Shake Shack")
+
+    def test_a_route_without_one_says_why(self):
+        with patch.object(maps, "providers", return_value=[maps.amap]), patch.object(maps, "chat_places", return_value={}), \
+             patch.object(maps.amap, "route", return_value={"mode": "transit", "plans": [], "note": "高德没有给出公交方案"}), \
+             patch.object(maps.amap, "search", return_value={"places": [{"name": ""}, {"name": "法云弄"}]}):
+            _, handlers, _ = maps.tools({}, "c1")
+            steps = reply_steps.ReplySteps("c1")
+            self.addCleanup(steps.close)
+            h = steps.wrap(handlers)
+            h["map_route"](origin="家", destination="灵隐寺", mode="transit", city=None)
+            h["map_search"](query="素斋", city=None, near="灵隐寺")
+        self.assertEqual(steps.steps[0]["note"], "家 → 灵隐寺 → 高德没有给出公交方案")
+        self.assertEqual(steps.steps[1]["note"], "素斋，灵隐寺 附近 → 1 个：法云弄")
 
 
 class TestGenerateTrace(unittest.TestCase):
@@ -119,6 +170,26 @@ class TestGenerateTrace(unittest.TestCase):
             ai.generate({}, "openrouter/google/gemini-x", "s", [{"role": "user", "content": "q"}],
                         tools=[{"type": "function", "name": "f"}], handlers={"f": lambda: {"ok": 1}}, trace=trace)
         self.assertEqual(seen, ["start", ("done", False), "start", ("done", True)])
+
+
+class TestChatCompletionsCitations(unittest.TestCase):
+    def test_cited_pages_reach_the_chain(self):
+        """OpenRouter's web plugin says which pages it read only as citations on the answer: kept by the chat
+        adapter (as Responses url_citation annotations) all the way to the sent row's chain."""
+        cite = lambda url, title: {"type": "url_citation", "url_citation": {"url": url, "title": title}}
+        r = json_response({"choices": [{"message": {"content": "灵隐寺附近有法云弄素斋", "annotations": [
+            cite("https://a.example/1", "灵隐素斋推荐"), cite("https://b.example/2", ""),
+            cite("https://a.example/1", "灵隐素斋推荐")]}}]})
+        steps = reply_steps.ReplySteps("c2")
+        self.addCleanup(steps.close)
+        with patch("ai.keys.get", return_value="k"), patch("httpx.post", return_value=r) as post:
+            res = ai.generate({}, "openrouter/google/gemini-x", "s", [{"role": "user", "content": "素斋"}],
+                              web_search={"type": "web_search"}, trace=steps)
+        self.assertEqual(post.call_args.kwargs["json"]["plugins"], [{"id": "web"}])
+        self.assertEqual(res.text, "灵隐寺附近有法云弄素斋")
+        got = steps.progress()["steps"]
+        self.assertEqual(chain(got), [("引用 2 个网页", "ok"), ("写回复", "ok")])
+        self.assertEqual(got[0]["note"], "灵隐素斋推荐\nhttps://b.example/2")
 
 
 class TestChatView(unittest.TestCase):

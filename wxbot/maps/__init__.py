@@ -29,13 +29,6 @@ def providers(cfg, chat: str, resolved=None) -> list:
 MODE_NAMES = {"driving": "驾车", "transit": "公交", "walking": "步行"}
 
 
-def pick(provs: list, in_china=True):
-    """The provider of `provs` a map call goes to: with both, 高德 for mainland China and Google elsewhere."""
-    if len(provs) > 1:
-        return next((p for p in provs if (p.ID == "amap") == bool(in_china)), provs[0])
-    return provs[0]
-
-
 def parse_places(text: str) -> dict[str, str]:
     """`places` as {name: address}: one per line, "名字 = 地址" (also ＝ : ：); other lines are skipped."""
     out = {}
@@ -94,9 +87,13 @@ def tools(cfg, chat: str, resolved=None):
         return [], {}, ""
     places = chat_places(cfg, chat, resolved=resolved)
     both = len(provs) > 1
+    by_china = {p.ID == "amap": p for p in provs}
+
+    def pick(in_china):  # with both, 高德 for mainland China and Google elsewhere
+        return by_china.get(bool(in_china), provs[0]) if both else provs[0]
 
     def run(fn_name, in_china, *args):
-        prov = pick(provs, in_china)
+        prov = pick(in_china)
         try:
             return getattr(prov, fn_name)(*args, cfg=cfg)
         except MapError as e:
@@ -136,23 +133,24 @@ def tools(cfg, chat: str, resolved=None):
     # how a call reads in the chat view's chain (wxbot/reply_steps.py): the provider it went to, what it looked for
     def search_step(a):
         return {"name": f"{'搜周边' if a.get('near') else '搜地点'} {short(a.get('query'))}",
-                "tag": pick(provs, a.get("in_china", True)).LABEL, "kind": "map",
+                "tag": pick(a.get("in_china", True)).LABEL, "kind": "map",
                 "note": " ".join(x for x in (a.get("city"), a.get("query")) if x) + (f"，{a['near']} 附近" if a.get("near") else "")}
 
     def search_result(res):
-        got = [p.get("name") for p in res.get("places") or [] if isinstance(p, dict)]
+        got = [p["name"] for p in res.get("places") or [] if isinstance(p, dict) and p.get("name")]
         return f"{len(got)} 个：{'、'.join(short(n, 16) for n in got[:3])}" if got else res.get("note") or "没有找到"
 
     def route_step(a):
         return {"name": f"{MODE_NAMES.get(a.get('mode'), a.get('mode') or '')}路线",
-                "tag": pick(provs, a.get("in_china", True)).LABEL, "kind": "map",
+                "tag": pick(a.get("in_china", True)).LABEL, "kind": "map",
                 "note": f"{a.get('origin')} → {a.get('destination')}"}
 
     def route_result(res):
-        if res.get("plans") is not None:
+        if res.get("plans"):
             return f"{len(res['plans'])} 个方案" + (f" · {res['distance_km']} 公里" if res.get("distance_km") else "")
         return " · ".join(x for x in (f"{res['distance_km']} 公里" if res.get("distance_km") is not None else "",
-                                      f"约 {res['minutes']} 分钟" if res.get("minutes") is not None else "") if x)
+                                      f"约 {res['minutes']} 分钟" if res.get("minutes") is not None else "") if x) \
+            or res.get("note") or ""
 
     return specs, {"map_search": label(map_search, search_step, search_result),
                    "map_route": label(map_route, route_step, route_result)}, instructions(provs, places)

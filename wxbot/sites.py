@@ -397,6 +397,38 @@ def atomic_write(path: str, data: bytes) -> None:
             os.unlink(tmp)
 
 
+_LIVE_LOCKS: dict[str, threading.Lock] = {}
+_LIVE_LOCKS_LOCK = threading.Lock()
+
+
+def read_live(path: str) -> dict:
+    """{key: entry} of a file of things in progress (update_live); {} when there is none yet."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            live = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in live.items() if isinstance(v, dict)} if isinstance(live, dict) else {}
+
+
+def update_live(path: str, key: str, entry: dict | None, keep: float) -> None:
+    """Set (entry, with its own `at`) or drop (None) `key` in the JSON file of things in progress at `path`
+    (voices being transcribed, replies being written: the chat view reads it while the bot writes). Entries whose
+    `at` is `keep` seconds old go too: ones a stopped bot left behind. The lock spans read, change and write, so
+    two chats updating at once both land."""
+    with _LIVE_LOCKS_LOCK:
+        lock = _LIVE_LOCKS.setdefault(path, threading.Lock())
+    with lock:
+        live = read_live(path)
+        if entry is None and key not in live:
+            return
+        now = time.time()
+        live = {k: v for k, v in live.items() if now - (v.get("at") or 0) < keep and k != key}
+        if entry is not None:
+            live[key] = entry
+        atomic_write(path, json.dumps(live, ensure_ascii=False).encode())
+
+
 def own_copy(src: str | None, dst: str) -> str | None:
     """A cached MP4 was saved under the message that first shared it: give this message its own file (a hard
     link, so no extra disk; a copy across filesystems). Falls back to the shared path."""
