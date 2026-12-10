@@ -13,8 +13,10 @@ returns SSR HTML containing `window.__INITIAL_STATE__`:
 import re
 from urllib.parse import urlsplit
 
-from . import sites
-from .sites import UA_IOS, https, meta
+from . import channels, sites
+from .infra import markup, net, runtime, textutil
+from .infra.markup import meta
+from .infra.net import UA_IOS, https
 
 XHS_HOSTS = ("xiaohongshu.com", "rednote.com", "xhslink.com")
 _NOTE_ID_RE = re.compile(r"/(?:discovery/item|explore)/([0-9a-zA-Z]+)")
@@ -39,7 +41,7 @@ def _find_note_dict(state: dict) -> dict | None:
 
 
 def _clean_desc(desc: str) -> str:
-    return sites.squeeze_lines(_TOPIC_TAG_RE.sub("", desc or "").replace("\r\n", "\n").replace("\r", "\n"))
+    return markup.squeeze_lines(_TOPIC_TAG_RE.sub("", desc or "").replace("\r\n", "\n").replace("\r", "\n"))
 
 
 def _extract_images(nd: dict) -> list[str]:
@@ -101,7 +103,7 @@ def extract(url: str, page: str) -> dict:
     og_type = meta(page, "og:type").lower()
     m_id = _NOTE_ID_RE.search(url)
 
-    state = sites.initial_state(page)
+    state = markup.initial_state(page)
     nd = _find_note_dict(state) if state else None
 
     if nd is None:
@@ -135,7 +137,7 @@ def extract(url: str, page: str) -> dict:
         "url": url,
         "title": (nd.get("title") or "").strip() or og_title,
         "source": f"小红书：{author}" if author else "小红书",
-        "date": sites.format_ts(nd.get("time") or nd.get("lastUpdateTime")),
+        "date": textutil.format_ts(nd.get("time") or nd.get("lastUpdateTime")),
         "description": " ".join(text.split())[:160] or fallback_desc,
         "text": text,
         "xhs": {
@@ -157,13 +159,12 @@ def body_length(text: str) -> int:
 
 def needs_image_summary(res: dict, cfg=None) -> bool:
     """True for image/text Xiaohongshu notes (all of them at xhs_image_text_threshold = 0, the default)."""
-    from . import links
-    return sites.needs_image_summary(res, "xhs", links.settings(cfg), "xhs", body_length,
+    return sites.needs_image_summary(res, "xhs", sites.settings(cfg), "xhs", body_length,
                                      skip=lambda d: d.get("note_type") == "video")
 
 
 def _ident(res: dict) -> str:
-    return (res["xhs"].get("note_id") or "").strip() or sites.short_hash(res.get("url"))
+    return (res["xhs"].get("note_id") or "").strip() or textutil.short_hash(res.get("url"))
 
 
 def media_keys(res: dict) -> dict[str, str]:
@@ -184,34 +185,32 @@ def summarize_images(llm_cfg: dict, res: dict, cfg=None) -> str:
 
 def download_video(xhs: dict, out_path: str, cfg=None) -> dict:
     """Download the compact H.264 MP4 of a Xiaohongshu video note (SSRF-checked) and save atomically."""
-    from . import channels
     ch = channels.settings(cfg)
     max_dur = int(ch["max_duration_seconds"])
     dur = int(xhs.get("video_duration") or 0)
     if max_dur > 0 and dur > max_dur:
-        raise sites.TooLong(dur, max_dur)
+        raise runtime.TooLong(dur, max_dur)
     if not xhs.get("video_urls"):
         raise RuntimeError("no Xiaohongshu video URL")
-    sites.check_size(int(xhs.get("video_size") or 0), int(ch["max_bytes"]))  # known from the note: no wasted download
-    mp4, url = sites.download_mp4(xhs["video_urls"], int(ch["max_bytes"]), float(ch["download_timeout_seconds"]),
-                                  UA_IOS)
-    sites.atomic_write(out_path, mp4)
+    runtime.check_size(int(xhs.get("video_size") or 0), int(ch["max_bytes"]))  # known from the note: no wasted download
+    mp4, url = net.download_mp4(xhs["video_urls"], int(ch["max_bytes"]), float(ch["download_timeout_seconds"]),
+                                UA_IOS)
+    runtime.atomic_write(out_path, mp4)
     return {"path": out_path, "size": len(mp4), "duration": dur, "url": url}
 
 
-def summarize_video_note(chat: str, local_id, res: dict, cfg=None, steps=sites.NO_STEPS) -> tuple[str, str | None]:
+def summarize_video_note(chat: str, local_id, res: dict, cfg=None, steps=runtime.NO_STEPS) -> tuple[str, str | None]:
     """Download a Xiaohongshu video note's MP4 and summarize it with the [channels] video model.
     Returns (summary, mp4_path) or ('', None) if disabled / unavailable."""
-    from . import channels, links
     x = res["xhs"]
     if x.get("note_type") != "video" or not x.get("video_urls"):
         return "", None
-    if not (links.settings(cfg)["xhs_video"] and channels.settings(cfg)["enabled"]):
+    if not (sites.settings(cfg)["xhs_video"] and channels.settings(cfg)["enabled"]):
         return "", None
     desc = " ".join((res.get("text") or "").split())
     return sites.summarize_video(
         cfg, steps=steps, site="xhs", key=f"xhs_vid:{_ident(res)}",
-        path=sites.media_path(chat, local_id, "xhs", _ident(res)),
+        path=runtime.media_path(chat, local_id, "xhs", _ident(res)),
         download=lambda out: download_video(x, out, cfg),
         context=(f"小红书作者：{x['author']}" if x.get("author") else "",
                  f"标题：{res['title'].strip()}" if (res.get("title") or "").strip() else "",

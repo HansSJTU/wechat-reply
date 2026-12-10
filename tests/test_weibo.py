@@ -7,11 +7,13 @@ import time
 import unittest
 from unittest.mock import patch
 
-from ai import keys
 from fake_transport import fake_transport
 from helpers import JPEG_BYTES, MP4_BYTES, isolate_keys, temp_store
 from test_weblogin import FakeLoginProc, wait_active_done
-from wxbot import channels, links, sites, weblogin, weibo
+
+from ai import keys
+from wxbot import channels, links, weibo
+from wxbot.infra import net, runtime, weblogin
 
 GEN_VISITOR_BODY = (
     'window.visitor_gray_callback && visitor_gray_callback('
@@ -53,7 +55,7 @@ ARTICLE_DETAIL_JSON = {
 class TestWeibo(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        sites.MEDIA.clear()
+        runtime.MEDIA.clear()
         weibo._visitor_cache = (0.0, "")
 
     def test_url_parsing(self):
@@ -91,8 +93,8 @@ class TestWeibo(unittest.TestCase):
             raise AssertionError(f"unexpected URL: {url}")
 
         url = "https://t.cn/A6testwb"
-        with patch.object(links, "resolve_url", return_value="https://weibo.com/7904843441/Rt1jx9RAq"), \
-             patch.object(links, "request_text", side_effect=fake_text), \
+        with patch.object(net, "resolve_url", return_value="https://weibo.com/7904843441/Rt1jx9RAq"), \
+             patch.object(net, "request_text", side_effect=fake_text), \
              patch.object(weibo.keys, "get", return_value=""):
             res = links.fetch(url)
 
@@ -122,7 +124,7 @@ class TestWeibo(unittest.TestCase):
                 })
             raise AssertionError(url)
 
-        with patch.object(links, "request_text", side_effect=fake_text), \
+        with patch.object(net, "request_text", side_effect=fake_text), \
              patch.object(weibo.keys, "get", return_value=""):
             res = links.fetch("https://m.weibo.cn/detail/123")
         self.assertEqual(attempts, {"show": 2, "gen": 1})
@@ -136,7 +138,7 @@ class TestWeibo(unittest.TestCase):
                 return url, 200, "application/json", json.dumps(ARTICLE_DETAIL_JSON)
             raise AssertionError(url)
 
-        with patch.object(links, "request_text", side_effect=fake_text), \
+        with patch.object(net, "request_text", side_effect=fake_text), \
              patch.object(weibo.keys, "get", return_value=""):
             res = links.fetch("https://weibo.com/ttarticle/p/show?id=2309405369239065460957")
 
@@ -166,10 +168,10 @@ class TestWeibo(unittest.TestCase):
         }
         iurl = "https://weibo.com/1/ImgPost01"
         got_img = []
-        with patch.object(links, "request_text", return_value=(iurl, 200, "application/json", json.dumps(img_post))), \
+        with patch.object(net, "request_text", return_value=(iurl, 200, "application/json", json.dumps(img_post))), \
              patch.object(weibo.keys, "get", return_value=""), \
-             patch.object(links, "get_bytes", return_value=(JPEG_BYTES, "image/jpeg")) as gb, \
-             patch("wxbot.llm.complete", return_value="两张西湖日落航拍图。"):
+             patch.object(net, "get_bytes", return_value=(JPEG_BYTES, "image/jpeg")) as gb, \
+             patch("wxbot.infra.llm.complete", return_value="两张西湖日落航拍图。"):
             done = links.describe([iurl], {}, {}, lambda u, text: got_img.append((u, text)))
             self.assertIsNotNone(done)
             self.assertTrue(done.wait(5))
@@ -199,10 +201,10 @@ class TestWeibo(unittest.TestCase):
         got_vid = []
         with tempfile.TemporaryDirectory() as d:
             mp4 = os.path.join(d, "wb_vid.mp4")
-            with patch.object(links, "request_text", return_value=(vurl, 200, "application/json", json.dumps(vid_post))), \
+            with patch.object(net, "request_text", return_value=(vurl, 200, "application/json", json.dumps(vid_post))), \
                  patch.object(weibo.keys, "get", side_effect=lambda k: "video-key" if k in ("ark_api_key", "openrouter_api_key") else ""), \
-                 patch.object(sites, "media_path", return_value=mp4), \
-                 patch.object(links, "get_bytes", return_value=(MP4_BYTES, "video/mp4")), \
+                 patch.object(runtime, "media_path", return_value=mp4), \
+                 patch.object(net, "get_bytes", return_value=(MP4_BYTES, "video/mp4")), \
                  patch.object(channels, "summarize_video", return_value="航天员在空间站展示太空小蛋糕。"):
                 done = links.describe(
                     [vurl], {}, {},
@@ -221,7 +223,7 @@ class TestWeibo(unittest.TestCase):
 class TestWeiboReviewFixes(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        sites.MEDIA.clear()
+        runtime.MEDIA.clear()
         weibo._visitor_cache = (time.time(), "SUB=visitor")
 
     def test_video_page_urls(self):
@@ -247,7 +249,7 @@ class TestWeiboReviewFixes(unittest.TestCase):
                     "text_raw": "视频页背后的那条微博正文。", "user": {"idstr": "66", "screen_name": "视频号主"}})
             raise AssertionError(url)
 
-        with patch.object(links, "request_text", side_effect=fake_text), \
+        with patch.object(net, "request_text", side_effect=fake_text), \
              patch.object(weibo.keys, "get", return_value=""):
             res = links.fetch("https://weibo.com/tv/show/1034:5368991020154895")
         self.assertNotIn("error", res)
@@ -260,13 +262,13 @@ class TestWeiboReviewFixes(unittest.TestCase):
                          "video_duration": 0}}
         with patch.object(weibo.keys, "get", return_value="ark-key"), \
              patch.object(channels.keys, "get", return_value="ark-key"), \
-             patch.object(links, "get_bytes") as gb:
+             patch.object(net, "get_bytes") as gb:
             self.assertEqual(weibo.summarize_video_post("c", 1, res, {}), ("", None))
             res["weibo"]["video_duration"] = 1800  # [channels] max_duration_seconds = 0 still caps at 300 s
             saved = []
-            with self.assertRaises(sites.TooLong):  # a skipped 下载视频 step in the chat view
+            with self.assertRaises(runtime.TooLong):  # a skipped 下载视频 step in the chat view
                 weibo.summarize_video_post("c", 1, res, {"channels": {"max_duration_seconds": 0}},
-                                           steps=sites.Steps(saved.append))
+                                           steps=runtime.Steps(saved.append))
             self.assertEqual(saved[-1]["steps"][-1]["name"], "下载视频")
         gb.assert_not_called()
 
@@ -335,7 +337,7 @@ class TestWeiboWindowLogin(unittest.TestCase):
             seen.append((url, kw.get("cookie_header"), kw.get("cookie_hosts")))
             return url, 200, "text/html", home_ok
 
-        with patch.object(links, "request_text", side_effect=fake_text):
+        with patch.object(net, "request_text", side_effect=fake_text):
             chk = weibo.check_login()
         self.assertEqual(chk, {"ok": True, "detail": "已登录：测试博友"})
         self.assertEqual(seen[0][0], "https://weibo.com/")
@@ -343,7 +345,7 @@ class TestWeiboWindowLogin(unittest.TestCase):
 
         # Fallback to uid when screen_name is absent
         home_uid_only = '<script>window.$CONFIG = {"uid": "123456", "user": {}};</script>'
-        with patch.object(links, "request_text", return_value=("https://weibo.com/", 200, "text/html", home_uid_only)):
+        with patch.object(net, "request_text", return_value=("https://weibo.com/", 200, "text/html", home_uid_only)):
             self.assertEqual(weibo.check_login(), {"ok": True, "detail": "已登录：uid 123456"})
 
         # Visitor cookie -> /newlogin without uid/user; expired cookie -> signin page without $CONFIG; 401 -> expired
@@ -352,13 +354,13 @@ class TestWeiboWindowLogin(unittest.TestCase):
             ("https://passport.weibo.com/sso/signin", 200, "text/html", "<html><title>登录 - 微博</title></html>"),
             ("https://weibo.com/", 401, "text/html", ""),
         ):
-            with patch.object(links, "request_text", return_value=resp):
+            with patch.object(net, "request_text", return_value=resp):
                 chk = weibo.check_login()
                 self.assertFalse(chk["ok"], resp[0])
                 self.assertIn("登录已失效", chk["detail"], resp[0])
 
         # 403 is an anti-crawl block: not reported as an expired session
-        with patch.object(links, "request_text", return_value=("https://weibo.com/", 403, "text/html", "")):
+        with patch.object(net, "request_text", return_value=("https://weibo.com/", 403, "text/html", "")):
             chk = weibo.check_login()
         self.assertFalse(chk["ok"])
         self.assertIn("HTTP 403", chk["detail"])
@@ -433,7 +435,7 @@ class TestWeiboWindowLogin(unittest.TestCase):
         keys.set_values({"weibo_cookie": ""})
         weibo.on_logout()
         self.assertTrue(p_open.terminated)
-        with patch.object(links, "request_text", return_value=("u", 200, "text/plain", GEN_VISITOR_BODY)):
+        with patch.object(net, "request_text", return_value=("u", 200, "text/plain", GEN_VISITOR_BODY)):
             chk = weibo.check_login()
         self.assertTrue(chk["ok"])
         self.assertIn("游客", chk["detail"])

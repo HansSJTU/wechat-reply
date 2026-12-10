@@ -37,14 +37,15 @@ import uuid
 
 from ai import usage
 
-from . import llm, plugins
-from .config import (chat_llm_cfg, chat_members, chat_plugin_cfg, chat_proactive_enabled, chat_quiet_hours,
-                     chat_timezone, resolve_chat_profiles)
-from .log import log
-from .lunar import (calendar_table, day_start, event_date, in_quiet_hours, next_trigger_at,
-                    parse_local_iso, quiet_end_timestamp)
-from .paths import ROOT
-from .store import Store
+from . import plugins, prompts
+from .core.config import (chat_llm_cfg, chat_members, chat_plugin_cfg, chat_proactive_enabled, chat_quiet_hours,
+                          chat_timezone, resolve_chat_profiles)
+from .core.log import log
+from .core.lunar import (calendar_table, day_start, event_date, in_quiet_hours, next_trigger_at, parse_local_iso,
+                         quiet_end_timestamp)
+from .core.paths import ROOT
+from .core.store import Store
+from .infra import llm
 
 PRE_CHECK_SCHEMA = {
     "type": "object",
@@ -348,7 +349,7 @@ class ProactiveScheduler:
 
     def generate(self, chat: str, instructions: str, user_text: str, **kw) -> str:
         """One drafted message with the chat's [llm] settings and the `proactive` model."""
-        return llm.generate(chat_llm_cfg(self.cfg, chat, resolved=self.profiles), instructions, user_text, **kw)
+        return prompts.generate(chat_llm_cfg(self.cfg, chat, resolved=self.profiles), instructions, user_text, **kw)
 
     def _dry_once(self, key: tuple) -> bool:
         """Dry run: True the first time `key` is seen in this process (then act), False afterwards."""
@@ -594,7 +595,7 @@ class ProactiveScheduler:
                 else:
                     log(f"[{chat}] (dry run) reminder #{rem['id']} would be rescheduled: {res.get('reason', '')}")
                 return "", "reschedule"
-        return llm.finish(lcfg, res.get("message") or "") or self._fallback_text(rem), "send"
+        return prompts.finish(lcfg, res.get("message") or "") or self._fallback_text(rem), "send"
 
     @staticmethod
     def _fallback_text(rem: dict) -> str:

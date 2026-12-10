@@ -15,13 +15,14 @@ from unittest.mock import MagicMock, patch
 
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-
 from fake_transport import fake_transport
 from helpers import close_panel_store, run_ui_js, temp_store
+
 from panel import agent_panel, chat_view
-from wxbot import config as wxcfg, emoji
-from wxbot.paths import ROOT
-from wxbot.pb import field, parse
+from wxbot import emoji
+from wxbot.core import config as wxcfg
+from wxbot.core.paths import ROOT
+from wxbot.core.pb import field, parse
 from wxbot.pipeline import Pipeline
 from wxbot.transport import NotReady
 from wxbot.transport.local import emoticon
@@ -83,7 +84,7 @@ class TestDownload(unittest.TestCase):
         st = {"md5": MD5_GIF, "cdn_url": "http://wxapp.tc.qq.com/cdn", "encrypt_url": "http://wxapp.tc.qq.com/enc",
               "aes_key": AES_HEX}
         with tempfile.TemporaryDirectory() as d, \
-                patch("wxbot.links.get_bytes", return_value=(_encrypt(GIF_1X1), "")) as gb:
+                patch("wxbot.infra.net.get_bytes", return_value=(_encrypt(GIF_1X1), "")) as gb:
             r = emoji.download_sticker(st, media_dir=d)
             self.assertEqual((r["format"], r["raw_len"]), ("gif", len(GIF_1X1)))
             self.assertEqual(gb.call_args.args[0], st["encrypt_url"])
@@ -97,7 +98,7 @@ class TestDownload(unittest.TestCase):
             return PNG_1X1, ""
 
         st = {"md5": MD5_GIF, "cdn_url": "http://x/cdn", "thumb_url": "http://x/thumb"}
-        with tempfile.TemporaryDirectory() as d, patch("wxbot.links.get_bytes", side_effect=fake_get):
+        with tempfile.TemporaryDirectory() as d, patch("wxbot.infra.net.get_bytes", side_effect=fake_get):
             r = emoji.download_sticker(st, media_dir=d)
             self.assertTrue(r["path"].endswith(f"emoji_{MD5_GIF}_thumb.png"))
             self.assertEqual(r["raw_len"], 0)
@@ -261,7 +262,7 @@ class TestPipelineEmojiFlow(unittest.TestCase):
 
             send_text.reset_mock()
             send_emoji.reset_mock()
-            with patch("wxbot.llm.reply", side_effect=fake_reply):
+            with patch("wxbot.prompts.reply", side_effect=fake_reply):
                 pipe._ingest("wxid_on", ev)
                 pipe._respond("wxid_on", [ev])
 
@@ -294,8 +295,8 @@ class TestPipelineEmojiFlow(unittest.TestCase):
         ev = self._ev("g@chatroom", is_group=True, sender="u1", sender_name="小明", type="emoji", reply="mention",
                       emoji={"md5": MD5_PNG, "emoji_type": 1})
         verdict = {"api": "decisions", "to": "group", "kind": "chat", "reply": True, "reason": "life_chat", "p": 0.9, "rule": "chat"}
-        with patch("wxbot.llm.judge", return_value=verdict) as judge, \
-                patch("wxbot.llm.reply", return_value="周一综合症犯了"):
+        with patch("wxbot.prompts.judge", return_value=verdict) as judge, \
+                patch("wxbot.prompts.reply", return_value="周一综合症犯了"):
             pipe._ingest("g@chatroom", ev)
             pipe._respond("g@chatroom", [ev])
         self.assertIn("不想上班", judge.call_args.args[2])

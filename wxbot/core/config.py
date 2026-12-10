@@ -13,7 +13,6 @@ from ai import registry as ai_registry
 from .log import log
 from .paths import ROOT
 
-
 _REPLACE_DICTS = {"location", "search_location"}
 CONFIG_LOCK = threading.RLock()
 _HHMM_RE = re.compile(r"^\s*(\d{1,2}):(\d{2})\s*$")
@@ -116,7 +115,7 @@ def chat_proactive_enabled(cfg, chat: str, resolved=None) -> bool:
 
 def plugin_global_cfg(cfg: dict, plugin_id: str) -> dict:
     """Global settings of `plugin_id`: the plugin's built-in defaults with `[plugins.<id>]` on top."""
-    from . import plugins
+    from .. import plugins
     p = plugins.get_plugin(plugin_id)
     return _merge(copy.deepcopy(p.defaults) if p else {}, (cfg.get("plugins") or {}).get(plugin_id) or {})
 
@@ -124,7 +123,7 @@ def plugin_global_cfg(cfg: dict, plugin_id: str) -> dict:
 def chat_attached_plugins(cfg: dict, chat: str, resolved=None) -> list[str]:
     """IDs in the chat's `[chat_profiles.<chat>.plugins]` table (a paused `false` still counts as attached):
     registered plugins in registry order, then unknown ones."""
-    from . import plugins
+    from .. import plugins
     ptbl = chat_profile(cfg, chat, resolved=resolved).get("plugins") or {}
     known = plugins.plugin_ids()
     return [p for p in known if p in ptbl] + sorted(p for p in ptbl if p not in known)
@@ -134,7 +133,7 @@ def chat_plugin_cfg(cfg, chat: str, plugin_id: str, resolved=None) -> dict:
     """Global plugin settings with the chat's `plugins.<id>` on top: `true`/`false` sets `enabled`, a table
     overrides keys (enabled unless it says otherwise). Not enabled when the plugin is not attached, or when it
     pushes and the chat is not proactive (a reply tool needs no 主动消息)."""
-    from . import plugins
+    from .. import plugins
     base = plugin_global_cfg(cfg, plugin_id)
     prof = chat_profile(cfg, chat, resolved=resolved)
     p = plugins.get_plugin(plugin_id)
@@ -211,7 +210,7 @@ def chat_summary_cfg(cfg, chat: str, resolved=None) -> dict:
 def chat_emoji_cfg(cfg, chat: str, resolved=None) -> dict:
     """Effective [emoji] config for `chat`: global [emoji] (with defaults) overridden by
     [chat_profiles.<chat>.emoji] (bool toggles `send_enabled`; dict overrides keys)."""
-    from .emoji import DEFAULTS as EMOJI_DEFAULTS
+    from ..emoji import DEFAULTS as EMOJI_DEFAULTS
     out = {**copy.deepcopy(EMOJI_DEFAULTS), **copy.deepcopy(cfg.get("emoji") or {})}
     prof = chat_profile(cfg, chat, resolved=resolved)
     val = prof.get("emoji")
@@ -310,7 +309,7 @@ def validate_config(cfg: dict) -> None:
 
     wc = cfg.get("wechat")
     if wc is not None:
-        from .transport.base import KINDS, validate_agent_wechat_url
+        from ..transport.base import KINDS, validate_agent_wechat_url
         if not isinstance(wc, dict):
             raise ValueError("[wechat] 必须是表")
         if wc.get("transport") is not None and wc["transport"] not in KINDS:
@@ -425,7 +424,7 @@ def validate_config(cfg: dict) -> None:
             if k in mem_cfg:
                 _check_num(mem_cfg[k], f"memory.{k}", lo=lo)
 
-    from . import plugins as _plugins
+    from .. import plugins as _plugins
     reg_plugins = {p.id: p for p in _plugins.list_plugins()}
 
     pro = cfg.get("proactive")

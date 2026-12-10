@@ -4,10 +4,11 @@ import re
 import subprocess
 import time
 
-from ...log import log
-from ...notify import notice
-from ..base import NotReady
-from . import channels_cdn
+from ...core.config import chat_llm_cfg
+from ...core.log import log
+from ...core.notify import notice
+from ..base import NotReady, chat_modes
+from . import channels_cdn, emoticon, source
 from .sender import NativeSender
 from .source import Source, list_chats
 
@@ -138,8 +139,6 @@ def _sync_stickers(get_cfg, store, source, is_chat_on):
     import os
 
     from ... import emoji as emoji_mod
-    from ...config import chat_llm_cfg
-    from . import emoticon
 
     def sig(p):
         try:
@@ -198,8 +197,7 @@ class LocalCli:
 
     def _account_dir(self) -> str:
         if self._acc is None:
-            from .source import account_dir
-            self._acc = account_dir()
+            self._acc = source.account_dir()  # looked up per call: tests stand in a fake account
         return self._acc
 
     def account_username(self) -> str:
@@ -235,13 +233,9 @@ class LocalCli:
             s.close()
 
     def sync_emoji(self, store, cfg, tag_limit, no_vision):
-        from ...config import chat_llm_cfg
-        from ..base import chat_modes
-        from . import emoticon
-        from .source import Contacts, load_keys
 
-        acc, keys = self._account_dir(), load_keys()
-        contacts = Contacts(acc, keys)
+        acc, keys = self._account_dir(), source.load_keys()
+        contacts = source.Contacts(acc, keys)
         contacts.reload(force=True)
         on_chats = {u for u, m in chat_modes(contacts, cfg).items() if store.is_on(u, m)}
         lcfg = None if no_vision else chat_llm_cfg(cfg, "")

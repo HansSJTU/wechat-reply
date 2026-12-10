@@ -11,8 +11,8 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from ..config import _check_num, _check_str_list, chat_plugin_cfg
-from ..log import log
+from ..core.config import _check_num, _check_str_list, chat_plugin_cfg
+from ..core.log import log
 from . import ProactivePlugin
 
 TZ_CN = ZoneInfo("Asia/Shanghai")

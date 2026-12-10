@@ -9,11 +9,13 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import ai
 from fake_http import json_response
 from helpers import run_ui_js
-from wxbot import maps, reply_steps
-from wxbot.store import Store
+
+import ai
+from wxbot import maps
+from wxbot.core.store import Store
+from wxbot.infra import reply_steps
 
 
 def live():

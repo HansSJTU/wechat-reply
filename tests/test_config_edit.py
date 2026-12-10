@@ -9,15 +9,16 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from helpers import close_panel_store, temp_store
+
 from panel import agent_panel
-from wxbot import config
+from wxbot.core import config
+from wxbot.core.paths import ROOT
+from wxbot.core.store import CONFIG_APPLIED_KEY, PROFILE_IDS_KEY, Store
 from wxbot.main import ConfigReloader
 from wxbot.memory import MemoryManager
-from wxbot.paths import ROOT
 from wxbot.pipeline import Pipeline
 from wxbot.scheduler import ProactiveScheduler
 from wxbot.transport.local.source import Source
-from wxbot.store import CONFIG_APPLIED_KEY, PROFILE_IDS_KEY, Store
 
 with open(os.path.join(ROOT, "config.toml"), encoding="utf-8") as _f:
     BASE_TOML = _f.read()
@@ -540,6 +541,7 @@ class TestWebConfigEditing(unittest.TestCase):
         from functools import partial
 
         from fake_http import request
+
         from panel.server import Handler
 
         _invoke = partial(request, Handler)

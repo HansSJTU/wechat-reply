@@ -8,13 +8,15 @@ import time
 
 from ai import usage
 
-from . import llm
-from .config import (chat_group_cfg, chat_llm_cfg, chat_members, chat_memory_enabled,
-                     chat_proactive_enabled, chat_quiet_hours, chat_timezone, resolve_chat_profiles)
-from .cron import Cron, CronError, build_rule as build_cron_rule
-from .log import log
-from .lunar import (calendar_table, in_quiet_hours, next_trigger_at, parse_local_iso,
-                    parse_lunar_iso, parse_lunar_parts, repeat_rule, solar_to_lunar)
+from .core import lunar
+from .core.config import (chat_group_cfg, chat_llm_cfg, chat_members, chat_memory_enabled, chat_proactive_enabled,
+                          chat_quiet_hours, chat_timezone, resolve_chat_profiles)
+from .core.cron import Cron, CronError
+from .core.cron import build_rule as build_cron_rule
+from .core.log import log
+from .core.lunar import (calendar_table, in_quiet_hours, next_trigger_at, parse_local_iso, parse_lunar_iso,
+                         parse_lunar_parts, repeat_rule, solar_to_lunar)
+from .infra import llm
 
 EXTRACT_SCHEMA = {
     "type": "object",
@@ -312,7 +314,7 @@ class MemoryManager:
             local_now = datetime.datetime.fromtimestamp(now, tz)
             ly, lm, ld, leap = solar_to_lunar(local_now.date())
             lunar_today = f"农历{ly}年{'闰' if leap else ''}{lm}月{ld}日"
-            wd = llm.WEEKDAYS[local_now.weekday()]
+            wd = lunar.WEEKDAYS[local_now.weekday()]
             rules.append("如果对方明确让你设置、修改或取消某个提醒，调用 manage_reminder 工具落库后再自然回复确认；"
                          f"换算相对时间必须以本会话当地时间（{tz.key}）为准"
                          f"（当前 {local_now:%Y-%m-%d %H:%M} 星期{wd}，{lunar_today}）。")

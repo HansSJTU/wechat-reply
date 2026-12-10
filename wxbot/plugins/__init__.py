@@ -1,5 +1,5 @@
 """Per-chat plugins: every module in `wxbot/plugins/` that defines `PLUGIN = SomePlugin()` is picked up here and
-wired into config validation (`wxbot/config.py`), the scheduler (`wxbot/scheduler.py`: polling, quiet hours,
+wired into config validation (`wxbot/core/config.py`), the scheduler (`wxbot/scheduler.py`: polling, quiet hours,
 daily caps, min gap, drafting, scheduled reminders) and the /agent panel (per-chat add / remove / configure /
 dry-run test). Global settings live in `[plugins.<id>]`, per-chat ones in `[chat_profiles.<chat>.plugins.<id>]`.
 
@@ -10,7 +10,7 @@ in data/skills are reply-tool plugins too (`_skills.py`): one per skill, listed 
 import importlib
 import pkgutil
 
-from ..config import chat_plugin_cfg
+from ..core.config import chat_plugin_cfg
 
 
 class ProactivePlugin:

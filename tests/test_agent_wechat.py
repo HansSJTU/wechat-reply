@@ -13,13 +13,21 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
-
 from fake_transport import fake_transport
 from helpers import MP4_BYTES
-from wxbot import config as wxcfg, transport
-from wxbot.store import Store
-from wxbot.transport import NotReady, agent_wechat as aw
-from wxbot.transport.agent_wechat import cli as aw_cli, client as aw_client, media as aw_media, messages as aw_messages, send as aw_send, transport as aw_transport
+
+from wxbot import transport
+from wxbot.core import config as wxcfg
+from wxbot.core.store import Store
+from wxbot.infra import runtime
+from wxbot.transport import NotReady
+from wxbot.transport import agent_wechat as aw
+from wxbot.transport.agent_wechat import cli as aw_cli
+from wxbot.transport.agent_wechat import client as aw_client
+from wxbot.transport.agent_wechat import media as aw_media
+from wxbot.transport.agent_wechat import messages as aw_messages
+from wxbot.transport.agent_wechat import send as aw_send
+from wxbot.transport.agent_wechat import transport as aw_transport
 from wxbot.transport.base import KINDS
 
 A = "acc1"
@@ -565,25 +573,24 @@ class TestRun(Base):
             ("GET", "/c/small"): Resp(content=mp4)}))
         data, asset = t.download("v1", "video", 1, max_bytes=1000)
         self.assertEqual((data, asset["id"]), (mp4, "small"))
-        from wxbot import sites
         fetch = t.finder_downloader({"message_id": "v1"})
-        with self.assertRaises(sites.TooLong):
+        with self.assertRaises(runtime.TooLong):
             fetch({"message_id": "v1", "duration": 900}, os.path.join(self.tmp.name, "v.mp4"),
                   {"channels": {"max_duration_seconds": 300}})
         out_mp4 = os.path.join(self.tmp.name, "chat_vid.mp4")
         # Channels video with understated card duration (30s) still gets ffprobe-checked and rejected
         with patch.object(aw_media, "_probe_duration", return_value=400.0):
-            with self.assertRaises(sites.TooLong):
+            with self.assertRaises(runtime.TooLong):
                 fetch({"message_id": "v1", "duration": 30}, out_mp4, {"channels": {"max_duration_seconds": 300}})
         self.assertFalse(os.path.exists(out_mp4))
         # Chat video (type 43) has no pre-download duration -> probed via ffprobe (unrounded) and skipped if unknown
         vfetch = t.video_downloader({"message_id": "v1"})
         with patch.object(aw_media, "_probe_duration", return_value=300.4):
-            with self.assertRaises(sites.TooLong):
+            with self.assertRaises(runtime.TooLong):
                 vfetch({"message_id": "v1"}, out_mp4, {"channels": {"max_duration_seconds": 300}})
         self.assertFalse(os.path.exists(out_mp4))
         with patch.object(aw_media, "_probe_duration", return_value=0.0):
-            with self.assertRaises(sites.Skipped):
+            with self.assertRaises(runtime.Skipped):
                 vfetch({"message_id": "v1"}, out_mp4, {"channels": {"max_duration_seconds": 300}})
         self.assertFalse(os.path.exists(out_mp4))
 
@@ -1265,10 +1272,10 @@ class TestParityAndStickers(Base):
         self.assertEqual((ev2["image_format"], ev2["image_is_thumbnail"]), ("jpg", False))
 
     def test_chat_video_duration_writeback_and_content_hash_cache(self):
-        from wxbot import channels, sites
+        from wxbot import channels
         from wxbot.pipeline import Pipeline
 
-        sites.MEDIA.clear()
+        runtime.MEDIA.clear()
         t = self.make(base_routes({
             ("GET", f"/accounts/{A}/messages/v_a/media"): Resp(body={"items": [
                 {"kind": "video", "variant": "original", "state": "available",
@@ -1315,7 +1322,7 @@ class TestParityAndStickers(Base):
         self.assertEqual((sm.call_count, got_ch), (1, ["视频号橘猫简介。", "视频号橘猫简介。"]))
 
         # Video cache key separates effective model, prompt, fps, and max_duration_seconds across chats
-        sites.MEDIA.clear()
+        runtime.MEDIA.clear()
         got_v = []
         cfgs = [
             {"models": {"video": {"use": "openrouter/bytedance-seed/seed-2.0-lite", "thinking": False}}},
@@ -1633,6 +1640,7 @@ class TestParityAndStickers(Base):
 
     def test_sync_stickers_saved_packs_and_cli(self):
         import hashlib
+
         from wxbot import emoji as emoji_mod
 
         gif_fav = b"GIF89a\x01\x00\x01\x00\x00\x00\x00;"
@@ -1706,7 +1714,9 @@ class TestParityAndStickers(Base):
         self.assertEqual(acct_calls_after - acct_calls_before, 1)
 
         # LocalCli pins account_dir() across account_username() + sync_emoji()
-        from wxbot.transport.local import emoticon as local_emo, source as local_src, transport as local_tr
+        from wxbot.transport.local import emoticon as local_emo
+        from wxbot.transport.local import source as local_src
+        from wxbot.transport.local import transport as local_tr
         local_cli = local_tr.LocalCli(cfg())
         fake_contacts = type("C", (), {"reload": lambda self, force=False: None, "resolve": lambda self, w: {}})()
         with patch.object(local_src, "account_dir", return_value="/tmp/wxid_local_1_dead") as ad, \
@@ -1812,6 +1822,7 @@ class TestParityAndStickers(Base):
     def test_coalescer_bare_media_array_pack_retry_error_and_local_unspaced_mention(self):
         import threading
         from types import SimpleNamespace
+
         from wxbot.transport.local.source import Source
 
         # 1. Coalescer marks idle atomically under lock so a trigger between exit and finally is never lost

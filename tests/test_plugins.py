@@ -9,12 +9,15 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from helpers import close_panel_store, run_ui_js, temp_store
+
 from panel import agent_panel
-from wxbot import config, plugins
-from wxbot.paths import ROOT
-from wxbot.plugins import ProactivePlugin, path as path_plugin
+from wxbot import plugins
+from wxbot.core import config
+from wxbot.core.paths import ROOT
+from wxbot.core.store import PROFILE_IDS_KEY, Store
+from wxbot.plugins import ProactivePlugin
+from wxbot.plugins import path as path_plugin
 from wxbot.scheduler import ProactiveScheduler
-from wxbot.store import PROFILE_IDS_KEY, Store
 
 TZ_NY = ZoneInfo("America/New_York")
 TZ_SH = ZoneInfo("Asia/Shanghai")
@@ -267,7 +270,7 @@ class TestPathPlugin(unittest.TestCase):
                 down = [_alert(301, 1, t1, "PATHAlert", "08:05 AM: JSQ-33 suspended due to signal problem."),
                         _alert(302, 1, t1, "PATHAlert", "08:05 AM: NWK-bound NWK-WTC trains suspended.")]
                 with patch("wxbot.plugins.path.fetch_path_alerts", return_value=down), \
-                     patch("wxbot.scheduler.llm.generate", side_effect=fake_gen):
+                     patch("wxbot.scheduler.prompts.generate", side_effect=fake_gen):
                     sched.tick_watchers(t1.timestamp())
                 self.assertEqual(sent, ["PATH 停运了。"])
 
@@ -276,7 +279,7 @@ class TestPathPlugin(unittest.TestCase):
                              _alert(302, 2, t2, "PATHAlert", "08:35 AM: NWK-WTC resuming normal service.", state="Closed")]
                 n = len(prompts)
                 with patch("wxbot.plugins.path.fetch_path_alerts", return_value=up), \
-                     patch("wxbot.scheduler.llm.generate", side_effect=fake_gen):
+                     patch("wxbot.scheduler.prompts.generate", side_effect=fake_gen):
                     sched.tick_watchers(t2.timestamp())
                 self.assertEqual(sent, ["PATH 停运了。", "PATH 已恢复正常。"])
                 self.assertEqual(len(prompts), n + 1)  # no all-clear drafted for the declined one
@@ -425,7 +428,7 @@ class TestPathPlugin(unittest.TestCase):
                 def fake_gen(lcfg, instructions, user_text, **kw):
                     seen_prompts.append((instructions, user_text))
                     if ("去曼哈顿" in user_text and "NWK-bound" in user_text) or ("回新泽西" in user_text and "WTC-bound" in user_text):
-                        return ""  # llm.generate's "" = [不回]
+                        return ""  # prompts.generate's "" = [不回]
                     return "PATH NWK-WTC 和 JSQ-33 线因信号故障停运，NJT 火车目前支持互认车票。"
 
                 # Inside morning commute hours (Tue 08:15 NY -> to_ny): an NJ-bound-only alert is declined
@@ -433,7 +436,7 @@ class TestPathPlugin(unittest.TestCase):
                 raw_nj_only = [_alert(7776, 500, t_on, "PATHAlert: Signal Failure",
                                       "08:15 AM: NWK-bound NWK-WTC trains suspended due to signal failure.")]
                 with patch("wxbot.plugins.path.fetch_path_alerts", return_value=raw_nj_only), \
-                     patch("wxbot.scheduler.llm.generate", side_effect=fake_gen):
+                     patch("wxbot.scheduler.prompts.generate", side_effect=fake_gen):
                     sched.tick_watchers(t_on.timestamp())
                 self.assertEqual(sent, [])
                 self.assertIn("只关心去曼哈顿方向", seen_prompts[0][0])
@@ -445,7 +448,7 @@ class TestPathPlugin(unittest.TestCase):
                 raw = [_alert(7777, 501, t_on2, "PATHAlert: Signal Failure",
                               "08:19 AM: NWK-WTC, JSQ-33 suspended due to signal failure at Journal Square. NJT Rail cross-honoring.")]
                 with patch("wxbot.plugins.path.fetch_path_alerts", return_value=raw), \
-                     patch("wxbot.scheduler.llm.generate", side_effect=fake_gen):
+                     patch("wxbot.scheduler.prompts.generate", side_effect=fake_gen):
                     sched.tick_watchers(t_on2.timestamp())
                 self.assertEqual(len(sent), 1)
                 self.assertEqual(sent[0][0], chat_commute)
@@ -461,7 +464,7 @@ class TestPathPlugin(unittest.TestCase):
                 ]
                 n_prompts = len(seen_prompts)
                 with patch("wxbot.plugins.path.fetch_path_alerts", return_value=raw_upd), \
-                     patch("wxbot.scheduler.llm.generate", side_effect=fake_gen):
+                     patch("wxbot.scheduler.prompts.generate", side_effect=fake_gen):
                     sched.tick_watchers(t_upd.timestamp())
                 self.assertEqual(len(seen_prompts), n_prompts + 1)
                 self.assertIn("both directions", seen_prompts[-1][1])
@@ -474,7 +477,7 @@ class TestPathPlugin(unittest.TestCase):
                     _alert(7779, 503, t_eve, "PATHAlert", "05:30 PM: JSQ-bound JSQ-33 trains suspended at 33 St."),
                 ]
                 with patch("wxbot.plugins.path.fetch_path_alerts", return_value=raw_eve), \
-                     patch("wxbot.scheduler.llm.generate", side_effect=fake_gen):
+                     patch("wxbot.scheduler.prompts.generate", side_effect=fake_gen):
                     sched.tick_watchers(t_eve.timestamp())
                 self.assertEqual(len(sent), 3)  # only the JSQ-bound one
                 self.assertIn("当前监控方向：回新泽西", seen_prompts[-1][1])
@@ -759,6 +762,7 @@ must(headerStatusHtml({{ ...live, bot_reload_error: "x" }}).includes("加载失�
         from functools import partial
 
         from fake_http import request
+
         from panel.server import Handler
 
         _invoke = partial(request, Handler)

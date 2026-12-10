@@ -15,10 +15,12 @@ from unittest.mock import patch
 
 from fake_transport import fake_transport
 from helpers import run_ui_js, temp_store
+
 from panel import agent_panel
-from wxbot import paths, plugins, skills
-from wxbot.config import chat_plugin_cfg, validate_config
-from wxbot.paths import ROOT
+from wxbot import plugins, skills
+from wxbot.core import paths
+from wxbot.core.config import chat_plugin_cfg, validate_config
+from wxbot.core.paths import ROOT
 from wxbot.pipeline import Pipeline
 
 CHAT = "wxid_family"
@@ -364,7 +366,7 @@ class TestSkillsPanel(SkillCase):
                 kw["tool_handlers"]["read_skill_file"](name="home-recipes", path="../x.md", offset=None)
             return "做红烧肉吧"
 
-        with patch("panel.agent_panel.llm.reply", side_effect=fake_reply):
+        with patch("panel.agent_panel.prompts.reply", side_effect=fake_reply):
             r = agent_panel.test_skill({"chat": "wxid_new", "name": "home-recipes", "text": "今晚吃什么"}, cfg=cfg)
         self.assertEqual(r["reply"], "做红烧肉吧")
         self.assertEqual([(c["tool"], c.get("chars"), "error" in c) for c in r["calls"]],
@@ -543,7 +545,7 @@ class TestSkillsInReplies(SkillCase):
             return "好的"
 
         now = int(time.time())
-        with patch("wxbot.pipeline.llm.reply", side_effect=fake_reply):
+        with patch("wxbot.pipeline.prompts.reply", side_effect=fake_reply):
             for i, chat in enumerate((CHAT, "wxid_other"), 1):
                 pipe.on_message({"chat": chat, "local_id": i, "time": now, "type": "text", "text": f"今晚吃什么 {i}",
                                  "is_group": False, "sender": chat, "sender_name": "甲", "reply": "always", "is_self": False})

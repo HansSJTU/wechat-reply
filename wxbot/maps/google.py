@@ -13,7 +13,7 @@ import httpx
 
 from ai import keys
 
-from .. import sources
+from ..infra import runtime
 from .common import COORD_RE, MODES, MapError, km, meters_between, minutes, num, scrub
 from .common import settings as _settings
 
@@ -83,7 +83,7 @@ def _post(url: str, body: dict, fields: str, timeout: float) -> dict:
     except ValueError:
         data = None
     if r.status_code == 200 and isinstance(data, dict):
-        sources.record(sources.SOURCES[ID])
+        runtime.record(ID)
         return data
     e = (data or {}).get("error") if isinstance(data, dict) else None
     e = e if isinstance(e, dict) else {}
@@ -94,7 +94,7 @@ def _post(url: str, body: dict, fields: str, timeout: float) -> dict:
         why = "Key 没有权限"
     if why:
         err = MapError(f"Google 地图 API Key 有问题：{why}（{reasons[0] if reasons else status}）")
-        sources.record(sources.SOURCES[ID], str(err))
+        runtime.record(ID, str(err))
         raise err
     msg = scrub(str(e.get("message") or ""), key)[:160]
     raise MapError(f"Google 地图接口出错：{status}" + (f"：{msg}" if msg else ""))

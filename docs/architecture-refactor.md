@@ -1,6 +1,6 @@
 # wxbot 架构重构方案（2026-12-10）
 
-> 修订：已并入 2026-12-10 三轮讨论定下的决定，见第 5 节。
+> 修订：已并入 2026-12-10 三轮讨论定下的决定，见第 5 节。第 1 步已完成，实际落地情况见第 6 节。
 
 ## 1. 现状：病根在哪
 
@@ -63,7 +63,7 @@ weblogin  maps  bili  zhihu  weibo  xhs  douban  douyin  toutiao  tencent_news
                · news · weather · market · path
  L3  readers   web(通用文章) · bili · zhihu · weibo · xhs · douban · douyin · toutiao · tencent_news · finder
  L2  media     video(压缩+视频模型) · images(识别+看图) · stickers(表情包文件/校验/打标) · docs · stt
- L1  infra     net(HTTP/SSRF/UA/cookie) · html(解析工具) · runtime(Cache/Steps/media 路径/原子写/健康记录)
+ L1  infra     net(HTTP/SSRF/UA/cookie) · markup(页面解析) · textutil(文本工具) · runtime(Cache/Steps/media 路径/原子写/健康记录)
                · llm(单轮调用/清洗) · reply_steps · weblogin(+web_login.m)
  L0  core      paths · log · notify · config(加载/合并/按聊天取值) · store · schema · lunar · cron · pb
      ai/       (已是独立底层包，不动)
@@ -80,7 +80,7 @@ weblogin  maps  bili  zhihu  weibo  xhs  douban  douyin  toutiao  tencent_news
 | 模块 | 放在 | 理由 |
 |---|---|---|
 | `llm.py` 的 `complete`、`structured`、`decide_predicates`、`_clean`、`MEMBERS_HEAD`、`members_note` | L1 `infra/llm.py` | 只依赖 `ai` 和 `log`；被 L2（看图、视频）、L3（B 站字幕）、L4（content、files、emoji、memory）调用。`members_note` 被 memory、pipeline、scheduler 共用 |
-| `llm.py` 的 `reply`、`generate`、`judge`、`summarize`、`build_input`、`finish`、`wechat_emoji`、`EMOJI_HINT`、`policy` 等 | L5 `app/chat.py` | 拼聊天历史、群聊裁判、微信表情替换，只有 pipeline 和 scheduler 用。`generate` 只有 scheduler 调用（插件拿到的是运行时传进来的 `scheduler.generate`，不是 import），而且依赖 `EMOJI_HINT` → `finish` → `wechat_emoji` 这一串，跟 `reply` 放在一起 |
+| `llm.py` 的 `reply`、`generate`、`judge`、`summarize`、`build_input`、`finish`、`wechat_emoji`、`EMOJI_HINT`、`policy` 等 | L5 `app/prompts.py` | 拼聊天历史、群聊裁判、微信表情替换，只有 pipeline 和 scheduler 用。`generate` 只有 scheduler 调用（插件拿到的是运行时传进来的 `scheduler.generate`，不是 import），而且依赖 `EMOJI_HINT` → `finish` → `wechat_emoji` 这一串，跟 `reply` 放在一起 |
 | `llm.WEEKDAYS` | 删掉 | 与 L0 的 `lunar.WEEKDAYS` 重复；`memory` 改用 `lunar.WEEKDAYS`（weather 已经在用） |
 | `reply_steps.py` | L1 | 只依赖 `paths`、`log` 和 `update_live`，跟 `Steps` 同属步骤追踪设施；L4 的工具和面板的 `chat_view` 都读它 |
 | `weblogin.py` + `web_login.m` | L1 | 只依赖 `paths`，被 L3 的 weibo、zhihu 调用 |
@@ -94,14 +94,14 @@ weblogin  maps  bili  zhihu  weibo  xhs  douban  douyin  toutiao  tencent_news
 wxbot/
   core/        paths.py log.py notify.py config.py store.py schema.py(Field / Configurable / Auth + 注册表)
                lunar.py cron.py pb.py
-  infra/       net.py html.py runtime.py llm.py reply_steps.py weblogin.py web_login.m
+  infra/       net.py markup.py textutil.py runtime.py llm.py reply_steps.py weblogin.py web_login.m
   media/       video.py images.py stickers.py docs.py stt.py
   readers/     __init__.py(Reader 协议 + Post 默认实现 + 注册表)  web.py  bili/  zhihu.py  weibo.py
                xhs.py  douban.py  douyin.py  toutiao.py  tencent_news.py  finder.py
   features/    __init__.py(ChatAttachable / ToolProvider / Pusher + 注册表)
                content.py(现 links 的编排部分)  files.py  emoji.py  memory.py  skills.py
                maps/(amap.py google.py common.py)  news.py  weather.py  market.py  path.py
-  app/         bootstrap.py main.py pipeline.py scheduler.py understand.py chat.py housekeeping.py
+  app/         bootstrap.py main.py pipeline.py scheduler.py understand.py prompts.py housekeeping.py
   transport/   (结构不变)
 ```
 
@@ -113,10 +113,10 @@ wxbot/
 
 | 现在 | 拆成 | 说明 |
 |---|---|---|
-| `sites.py` | `infra/html.py` + `infra/runtime.py` + `media/images.py`（看图）+ `readers/__init__.py`（Reader / Post） | 编排部分移到上层，`sites` 这个名字不再保留 |
+| `sites.py` | `infra/net.py` + `infra/markup.py` + `infra/textutil.py` + `infra/runtime.py` + `media/images.py`（看图）+ `readers/__init__.py`（Reader / Post） | 编排部分移到上层，`sites` 这个名字不再保留 |
 | `links.py` | `infra/net.py`（`_request`、`resolve_url`、`get_bytes`、`_public`、cookie）+ `readers/web.py`（通用文章抽取：`extract`、`_body`、公众号）+ `features/content.py`（fetch / describe / read_link 编排） | `net` 的 UA 不再反查 `sources`，改由各 Reader 把 `host → ua` 登记进 `net` 的注册表 |
 | `channels.py` | `media/video.py`（压缩、视频模型、内容缓存）+ `readers/finder.py`（视频号卡片） | 聊天视频走 `media/video` 加 transport 提供的下载函数，不再算到视频号头上 |
-| `llm.py` | `infra/llm.py`（通用单轮调用）+ `app/chat.py`（回复、裁判、群聊总结） | 见 2.1 的归属表 |
+| `llm.py` | `infra/llm.py`（通用单轮调用）+ `app/prompts.py`（回复、裁判、群聊总结） | 见 2.1 的归属表 |
 | `emoji.py` | `media/stickers.py`（文件、校验、打标）+ `features/emoji.py`（挑选、冷却、`send_sticker` 工具） | transport 只依赖前者 |
 
 ### 2.4 融合 1：按 `id` 关联的切片协议，取代 Source + ProactivePlugin + 多处注册
@@ -247,7 +247,7 @@ wxbot/
 
 | 步 | 内容 | 消掉什么 | 风险 / 工作量 |
 |---|---|---|---|
-| 1 | **分层测试**（先带白名单）+ `app/bootstrap.py`；拆 `sites` → `infra/html`、`infra/runtime`（含健康记录）；把 HTTP 从 `links` 抽到 `infra/net`，加 UA 注册表；`llm` 的通用部分 → `infra/llm`；`reply_steps`、`weblogin` → infra，`notify` → core | 爬虫和 `sites` 里 50 处延迟 `import links/channels` 的大部分；`sites↔links` 的环；各层 → `llm` 的反向依赖 | 低 / 中。纯搬家，行为不变 |
+| 1 | **分层测试**（先带白名单）+ `app/bootstrap.py`；拆 `sites` → `infra/markup`、`infra/textutil`、`infra/runtime`（含健康记录）；把 HTTP 从 `links` 抽到 `infra/net`，加 UA 注册表；`llm` 的通用部分 → `infra/llm`；`reply_steps`、`weblogin` → infra，`notify` → core | 爬虫和 `sites` 里 50 处延迟 `import links/channels` 的大部分；`sites↔links` 的环；各层 → `llm` 的反向依赖 | 低 / 中。纯搬家，行为不变 |
 | 2 | `media/`：`channels` 的引擎 → `media/video`，`sites.summarize_images` → `media/images`，表情包的存储、校验、打标 → `media/stickers`；视频号 → `readers/finder` | `sites→channels/llm`、爬虫→`channels`、transport→`emoji` / `channels` | 低 / 中。表情包拆分涉及 transport 的 8 处 import |
 | 3 | `readers/` 包、Reader 协议钩子、`Post` 的默认 `media_summary`；`links` 余下部分 → `readers/web` + `features/content` | `links` 里的 B 站、知乎特判，`extract_rain` 这种命名约定，140 行的 `describe` | 中 / 中。`describe` 的行为要靠现有测试兜住 |
 | 4 | `core/schema` + 声明式字段（带 `check` 钩子和 `bool_or_table`）；`validate_config`、面板保存、前端表单都改由它驱动；配置改成 `[links.<site>]` + `[video]` + `[links.finder]`，附一次性转换脚本 | `config→plugins/emoji/transport` 的环；配置维护三份；`sources.py` 的 `prefix` 认领逻辑 | 中 / 大。字段要逐个迁移，可以按配置段分批做；本机配置只需转 3 个键，测试约 15 个文件要改配置字典 |
@@ -290,3 +290,42 @@ wxbot/
 2. `llm.generate` 改放 L5 `app/chat.py`；`MEMBERS_HEAD`、`members_note` 改放 L1 `infra/llm.py`；`llm.WEEKDAYS` 与 `lunar.WEEKDAYS` 重复，直接删掉，memory 改用 `lunar.WEEKDAYS`。
 3. 分层测试把 `panel/` 按 L6 处理：可以往下 import L0–L5 和 transport，只禁止 `wxbot.transport.local`；`wxbot` 不得反向 import `panel`。
 4. 第 7 步同时把三个入口的 shebang 去掉 `--script`。
+
+## 6. 实施记录
+
+### 第 1 步（2026-12-10，分支 `refactor/layers-step1`）
+
+**做了什么**
+
+- `core/`：`paths`、`log`、`notify`、`config`、`store`、`lunar`、`cron`、`pb` 搬入。`paths.ROOT` 多上一层目录。
+- `infra/`：
+  - 从 `sites` 拆出 `net`（主机匹配、cookie、UA、`download_mp4`）、`markup`（`<meta>`、`strip_html`、`div_inner`、`js_object` 等）、`textutil`（`text_length`、`format_ts`、`format_size`、`sample_text`、`short_hash`）、`runtime`（`Steps`、`Cache`、大小上限、media 路径、原子写、live 文件）。
+  - 从 `links` 拆出 HTTP 底座（`_request`、`request_text` / `json`、`resolve_url`、`get_bytes`、SSRF 检查）进 `net`。
+  - 从 `llm` 拆出 `complete`、`structured`、`decide_predicates`、`_clean`、`members_note` 进 `infra/llm`。
+  - 健康记录（`record`、`tracking`、`forget_error`、`HEALTH_KEY`、`set_store`）从 `sources` 搬进 `runtime`，**改成按 id 传**（`runtime.record("files", …)`），因为 L1 不认识 `Source` 对象。
+  - `reply_steps`、`weblogin` 和 `web_login.m` 整体搬入。
+- `llm.py` 的剩余部分改名为 `prompts.py`（暂时平铺，第 3 步后随 `app/` 一起搬）。`llm.WEEKDAYS` 删掉，改用 `lunar.WEEKDAYS`。
+- `bootstrap.py`（暂时平铺）的 `load_all()` 把各站点 Reader 的 UA 表装进 `net.set_ua_lookup`。`monitor.py`（经 `main`）、`panel/server.py`、`tests/run.py` 都调用它；没调用就发请求会 `raise RuntimeError`。
+- `tests/test_layers.py`：分层规则和一份只减不增的白名单（每条注明哪一步消除它）。
+- 函数内的延迟 import 从 108 处降到 46 处，其余的都已提到顶层，或随模块搬家而消失。剩下的 46 处里：
+  - 有意保留的 26 处：`main`、`bootstrap` 的启动组装 20 处，transport 按运行时选实现 6 处（只有 local 才加载 frida）。
+  - 另外 20 处在白名单里，注明了由第 2–5 步消除：transport → `emoji` / `channels`、爬虫 → `links.extract`、`core.config` → `plugins` / `emoji` / `transport`、`bili` → `sources`。
+- 依赖环从 20 个模块缩到 12 个，剩下的靠 `core.config → plugins/emoji/transport`（第 4 步）、爬虫 → `links.extract`（第 3 步）、`bili → sources`（第 5 步）这几条边维持。
+
+**和原计划不同的命名**
+
+- `infra/html.py` 改叫 `markup.py`，文本工具另放 `textutil.py`：`html` 和标准库同名，代码里已有 7 个文件 import 标准库 `html`、8 处变量叫 `html`；`text` 更是有 150 处局部变量和参数。
+- `app/chat.py` 改叫 `app/prompts.py`：`chat` 是全库最常见的参数名（283 处），函数一带这个参数，模块名就会被遮住。
+- `sites.py` 暂时保留，只剩各站点共用的上层部分：`[links]` 设置（`DEFAULTS`、`settings()`，原在 `links`）、看图 / 视频简介、`Reader` / `Post`。第 3 步它变成 `readers/__init__.py`。
+
+**检查过的**
+
+- 560 个离线测试全过（含新增的 3 个分层测试）。
+- `ruff` 的 F 类检查全过。
+- `monitor.py --version` 和 `monitor.py transport` 正常。
+- 面板在 worktree 里起在 8799 端口，`/agent` 和几个 API 都返回 200；`?days=abc` 返回 400 JSON。
+- 正在运行的 bot 和面板（main 目录）没有动过。
+
+**一个要留意的坑**
+
+把函数内 import 提到顶层时，如果写成 `from .source import account_dir`，名字会在导入时绑死，测试再 patch 模块属性就失效了，而且读到了本机真实的微信账号目录（只读）。凡是测试会 patch 的名字，都改成经由模块访问（`source.account_dir()`）。

@@ -9,9 +9,9 @@ place is in mainland China and the call goes to 高德 or Google accordingly.
 """
 import re
 
-from ..config import chat_plugin_cfg, chat_profile
-from ..log import log
-from ..reply_steps import label, short
+from ..core.config import chat_plugin_cfg, chat_profile
+from ..core.log import log
+from ..infra.reply_steps import label, short
 from . import amap, google
 from .common import MODES, MapError
 

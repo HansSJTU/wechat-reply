@@ -19,9 +19,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import holidays
 import httpx
 
-from ..config import _check_hhmm, _check_num, _check_str_list, chat_plugin_cfg, chat_timezone
-from ..log import log_throttled
-from ..lunar import WEEKDAYS, parse_hhmm
+from ..core.config import _check_hhmm, _check_num, _check_str_list, chat_plugin_cfg, chat_timezone
+from ..core.log import log_throttled
+from ..core.lunar import WEEKDAYS, parse_hhmm
 from . import ProactivePlugin
 
 PATH_ALERTS_URL = "https://www.panynj.gov/bin/portauthority/alerts"

@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from wxbot import housekeeping
-from wxbot.paths import ROOT
+from wxbot.core.paths import ROOT
 
 
 class TestRotateLogs(unittest.TestCase):

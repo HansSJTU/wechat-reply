@@ -13,8 +13,8 @@ import sys
 import threading
 import time
 
-from .log import log
-from .paths import DATA
+from .core.log import log
+from .core.paths import DATA
 
 MEDIA = os.path.join(DATA, "media")
 DAY = 86400.0

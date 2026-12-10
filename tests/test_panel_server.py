@@ -13,8 +13,10 @@ from zoneinfo import ZoneInfo
 
 from fake_http import request
 from helpers import close_panel_store, isolate_keys, run_ui_js, temp_store
+
 from panel import server
-from wxbot.paths import ROOT
+from wxbot.core.paths import ROOT
+from wxbot.infra import runtime
 
 
 class PanelPageTest(unittest.TestCase):
@@ -420,11 +422,12 @@ class SourceQrEndpointsTest(unittest.TestCase):
 
     def test_qr_lifecycle_inline_svg_and_window_modes(self):
         from urllib.parse import unquote
+
         from ai import keys
         from wxbot import bili, sources, weibo
 
-        sources.set_store(self.st)
-        self.addCleanup(sources.set_store, None)
+        runtime.set_store(self.st)
+        self.addCleanup(runtime.set_store, None)
 
         # 1) Inline SVG mode (bili): start renders data-URL SVG, waiting doesn't write keys, ok saves + clears relogin
         bili_src = sources.get("bili")
@@ -497,7 +500,7 @@ class SourceQrEndpointsTest(unittest.TestCase):
         self.assertEqual((code, json.loads(raw), keys.get("weibo_cookie")),
                          (200, {"ok": True, "state": "canceled", "detail": "已关闭登录窗口"}, ""))
 
-        sources.record(wb_src, "登录已失效")
+        runtime.record(wb_src.id, "登录已失效")
         wb_cookie = "SUB=_2A25_WB_SECRET; SUBP=0033_WB_SECRET; SSOLoginState=1796088340"
 
         def fake_wb_poll(t):

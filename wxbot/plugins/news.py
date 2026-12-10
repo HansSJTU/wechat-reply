@@ -18,12 +18,12 @@ import httpx
 
 from ai import usage
 
-from .. import llm
-from ..config import _check_num, _check_str_list, chat_llm_cfg, chat_plugin_cfg, chat_quiet_hours, chat_timezone
-from ..log import log
+from ..core.config import _check_num, _check_str_list, chat_llm_cfg, chat_plugin_cfg, chat_quiet_hours, chat_timezone
+from ..core.log import log
+from ..core.lunar import day_start, in_quiet_hours
+from ..core.store import Store
+from ..infra import llm
 from . import ProactivePlugin
-from ..lunar import day_start, in_quiet_hours
-from ..store import Store
 
 UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"}
 HTML_TAG = re.compile(r"<[^>]+>")

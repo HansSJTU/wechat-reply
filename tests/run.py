@@ -15,9 +15,12 @@ sys.path.insert(0, ROOT)
 # Tests never write into the live bot's data/ (decision log, media, voice records): modules take their paths from
 # wxbot.paths.DATA when they are imported, so point it at a throwaway directory before any test module loads.
 _DATA = tempfile.TemporaryDirectory(prefix="wxbot-test-data-")
-from wxbot import paths  # noqa: E402
+from wxbot.core import paths  # noqa: E402
 
 paths.DATA = _DATA.name
+from wxbot import bootstrap  # noqa: E402
+
+bootstrap.load_all()  # as monitor.py and the panel do: the readers' User-Agents etc.
 
 
 def main():

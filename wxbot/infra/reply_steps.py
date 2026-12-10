@@ -9,7 +9,7 @@ came back (on hover). A tool without them still shows, as its name and first arg
 While the reply is being written its chain is in REPLY_LIVE ({chat: {since, at, steps}}), so the chat view shows a
 正在回复 bubble before anything is sent; once sent, progress() goes into the sent row's meta as `progress` (only when
 a tool ran or the model searched: a plain reply gets no chain) and the live entry goes. Steps have the shape of
-sites.Steps (name, start, end, state run|ok|bad, note) plus an optional tag and kind (its colour in the panel:
+runtime.Steps (name, start, end, state run|ok|bad, note) plus an optional tag and kind (its colour in the panel:
 map, skill, web, or any other word). Bookkeeping only: nothing here raises into the reply."""
 import inspect
 import json
@@ -19,9 +19,9 @@ from urllib.parse import urlparse
 
 import ai
 
-from . import sites
-from .log import log
-from .paths import DATA
+from ..core.log import log
+from ..core.paths import DATA
+from . import runtime
 
 REPLY_LIVE = os.path.join(DATA, "reply_live.json")
 LIVE_KEEP = 900  # an entry the bot left behind goes after this long (the bot also clears the file when it starts)
@@ -54,7 +54,7 @@ def clear() -> None:
 def _live(chat: str, entry: dict | None) -> None:
     """Set (entry) or drop (None) `chat`'s reply in REPLY_LIVE."""
     try:
-        sites.update_live(REPLY_LIVE, chat, entry, LIVE_KEEP)
+        runtime.update_live(REPLY_LIVE, chat, entry, LIVE_KEEP)
     except Exception as e:
         log(f"[{chat}] reply steps not kept: {type(e).__name__}: {e}")
 

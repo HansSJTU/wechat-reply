@@ -1,4 +1,4 @@
-"""A message's background reading reports its steps (sites.Steps) and a final note, shown as a chain in the
+"""A message's background reading reports its steps (runtime.Steps) and a final note, shown as a chain in the
 /agent chat view; a video over a cap is a skipped step, not a failure."""
 import json
 import os
@@ -8,10 +8,12 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-import ai
 from fake_http import json_response
 from helpers import MP4_BYTES, run_ui_js, temp_store
-from wxbot import bili, channels, links, sites, sources
+
+import ai
+from wxbot import bili, channels, links, sources
+from wxbot.infra import net, runtime
 from wxbot.pipeline import Pipeline
 
 URL = "https://www.bilibili.com/video/BV12g14zJE4e"
@@ -24,7 +26,7 @@ def run_describe(res, cfg=None, url=None):
     url = url or (URL if "bili" in res else XHS if "xhs" in res else "https://example.com/a")
     with patch.object(links, "fetch", return_value=res), patch.object(links, "summarize", return_value="一段简介。"):
         done = links.describe([url], {"model": "m"}, cfg or {}, lambda u, text, video_path=None: got.append(text),
-                              chat="c", local_id=1, steps=sites.Steps(saved.append))
+                              chat="c", local_id=1, steps=runtime.Steps(saved.append))
         deadline = time.time() + 5
         while (done and not done.wait(0.05)) or not (saved and saved[-1]["state"] != "running"):
             if time.time() > deadline:
@@ -39,7 +41,7 @@ def chain(pic):
 class TestSteps(unittest.TestCase):
     def test_each_step_is_timed(self):
         saved, now = [], [100.0]
-        steps = sites.Steps(saved.append, clock=lambda: now[0])
+        steps = runtime.Steps(saved.append, clock=lambda: now[0])
         steps.start("下载视频")
         now[0] = 112.4
         steps.start("视频理解")
@@ -55,7 +57,7 @@ class TestSteps(unittest.TestCase):
 
     def test_a_note_rides_on_the_running_step(self):
         saved, now = [], [10.0]
-        steps = sites.Steps(saved.append, clock=lambda: now[0])
+        steps = runtime.Steps(saved.append, clock=lambda: now[0])
         steps.note("nobody running")  # no step yet: nothing to note, nothing saved
         self.assertEqual(saved, [])
         steps.start("压缩视频")
@@ -69,36 +71,36 @@ class TestSteps(unittest.TestCase):
         steps.note("OpenRouter · bytedance-seed/seed-2.0-lite")
         steps.fail("OpenRouter HTTP 402: balance")  # a failure's reason replaces the note
         self.assertEqual(saved[-1]["steps"][1]["note"], "OpenRouter HTTP 402: balance")
-        sites.NO_STEPS.start("x")
-        sites.NO_STEPS.note("x")
-        sites.NO_STEPS.finish("y")
-        self.assertEqual(sites.NO_STEPS.steps, [])
+        runtime.NO_STEPS.start("x")
+        runtime.NO_STEPS.note("x")
+        runtime.NO_STEPS.finish("y")
+        self.assertEqual(runtime.NO_STEPS.steps, [])
 
     def test_a_step_skipped_at_once(self):
         saved = []
-        steps = sites.Steps(saved.append)
+        steps = runtime.Steps(saved.append)
         steps.start("读取链接")
         steps.skip("长视频不下载", name="下载视频")
         steps.finish("长视频不下载")
         self.assertEqual(chain(saved[-1]), [("读取链接", "ok"), ("下载视频", "skip")])
         self.assertEqual((saved[-1]["steps"][1]["note"], saved[-1]["state"]), ("长视频不下载", "done"))
         solo = []
-        sites.Steps(solo.append).skip("长视频不下载", name="下载视频")
+        runtime.Steps(solo.append).skip("长视频不下载", name="下载视频")
         self.assertEqual(len(solo), 1)
         self.assertEqual(chain(solo[0]), [("下载视频", "skip")])
 
     def test_length_header(self):
-        with self.assertRaises(sites.TooBig):
-            sites.check_length_header({"content-length": "80000000"}, 50_000_000)
+        with self.assertRaises(runtime.TooBig):
+            runtime.check_length_header({"content-length": "80000000"}, 50_000_000)
         for odd in ({"content-length": "123, 123"}, {"content-length": "abc"}, {}):
-            sites.check_length_header(odd, 50)  # left to the streaming check
-        sites.check_length_header({"content-length": "80000000"}, 0)  # no cap
+            runtime.check_length_header(odd, 50)  # left to the streaming check
+        runtime.check_length_header({"content-length": "80000000"}, 0)  # no cap
 
 
 class TestDescribeSteps(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        sites.MEDIA.clear()
+        runtime.MEDIA.clear()
 
     def test_long_bili_video_without_subtitles_says_why(self):
         res = {"url": URL, "title": "中国航展30年", "text": "", "bili": {"kind": "video", "duration": 370, "has_subtitles": False}}
@@ -115,7 +117,7 @@ class TestDescribeSteps(unittest.TestCase):
     def test_skipped_bili_video_has_one_reason(self):
         res = {"url": URL, "title": "t", "text": "", "bili": {"kind": "video", "duration": 60, "has_subtitles": False}}
         with patch.object(bili, "is_short_video_eligible", return_value=True), \
-             patch.object(bili, "summarize_short_video", side_effect=sites.TooBig(80_000_000, 50_000_000)):
+             patch.object(bili, "summarize_short_video", side_effect=runtime.TooBig(80_000_000, 50_000_000)):
             _, pic = run_describe(res)
         self.assertEqual(pic["note"], "视频没有处理：80 MB，超过下载上限 50 MB")  # not also "没能总结出内容"
 
@@ -140,9 +142,9 @@ class TestDescribeSteps(unittest.TestCase):
                                                               "video_urls": ["https://v.xhscdn.com/a.mp4"], "video_duration": 30}}
         # OpenRouter gets the downloaded copy inline (no CDN link); a small video has no 压缩视频 step
         with patch.object(channels.keys, "get", return_value="or-key"), \
-             patch.object(links, "get_bytes", return_value=(MP4_BYTES, "video/mp4")), \
+             patch.object(net, "get_bytes", return_value=(MP4_BYTES, "video/mp4")), \
              patch.object(channels.ai, "generate", return_value=SimpleNamespace(text="视频简介")) as ors, \
-             tempfile.TemporaryDirectory() as d, patch.object(sites, "DATA", d):
+             tempfile.TemporaryDirectory() as d, patch.object(runtime, "DATA", d):
             got, pic = run_describe(res, {"models": {"video": {"use": "openrouter/bytedance-seed/seed-2.0-lite"}}})
         self.assertEqual(got, ["视频简介"])
         self.assertEqual(chain(pic), [("读取链接", "ok"), ("下载视频", "ok"), ("视频理解", "ok")])
@@ -152,13 +154,13 @@ class TestDescribeSteps(unittest.TestCase):
         self.assertTrue(ors.call_args.args[3][0]["content"][0]["video_url"].startswith("data:video/mp4;base64,"))
 
         # Ark: the CDN link goes first; when Ark can't pull it, ✗ on that step and the local copy goes up
-        sites.MEDIA.clear()
+        runtime.MEDIA.clear()
         links._pages.clear()
         with patch.object(channels.keys, "get", return_value="ark-key"), \
-             patch.object(links, "get_bytes", return_value=(MP4_BYTES, "video/mp4")), \
+             patch.object(net, "get_bytes", return_value=(MP4_BYTES, "video/mp4")), \
              patch.object(channels.ai, "generate", side_effect=[RuntimeError("火山方舟 HTTP 400: no fetch"),
                                                                 SimpleNamespace(text="视频简介")]), \
-             tempfile.TemporaryDirectory() as d, patch.object(sites, "DATA", d):
+             tempfile.TemporaryDirectory() as d, patch.object(runtime, "DATA", d):
             got, pic = run_describe(res, {"models": {"video": {"use": "ark/doubao-seed-2-1-lite-260915"}}})
         self.assertEqual(chain(pic), [("读取链接", "ok"), ("下载视频", "ok"), ("视频理解（直链）", "bad"),
                                       ("视频理解", "ok")])
@@ -187,7 +189,7 @@ class TestDescribeSteps(unittest.TestCase):
 
 class TestVideoSteps(unittest.TestCase):
     def setUp(self):
-        sites.MEDIA.clear()
+        runtime.MEDIA.clear()
         keyed = patch.object(channels, "missing_key", return_value=False)  # not the real secrets file
         keyed.start()
         self.addCleanup(keyed.stop)
@@ -195,7 +197,7 @@ class TestVideoSteps(unittest.TestCase):
     def run_work(self, work, key):
         saved = []
         done = channels._in_background("videos", key, channels.settings({}), lambda s, p: None, work,
-                                       sites.Steps(saved.append))
+                                       runtime.Steps(saved.append))
         self.assertTrue(done.wait(5))
         return saved[-1]
 
@@ -213,23 +215,23 @@ class TestVideoSteps(unittest.TestCase):
         work.assert_not_called()  # nothing downloaded
         self.assertEqual(chain(pic), [("视频理解", "skip")])
         self.assertEqual((pic["state"], pic["note"]), ("done", "视频没有处理：没有配置视频理解的 API key"))
-        self.assertIsNone(sites.MEDIA.claim("vid:k3", 60, 60)[1])  # the claim was let go, nothing cached
+        self.assertIsNone(runtime.MEDIA.claim("vid:k3", 60, 60)[1])  # the claim was let go, nothing cached
 
     def test_too_long_is_a_skip_not_a_failure(self):
         def work():
-            raise sites.TooLong(900, 600)
+            raise runtime.TooLong(900, 600)
         pic = self.run_work(work, "vid:k2")
         self.assertEqual(chain(pic), [("下载视频", "skip")])
         self.assertEqual((pic["state"], pic["note"]), ("done", "视频没有处理：视频 900 秒，超过时长上限 600 秒"))
 
     def test_a_skip_is_not_a_source_failure(self):
         recorded = []
-        with patch.object(sources, "record", side_effect=lambda src, err="", url="": recorded.append(err)):
-            with self.assertRaises(sites.TooBig), sources.tracking("finder"):
-                raise sites.TooBig(1, 0)
-            with self.assertRaises(RuntimeError), sources.tracking("finder"):
+        with patch.object(runtime, "record", side_effect=lambda src, err="", url="": recorded.append(err)):
+            with self.assertRaises(runtime.TooBig), runtime.tracking("finder"):
+                raise runtime.TooBig(1, 0)
+            with self.assertRaises(RuntimeError), runtime.tracking("finder"):
                 raise RuntimeError("CDN HTTP 500")
-            with sources.tracking("finder"):
+            with runtime.tracking("finder"):
                 pass
         self.assertEqual(recorded, ["RuntimeError: CDN HTTP 500", ""])
 
@@ -246,9 +248,9 @@ class TestAttention(unittest.TestCase):
 
     def test_a_new_key_forgets_the_old_error(self):
         _, st = temp_store(self)
-        st.set_state(sources.HEALTH_KEY + "video", {"ok_at": 1, "error_at": 2, "error": "Ark HTTP 401"})
-        sources.forget_error(sources.SOURCES["video"], st)
-        self.assertEqual(st.get_state(sources.HEALTH_KEY + "video"), {"ok_at": 1})
+        st.set_state(runtime.HEALTH_KEY + "video", {"ok_at": 1, "error_at": 2, "error": "Ark HTTP 401"})
+        runtime.forget_error("video", st)
+        self.assertEqual(st.get_state(runtime.HEALTH_KEY + "video"), {"ok_at": 1})
 
 
 class TestErrorsAndChatView(unittest.TestCase):

@@ -24,9 +24,11 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from ai import usage
 
-from .log import log
-from .paths import DATA
+from .core.log import log
+from .core.paths import DATA
+from .core.pb import parse
 from .images import image_kind, normalize_image
+from .infra import llm, net, runtime
 
 MEDIA_DIR = os.path.join(DATA, "media")
 MD5_RE = re.compile(r"^[0-9a-f]{32}$")
@@ -112,8 +114,6 @@ def format_pack_desc(pack_name: str, caption: str) -> str:
 
 def decode_desc(desc_b64: str = "", emojiattr_b64: str = "") -> str:
     """Decode WeChat's base64 protobuf `desc` (localized caption map) or `emojiattr` field 1."""
-    from .pb import parse
-
     langs: dict[str, str] = {}
     try:
         for fn, wt, val in parse(base64.b64decode(desc_b64)):
@@ -191,8 +191,6 @@ def save_sticker_media(md5: str, data: bytes, media_dir: str | None = None, *, s
                        overwrite: bool = True) -> tuple[str, int, int]:
     """Normalize (WXGF -> JPEG) and save sticker bytes as `emoji_<md5><suffix>.<ext>`.
     Returns `(path, raw_len, emoji_type)`, or `("", 0, 0)` when `data` is empty or unsupported."""
-    from . import sites
-
     if not data:
         return "", 0, 0
     media_dir = media_dir or MEDIA_DIR
@@ -203,7 +201,7 @@ def save_sticker_media(md5: str, data: bytes, media_dir: str | None = None, *, s
     if not conv or kind not in IMAGE_EXTS:
         return "", 0, 0
     out = os.path.join(media_dir, f"emoji_{md5}{suffix}.{kind}")
-    sites.atomic_write(out, conv)
+    runtime.atomic_write(out, conv)
     return out, raw_len, (2 if kind == "gif" else 1)
 
 
@@ -212,8 +210,6 @@ def download_sticker(st: dict, media_dir: str = MEDIA_DIR, cfg=None) -> dict | N
     raw_len is the original file's length when the downloaded bytes match the MD5 (0 otherwise). The
     encrypted original is tried first since it can be verified; a thumbnail-only fallback is saved as
     emoji_<md5>_thumb.<ext> so it never stands in for the full file in the cache."""
-    from . import links
-
     md5 = st["md5"]
     if path := cached_media_path(md5, media_dir):
         with open(path, "rb") as f:
@@ -228,7 +224,7 @@ def download_sticker(st: dict, media_dir: str = MEDIA_DIR, cfg=None) -> dict | N
         if not url:
             continue
         try:
-            body, _ = links.get_bytes(url, max_bytes=int(s["max_bytes"]), timeout=float(s["download_timeout_seconds"]))
+            body, _ = net.get_bytes(url, max_bytes=int(s["max_bytes"]), timeout=float(s["download_timeout_seconds"]))
         except Exception as e:
             log(f"emoji {md5[:8]}: {origin} download failed: {type(e).__name__}: {e}")
             continue
@@ -312,8 +308,6 @@ def prepare_vision_image(path: str) -> tuple[str, bytes, bool] | None:
 def tag_sticker_image(path: str, llm_cfg: dict, cfg=None, *, official_desc: str = "",
                       attached_text: str = "") -> dict:
     """Describe one sticker image with Vision LLM -> `{summary, tags}`."""
-    from . import llm
-
     prep = prepare_vision_image(path)
     if not prep:
         raise RuntimeError(f"cannot prepare sticker image {os.path.basename(path)}")

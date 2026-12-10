@@ -17,16 +17,17 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pypdf
-
 from fake_transport import fake_transport
 from helpers import close_panel_store
-from wxbot import config as cfg_mod, docs, files, sites
-from wxbot.paths import ROOT
+
+from wxbot import docs, files
+from wxbot.core import config as cfg_mod
+from wxbot.core.paths import ROOT
+from wxbot.core.store import Store
+from wxbot.infra import llm, runtime
 from wxbot.pipeline import Pipeline
 from wxbot.transport.local.source import Source
-from wxbot.store import Store
 from wxbot.understand import format_file, understand
-
 
 # ---- Minimal in-code document fixture builders (100% offline) ---------------
 
@@ -639,7 +640,7 @@ class TestWeChatFiles(unittest.TestCase):
     def _run_describe(self, info, cfg=None, **kw):
         saved, got = [], []
         done = files.describe(info, {}, cfg or {}, lambda res, s: got.append((res, s)),
-                              steps=sites.Steps(saved.append), **kw)
+                              steps=runtime.Steps(saved.append), **kw)
         self.assertTrue(done.wait(5))
         pic = saved[-1]
         return [(s["name"], s["state"]) for s in pic["steps"]], pic, got
@@ -719,7 +720,6 @@ class TestWeChatFiles(unittest.TestCase):
             [("找到文件", "ok"), ("读取文件", "ok"), ("写简介", "bad")], "failed", 2, ""))
 
     def test_summarize_uses_link_summary_model_and_samples_long_text(self):
-        from wxbot import llm
 
         self.assertEqual(files.summarize({}, {"name": "a.pdf", "error": "bad"}), "")
         self.assertEqual(files.summarize({}, {"name": "a.pdf", "text": "   "}), "")
@@ -823,7 +823,7 @@ class TestWeChatFiles(unittest.TestCase):
                  "title": "contract.pdf", "file": dict(finfo), "is_group": False,
                  "sender": chat_on, "sender_name": "甲", "reply": "always", "is_self": False}
         with patch.object(files, "summarize", return_value="服务合同，总价 5 万元，2026 年底交付。"), \
-             patch("wxbot.pipeline.llm.reply", side_effect=fake_reply):
+             patch("wxbot.pipeline.prompts.reply", side_effect=fake_reply):
             pipe.on_message(ev_on)
             end = time.time() + 5.0
             while not sent and time.time() < end:
@@ -872,7 +872,7 @@ class TestWeChatFiles(unittest.TestCase):
         ev_spoof = {"chat": chat_spoof, "local_id": 3, "time": now, "type": "text",
                     "text": "[文件] contract.pdf", "is_group": False,
                     "sender": chat_spoof, "sender_name": "丙", "reply": "always", "is_self": False}
-        with patch("wxbot.pipeline.llm.reply", side_effect=lambda c, h, **kw: (spoof_tools.append(kw.get("tools")) or "ok")):
+        with patch("wxbot.pipeline.prompts.reply", side_effect=lambda c, h, **kw: (spoof_tools.append(kw.get("tools")) or "ok")):
             pipe.on_message(ev_spoof)
             end = time.time() + 3.0
             while not spoof_tools and time.time() < end:

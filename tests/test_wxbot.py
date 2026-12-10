@@ -13,15 +13,16 @@ from unittest.mock import MagicMock, patch
 from zoneinfo import ZoneInfo
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-
 from fake_http import json_response
 from fake_transport import fake_transport
-from wxbot import llm
-from wxbot.transport.local import wxcrypto
+
+from wxbot import prompts
+from wxbot.core.store import Store
+from wxbot.infra import llm
 from wxbot.pipeline import Pipeline
+from wxbot.transport.local import wxcrypto
 from wxbot.transport.local.sender import NativeSender, _image_complete
 from wxbot.transport.local.source import Source
-from wxbot.store import Store
 
 
 class TestWxCrypto(unittest.TestCase):
@@ -112,36 +113,36 @@ class TestLLM(unittest.TestCase):
     def test_clean_and_missing_image(self):
         self.assertEqual(llm._clean("今天晴 ([天气网](https://example.com))，**注意保暖**"), "今天晴，注意保暖")
         self.assertEqual(llm._clean("详见[公告](https://example.com/a)"), "详见公告")
-        self.assertIsNone(llm._image_part("/nonexistent/wxbot_deleted.jpg"))
-        inp = llm.build_input([{"role": "user", "text": "[图片]", "image_path": "/nonexistent/deleted.jpg"}], 3)
+        self.assertIsNone(prompts._image_part("/nonexistent/wxbot_deleted.jpg"))
+        inp = prompts.build_input([{"role": "user", "text": "[图片]", "image_path": "/nonexistent/deleted.jpg"}], 3)
         self.assertEqual(len(inp[0]["content"]), 1)
 
     def test_messages_carry_send_time_in_chat_timezone(self):
         t = 1765175520.0  # 2025-12-08 06:32 UTC
         hist = [{"role": "user", "text": "张三：在吗", "image_path": None, "time": t},
                 {"role": "assistant", "text": "在的", "image_path": None, "time": t + 60}]
-        inp = llm.build_input(hist, 3, ZoneInfo("Asia/Shanghai"))
+        inp = prompts.build_input(hist, 3, ZoneInfo("Asia/Shanghai"))
         self.assertEqual(inp[0]["content"][0]["text"], "[12-08 14:32] 张三：在吗")
         self.assertEqual(inp[1]["content"][0]["text"], "[12-08 14:33] 在的")
-        ny = llm.build_input(hist, 3, ZoneInfo("America/New_York"))  # the chat's zone, not the host's
+        ny = prompts.build_input(hist, 3, ZoneInfo("America/New_York"))  # the chat's zone, not the host's
         self.assertEqual(ny[0]["content"][0]["text"], "[12-08 01:32] 张三：在吗")
-        self.assertEqual(llm.build_input([{"role": "user", "text": "hi"}], 3)[0]["content"][0]["text"], "hi")
+        self.assertEqual(prompts.build_input([{"role": "user", "text": "hi"}], 3)[0]["content"][0]["text"], "hi")
         body = {"output": [{"type": "message", "content": [{"type": "output_text", "text": "[12-08 14:40] 八分钟前"}]}]}
         cfg = {"models": {"reply": {"use": "openai/gpt-6.2-sol"}}, "system_prompt": "x", "web_search": False}
         with patch("ai.keys.get", return_value="k"), patch("httpx.post", return_value=json_response(body)) as post:
-            self.assertEqual(llm.reply(cfg, hist), "八分钟前")  # a copied stamp is not sent
-            self.assertIn(llm.STAMP_NOTE, post.call_args.kwargs["json"]["instructions"])
+            self.assertEqual(prompts.reply(cfg, hist), "八分钟前")  # a copied stamp is not sent
+            self.assertIn(prompts.STAMP_NOTE, post.call_args.kwargs["json"]["instructions"])
 
     def test_wechat_emoji(self):
-        self.assertEqual(llm.wechat_emoji("好的👍🏻 哈哈😂❤️"), "好的[强] 哈哈[破涕为笑][爱心]")
-        self.assertEqual(llm.wechat_emoji("🤦‍♂️ 🙏🏽"), "[捂脸] [合十]")
-        self.assertEqual(llm.wechat_emoji("🚀 不变"), "🚀 不变")
+        self.assertEqual(prompts.wechat_emoji("好的👍🏻 哈哈😂❤️"), "好的[强] 哈哈[破涕为笑][爱心]")
+        self.assertEqual(prompts.wechat_emoji("🤦‍♂️ 🙏🏽"), "[捂脸] [合十]")
+        self.assertEqual(prompts.wechat_emoji("🚀 不变"), "🚀 不变")
         body = {"output": [{"type": "message", "content": [{"type": "output_text", "text": "辛苦了🙏"}]}]}
         cfg = {"models": {"reply": {"use": "openai/gpt-6.2-sol"}}, "system_prompt": "x", "web_search": False}
         with patch("ai.keys.get", return_value="k"), patch("httpx.post", return_value=json_response(body)) as post:
-            self.assertEqual(llm.reply(cfg, [{"role": "user", "text": "hi"}]), "辛苦了[合十]")
+            self.assertEqual(prompts.reply(cfg, [{"role": "user", "text": "hi"}]), "辛苦了[合十]")
             self.assertIn("[微笑]", post.call_args.kwargs["json"]["instructions"])
-            self.assertEqual(llm.reply({**cfg, "wechat_emoji": False}, [{"role": "user", "text": "hi"}]), "辛苦了🙏")
+            self.assertEqual(prompts.reply({**cfg, "wechat_emoji": False}, [{"role": "user", "text": "hi"}]), "辛苦了🙏")
 
     def test_decisions_policy_thresholds(self):
         def mock_post(to, kind, facts):
@@ -153,20 +154,20 @@ class TestLLM(unittest.TestCase):
         gcfg = {"judge_api": "decisions", "judge_prompt": "名字{names}", "names": ["助手"],
                 "reply_threshold": 0.75, "fact_thresholds": {"answerable": 0.4}, "voice_reply_threshold": 0.94}
         lcfg = {"timeout_seconds": 10, "models": {"decide": {"use": "openai/gpt-6-luna"}}}
-        zeros = {k: 0.0 for k in llm.FACTS}
+        zeros = {k: 0.0 for k in prompts.FACTS}
 
         # to=member always stays quiet even with high facts
         with patch("httpx.post", return_value=mock_post("member", "question", {**zeros, "answerable": 0.99, "unanswered": 0.99})), \
              patch("ai.keys.get", return_value="sk-test"):
-            d = llm.judge(lcfg, gcfg, "transcript")
+            d = prompts.judge(lcfg, gcfg, "transcript")
             self.assertFalse(d["reply"])
 
         # question with per-fact answerable=0.45 (>= 0.4) and unanswered=0.80 (>= 0.75) replies on text...
         qfacts = {**zeros, "answerable": 0.45, "unanswered": 0.80}
         with patch("httpx.post", return_value=mock_post("group", "question", qfacts)), \
              patch("ai.keys.get", return_value="sk-test"):
-            d_txt = llm.judge(lcfg, gcfg, "transcript", voice=False)
-            d_voice = llm.judge(lcfg, gcfg, "transcript", voice=True)
+            d_txt = prompts.judge(lcfg, gcfg, "transcript", voice=False)
+            d_voice = prompts.judge(lcfg, gcfg, "transcript", voice=True)
             self.assertTrue(d_txt["reply"] and d_txt["rule"] == "question")
             self.assertFalse(d_voice["reply"])  # voice requires >= 0.94
 
@@ -174,21 +175,21 @@ class TestLLM(unittest.TestCase):
         gcfg_default = {k: v for k, v in gcfg.items() if k != "voice_reply_threshold"}
         with patch("httpx.post", return_value=mock_post("group", "chat", {**zeros, "hot_topic": 0.94, "opening": 0.99})), \
              patch("ai.keys.get", return_value="sk-test"):
-            d_ok = llm.judge(lcfg, gcfg_default, "transcript", voice=True)
+            d_ok = prompts.judge(lcfg, gcfg_default, "transcript", voice=True)
             self.assertTrue(d_ok["reply"] and d_ok["th"] == 0.94)
         with patch("httpx.post", return_value=mock_post("group", "chat", {**zeros, "hot_topic": 0.93, "opening": 0.99})), \
              patch("ai.keys.get", return_value="sk-test"):
-            d_low = llm.judge(lcfg, gcfg_default, "transcript", voice=True)
+            d_low = prompts.judge(lcfg, gcfg_default, "transcript", voice=True)
             self.assertFalse(d_low["reply"])
 
         # chat with hot_topic=0.80 and something said triggers the topic rule; a bare "[OK]" in a stock chat does not
         with patch("httpx.post", return_value=mock_post("group", "chat", {**zeros, "hot_topic": 0.80, "opening": 0.9})), \
              patch("ai.keys.get", return_value="sk-test"):
-            d = llm.judge(lcfg, gcfg, "transcript")
+            d = prompts.judge(lcfg, gcfg, "transcript")
             self.assertTrue(d["reply"] and d["rule"] == "topic")
         with patch("httpx.post", return_value=mock_post("group", "chat", {**zeros, "hot_topic": 0.99, "opening": 0.2})), \
              patch("ai.keys.get", return_value="sk-test"):
-            d = llm.judge(lcfg, gcfg, "transcript")
+            d = prompts.judge(lcfg, gcfg, "transcript")
             self.assertEqual((d["reply"], d["rule"], d["p"]), (False, "topic", 0.2))
 
         # life-oriented chat triggers chat rule when life_chat and can_comment both meet thresholds;
@@ -197,64 +198,64 @@ class TestLLM(unittest.TestCase):
         lfacts = {**zeros, "life_chat": 0.72, "can_comment": 0.58, "opening": 0.9}
         with patch("httpx.post", return_value=mock_post("group", "chat", lfacts)), \
              patch("ai.keys.get", return_value="sk-test"):
-            d_txt = llm.judge(lcfg, gcfg_life, "transcript", voice=False)
-            d_voice = llm.judge(lcfg, gcfg_life, "transcript", voice=True)
+            d_txt = prompts.judge(lcfg, gcfg_life, "transcript", voice=False)
+            d_voice = prompts.judge(lcfg, gcfg_life, "transcript", voice=True)
             self.assertTrue(d_txt["reply"] and d_txt["rule"] == "chat")
             self.assertFalse(d_voice["reply"])
         with patch("httpx.post", return_value=mock_post("group", "chat", {**zeros, "life_chat": 0.90, "can_comment": 0.20})), \
              patch("ai.keys.get", return_value="sk-test"):
-            self.assertFalse(llm.judge(lcfg, gcfg_life, "transcript")["reply"])
+            self.assertFalse(prompts.judge(lcfg, gcfg_life, "transcript")["reply"])
         # a life chat that leaves no opening (people going back and forth) stays quiet
         with patch("httpx.post", return_value=mock_post("group", "chat", {**lfacts, "opening": 0.3})), \
              patch("ai.keys.get", return_value="sk-test"):
-            d = llm.judge(lcfg, gcfg_life, "transcript")
+            d = prompts.judge(lcfg, gcfg_life, "transcript")
             self.assertEqual((d["reply"], d["rule"], d["p"]), (False, "chat", 0.3))
         with patch("httpx.post", return_value=mock_post("member", "chat", {**zeros, "life_chat": 0.99, "can_comment": 0.99})), \
              patch("ai.keys.get", return_value="sk-test"):
-            self.assertFalse(llm.judge(lcfg, gcfg_life, "transcript")["reply"])
+            self.assertFalse(prompts.judge(lcfg, gcfg_life, "transcript")["reply"])
 
         # kind=other has no way, even on a hot topic; a no-way verdict has no weakest fact
         with patch("httpx.post", return_value=mock_post("group", "other", {**zeros, "hot_topic": 0.99})), \
              patch("ai.keys.get", return_value="sk-test"):
-            d = llm.judge(lcfg, gcfg, "transcript")
+            d = prompts.judge(lcfg, gcfg, "transcript")
             self.assertEqual((d["reply"], d["rule"], d["need"], d["p"], d["api"]), (False, None, [], None, "decisions"))
         # to=bot: only the bot way, which skips cooldowns in the pipeline
         with patch("httpx.post", return_value=mock_post("bot", "chat", {**zeros, "needs_response": 0.8, "hot_topic": 0.99})), \
              patch("ai.keys.get", return_value="sk-test"):
-            d = llm.judge(lcfg, gcfg, "transcript")
+            d = prompts.judge(lcfg, gcfg, "transcript")
             self.assertTrue(d["reply"] and d["rule"] == "bot" and d["need"] == ["needs_response"])
 
     def test_policy_table(self):
-        th = llm.thresholds({"reply_threshold": 0.75, "fact_thresholds": {"answerable": 0.4}})
+        th = prompts.thresholds({"reply_threshold": 0.75, "fact_thresholds": {"answerable": 0.4}})
         self.assertEqual((th["answerable"], th["hot_topic"]), (0.4, 0.75))
-        self.assertEqual(llm.thresholds({"fact_thresholds": {"answerable": 0.4}}, voice=True)["answerable"], 0.94)
-        self.assertEqual(llm.ways_for("member", "question"), [])
-        self.assertEqual(llm.ways_for("bot", "share"), ["bot"])
-        self.assertEqual(llm.ways_for("none", "chat"), ["topic", "chat"])
-        self.assertEqual(llm.ways_for("group", "other"), [])
-        zeros = {k: 0.0 for k in llm.FACTS}
+        self.assertEqual(prompts.thresholds({"fact_thresholds": {"answerable": 0.4}}, voice=True)["answerable"], 0.94)
+        self.assertEqual(prompts.ways_for("member", "question"), [])
+        self.assertEqual(prompts.ways_for("bot", "share"), ["bot"])
+        self.assertEqual(prompts.ways_for("none", "chat"), ["topic", "chat"])
+        self.assertEqual(prompts.ways_for("group", "other"), [])
+        zeros = {k: 0.0 for k in prompts.FACTS}
         # both chat ways pass: the one with the larger margin is the rule
         facts = {**zeros, "hot_topic": 0.8, "opening": 0.9, "life_chat": 0.95, "can_comment": 0.95}
-        self.assertEqual(llm.policy("group", "chat", facts, th), (True, "chat"))
+        self.assertEqual(prompts.policy("group", "chat", facts, th), (True, "chat"))
         # none passes: the closest one is still named, so the panel can show what was missing
-        self.assertEqual(llm.policy("group", "question", {**zeros, "answerable": 0.39, "unanswered": 0.9}, th),
+        self.assertEqual(prompts.policy("group", "question", {**zeros, "answerable": 0.39, "unanswered": 0.9}, th),
                          (False, "question"))
 
     def test_topics_fill_the_judge(self):
         """[group] topics reaches the judge prompt and the hot_topic fact; unset, the default list does."""
-        from wxbot.config import validate_config
+        from wxbot.core.config import validate_config
         seen = {}
         def decide(cfg, role, instructions, content, questions, timeout=None):
             seen.update(instructions=instructions, hot=questions["hot_topic"]["instructions"])
-            return {"to": {"choice": "group"}, "kind": {"choice": "chat"}, **{k: {"p": 0.0} for k in llm.FACTS}}
+            return {"to": {"choice": "group"}, "kind": {"choice": "chat"}, **{k: {"p": 0.0} for k in prompts.FACTS}}
         gcfg = {"judge_prompt": "聊{topics}时插话", "names": ["助手"], "topics": "足球、篮球"}
-        with patch("wxbot.llm.ai.decide", side_effect=decide):
-            llm.judge({}, gcfg, "transcript")
+        with patch("wxbot.prompts.ai.decide", side_effect=decide):
+            prompts.judge({}, gcfg, "transcript")
             self.assertIn("聊足球、篮球时插话", seen["instructions"])
             self.assertIn("足球、篮球", seen["hot"])
             self.assertNotIn("{topics}", seen["hot"])
-            llm.judge({}, {**gcfg, "topics": ""}, "transcript")
-            self.assertIn(llm.TOPICS, seen["hot"])
+            prompts.judge({}, {**gcfg, "topics": ""}, "transcript")
+            self.assertIn(prompts.TOPICS, seen["hot"])
         with self.assertRaisesRegex(ValueError, "group.topics 必须是非空字符串"):
             validate_config({"group": {"topics": " "}})
 
@@ -264,8 +265,8 @@ class TestLLM(unittest.TestCase):
                             ({"to": "bot", "kind": "chat", "reply": True, "reason": "x"}, (True, "bot")),
                             ({"to": "group", "kind": "share", "reply": True, "reason": "x"}, (True, "share")),
                             ({"to": "group", "kind": "chat", "reply": False, "reason": "x"}, (False, "chat"))]:
-            with patch("wxbot.llm.structured", return_value=model):
-                d = llm.judge({}, gcfg, "transcript")
+            with patch("wxbot.infra.llm.structured", return_value=model):
+                d = prompts.judge({}, gcfg, "transcript")
             self.assertEqual((d["reply"], d["rule"], d["api"]), (*want, "responses"))
 
 
@@ -302,7 +303,7 @@ class TestPipeline(unittest.TestCase):
                 st.add(chat, "user", "甲：包了饺子", at=t0, local_id=1, type="text")
                 st.add(chat, "user", "乙：点赞", at=t0 + 60, local_id=2, type="text")
                 seen = []
-                with patch("wxbot.pipeline.llm.summarize", side_effect=lambda l, s, tr, m, tz: seen.append(tr) or "1. 饺子"):
+                with patch("wxbot.pipeline.prompts.summarize", side_effect=lambda l, s, tr, m, tz: seen.append(tr) or "1. 饺子"):
                     pipe._summarize(chat, t0 + 120)
                 self.assertTrue(sent[-1][1].startswith("【聊天总结】00:39–00:40，"), sent[-1][1])
                 self.assertIn("[00:39] 甲：包了饺子", seen[0])
@@ -340,7 +341,7 @@ class TestPipeline(unittest.TestCase):
                 ev_q = {"chat": chat2, "local_id": 11, "time": now, "type": "text", "text": "今天天气",
                         "is_group": False, "sender": chat2, "sender_name": "友", "reply": "never", "is_self": False}
                 seen_hist = []
-                with patch("wxbot.pipeline.llm.reply", side_effect=lambda c, h, **kw: (seen_hist.append(h) or "晴")):
+                with patch("wxbot.pipeline.prompts.reply", side_effect=lambda c, h, **kw: (seen_hist.append(h) or "晴")):
                     pipe.on_message(ev_on)
                     pipe.on_message(ev_q)
                     end = time.time() + 3.0
@@ -368,7 +369,7 @@ class TestPipeline(unittest.TestCase):
                       "is_group": True, "sender": "wxid_aunt", "sender_name": "王芳（小姨）", "reply": "mention",
                       "is_self": False, "mentions_me": True, "at_others": False}
                 seen = []
-                with patch("wxbot.pipeline.llm.reply", side_effect=lambda c, h, **kw: (seen.append((h, kw)) or "不下")):
+                with patch("wxbot.pipeline.prompts.reply", side_effect=lambda c, h, **kw: (seen.append((h, kw)) or "不下")):
                     pipe.on_message(ev)
                     end = time.time() + 3.0
                     while not sent and time.time() < end:
@@ -398,7 +399,7 @@ class TestPipeline(unittest.TestCase):
                             "is_self": False, **kw}
 
                 ask = ev("u1", "@小助 去外婆家多久", t=now - 20, mentions_me=True, at_others=False)
-                with patch("wxbot.pipeline.llm.reply", return_value="你从哪儿出发？"):
+                with patch("wxbot.pipeline.prompts.reply", return_value="你从哪儿出发？"):
                     pipe.on_message(ask)
                     end = time.time() + 3.0
                     while not sent and time.time() < end:
@@ -476,7 +477,8 @@ class TestPipeline(unittest.TestCase):
     def test_understand_records_voice_stt_and_passes_terms(self):
         import json
 
-        from wxbot import stt, understand as und
+        from wxbot import stt
+        from wxbot import understand as und
         with tempfile.TemporaryDirectory() as d:
             stt_p, live_p = os.path.join(d, "voice_stt.jsonl"), os.path.join(d, "voice_stt_live.json")
             seen = {}
@@ -534,18 +536,18 @@ class TestPipeline(unittest.TestCase):
                       "_row_id": 99, "is_group": True}
                 # A share triggered by the "topic" rule (e.g. stock screenshot) must NOT be blocked by share_cooldown
                 verdict = {"api": "decisions", "to": "group", "kind": "share", "rule": "topic", "reply": True, "reason": "hot_topic"}
-                with patch("wxbot.pipeline.llm.judge", return_value=verdict), \
+                with patch("wxbot.pipeline.prompts.judge", return_value=verdict), \
                      patch.object(pipe, "_record"):
                     self.assertIsNotNone(pipe._judge(chat, [ev], [], now))
                 # Whereas a share triggered by the "share" rule IS blocked by share_cooldown
                 verdict_share = {"api": "decisions", "to": "group", "kind": "share", "rule": "share", "reply": True, "reason": "share"}
-                with patch("wxbot.pipeline.llm.judge", return_value=verdict_share), \
+                with patch("wxbot.pipeline.prompts.judge", return_value=verdict_share), \
                      patch.object(pipe, "_record"):
                     self.assertIsNone(pipe._judge(chat, [ev], [], now))
                 # The bot way (a message aimed at the bot) skips the cooldowns, whatever the kind
                 verdict_bot = {"api": "decisions", "to": "bot", "kind": "share", "rule": "bot", "reply": True, "reason": "b"}
                 pipe.cfg["group"]["cooldown_minutes"] = 30
-                with patch("wxbot.pipeline.llm.judge", return_value=verdict_bot), \
+                with patch("wxbot.pipeline.prompts.judge", return_value=verdict_bot), \
                      patch.object(pipe, "_record"):
                     self.assertIsNotNone(pipe._judge(chat, [ev], [], now))
             finally:

@@ -2,7 +2,7 @@
 import hashlib
 import re
 
-from ...config import is_group_chat
+from ...core.config import is_group_chat
 from ..base import QUOTED, TYPES, format_quoted_finder
 from .client import epoch
 

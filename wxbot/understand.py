@@ -7,9 +7,11 @@ import time
 
 from ai import usage
 
-from . import sites, stt
-from .log import log
-from .paths import DATA
+from . import emoji as emoji_mod
+from . import stt
+from .core.log import log
+from .core.paths import DATA
+from .infra import net, runtime, textutil
 
 # Every transcribed voice: final text, steps, optional candidates / meta (shown in the /agent chat view)
 VOICE_STT = os.path.join(DATA, "voice_stt.jsonl")
@@ -34,7 +36,7 @@ def format_file(info: dict, *, summary: str = "") -> str:
         meta.append(f"{slides} 页")
     elif (sheets := int(info.get("sheets") or 0)) > 0:
         meta.append(f"{sheets} 个工作表")
-    if (sz := sites.format_size(int(info.get("size") or 0))):
+    if (sz := textutil.format_size(int(info.get("size") or 0))):
         meta.append(sz)
     head = f"[文件] {name}（{'，'.join(meta)}）" if meta else f"[文件] {name}"
     brief = " ".join((summary or info.get("summary") or "").split())
@@ -84,7 +86,7 @@ def card_url(ev) -> str:
     if not url.startswith(("http://", "https://")):
         return ""
     at = ev.get("app_type")
-    if at in (4, 5) or (at in (33, 36) and sites.readable(url)):  # a Mini Program may point at a placeholder page
+    if at in (4, 5) or (at in (33, 36) and net.readable(url)):  # a Mini Program may point at a placeholder page
         return url
     return ""
 
@@ -95,7 +97,7 @@ VOICE_META = ("chat", "chat_name", "sender", "sender_name", "time", "voice_ms", 
 def _live(key: str, entry: dict | None) -> None:
     """Set (entry) or drop (None) one voice in VOICE_LIVE. Bookkeeping: never raises."""
     try:
-        sites.update_live(VOICE_LIVE, key, None if entry is None else {**entry, "at": time.time()}, VOICE_LIVE_KEEP)
+        runtime.update_live(VOICE_LIVE, key, None if entry is None else {**entry, "at": time.time()}, VOICE_LIVE_KEEP)
     except Exception as e:
         log(f"voice progress {key} not kept: {type(e).__name__}: {e}")
 
@@ -142,7 +144,6 @@ def understand(ev, cfg=None, terms=()):
         dur = int((ev.get("video") or {}).get("duration") or 0)
         return (f"[视频（{dur}秒）]" if dur else "[视频]"), None
     if kind == "emoji":
-        from . import emoji as emoji_mod
         return emoji_mod.display_text(ev.get("emoji")), None
     if kind == "app":
         if ev.get("quote"):

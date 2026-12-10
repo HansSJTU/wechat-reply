@@ -5,7 +5,9 @@ import unittest
 from unittest.mock import patch
 
 from helpers import JPEG_BYTES
-from wxbot import links, sites, toutiao
+
+from wxbot import links, toutiao
+from wxbot.infra import net, runtime
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 ARTICLE_INFO_JSON = open(os.path.join(FIXTURES, "toutiao_article_info.json"), encoding="utf-8").read()
@@ -17,7 +19,7 @@ WEITOUTIAO_SSR_HTML = open(os.path.join(FIXTURES, "toutiao_weitoutiao_ssr.html")
 class TestToutiaoParsingAndExtraction(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        sites.MEDIA.clear()
+        runtime.MEDIA.clear()
 
     def test_short_url_and_parse_url(self):
         self.assertTrue(toutiao.is_short_url("https://m.toutiao.com/is/iAbCdEf123/"))
@@ -85,13 +87,13 @@ class TestToutiaoParsingAndExtraction(unittest.TestCase):
 class TestToutiaoFetchDescribeAndSources(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        sites.MEDIA.clear()
+        runtime.MEDIA.clear()
 
     def test_short_link_resolves_and_fetches_article_info(self):
         short_url = "https://m.toutiao.com/is/iTestShort/"
         resolved = "https://www.toutiao.com/article/7713860968706785834/"
-        with patch.object(links, "resolve_url", return_value=resolved) as rs, \
-             patch.object(links, "request_text", return_value=("", 200, "application/json", ARTICLE_INFO_JSON)):
+        with patch.object(net, "resolve_url", return_value=resolved) as rs, \
+             patch.object(net, "request_text", return_value=("", 200, "application/json", ARTICLE_INFO_JSON)):
             res = links.fetch(short_url)
         rs.assert_called_once()
         self.assertEqual(res["title"], "多部门推动“人工智能+交通运输”典型应用场景落地")
@@ -104,8 +106,8 @@ class TestToutiaoFetchDescribeAndSources(unittest.TestCase):
     def test_video_post_returns_title_only_and_never_downloads(self):
         url = "https://www.toutiao.com/video/7690664555134861866/"
         got = []
-        with patch.object(links, "request_text", return_value=("", 200, "application/json", VIDEO_INFO_JSON)), \
-             patch.object(links, "get_bytes", side_effect=AssertionError("must not download video or cover")), \
+        with patch.object(net, "request_text", return_value=("", 200, "application/json", VIDEO_INFO_JSON)), \
+             patch.object(net, "get_bytes", side_effect=AssertionError("must not download video or cover")), \
              patch.object(links, "summarize") as sm:
             done = links.describe([url], {}, {}, lambda *a, **k: got.append(a))
             self.assertIsNotNone(done)
@@ -123,9 +125,9 @@ class TestToutiaoFetchDescribeAndSources(unittest.TestCase):
         # 1. Mostly-image 微头条 -> vision summary
         w_url = "https://www.toutiao.com/w/1810000000000001/"
         got_w = []
-        with patch.object(links, "request_text", return_value=(w_url, 200, "text/html", WEITOUTIAO_SSR_HTML)), \
-             patch.object(links, "get_bytes", return_value=(JPEG_BYTES, "image/jpeg")), \
-             patch("wxbot.llm.complete", return_value="清单包含帐篷、睡袋、防潮垫和营地灯。"):
+        with patch.object(net, "request_text", return_value=(w_url, 200, "text/html", WEITOUTIAO_SSR_HTML)), \
+             patch.object(net, "get_bytes", return_value=(JPEG_BYTES, "image/jpeg")), \
+             patch("wxbot.infra.llm.complete", return_value="清单包含帐篷、睡袋、防潮垫和营地灯。"):
             done = links.describe([w_url], {}, {}, lambda u, text: got_w.append((u, text)))
             self.assertIsNotNone(done)
             self.assertTrue(done.wait(5))
@@ -138,7 +140,7 @@ class TestToutiaoFetchDescribeAndSources(unittest.TestCase):
         # 2. Long text article with an image -> text summary only (no image download)
         a_url = "https://www.toutiao.com/article/7713844361796108800/"
         got_a = []
-        with patch.object(links, "request_text", side_effect=[
+        with patch.object(net, "request_text", side_effect=[
                 ("", 404, "application/json", ""),
                 (a_url, 200, "text/html", ARTICLE_SSR_HTML),
              ]), \

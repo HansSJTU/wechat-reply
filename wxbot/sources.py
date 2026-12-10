@@ -5,7 +5,6 @@
 keys starting with its `prefix`, or (neither) the keys no other plugin there claims; `switch` turns it on and off.
 Login sessions live in `secrets/keys.toml`, which the bot re-reads when it changes.
 """
-import contextlib
 import re
 import time
 from collections.abc import Callable
@@ -15,9 +14,8 @@ from urllib.parse import urlsplit
 from ai import keys
 
 from . import bili, douban, douyin, sites, tencent_news, toutiao, weibo, xhs, zhihu
-from .log import log
+from .infra import net, runtime
 
-HEALTH_KEY = "source_health:"   # + id in bot.db watcher_state: {ok_at, error_at, error, url} of the latest reads
 CHECK_KEY = "source_check:"     # + id: the last login check from the panel {ok, detail, at}
 
 
@@ -238,7 +236,7 @@ def for_url(url: str) -> Source | None:
     """The source a link belongs to (a general shortener like t.cn is not in any source's `hosts`;
     links.fetch checks again where it leads)."""
     host = urlsplit(url).hostname
-    return next((s for s in SOURCES.values() if s.hosts and sites.host_in(host, s.hosts)), None)
+    return next((s for s in SOURCES.values() if s.hosts and net.host_in(host, s.hosts)), None)
 
 
 class Off(Exception):
@@ -254,48 +252,6 @@ def blocked(url: str, cfg) -> str:
 def check_enabled(url: str, cfg) -> None:
     if off := blocked(url, cfg):
         raise Off(off)
-
-
-# ---- the latest reads (written by the bot) and login checks (run from the panel), shown in the panel ----
-
-_store = None
-
-
-def set_store(store) -> None:
-    global _store
-    _store = store
-
-
-def record(src: Source, error: str = "", url: str = "") -> None:
-    """Remember the latest success / failure of a source's reads, so the panel shows a cookie that stopped working.
-    A failing store is logged, never raised: bookkeeping must not break a read."""
-    if _store is None:  # the panel and tests read without the bot's store
-        return
-    try:
-        with _store.transaction():  # two reads finishing at once must not drop each other's word
-            cur = _store.get_state(HEALTH_KEY + src.id) or {}
-            cur.update({"error_at": time.time(), "error": error[:300], "url": url[:200]} if error else {"ok_at": time.time()})
-            _store.set_state(HEALTH_KEY + src.id, cur)
-    except Exception as e:
-        log(f"sources: record failed: {type(e).__name__}: {e}")
-
-
-class tracking(contextlib.ContextDecorator):
-    """`with tracking("finder"): ...` or `@tracking("video")`: record a source's work (a 视频号 download, an Ark
-    summary) as a success or failure; a video skipped on purpose (over a cap) is neither."""
-
-    def __init__(self, sid: str):
-        self.src = SOURCES[sid]
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, kind, e, tb):
-        if kind is None:
-            record(self.src)
-        elif issubclass(kind, Exception) and not issubclass(kind, sites.Skipped):
-            record(self.src, f"{kind.__name__}: {e}")
-        return False
 
 
 def check(src: Source, store) -> dict:
@@ -345,18 +301,8 @@ def _attention(src: Source, health: dict, last_check: dict | None, *, relogin: s
     return bool(bad) and max(bad) > max(good)
 
 
-def forget_error(src: Source, store) -> None:
-    """Login or key changed: the last read error was about the old one."""
-    with store.transaction():
-        health = store.get_state(HEALTH_KEY + src.id) or {}
-        if health.pop("error_at", None) is not None:
-            health.pop("error", None)
-            health.pop("url", None)
-            store.set_state(HEALTH_KEY + src.id, health)
-
-
 def descriptor(src: Source, cfg, store) -> dict:
-    health = store.get_state(HEALTH_KEY + src.id) or {}
+    health = store.get_state(runtime.HEALTH_KEY + src.id) or {}
     last_check = store.get_state(CHECK_KEY + src.id)
     relogin = src.relogin_needed(store) if src.relogin_needed else ""
     out = {

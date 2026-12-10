@@ -5,7 +5,8 @@ import os
 import unittest
 from unittest.mock import patch
 
-from wxbot import douban, links, sites
+from wxbot import douban, links
+from wxbot.infra import net
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 MOVIE_JSON = open(os.path.join(FIXTURES, "douban_movie_rexxar.json"), encoding="utf-8").read()
@@ -170,10 +171,10 @@ class TestDoubanFetch(unittest.TestCase):
                 return u, 200, "application/json", json.dumps(TOPIC_BUNDLE["comments"], ensure_ascii=False)
             return u, 200, "application/json", json.dumps(TOPIC_BUNDLE["topic"], ensure_ascii=False)
 
-        with patch.object(links, "request_text", side_effect=fake_req):
+        with patch.object(net, "request_text", side_effect=fake_req):
             res = links.fetch(url, {"links": {"douban_topic_replies": 2}})
         self.assertEqual(len(calls), 2)
-        self.assertEqual(calls[0][1], sites.UA_IOS)
+        self.assertEqual(calls[0][1], net.UA_IOS)
         self.assertIn("m.douban.com/group/topic/506776461/", calls[0][2])
         self.assertIn("热心组员A", res["text"])
         self.assertIn("热心组员B", res["text"])
@@ -194,10 +195,10 @@ class TestDoubanFetch(unittest.TestCase):
                 return u, 403, "application/json", "{}"
             return u, 200, "text/html", BOOK_HTML
 
-        with patch.object(links, "request_text", side_effect=fake_req):
+        with patch.object(net, "request_text", side_effect=fake_req):
             res = links.fetch(url)
         self.assertEqual(len(calls), 2)
-        self.assertEqual(calls[1][1], sites.UA_DESKTOP)
+        self.assertEqual(calls[1][1], net.UA_DESKTOP)
         self.assertEqual(calls[1][2], "https://www.douban.com/")
         self.assertEqual(res["title"], "城市漫步指南")
         _, read = links.tool([url], {})
@@ -207,14 +208,14 @@ class TestDoubanFetch(unittest.TestCase):
 
     def test_fetch_404_and_sec_wall_errors(self):
         url = "https://movie.douban.com/subject/1292052/"
-        with patch.object(links, "request_text", side_effect=[
+        with patch.object(net, "request_text", side_effect=[
             ("https://m.douban.com/rexxar/api/v2/movie/1292052", 403, "text/html", ""),
             ("https://sec.douban.com/c?r=x", 200, "text/html", SEC_WALL_HTML),
         ]):
             self.assertIn("安全检测", links.fetch(url)["error"])
 
         url404 = "https://movie.douban.com/subject/99999999/"
-        with patch.object(links, "request_text", return_value=(url404, 404, "application/json", "{}")):
+        with patch.object(net, "request_text", return_value=(url404, 404, "application/json", "{}")):
             self.assertIn("不存在或已被删除", links.fetch(url404)["error"])
 
 

@@ -6,6 +6,8 @@ from zoneinfo import ZoneInfo
 
 from lunar_python import Lunar, LunarMonth, LunarYear, Solar
 
+from .cron import Cron, CronError
+
 WEEKDAYS = "一二三四五六日"
 
 
@@ -174,7 +176,6 @@ def next_trigger_at(rule: dict | None, calendar_type: str, tz: ZoneInfo, after_t
         return None
     rtype = rule.get("type")
     if rtype == "cron":  # always solar wall-clock in the chat timezone
-        from .cron import Cron, CronError
         try:
             return Cron(str(rule.get("expr") or "")).next_after(after_ts, tz)
         except CronError:

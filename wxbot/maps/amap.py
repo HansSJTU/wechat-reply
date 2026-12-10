@@ -9,7 +9,7 @@ import httpx
 
 from ai import keys
 
-from .. import sources
+from ..infra import runtime
 from .common import COORD_RE, MODES, MapError, km, minutes, scrub
 from .common import settings as _settings
 
@@ -68,9 +68,9 @@ def _get(path: str, params: dict, timeout: float) -> dict:
         why = _KEY_ERRORS.get(info)
         err = MapError(f"高德 API Key 有问题：{why}（{info}）" if why else f"高德接口出错：{info}")
         if why:
-            sources.record(sources.SOURCES[ID], str(err))
+            runtime.record(ID, str(err))
         raise err
-    sources.record(sources.SOURCES[ID])
+    runtime.record(ID)
     return data
 
 

@@ -22,10 +22,11 @@ from collections.abc import Callable
 from typing import Protocol
 from urllib.parse import urlsplit
 
-from ..config import is_group_chat
+from ..core.config import is_group_chat
+from ..core.log import log
+from ..core.paths import DATA
 from ..images import image_kind, normalize_image
-from ..log import log
-from ..paths import DATA
+from ..infra.runtime import atomic_write
 
 KINDS = ("agent-wechat", "local")
 DEFAULT_KIND = "agent-wechat"
@@ -279,8 +280,6 @@ def silk_to_wav(data: bytes, out: str) -> None:
 
 def save_chat_image(img: bytes, stem: str, origin: str) -> dict:
     """Convert WXGF to JPEG if needed, write atomically under data/media/, and return the event image fields."""
-    from ..sites import atomic_write
-
     conv, kind = normalize_image(img)
     if conv:
         img = conv

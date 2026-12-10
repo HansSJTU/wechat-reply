@@ -19,12 +19,13 @@ from urllib.parse import parse_qs
 
 import zstandard
 
-from ... import emoji as emoji_mod, sources
-from ...config import is_group_chat
+from ... import emoji as emoji_mod
+from ... import sources
+from ...core.config import is_group_chat
+from ...core.log import log
+from ...core.paths import ROOT
 from ...images import image_kind
-from ...log import log
-from ...paths import ROOT
-from ..base import (BaseContacts, QUOTED, Refused, TYPES, Watch, build_with_retry, chat_directory_rows, deliver_event,
+from ..base import (QUOTED, TYPES, BaseContacts, Refused, Watch, build_with_retry, chat_directory_rows, deliver_event,
                     ensure_media_dir, format_quoted_finder, print_chat_list, save_chat_image, silk_to_wav,
                     voice_wav_path)
 from .livedb import LiveDB

@@ -6,7 +6,9 @@ import unittest
 from unittest.mock import patch
 
 from helpers import JPEG_BYTES
-from wxbot import links, sites, tencent_news
+
+from wxbot import links, tencent_news
+from wxbot.infra import markup, net, runtime
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 ARTICLE_RAIN_HTML = open(os.path.join(FIXTURES, "tencent_news_article_rain.html"), encoding="utf-8").read()
@@ -21,7 +23,7 @@ def _rain_html(data: dict) -> str:
 class TestTencentNewsParsingAndExtraction(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        sites.MEDIA.clear()
+        runtime.MEDIA.clear()
 
     def test_host_and_parse_url(self):
         cases = (
@@ -108,19 +110,19 @@ class TestTencentNewsParsingAndExtraction(unittest.TestCase):
             tencent_news.extract_rain("https://news.qq.com/rain/a/20261122A0000000", _rain_html({"cms_id": "20261122A0000000", "isDeleted": 1}))
         with self.assertRaisesRegex(RuntimeError, "不存在或已被删除"):
             tencent_news.extract_rain("https://h5.news.qq.com/static/babyhome.htm", "<title>404 您访问的页面找不到了_腾讯网</title>")
-        self.assertEqual(sites.ld_json('<script type="application/ld+json">{bad</script><script type="application/ld+json">{"@type":"NewsArticle"}</script>'),
+        self.assertEqual(markup.ld_json('<script type="application/ld+json">{bad</script><script type="application/ld+json">{"@type":"NewsArticle"}</script>'),
                          {"@type": "NewsArticle"})
-        self.assertEqual(sites.ld_json("<html></html>"), {})
+        self.assertEqual(markup.ld_json("<html></html>"), {})
 
 
 class TestTencentNewsFetchDescribeAndSources(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        sites.MEDIA.clear()
+        runtime.MEDIA.clear()
 
     def test_fetch_article_and_topic_rain_endpoint(self):
         art_url = "https://view.inews.qq.com/a/20261201A04LQM00?shareto=wx&foo=bar"
-        with patch.object(links, "request_text", return_value=(
+        with patch.object(net, "request_text", return_value=(
             "https://news.qq.com/rain/a/20261201A04LQM00", 200, "text/html", ARTICLE_RAIN_HTML,
         )) as req:
             res = links.fetch(art_url)
@@ -132,7 +134,7 @@ class TestTencentNewsFetchDescribeAndSources(unittest.TestCase):
         self.assertNotIn("tencent", out)
 
         topic_url = "https://view.inews.qq.com/a/UTR2026113031376300"
-        with patch.object(links, "request_text", return_value=(
+        with patch.object(net, "request_text", return_value=(
             "https://news.qq.com/rain/a/UTR2026113031376300", 200, "text/html", TOPIC_RAIN_HTML,
         )) as req2:
             res2 = links.fetch(topic_url)
@@ -144,10 +146,10 @@ class TestTencentNewsFetchDescribeAndSources(unittest.TestCase):
         # 1. Video with description: summarizes description text, never downloads video or cover
         url = "https://view.inews.qq.com/a/20261201V05OLU00?shareto=wx"
         got = []
-        with patch.object(links, "request_text", return_value=(
+        with patch.object(net, "request_text", return_value=(
                 "https://news.qq.com/rain/a/20261201V05OLU00", 200, "text/html", VIDEO_RAIN_HTML,
              )), \
-             patch.object(links, "get_bytes", side_effect=AssertionError("must not download video or cover")), \
+             patch.object(net, "get_bytes", side_effect=AssertionError("must not download video or cover")), \
              patch.object(links, "summarize", return_value="祁连山保护区红外相机拍到雪豹母子一家三口。"):
             done = links.describe([url], {}, {}, lambda *a, **k: got.append(a))
             self.assertIsNotNone(done)
@@ -170,8 +172,8 @@ class TestTencentNewsFetchDescribeAndSources(unittest.TestCase):
             "originAttribute": {"VIDEO_0": {"duration": "00:31"}},
         })
         got2 = []
-        with patch.object(links, "request_text", return_value=(v2_url, 200, "text/html", v2_html)), \
-             patch.object(links, "get_bytes", side_effect=AssertionError("must not download video or cover")), \
+        with patch.object(net, "request_text", return_value=(v2_url, 200, "text/html", v2_html)), \
+             patch.object(net, "get_bytes", side_effect=AssertionError("must not download video or cover")), \
              patch.object(links, "summarize") as sm:
             done2 = links.describe([v2_url], {}, {}, lambda *a, **k: got2.append(a))
             self.assertTrue(done2.wait(5))
@@ -202,9 +204,9 @@ class TestTencentNewsFetchDescribeAndSources(unittest.TestCase):
             return JPEG_BYTES, "image/jpeg"
 
         got_img = []
-        with patch.object(links, "request_text", return_value=("https://news.qq.com/rain/a/20261201A0999900", 200, "text/html", img_html)), \
-             patch.object(links, "get_bytes", side_effect=fake_get_bytes), \
-             patch("wxbot.llm.complete", return_value="长图按时间线梳理了今年三项关键芯片与大模型突破。"):
+        with patch.object(net, "request_text", return_value=("https://news.qq.com/rain/a/20261201A0999900", 200, "text/html", img_html)), \
+             patch.object(net, "get_bytes", side_effect=fake_get_bytes), \
+             patch("wxbot.infra.llm.complete", return_value="长图按时间线梳理了今年三项关键芯片与大模型突破。"):
             done = links.describe([img_url], {}, {}, lambda u, text: got_img.append((u, text)))
             self.assertIsNotNone(done)
             self.assertTrue(done.wait(5))
@@ -221,7 +223,7 @@ class TestTencentNewsFetchDescribeAndSources(unittest.TestCase):
         # 2. Prose article with inline image -> text summary only
         prose_url = "https://news.qq.com/rain/a/20261201A04LQM00"
         got_prose = []
-        with patch.object(links, "request_text", return_value=(prose_url, 200, "text/html", ARTICLE_RAIN_HTML)), \
+        with patch.object(net, "request_text", return_value=(prose_url, 200, "text/html", ARTICLE_RAIN_HTML)), \
              patch.object(tencent_news, "summarize_images", side_effect=AssertionError("should not summarize decorative images")), \
              patch.object(links, "summarize", return_value="长江-1000A国产发动机验证取得新进展，C919距换装国产动力更近一步。"):
             done = links.describe([prose_url], {}, {}, lambda u, text: got_prose.append((u, text)))

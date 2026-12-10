@@ -4,7 +4,7 @@ Desktop `www.toutiao.com/article/<id>` serves an obfuscated JS acrawler challeng
 whereas mobile endpoints work anonymously without cookies:
   - `m.toutiao.com/i<id>/info/` returns structured JSON (title, source, publish_time, HTML content, video metadata).
   - `m.toutiao.com/article|w|video/<id>/` returns SSR HTML embedding URL-encoded `<script id="RENDER_DATA">`.
-  - `m.toutiao.com/is/<code>` short links resolve via HTTP 302 (`links.resolve_url`).
+  - `m.toutiao.com/is/<code>` short links resolve via HTTP 302 (`net.resolve_url`).
 
 Videos report title + description only (never downloaded). Images go through `sites.summarize_images` only when
 the post is mostly images (`body_length(text) < toutiao_image_text_threshold`, default 200 chars).
@@ -14,8 +14,10 @@ import re
 from urllib.parse import parse_qs, urlsplit
 
 from . import sites
-from .log import log
-from .sites import UA_IOS, https, meta
+from .core.log import log
+from .infra import markup, net, runtime, textutil
+from .infra.markup import meta
+from .infra.net import UA_IOS, https
 
 TOUTIAO_HOSTS = ("toutiao.com",)
 _SHORT_PATH_RE = re.compile(r"^/is/[0-9A-Za-z_-]+/?$")
@@ -39,7 +41,7 @@ def is_short_url(url: str | None) -> bool:
         p = urlsplit((url or "").strip())
     except ValueError:
         return False
-    return p.scheme in ("http", "https") and sites.host_in(p.hostname, TOUTIAO_HOSTS) and bool(_SHORT_PATH_RE.match(p.path or ""))
+    return p.scheme in ("http", "https") and net.host_in(p.hostname, TOUTIAO_HOSTS) and bool(_SHORT_PATH_RE.match(p.path or ""))
 
 
 def parse_url(url: str) -> dict | None:
@@ -49,7 +51,7 @@ def parse_url(url: str) -> dict | None:
     except ValueError:
         return None
     host = (p.hostname or "").lower().rstrip(".")
-    if not sites.host_in(host, TOUTIAO_HOSTS):
+    if not net.host_in(host, TOUTIAO_HOSTS):
         return None
     path = p.path or ""
     if _SHORT_PATH_RE.match(path):
@@ -85,7 +87,7 @@ def _clean_html(fragment: str) -> str:
     if not fragment:
         return ""
     s = _VIDEO_BOX_RE.sub(" ", fragment)
-    text = sites.squeeze_lines(sites.strip_html(s))
+    text = markup.squeeze_lines(markup.strip_html(s))
     lines = [ln for ln in text.splitlines() if ln.strip() != "视频加载中..."]
     return "\n".join(lines).strip()
 
@@ -151,7 +153,7 @@ def _build_result(url: str, data: dict, info: dict, *, seo: dict | None = None, 
         _pick_val(muser, "screen_name", "screenName", "name")
         or _pick_val(data, "detail_source", "detailSource", "source")
     ).strip()
-    date = sites.format_ts(_pick_val(data, "publish_time", "publishTime", "create_time", "createTime") or seo.get("publishTime"))
+    date = textutil.format_ts(_pick_val(data, "publish_time", "publishTime", "create_time", "createTime") or seo.get("publishTime"))
     raw_content = str(_pick_val(data, "content", "rich_content", "richContent") or "")
     text = _clean_html(raw_content)
     abstract = _clean_desc(str(_pick_val(data, "abstract", "summary") or seo.get("abstract") or ""))
@@ -210,7 +212,7 @@ def extract_info_json(url: str, payload: dict, info: dict | None = None) -> dict
 
 
 def _parse_render_data(page: str) -> dict | None:
-    return sites.render_data(page) or sites.js_object(page, _SSR_HYDRATED_RE)
+    return markup.render_data(page) or markup.js_object(page, _SSR_HYDRATED_RE)
 
 
 def extract(url: str, page: str, *, info: dict | None = None) -> dict:
@@ -220,7 +222,7 @@ def extract(url: str, page: str, *, info: dict | None = None) -> dict:
     if rd is not None:
         session = rd.get("sessionConfig") if isinstance(rd.get("sessionConfig"), dict) else {}
         if rd.get("type") == 404 or session.get("pageType") == "error":
-            raise sites.Gone("今日头条内容不存在或已被删除")
+            raise runtime.Gone("今日头条内容不存在或已被删除")
         data = None
         for key in ("articleInfo", "ugcInfo", "thread", "weitoutiao", "data"):
             cand = rd.get(key)
@@ -268,9 +270,8 @@ def extract(url: str, page: str, *, info: dict | None = None) -> dict:
 
 
 def _fetch_info(gid: str, url: str, info: dict, timeout: float) -> dict | None:
-    from . import links
     try:
-        _, status, _, body = links.request_text(
+        _, status, _, body = net.request_text(
             f"https://m.toutiao.com/i{gid}/info/",
             max_bytes=4_000_000,
             timeout=timeout,
@@ -282,11 +283,11 @@ def _fetch_info(gid: str, url: str, info: dict, timeout: float) -> dict | None:
     except Exception as e:  # the API unreachable: the SSR page may still be
         log(f"toutiao: info API for {gid} failed: {type(e).__name__}: {e}")
         return None
-    if status != 200 or (payload := sites.json_object(body)) is None:
+    if status != 200 or (payload := markup.json_object(body)) is None:
         return None
     try:
         return extract_info_json(url, payload, info=info)
-    except sites.Gone:
+    except runtime.Gone:
         raise
     except RuntimeError as e:  # nothing readable in the payload (a risk-control answer): the SSR page may do
         log(f"toutiao: info API for {gid} failed: {e}")
@@ -294,9 +295,8 @@ def _fetch_info(gid: str, url: str, info: dict, timeout: float) -> dict | None:
 
 
 def _fetch_mobile_ssr(info: dict, s: dict) -> dict:
-    from . import links
     seg = "w" if info["kind"] == "weitoutiao" else ("video" if info["kind"] == "video" else "article")
-    final, status, _, page = links.request_text(
+    final, status, _, page = net.request_text(
         f"https://m.toutiao.com/{seg}/{info['id']}/",
         max_bytes=int(s["max_bytes"]),
         timeout=float(s["timeout_seconds"]),
@@ -309,7 +309,7 @@ def _fetch_mobile_ssr(info: dict, s: dict) -> dict:
         clip=True,
     )
     if status in (404, 410):
-        raise sites.Gone("今日头条内容不存在或已被删除")
+        raise runtime.Gone("今日头条内容不存在或已被删除")
     if status == 403:
         raise RuntimeError("今日头条触发访问限制，暂时读不到这条内容；可按标题上网搜索")
     return extract(final, page, info=info)
@@ -317,9 +317,7 @@ def _fetch_mobile_ssr(info: dict, s: dict) -> dict:
 
 def fetch(url: str, cfg=None) -> dict:
     """Fetch a Toutiao article, 微头条, or video (mobile info JSON / mobile SSR `RENDER_DATA`)."""
-    from . import links
-
-    s = links.settings(cfg)
+    s = sites.settings(cfg)
     info = parse_url(url)
     if info is None:
         raise RuntimeError("暂不支持该今日头条链接类型")
@@ -328,7 +326,7 @@ def fetch(url: str, cfg=None) -> dict:
     if info["kind"] == "weitoutiao":
         try:
             return _fetch_mobile_ssr(info, s)
-        except sites.Gone:
+        except runtime.Gone:
             raise
         except RuntimeError as e:
             log(f"toutiao: mobile SSR for w/{info['id']} failed: {e}")
@@ -343,19 +341,18 @@ def fetch(url: str, cfg=None) -> dict:
 
 def body_length(text: str) -> int:
     """Meaningful text length of a Toutiao post (excluding whitespace and punctuation)."""
-    return sites.text_length(text)
+    return textutil.text_length(text)
 
 
 def needs_image_summary(res: dict, cfg=None) -> bool:
     """True only when a Toutiao article / 微头条 is mostly images (`body_length < toutiao_image_text_threshold`)."""
-    from . import links
-    return sites.needs_image_summary(res, "toutiao", links.settings(cfg), "toutiao", body_length,
+    return sites.needs_image_summary(res, "toutiao", sites.settings(cfg), "toutiao", body_length,
                                      skip=lambda d: d.get("kind") == "video")
 
 
 def _ident(res: dict) -> str:
     tt = res["toutiao"]
-    return str(tt.get("id") or "").strip() or sites.short_hash(res.get("url"))
+    return str(tt.get("id") or "").strip() or textutil.short_hash(res.get("url"))
 
 
 def media_keys(res: dict) -> dict[str, str]:

@@ -7,17 +7,20 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
-import ai
-from ai import usage
 from fake_http import json_response, request
 from helpers import MP4_BYTES, close_panel_store, run_ui_js, temp_store
-from panel import agent_panel, server as panel_server, usage_stats
-from wxbot import channels, links, llm
-from wxbot.config import chat_llm_cfg
+
+import ai
+from ai import usage
+from panel import agent_panel, usage_stats
+from panel import server as panel_server
+from wxbot import channels, links, prompts
+from wxbot.core.config import chat_llm_cfg
+from wxbot.core.store import Store
 from wxbot.memory import MemoryManager
-from wxbot.plugins import news as news_plugin, weather as weather_plugin
+from wxbot.plugins import news as news_plugin
+from wxbot.plugins import weather as weather_plugin
 from wxbot.scheduler import ProactiveScheduler
-from wxbot.store import Store
 
 TZ_SH = ZoneInfo("Asia/Shanghai")
 
@@ -105,9 +108,9 @@ class TestCallSiteInstrumentation(unittest.TestCase):
              patch("ai.keys.get", return_value="sk-test"), \
              patch("httpx.post", side_effect=[round1, round2]):
             with usage.scope(kind="builtin", feature="reply", action="direct", chat="wxid_u1"):
-                ans = llm.reply(cfg, [{"role": "user", "text": "hi"}],
-                                tools=[{"type": "function", "name": "echo"}],
-                                tool_handlers={"echo": lambda x: {"y": x + 1}})
+                ans = prompts.reply(cfg, [{"role": "user", "text": "hi"}],
+                                    tools=[{"type": "function", "name": "echo"}],
+                                    tool_handlers={"echo": lambda x: {"y": x + 1}})
         self.assertEqual(ans, "晴天")
         rows = self.store.list_usage()
         self.assertEqual(len(rows), 2)
@@ -123,7 +126,7 @@ class TestCallSiteInstrumentation(unittest.TestCase):
              patch("httpx.post", return_value=json_response({"error": "rate_limit"}, status=429)):
             with self.assertRaises(RuntimeError):
                 with usage.scope(kind="builtin", feature="reply", action="direct", chat="wxid_u1"):
-                    llm.reply(cfg, [{"role": "user", "text": "hi"}])
+                    prompts.reply(cfg, [{"role": "user", "text": "hi"}])
         rows = self.store.list_usage()
         self.assertEqual(len(rows), 3)
         self.assertFalse(rows[-1]["ok"])
@@ -137,7 +140,7 @@ class TestCallSiteInstrumentation(unittest.TestCase):
             "answers": [
                 {"name": "to", "type": "choice", "choice": "group", "confidence": 0.9},
                 {"name": "kind", "type": "choice", "choice": "chat", "confidence": 0.9},
-                *[{"name": k, "type": "predicate", "probability": 0.1} for k in llm.FACTS],
+                *[{"name": k, "type": "predicate", "probability": 0.1} for k in prompts.FACTS],
             ],
             "usage": {"input_tokens": 320, "output_tokens": 0},
         }
@@ -157,8 +160,8 @@ class TestCallSiteInstrumentation(unittest.TestCase):
         with usage.use_sink(self.store.record_usage), patch("ai.keys.get", return_value="sk"):
             with patch("httpx.post", return_value=json_response(dec_body)):
                 with usage.scope(kind="builtin", feature="group_judge", action="judge", chat="g1@chatroom"):
-                    llm.judge({"models": {"decide": {"use": "openai/gpt-6-luna"}}},
-                              {"judge_api": "decisions", "judge_prompt": "{names}", "names": ["助"]}, "t")
+                    prompts.judge({"models": {"decide": {"use": "openai/gpt-6-luna"}}},
+                                  {"judge_api": "decisions", "judge_prompt": "{names}", "names": ["助"]}, "t")
 
             with patch("httpx.post", side_effect=[ark_fail, ark_ok]):
                 with usage.scope(kind="builtin", feature="video", action="channels", chat="g1@chatroom"):

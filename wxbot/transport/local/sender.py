@@ -17,10 +17,12 @@ from pathlib import Path
 
 import frida
 
-from ...log import log
-from ...sites import TooBig  # a video over the cap is a skip, not a failure (the chat view's chain)
+from ...core.log import log
+from ...core.pb import field as _field
+from ...core.pb import parse as _parse_pb
+from ...core.pb import signed32 as _signed32
+from ...infra.runtime import TooBig  # a video over the cap is a skip, not a failure (the chat view's chain)
 from ..base import NotReady, Refused
-from ...pb import field as _field, parse as _parse_pb, signed32 as _signed32
 
 AGENT = Path(__file__).with_name("agent.js")
 DEBUG_EXECUTABLE = str(Path.home() / "Applications/WeChat-debug.app/Contents/MacOS/WeChat")

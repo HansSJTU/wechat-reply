@@ -38,7 +38,7 @@ web_search = true           # the reply model searches the web (weather, news, �
 location = { country = "CN", region = "Beijing", city = "Beijing" }   # where "today's weather" is
 timeout_seconds = 60
 wechat_emoji = true         # replies use WeChat 表情 codes ([微笑] [呲牙] …) instead of Unicode emoji:
-                            # the model is told so, and common emoji it still writes are mapped (wxbot/llm.py)
+                            # the model is told so, and common emoji it still writes are mapped (wxbot/prompts.py)
 system_prompt = """你是在微信上跟朋友聊天的一个人，不是客服，也不是助手。
 用简体中文，像真人发微信一样简短自然：一般一两句话，不用 Markdown，不分点。对方要清单、步骤或详细整理时才写长，分条用“1. 2. 3.”。
 消息里的 [语音] 是语音转写的文字，可能有错字，按意思理解；[图片] 后面附有图片；[表情包] 是对方发的微信表情包画面与文字内容；“简介：”后面是自动生成的链接、视频或文件摘要，不是原文。
@@ -238,7 +238,7 @@ names = []                  # what people call the bot besides its WeChat nickna
 #  3. judge (judge_api): decisions = [models.decide] (a Decisions API, or a chat model emulating one) answers
 #     who it is for, what it is, and a few facts (answerable? shared with everyone? anything specific to say?
 #     nobody answered yet? one of the `topics`? everyday life chat? does it leave an opening for others?); the
-#     code speaks up when one of the ways in wxbot/llm.py WAYS (bot / question / share / topic / chat) applies
+#     code speaks up when one of the ways in wxbot/prompts.py WAYS (bot / question / share / topic / chat) applies
 #     to who and what, and its facts all reach their fact_thresholds, else reply_threshold.
 #     responses = [models.judge] decides itself, in a JSON schema. Either way, never when it is for a member
 #  4. cooldowns: cooldown_minutes between unprompted replies, share_cooldown_minutes between replies by the

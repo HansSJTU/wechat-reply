@@ -22,12 +22,13 @@ import time
 
 from ai import usage
 
-from . import channels, emoji, files, links, llm, maps, reply_steps, sites, skills, stt
-from .config import (chat_emoji_cfg, chat_group_cfg, chat_llm_cfg, chat_members, chat_models_cfg, chat_stt_terms,
-                     chat_summary_cfg, chat_timezone, resolve_chat_profiles, switch_words)
-from .log import log
-from .paths import DATA, ROOT
-from .notify import notice
+from . import channels, emoji, files, links, maps, prompts, skills, stt
+from .core.config import (chat_emoji_cfg, chat_group_cfg, chat_llm_cfg, chat_members, chat_models_cfg, chat_stt_terms,
+                          chat_summary_cfg, chat_timezone, resolve_chat_profiles, switch_words)
+from .core.log import log
+from .core.notify import notice
+from .core.paths import DATA, ROOT
+from .infra import llm, net, reply_steps, runtime
 from .transport import NotReady, Unsupported
 from .understand import card_url, command, format_file, spot_offline, understand, voice_waiting
 
@@ -111,7 +112,7 @@ class Pipeline:
         Returns a completion Event for media-capable links (小红书, 哔哩哔哩, 微博, 知乎, 今日头条, 腾讯新闻;
         not t.cn short links) so _respond waits briefly for subtitle / video / image summaries (matching 视频号)."""
         c_url = card_url(ev)
-        urls = ([c_url] if links.readable(c_url) else []) if c_url else links.find_urls(text)
+        urls = ([c_url] if net.readable(c_url) else []) if c_url else links.find_urls(text)
         if not urls:
             return None
         lcfg = chat_llm_cfg(self.cfg, chat, resolved=self.profiles)
@@ -129,14 +130,14 @@ class Pipeline:
         return done if fresh else None
 
     def _steps(self, row_id):
-        """The steps of a message's background reading (sites.Steps), kept in its meta as `progress` for the
+        """The steps of a message's background reading (runtime.Steps), kept in its meta as `progress` for the
         /agent chat view's chain."""
         def save(progress):
             try:
                 self.store.append_text(row_id, "", progress=progress)
             except Exception as e:  # bookkeeping must not break the reading
                 log(f"progress of msg {row_id} not saved: {type(e).__name__}: {e}")
-        return sites.Steps(save)
+        return runtime.Steps(save)
 
     def _describe_channel(self, chat, row_id, ev):
         """Channels (视频号) short video in a 开启 message: download, decrypt, and summarize in the
@@ -431,7 +432,7 @@ class Pipeline:
             if not d:
                 return
             auto = d["rule"]  # the way it speaks up by: llm.WAYS, or with judge_api = responses the kind
-            hint = AUTO_HINT.get(auto, "").replace("{topics}", llm.topics(gcfg))
+            hint = AUTO_HINT.get(auto, "").replace("{topics}", prompts.topics(gcfg))
             extra = gcfg.get("auto_prompt", "").replace("{reason}", hint + (
                 f"（{d['reason']}）" if d["api"] == "responses" else ""))  # decisions' reason is only numbers
         members = self._members(chat)
@@ -474,7 +475,7 @@ class Pipeline:
             t = time.monotonic()
             reply_action = "auto" if auto else ("mention" if group else "direct")
             with usage.scope(feature="reply", action=reply_action, chat=chat):
-                text = llm.reply(lcfg, history, group=group, extra=extra, trace=steps, **reply_kw)
+                text = prompts.reply(lcfg, history, group=group, extra=extra, trace=steps, **reply_kw)
             stickers = planned if text else []  # [不回] cancels the planned stickers too
             log(f"[{chat}] llm {time.monotonic() - t:.1f}s -> {text[:80]!r}"
                 + (f" +{len(stickers)} sticker(s)" if stickers else "") + (f" (unprompted, {auto})" if auto else ""))
@@ -562,7 +563,7 @@ class Pipeline:
         t = time.monotonic()
         try:
             with usage.scope(feature="summary", action="manual" if manual else "auto", chat=chat):
-                text = llm.summarize(lcfg, scfg, transcript, self._members(chat), tz=tz)
+                text = prompts.summarize(lcfg, scfg, transcript, self._members(chat), tz=tz)
         except Exception as e:
             log(f"[{chat}] summary failed: {type(e).__name__}: {e}")
             return
@@ -608,7 +609,7 @@ class Pipeline:
             voice = all(ev.get("type") == "voice" for ev in live if self._eligible(ev))
             with usage.scope(feature="group_judge", action="judge", chat=chat):
                 tz = chat_timezone(self.cfg, chat, resolved=self.profiles)
-                d = llm.judge(l, g, self._transcript(history, live, g, tz), images, self._members(chat), voice, tz=tz)
+                d = prompts.judge(l, g, self._transcript(history, live, g, tz), images, self._members(chat), voice, tz=tz)
         except Exception as e:
             log(f"[{chat}] judge failed: {type(e).__name__}: {e}")
             return None

@@ -17,10 +17,12 @@ import struct
 import threading
 import time
 
-from ... import links, sites
 from ...channels import settings
+from ...core.pb import field as _field
+from ...core.pb import parse as _parse_pb
+from ...core.pb import signed32 as _signed32
+from ...infra import net, runtime
 from ..base import Refused
-from ...pb import field as _field, parse as _parse_pb, signed32 as _signed32
 from .sender import _base_request
 
 H5AUTH_CGI = 5805
@@ -265,7 +267,7 @@ def download(sender, finder: dict, out_path: str, cfg=None) -> dict:
     max_dur = int(s["max_duration_seconds"])
     hint_dur = int(finder.get("duration") or 0)
     if max_dur > 0 and hint_dur > max_dur:
-        raise sites.TooLong(hint_dur, max_dur)
+        raise runtime.TooLong(hint_dur, max_dur)
     hint_mtype = int(finder.get("media_type") or 0)
     if hint_mtype and hint_mtype != 4:
         raise RuntimeError(f"not a video post (media_type={hint_mtype})")
@@ -280,7 +282,7 @@ def download(sender, finder: dict, out_path: str, cfg=None) -> dict:
         raise RuntimeError(f"not a video media (media_type={mtype})")
     dur = int(media.get("video_play_len") or hint_dur or 0)
     if max_dur > 0 and dur > max_dur:
-        raise sites.TooLong(dur, max_dur)
+        raise runtime.TooLong(dur, max_dur)
 
     urls = _pick_video_urls(media)
     if not urls:
@@ -289,9 +291,9 @@ def download(sender, finder: dict, out_path: str, cfg=None) -> dict:
     last_err = None
     for u in urls:
         try:
-            raw, _ = links.get_bytes(u, int(s["max_bytes"]), float(s["download_timeout_seconds"]))
+            raw, _ = net.get_bytes(u, int(s["max_bytes"]), float(s["download_timeout_seconds"]))
             break
-        except sites.TooBig:  # the other URLs are mirrors of the same file
+        except runtime.TooBig:  # the other URLs are mirrors of the same file
             raise
         except Exception as e:
             last_err = e
@@ -299,9 +301,9 @@ def download(sender, finder: dict, out_path: str, cfg=None) -> dict:
         raise RuntimeError(f"download failed: {last_err}")
 
     mp4 = decrypt_video(raw, media.get("decode_key"))
-    if not sites.is_mp4(mp4):
+    if not runtime.is_mp4(mp4):
         raise RuntimeError(f"decrypted file is not a valid MP4 (head={mp4[:12].hex()})")
-    sites.atomic_write(out_path, mp4)
+    runtime.atomic_write(out_path, mp4)
     return {"path": out_path, "size": len(mp4), "duration": dur, "media_type": mtype}
 
 
@@ -334,14 +336,14 @@ def download_chat_video(sender, video: dict, out_path: str, cfg=None) -> dict:
     max_bytes = int(s["max_bytes"])
     dur = int(video.get("duration") or 0)
     if max_dur > 0 and dur > max_dur:
-        raise sites.TooLong(dur, max_dur)
+        raise runtime.TooLong(dur, max_dur)
 
     local = _local_video(video)
     if local:
-        sites.check_size(os.path.getsize(local), max_bytes)
+        runtime.check_size(os.path.getsize(local), max_bytes)
         with open(local, "rb") as f:
             mp4 = f.read()
-        sites.atomic_write(out_path, mp4)
+        runtime.atomic_write(out_path, mp4)
         return {"path": out_path, "size": len(mp4), "duration": dur, "origin": "local"}
 
     cdn_url = (video.get("cdn_url") or "").strip().lower()
@@ -353,7 +355,7 @@ def download_chat_video(sender, video: dict, out_path: str, cfg=None) -> dict:
         expected = int(video.get("raw_length") or 0)
     if not (cdn_url and aes_key):
         raise RuntimeError("no video CDN url or aes_key")
-    sites.check_size(expected, max_bytes)
+    runtime.check_size(expected, max_bytes)
     if sender is None:
         raise RuntimeError("no WeChat-debug sender for CDN video download")
 
@@ -371,10 +373,10 @@ def download_chat_video(sender, video: dict, out_path: str, cfg=None) -> dict:
     while True:
         local = _local_video(video)
         if local:
-            sites.check_size(os.path.getsize(local), max_bytes)
+            runtime.check_size(os.path.getsize(local), max_bytes)
             with open(local, "rb") as f:
                 mp4 = f.read()
-            sites.atomic_write(out_path, mp4)
+            runtime.atomic_write(out_path, mp4)
             return {"path": out_path, "size": len(mp4), "duration": dur, "origin": "local"}
         try:
             mp4 = sender.download_video(
@@ -387,7 +389,7 @@ def download_chat_video(sender, video: dict, out_path: str, cfg=None) -> dict:
             if time.monotonic() + 1.0 >= deadline:
                 raise
             time.sleep(1.0)
-    if not sites.is_mp4(mp4 or b""):
+    if not runtime.is_mp4(mp4 or b""):
         raise RuntimeError("video not fetched or invalid MP4")
-    sites.atomic_write(out_path, mp4)
+    runtime.atomic_write(out_path, mp4)
     return {"path": out_path, "size": len(mp4), "duration": dur, "origin": "cdn"}

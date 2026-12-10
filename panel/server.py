@@ -24,7 +24,9 @@ from urllib.parse import parse_qs, unquote, urlparse
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from ai import usage  # noqa: E402
 from panel import agent_panel, chat_view  # noqa: E402
-from wxbot.paths import DATA  # noqa: E402
+from wxbot import bootstrap, housekeeping  # noqa: E402
+from wxbot.core.config import load_config  # noqa: E402
+from wxbot.core.paths import DATA  # noqa: E402
 
 PORT = 8766
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
@@ -208,8 +210,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def serve(port: int):
-    from wxbot import housekeeping
-    from wxbot.config import load_config
+    bootstrap.load_all()
     usage.set_sink(agent_panel.get_store().record_usage)  # 立即整理, plugin tests, login checks call models
     housekeeping.start(load_config, media=False)  # rotates data/panel.out (live-reloads [housekeeping])
     srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)

@@ -18,7 +18,8 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from . import paths, sites
+from ..core import paths
+from . import net
 
 DEFAULT_TIMEOUT = 300
 _TOKEN_RE = re.compile(r"^[0-9A-Za-z_-]{8,128}$")
@@ -226,12 +227,12 @@ class WindowLogin:
         status = str((result or {}).get("status") or "")
         if status == "ok":
             raw = result.get("cookies") if isinstance(result.get("cookies"), dict) else {}
-            cookies = {k: v for k in self.cookies if (v := sites.clean_cookie_value(raw.get(k)))}
+            cookies = {k: v for k in self.cookies if (v := net.clean_cookie_value(raw.get(k)))}
             missing = [k for k in self.required if not cookies.get(k)]
             if missing:
                 return {"state": "error",
                         "detail": self._err(f"{self.name}登录成功但未捕获到 {' / '.join(missing)} Cookie")}
-            self.save(sites.format_cookies(cookies, self.cookies))
+            self.save(net.format_cookies(cookies, self.cookies))
             return {"state": "ok", "detail": "登录成功"}
         if status == "canceled":
             return {"state": "canceled", "detail": f"已关闭{self.name}登录窗口"}

@@ -23,6 +23,11 @@ def image_kind(head: bytes):
     return None
 
 
+def image_mime(data: bytes) -> str | None:
+    """MIME type of a web image (jpg / png / gif / webp), else None."""
+    return MIME.get(image_kind(data) or "")
+
+
 def normalize_image(data: bytes) -> tuple[bytes | None, str | None]:
     """Sniff image format and convert WeChat's `wxgf` container to JPEG.
     Returns `(bytes, kind)`; bytes is None when a `wxgf` image could not be decoded."""

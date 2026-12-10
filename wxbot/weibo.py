@@ -24,9 +24,11 @@ from urllib.parse import parse_qs, urlsplit
 
 from ai import keys
 
-from . import sites, weblogin
-from .log import log
-from .sites import BEIJING, UA_DESKTOP, UA_IOS, https
+from . import channels, sites
+from .core.log import log
+from .infra import markup, net, runtime, textutil, weblogin
+from .infra.net import UA_DESKTOP, UA_IOS, https
+from .infra.textutil import BEIJING
 
 WEIBO_COOKIE_HOSTS = ("weibo.com", "weibo.cn")
 WEIBO_SHORT_HOSTS = ("t.cn",)  # Sina's general shortener: resolved to where it leads, not owned by 微博
@@ -77,7 +79,7 @@ def parse_url(url: str) -> dict | None:
     except ValueError:
         return None
     host = (p.hostname or "").lower().rstrip(".")
-    if not sites.host_in(host, WEIBO_COOKIE_HOSTS):
+    if not net.host_in(host, WEIBO_COOKIE_HOSTS):
         return None
     path = p.path or ""
     qs = parse_qs(p.query)
@@ -137,13 +139,11 @@ def _user_cookie() -> str:
 
 def check_login() -> dict:
     """Whether reading works with `weibo_cookie`, or anonymously without one ({ok, detail}), for /agent 系统插件."""
-    from . import links
-
     cookie = _user_cookie()
     if not cookie:
         _visitor_cookie(10, force=True)  # raises when Weibo refuses a guest
         return {"ok": True, "detail": "未登录（用游客身份读取，正常可用）"}
-    _, status, _, page = links.request_text(
+    _, status, _, page = net.request_text(
         "https://weibo.com/", timeout=10, ua=UA_DESKTOP,
         headers={"Referer": "https://weibo.com/"}, max_bytes=200_000,
         cookie_header=cookie, cookie_hosts=WEIBO_COOKIE_HOSTS,
@@ -151,7 +151,7 @@ def check_login() -> dict:
     )
     if status == 403:  # anti-crawl block, not proof the session is gone
         return {"ok": False, "detail": "微博拒绝访问（HTTP 403，可能触发了风控），暂时无法确认登录状态，请稍后再检测"}
-    cfg = sites.js_object(page, _CONFIG_RE) if status == 200 else None
+    cfg = markup.js_object(page, _CONFIG_RE) if status == 200 else None
     user = cfg.get("user") if isinstance(cfg, dict) and isinstance(cfg.get("user"), dict) else {}
     raw_uid = (cfg or {}).get("uid") or user.get("idstr") or user.get("id")
     uid = str(raw_uid).strip() if raw_uid else ""
@@ -171,7 +171,7 @@ def _clear_visitor_cache() -> None:
 
 def save_session(cookie: str) -> None:
     """Persist `weibo_cookie` atomically and drop any cached guest visitor cookie."""
-    if not sites.parse_cookies(cookie).get("SUB"):
+    if not net.parse_cookies(cookie).get("SUB"):
         raise ValueError("微博登录 Cookie 不完整（缺少 SUB）")
     keys.set_values({"weibo_cookie": cookie.strip()})
     _clear_visitor_cache()
@@ -200,8 +200,6 @@ def on_logout(store=None) -> None:
 
 def _visitor_cookie(timeout: float, force: bool = False) -> str:
     """Obtain an anonymous Weibo visitor SUB/SUBP cookie via passport.weibo.com/visitor/genvisitor2."""
-    from . import links
-
     global _visitor_cache
     if uc := _user_cookie():
         return uc
@@ -210,7 +208,7 @@ def _visitor_cookie(timeout: float, force: bool = False) -> str:
         with _visitor_lock:
             if _visitor_cache[1] and now - _visitor_cache[0] < _VISITOR_TTL:
                 return _visitor_cache[1]
-    _, _, _, body = links.request_text(
+    _, _, _, body = net.request_text(
         "https://passport.weibo.com/visitor/genvisitor2",
         method="POST",
         timeout=timeout,
@@ -235,11 +233,9 @@ def _visitor_cookie(timeout: float, force: bool = False) -> str:
 
 def _weibo_json(url: str, timeout: float, ua: str = UA_DESKTOP, referer: str = "https://weibo.com/") -> dict:
     """GET a Weibo JSON endpoint with visitor cookie (retrying once with a fresh cookie on visitor gate)."""
-    from . import links
-
     for attempt in range(2):
         cookie = _visitor_cookie(timeout, force=(attempt == 1))
-        _, status, _, text = links.request_text(
+        _, status, _, text = net.request_text(
             url,
             timeout=timeout,
             ua=ua,
@@ -263,7 +259,7 @@ def _format_weibo_date(val) -> str:
         return ""
     s = str(val).strip()
     if isinstance(val, (int, float)) or s.isdigit():
-        return sites.format_ts(val)
+        return textutil.format_ts(val)
     try:  # "Tue Nov 25 08:00:00 +0800 2026"
         return email.utils.parsedate_to_datetime(s).astimezone(BEIJING).strftime("%Y-%m-%d %H:%M") + "（北京时间）"
     except (TypeError, ValueError):
@@ -273,9 +269,9 @@ def _format_weibo_date(val) -> str:
 def _clean_status_text(st: dict, long_text: str = "") -> str:
     raw = long_text or st.get("text_raw") or ""
     if not raw and st.get("text"):
-        raw = sites.strip_html(str(st["text"]))
+        raw = markup.strip_html(str(st["text"]))
     # Remove trailing Weibo truncation markers like "\u200b"
-    return sites.squeeze_lines(str(raw).replace("\u200b", "").replace("\r\n", "\n").replace("\r", "\n"))
+    return markup.squeeze_lines(str(raw).replace("\u200b", "").replace("\r\n", "\n").replace("\r", "\n"))
 
 
 def _fetch_longtext(sid: str, timeout: float) -> str:
@@ -388,7 +384,7 @@ def _fetch_article(oid: str, url: str, s: dict) -> dict:
         source = f"微博文章：{author}" if author else "微博文章"
         date = _format_weibo_date(d.get("create_at_unix") or d.get("complete_create_at") or d.get("create_at"))
         desc = str(d.get("introduction") or d.get("summary") or "").strip()
-        text = sites.strip_html(str(d.get("content") or ""))
+        text = markup.strip_html(str(d.get("content") or ""))
         res = {
             "url": f"https://weibo.com/ttarticle/p/show?id={oid}",
             "title": title,
@@ -404,7 +400,7 @@ def _fetch_article(oid: str, url: str, s: dict) -> dict:
 
     # Fallback: ttarticle HTML
     cookie = _visitor_cookie(timeout)
-    final, _, _, page = links.request_text(
+    final, _, _, page = net.request_text(
         f"https://weibo.com/ttarticle/p/show?id={oid}",
         max_bytes=int(s["max_bytes"]),
         timeout=timeout,
@@ -545,11 +541,9 @@ def _fetch_status(sid: str, url: str, s: dict) -> dict:
 
 def _video_mid(oid: str, timeout: float) -> str:
     """The post (mid) behind a 微博 video page `1034:{id}`, from weibo.com/tv/api/component."""
-    from . import links
-
     for attempt in range(2):
         cookie = _visitor_cookie(timeout, force=(attempt == 1))
-        _, status, _, text = links.request_text(
+        _, status, _, text = net.request_text(
             "https://weibo.com/tv/api/component?page=%2Ftv%2Fshow%2F" + oid.replace(":", "%3A"),
             method="POST",
             timeout=timeout,
@@ -575,9 +569,7 @@ def _video_mid(oid: str, timeout: float) -> str:
 
 def fetch(url: str, cfg=None) -> dict:
     """Fetch a Weibo post, article, or video page (via the post behind it)."""
-    from . import links
-
-    s = links.settings(cfg)
+    s = sites.settings(cfg)
     info = parse_url(url)
     if info is None:
         raise RuntimeError("暂不支持该微博链接类型")
@@ -593,19 +585,18 @@ def body_length(text: str) -> int:
     cleaned = _AT_RE.sub("", _TOPIC_RE.sub("", _URL_RE.sub("", text or "")))
     for b in _BOILERPLATE:
         cleaned = cleaned.replace(b, "")
-    return sites.text_length(cleaned)
+    return textutil.text_length(cleaned)
 
 
 def needs_image_summary(res: dict, cfg=None) -> bool:
     """True for Weibo posts with images (only short ones when weibo_image_text_threshold > 0)."""
-    from . import links
-    return sites.needs_image_summary(res, "weibo", links.settings(cfg), "weibo", body_length,
+    return sites.needs_image_summary(res, "weibo", sites.settings(cfg), "weibo", body_length,
                                      skip=lambda d: bool(d.get("video_urls")))
 
 
 def _ident(res: dict) -> str:
     wb = res["weibo"]
-    return str(wb.get("post_id") or wb.get("mblogid") or "").strip() or sites.short_hash(res.get("url"))
+    return str(wb.get("post_id") or wb.get("mblogid") or "").strip() or textutil.short_hash(res.get("url"))
 
 
 def media_keys(res: dict) -> dict[str, str]:
@@ -626,42 +617,39 @@ def summarize_images(llm_cfg: dict, res: dict, cfg=None) -> str:
 
 def _video_max_seconds(cfg=None) -> int:
     """Duration cap for downloading a 微博 video: [channels] max_duration_seconds, 300 s when that is 0."""
-    from . import channels
     return int(channels.settings(cfg)["max_duration_seconds"]) or 300
 
 
 def download_video(wb: dict, out_path: str, cfg=None) -> dict:
     """Download the compact MP4 of a short Weibo video post (SSRF-checked)."""
-    from . import channels
     ch = channels.settings(cfg)
     max_dur = _video_max_seconds(cfg)
     dur = int(wb.get("video_duration") or 0)
     if dur <= 0:  # unknown length may be long: never downloaded
         raise RuntimeError("Weibo video of unknown length is never downloaded")
     if dur > max_dur:
-        raise sites.TooLong(dur, max_dur)
+        raise runtime.TooLong(dur, max_dur)
     if not wb.get("video_urls"):
         raise RuntimeError("no Weibo video URL")
-    mp4, url = sites.download_mp4(wb["video_urls"], int(ch["max_bytes"]), float(ch["download_timeout_seconds"]),
-                                  UA_DESKTOP, headers={"Referer": "https://weibo.com/"})
-    sites.atomic_write(out_path, mp4)
+    mp4, url = net.download_mp4(wb["video_urls"], int(ch["max_bytes"]), float(ch["download_timeout_seconds"]),
+                                UA_DESKTOP, headers={"Referer": "https://weibo.com/"})
+    runtime.atomic_write(out_path, mp4)
     return {"path": out_path, "size": len(mp4), "duration": dur, "url": url}
 
 
-def summarize_video_post(chat: str, local_id, res: dict, cfg=None, steps=sites.NO_STEPS) -> tuple[str, str | None]:
+def summarize_video_post(chat: str, local_id, res: dict, cfg=None, steps=runtime.NO_STEPS) -> tuple[str, str | None]:
     """Download a short Weibo video post's MP4 and summarize with the [channels] video model."""
-    from . import channels, links
     wb = res["weibo"]
     if not wb.get("video_urls"):
         return "", None
-    if not (links.settings(cfg)["weibo_video"] and channels.settings(cfg)["enabled"]):
+    if not (sites.settings(cfg)["weibo_video"] and channels.settings(cfg)["enabled"]):
         return "", None
     if int(wb.get("video_duration") or 0) <= 0:  # unknown length may be long: never downloaded
         return "", None
     text = " ".join((res.get("text") or "").split())[:300]
     return sites.summarize_video(
         cfg, steps=steps, site="weibo", key=f"wb_vid:{_ident(res)}",
-        path=sites.media_path(chat, local_id, "wb", _ident(res)),
+        path=runtime.media_path(chat, local_id, "wb", _ident(res)),
         download=lambda out: download_video(wb, out, cfg),
         context=(f"微博作者：{wb['author']}" if wb.get("author") else "", f"原配文：{text}" if text else ""))
 

@@ -22,9 +22,11 @@ from urllib.parse import urlsplit, urlunsplit
 
 from ai import keys
 
-from . import sites, weblogin
-from .log import log
-from .sites import UA_DESKTOP, meta
+from . import sites
+from .core.log import log
+from .infra import markup, net, runtime, textutil, weblogin
+from .infra.markup import meta
+from .infra.net import UA_DESKTOP
 
 ZHIHU_HOSTS = ("zhihu.com",)
 ZHIHU_COOKIE_HOSTS = ("zhihu.com",)
@@ -49,7 +51,7 @@ _INITIAL_DATA_RE = re.compile(
 
 
 def is_zhihu_host(host: str | None) -> bool:
-    return sites.host_in(host, ZHIHU_HOSTS)
+    return net.host_in(host, ZHIHU_HOSTS)
 
 
 def parse_url(url: str) -> dict | None:
@@ -119,15 +121,13 @@ def _user_cookie() -> str:
 
 def check_login() -> dict:
     """Whether `zhihu_cookie` is still logged in ({ok, detail}), for the /agent 系统插件 check."""
-    from . import links
-
     cookie = _user_cookie()
     if not cookie:
         return {"ok": False, "detail": "未登录：知乎会拦截未登录的读取"}
-    _, status, _, text = links.request_text("https://www.zhihu.com/api/v4/me", timeout=10, ua=UA_DESKTOP,
-                                            headers={"Accept": "application/json"},
-                                            max_bytes=1_000_000, cookie_header=cookie,
-                                            cookie_hosts=ZHIHU_COOKIE_HOSTS, allow_statuses=(200, 401, 403))
+    _, status, _, text = net.request_text("https://www.zhihu.com/api/v4/me", timeout=10, ua=UA_DESKTOP,
+                                          headers={"Accept": "application/json"},
+                                          max_bytes=1_000_000, cookie_header=cookie,
+                                          cookie_hosts=ZHIHU_COOKIE_HOSTS, allow_statuses=(200, 401, 403))
     try:  # a firewall page comes back as HTML with 200
         me = json.loads(text) if status == 200 and text.lstrip().startswith("{") else {}
     except ValueError:
@@ -141,7 +141,7 @@ def check_login() -> dict:
 
 def save_session(cookie: str) -> None:
     """Persist `zhihu_cookie` atomically (requires `z_c0`)."""
-    if not sites.parse_cookies(cookie).get("z_c0"):
+    if not net.parse_cookies(cookie).get("z_c0"):
         raise ValueError("知乎登录 Cookie 不完整（缺少 z_c0）")
     keys.set_values({"zhihu_cookie": cookie.strip()})
 
@@ -172,12 +172,12 @@ def _clean_html(fragment: str) -> str:
     s = re.sub(r"(?is)<figcaption[^>]*>(.*?)</figcaption>", lambda m: f"\n（图注：{re.sub(r'<[^>]+>', '', m.group(1)).strip()}）\n", s)
     s = re.sub(r"(?i)<li[^>]*>", "\n• ", s)
     s = re.sub(r"(?i)<br\s*/?>|</(p|div|section|h\d|li|blockquote|tr)>|<hr[^>]*>", "\n", s)
-    return sites.squeeze_lines(htmlmod.unescape(re.sub(r"<[^>]+>", "", s)))
+    return markup.squeeze_lines(htmlmod.unescape(re.sub(r"<[^>]+>", "", s)))
 
 
 def _image_url(u: str) -> str:
-    u = sites.https(htmlmod.unescape(u))
-    return u if sites.url_in(u, ("zhimg.com",)) else ""
+    u = net.https(htmlmod.unescape(u))
+    return u if net.url_in(u, ("zhimg.com",)) else ""
 
 
 def _dedup(urls) -> list[str]:
@@ -209,20 +209,18 @@ def _pin_images(pin: dict) -> list[str]:
 
 def body_length(text: str) -> int:
     """Meaningful text length: no whitespace, punctuation or （图注：…） lines."""
-    return sites.text_length(re.sub(r"（图注：[^）]*）", "", text or ""))
+    return textutil.text_length(re.sub(r"（图注：[^）]*）", "", text or ""))
 
 
 def answer_count(cfg=None) -> int:
     """How many answers a question link reads: [links] zhihu_question_answers, 1-20 (the API's page size)."""
-    from . import links
-    return max(1, min(20, int(links.settings(cfg)["zhihu_question_answers"])))
+    return max(1, min(20, int(sites.settings(cfg)["zhihu_question_answers"])))
 
 
 def answer_chars(cfg=None) -> int:
     """Characters the answers of a question link share ([links] max_chars), so every one of the
     `answer_count` answers fits instead of the first long one taking it all."""
-    from . import links
-    return int(links.settings(cfg)["max_chars"])
+    return int(sites.settings(cfg)["max_chars"])
 
 
 _CUT = "……（后略）"
@@ -272,14 +270,13 @@ def read_label(res: dict) -> str:
 
 def needs_image_summary(res: dict, cfg=None) -> bool:
     """True for a 知乎 answer, article or 想法 with images (only short ones when zhihu_image_text_threshold > 0)."""
-    from . import links
-    return sites.needs_image_summary(res, "zhihu", links.settings(cfg), "zhihu", body_length,
+    return sites.needs_image_summary(res, "zhihu", sites.settings(cfg), "zhihu", body_length,
                                      skip=lambda d: d.get("kind") in ("question", "zvideo"))
 
 
 def _ident(res: dict) -> str:
     zh = res["zhihu"]
-    return f"{zh.get('kind', '')}{zh.get('id', '')}" if zh.get("id") else sites.short_hash(res.get("url"))
+    return f"{zh.get('kind', '')}{zh.get('id', '')}" if zh.get("id") else textutil.short_hash(res.get("url"))
 
 
 def media_keys(res: dict) -> dict[str, str]:
@@ -354,7 +351,7 @@ def _article(art: dict, url: str, aid: str) -> dict:
         "url": url,
         "title": str(art.get("title") or "").strip(),
         "source": f"知乎专栏：{author}" if author else "知乎专栏",
-        "date": sites.format_ts(art.get("updated") or art.get("created")),
+        "date": textutil.format_ts(art.get("updated") or art.get("created")),
         "description": excerpt[:160] or " ".join(text.split())[:160],
         "text": text,
         "zhihu": {"kind": "article", "id": aid, "author": author,
@@ -375,8 +372,8 @@ def _answer(ans: dict, url: str, aid: str, title: str, qid: str, *, cut_hint: st
         "url": url,
         "title": title,
         "source": f"知乎回答：{author}" if author else "知乎回答",
-        "date": sites.format_ts(ans.get("updatedTime") or ans.get("createdTime") or ans.get("updated_time")
-                                or ans.get("created_time")),
+        "date": textutil.format_ts(ans.get("updatedTime") or ans.get("createdTime") or ans.get("updated_time")
+                                   or ans.get("created_time")),
         "description": excerpt[:160] or " ".join(text.split())[:160],
         "text": text,
         "zhihu": {"kind": "answer", "id": aid, "question_id": qid, "author": author,
@@ -398,7 +395,7 @@ def _pin(pin: dict, url: str, pid: str) -> dict:
         "url": url,
         "title": " ".join(text.split())[:40] or (f"{author}的知乎想法" if author else "知乎想法"),
         "source": f"知乎想法：{author}" if author else "知乎想法",
-        "date": sites.format_ts(pin.get("updated") or pin.get("created")),
+        "date": textutil.format_ts(pin.get("updated") or pin.get("created")),
         "description": " ".join(text.split())[:160],
         "text": text,
         "zhihu": {"kind": "pin", "id": pid, "author": author, "image_urls": _pin_images(pin)},
@@ -437,7 +434,7 @@ def _extract_from_entities(info: dict, entities: dict, url: str, n_answers: int 
             return None
         title = str(q.get("title") or "").strip()
         detail = _clean_html(str(q.get("detail") or q.get("excerpt") or ""))
-        date = sites.format_ts(q.get("updatedTime") or q.get("created"))
+        date = textutil.format_ts(q.get("updatedTime") or q.get("created"))
         parts = [detail] if detail else []
         matched = [
             a for a in answers.values()
@@ -473,7 +470,7 @@ def _extract_from_entities(info: dict, entities: dict, url: str, n_answers: int 
             return None
         title = str(zv.get("title") or "").strip()
         author = str((zv.get("author") or {}).get("name") or "").strip()
-        date = sites.format_ts(zv.get("publishedAt") or zv.get("createdAt"))
+        date = textutil.format_ts(zv.get("publishedAt") or zv.get("createdAt"))
         desc = _clean_html(str(zv.get("description") or ""))
         return {
             "url": url,
@@ -513,7 +510,7 @@ def extract_api_json(url: str, data: dict, info: dict | None = None, n_answers: 
                 "url": url,
                 "title": title,
                 "source": "知乎问题",
-                "date": sites.format_ts(qobj.get("updated_time") or qobj.get("created")),
+                "date": textutil.format_ts(qobj.get("updated_time") or qobj.get("created")),
                 "description": " ".join(text.split())[:160],
                 "text": text,
                 "zhihu": {"kind": "question", "id": str(qobj.get("id") or info.get("id") or ""), "answers": len(parts),
@@ -525,7 +522,7 @@ def extract_api_json(url: str, data: dict, info: dict | None = None, n_answers: 
             "url": url,
             "title": title,
             "source": "知乎问题",
-            "date": sites.format_ts(data.get("updated_time") or data.get("created")),
+            "date": textutil.format_ts(data.get("updated_time") or data.get("created")),
             "description": text[:160],
             "text": text,
             "zhihu": {"kind": "question", "id": str(data.get("id") or info.get("id") or "")},
@@ -544,7 +541,7 @@ def extract(url: str, page: str, *, has_cookie: bool = False, n_answers: int = 3
     if 'id="zh-zse-ck"' in page or "id='zh-zse-ck'" in page:
         raise _blocked_error(has_cookie)
     if "你似乎来到了没有知识存在的荒原" in page:
-        raise sites.Gone("知乎内容不存在或已被删除")
+        raise runtime.Gone("知乎内容不存在或已被删除")
 
     info = parse_url(url)
     if info is None:
@@ -566,7 +563,7 @@ def extract(url: str, page: str, *, has_cookie: bool = False, n_answers: int = 3
     desc = meta(page, "og:description") or meta(page, "description")
     body, body_html = "", ""
     for cls in ("Post-RichText", "RichContent-inner", "QuestionRichText"):
-        if (frag := sites.div_inner(page, cls=cls)):
+        if (frag := markup.div_inner(page, cls=cls)):
             cand = _clean_html(frag)
             if len(cand) > len(body):
                 body, body_html = cand, frag
@@ -612,9 +609,7 @@ def _api_url_for(info: dict, n_answers: int = 3) -> str:
 
 def fetch(url: str, cfg=None) -> dict:
     """Fetch a Zhihu answer, column article, question, pin, or zvideo (using optional `zhihu_cookie`)."""
-    from . import links
-
-    s = links.settings(cfg)
+    s = sites.settings(cfg)
     info = parse_url(url)
     if info is None:
         raise RuntimeError("暂不支持该知乎链接类型")
@@ -631,7 +626,7 @@ def fetch(url: str, cfg=None) -> dict:
     if has_cookie and api_url:
         a_status, a_text = 0, ""
         try:
-            _, a_status, _, a_text = links.request_text(
+            _, a_status, _, a_text = net.request_text(
                 api_url,
                 max_bytes=int(s["max_bytes"]),
                 timeout=timeout,
@@ -645,12 +640,12 @@ def fetch(url: str, cfg=None) -> dict:
         except Exception as e:  # the API unreachable: the page may still be
             log(f"zhihu: api fetch failed: {type(e).__name__}: {e}")
         if a_status in (404, 410):
-            raise sites.Gone("知乎内容不存在或已被删除")
-        data = sites.json_object(a_text) if a_status == 200 else None
+            raise runtime.Gone("知乎内容不存在或已被删除")
+        data = markup.json_object(a_text) if a_status == 200 else None
         if data is not None:
             try:
                 return extract_api_json(fetch_url, data, info=info, n_answers=n_answers, answer_budget=answer_budget)
-            except sites.Gone:
+            except runtime.Gone:
                 raise
             except RuntimeError as e:  # the API's own refusal (its "error" object): the page may still work
                 log(f"zhihu: api fetch failed: {e}")
@@ -659,7 +654,7 @@ def fetch(url: str, cfg=None) -> dict:
         "Referer": "https://www.zhihu.com/",
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     }
-    final, status, ctype, page = links.request_text(
+    final, status, ctype, page = net.request_text(
         fetch_url,
         max_bytes=int(s["max_bytes"]),
         timeout=timeout,
@@ -672,7 +667,7 @@ def fetch(url: str, cfg=None) -> dict:
         clip=True,
     )
     if status in (404, 410):
-        raise sites.Gone("知乎内容不存在或已被删除")
+        raise runtime.Gone("知乎内容不存在或已被删除")
     if status in (401, 403) or 'id="zh-zse-ck"' in page or "id='zh-zse-ck'" in page:
         raise _blocked_error(has_cookie)
 

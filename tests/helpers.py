@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 from unittest.mock import patch
 
-from wxbot.store import Store
+from wxbot.core.store import Store
 
 JPEG_BYTES = b"\xff\xd8\xff\xe0" + b"0" * 64
 MP4_BYTES = b"\x00\x00\x00\x1cftypisom" + b"0" * 1024

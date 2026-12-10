@@ -11,11 +11,12 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
-
-from ai import keys
 from fake_http import StreamResponse
 from helpers import MP4_BYTES, isolate_keys, temp_store
-from wxbot import bili, channels, links, sites, sources
+
+from ai import keys
+from wxbot import bili, channels, links, sources
+from wxbot.infra import net, runtime
 from wxbot.transport.local.source import Source
 from wxbot.understand import understand
 
@@ -87,7 +88,7 @@ OPUS_DETAIL_RESP = {
 class TestBiliParsingAndSubtitles(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        sites.MEDIA.clear()
+        runtime.MEDIA.clear()
         bili._buvid_cache = (time.time(), "buvid3_test", "buvid4_test")
         bili._wbi_cache = (time.time(), "7cd084941338484aae1ad9425b84077c", "4932caff0ff746eab6f01bf08b70ac45")
 
@@ -171,11 +172,11 @@ class TestBiliParsingAndSubtitles(unittest.TestCase):
 
         url = "https://b23.tv/short123"
         got = []
-        with patch.object(links, "resolve_url", return_value="https://www.bilibili.com/video/BV1TestLong01?p=2"), \
-             patch.object(links, "request_json", side_effect=fake_json), \
+        with patch.object(net, "resolve_url", return_value="https://www.bilibili.com/video/BV1TestLong01?p=2"), \
+             patch.object(net, "request_json", side_effect=fake_json), \
              patch.object(bili.keys, "get", return_value="SESSDATA=secret_sess"), \
              patch.object(bili, "download_short_video") as dl_mock, \
-             patch("wxbot.llm.complete", return_value="讲解 Raft 共识算法的领导者选举、日志复制与落地要点。"):
+             patch("wxbot.infra.llm.complete", return_value="讲解 Raft 共识算法的领导者选举、日志复制与落地要点。"):
             done = links.describe([url], {}, {}, lambda u, text, **k: got.append((u, text)))
             self.assertIsNotNone(done)
             self.assertTrue(done.wait(5))
@@ -211,7 +212,7 @@ class TestBiliParsingAndSubtitles(unittest.TestCase):
         got = []
         # Even if [channels] max_duration_seconds is 0 (unlimited), Bilibili long videos must NEVER download
         cfg = {"channels": {"enabled": True, "max_duration_seconds": 0}, "links": {"bili_short_video": True}}
-        with patch.object(links, "request_json", side_effect=fake_json), \
+        with patch.object(net, "request_json", side_effect=fake_json), \
              patch.object(bili.keys, "get", side_effect=lambda k: "video-key" if k in ("ark_api_key", "openrouter_api_key") else ""), \
              patch.object(bili, "download_short_video") as dl_mock, \
              patch.object(links, "summarize") as sm_mock:
@@ -262,10 +263,10 @@ class TestBiliParsingAndSubtitles(unittest.TestCase):
         got = []
         with tempfile.TemporaryDirectory() as d:
             mp4 = os.path.join(d, "bili_short.mp4")
-            with patch.object(links, "request_json", side_effect=fake_json), \
+            with patch.object(net, "request_json", side_effect=fake_json), \
                  patch.object(bili.keys, "get", side_effect=lambda k: "video-key" if k in ("ark_api_key", "openrouter_api_key") else ""), \
-                 patch.object(sites, "media_path", return_value=mp4), \
-                 patch.object(links, "get_bytes", return_value=(MP4_BYTES, "video/mp4")) as gb, \
+                 patch.object(runtime, "media_path", return_value=mp4), \
+                 patch.object(net, "get_bytes", return_value=(MP4_BYTES, "video/mp4")) as gb, \
                  patch.object(channels, "summarize_video", return_value="咖啡师用奶泡拉出一颗心形图案。"):
                 done = links.describe(
                     [url], {}, {},
@@ -281,8 +282,8 @@ class TestBiliParsingAndSubtitles(unittest.TestCase):
 
     def test_bilibili_column_and_opus_article_extraction(self):
         url = "https://www.bilibili.com/read/cv53698541"
-        with patch.object(links, "resolve_url", return_value="https://m.bilibili.com/opus/1265361021143351318"), \
-             patch.object(links, "request_json", return_value=("", OPUS_DETAIL_RESP)):
+        with patch.object(net, "resolve_url", return_value="https://m.bilibili.com/opus/1265361021143351318"), \
+             patch.object(net, "request_json", return_value=("", OPUS_DETAIL_RESP)):
             res = links.fetch(url)
         self.assertEqual(res["title"], "Agent 系统架构笔记")
         self.assertEqual(res["source"], "哔哩哔哩：工程团队")
@@ -315,7 +316,7 @@ class TestBiliParsingAndSubtitles(unittest.TestCase):
             <weappinfo><appid>wx000</appid><pagepath>pages/index/index</pagepath></weappinfo>
         </appmsg></msg>"""
         ev2 = src.appmsg(xml_other_mp, 33)
-        self.assertFalse(links.readable(ev2["url"]))
+        self.assertFalse(net.readable(ev2["url"]))
         self.assertTrue(understand({**ev2, "type": "app"}, None)[0].startswith("[链接/文件]"))
 
         # Standard app_type=5 card with <appinfo><appname> instead of <sourcedisplayname>
@@ -348,7 +349,7 @@ class TestBiliReviewFixes(unittest.TestCase):
                 raise RuntimeError("HTTP 403")
             raise AssertionError(url)
 
-        with patch.object(links, "request_json", side_effect=fake_json), \
+        with patch.object(net, "request_json", side_effect=fake_json), \
              patch.object(bili.keys, "get", return_value=""):
             res = links.fetch("https://www.bilibili.com/video/BV1SubFail01")
         self.assertNotIn("error", res)
@@ -365,7 +366,7 @@ class TestBiliReviewFixes(unittest.TestCase):
             calls.append(url)
             raise TimeoutError("slow")
 
-        with patch.object(links, "request_json", side_effect=boom):
+        with patch.object(net, "request_json", side_effect=boom):
             self.assertEqual(bili._buvid_cookies(1.0), ("", ""))
             self.assertEqual(bili._buvid_cookies(1.0), ("", ""))
             self.assertEqual(bili._wbi_keys(1.0, ""), ("", ""))
@@ -374,7 +375,7 @@ class TestBiliReviewFixes(unittest.TestCase):
 
     def test_bili2233_short_links_resolve_to_the_bili_reader(self):
         self.assertTrue(bili.is_bili_url("https://bili2233.cn/abc"))
-        with patch.object(links, "resolve_url", return_value="https://www.bilibili.com/video/BV1Short001") as rs, \
+        with patch.object(net, "resolve_url", return_value="https://www.bilibili.com/video/BV1Short001") as rs, \
              patch.object(bili, "fetch", return_value={"url": "u", "title": "t", "source": "", "date": "",
                                                        "description": "", "text": "x"}) as bf:
             links.fetch("https://bili2233.cn/abc")
@@ -405,8 +406,8 @@ class TestBiliQrLoginAndRefresh(unittest.TestCase):
         links._pages.clear()
         _, self.keys_file = isolate_keys(self, "BILIBILI_COOKIE", "BILIBILI_REFRESH_TOKEN")
         _, self.st = temp_store(self)
-        sources.set_store(self.st)
-        self.addCleanup(sources.set_store, None)
+        runtime.set_store(self.st)
+        self.addCleanup(runtime.set_store, None)
         bili.set_refresh_hook(None, None)
         self.addCleanup(bili.set_refresh_hook, None, None)
 
@@ -466,24 +467,24 @@ class TestBiliQrLoginAndRefresh(unittest.TestCase):
                 "qrcode_key": "0123456789abcdef0123456789abcdef",
             },
         }
-        with patch.object(links, "request_json", return_value=("", gen_resp)):
+        with patch.object(net, "request_json", return_value=("", gen_resp)):
             out = bili.qr_start()
         self.assertEqual(out["token"], "0123456789abcdef0123456789abcdef")
         self.assertTrue(out["url"].startswith("https://account.bilibili.com/"))
 
-        with patch.object(links, "request_json", return_value=("", {"code": -1, "message": "err"})), \
+        with patch.object(net, "request_json", return_value=("", {"code": -1, "message": "err"})), \
              self.assertRaises(RuntimeError):
             bili.qr_start()
 
         # Non-bilibili URL from a broken/tampered response is refused
         bad_url = {"code": 0, "data": {"url": "https://evil.example/scan", "qrcode_key": "0123456789abcdef0123456789abcdef"}}
-        with patch.object(links, "request_json", return_value=("", bad_url)), self.assertRaises(RuntimeError):
+        with patch.object(net, "request_json", return_value=("", bad_url)), self.assertRaises(RuntimeError):
             bili.qr_start()
 
         key = "0123456789abcdef0123456789abcdef"
         for code, want_state in ((86101, "waiting"), (86090, "scanned"), (86038, "expired")):
             payload = {"code": 0, "data": {"url": "", "refresh_token": "", "timestamp": 0, "code": code, "message": ""}}
-            with patch.object(links, "request_json_cookies", return_value=("", payload, [])):
+            with patch.object(net, "request_json_cookies", return_value=("", payload, [])):
                 r = bili.qr_poll(key)
             self.assertEqual(r["state"], want_state)
             self.assertEqual(keys.get("bilibili_cookie"), "")
@@ -495,7 +496,7 @@ class TestBiliQrLoginAndRefresh(unittest.TestCase):
             "data": {"url": "https://passport.biligame.com/crossDomain?x=1", "refresh_token": self.NEW_RT,
                      "timestamp": 1700000000000, "code": 0, "message": ""},
         }
-        with patch.object(links, "request_json_cookies", return_value=("", ok_payload, self.NEW_SET_COOKIES)):
+        with patch.object(net, "request_json_cookies", return_value=("", ok_payload, self.NEW_SET_COOKIES)):
             r = bili.qr_poll(key)
         self.assertEqual(r["state"], "ok")
         self.assertNotIn("cookie", r)
@@ -506,11 +507,11 @@ class TestBiliQrLoginAndRefresh(unittest.TestCase):
         self.assertEqual(keys.get("bilibili_refresh_token"), self.NEW_RT)
 
         # Missing Set-Cookie or refresh_token raises without overwriting stored keys
-        with patch.object(links, "request_json_cookies", return_value=("", ok_payload, [])), \
+        with patch.object(net, "request_json_cookies", return_value=("", ok_payload, [])), \
              self.assertRaisesRegex(RuntimeError, "Cookie"):
             bili.qr_poll(key)
         no_rt = {"code": 0, "data": {"code": 0, "refresh_token": ""}}
-        with patch.object(links, "request_json_cookies", return_value=("", no_rt, self.NEW_SET_COOKIES)), \
+        with patch.object(net, "request_json_cookies", return_value=("", no_rt, self.NEW_SET_COOKIES)), \
              self.assertRaisesRegex(RuntimeError, "refresh_token"):
             bili.qr_poll(key)
         with self.assertRaises(ValueError):
@@ -538,7 +539,7 @@ class TestBiliQrLoginAndRefresh(unittest.TestCase):
 
     def test_refresh_sequence_happy_path_via_fake_transport(self):
         self._seed_session()
-        sources.record(sources.get("bili"), "bilibili_cookie 已失效：AI 字幕仍要求登录")
+        runtime.record("bili", "bilibili_cookie 已失效：AI 字幕仍要求登录")
         seen = []
 
         def check_persisted(method, url, headers, data):
@@ -551,7 +552,7 @@ class TestBiliQrLoginAndRefresh(unittest.TestCase):
             on_confirm=check_persisted,
             seen=seen,
         )
-        with patch.object(links, "_public", return_value=True), \
+        with patch.object(net, "_public", return_value=True), \
              patch("httpx.Client.stream", stream):
             res = bili.maybe_refresh_cookie(self.st, now=1_700_000_000.0)
 
@@ -588,7 +589,7 @@ class TestBiliQrLoginAndRefresh(unittest.TestCase):
             calls.append(url)
             raise httpx.ConnectError("network down")
 
-        with patch.object(links, "_public", return_value=True), patch("httpx.Client.stream", down):
+        with patch.object(net, "_public", return_value=True), patch("httpx.Client.stream", down):
             self.assertEqual(bili.maybe_refresh_cookie(self.st, now=10_000.0)["status"], "error")
             st = self.st.get_state(bili.REFRESH_STATE_KEY)
             self.assertIn("network down", st["error"])
@@ -597,7 +598,7 @@ class TestBiliQrLoginAndRefresh(unittest.TestCase):
             self.assertEqual(len(calls), 1)
 
         ok = self._refresh_stream(info={"code": 0, "data": {"refresh": False, "timestamp": 1700000000123}})
-        with patch.object(links, "_public", return_value=True), patch("httpx.Client.stream", ok):
+        with patch.object(net, "_public", return_value=True), patch("httpx.Client.stream", ok):
             res = bili.maybe_refresh_cookie(self.st, now=10_000.0 + bili.REFRESH_RETRY + 1)
         self.assertEqual(res, {"status": "ok", "refreshed": False})
         self.assertEqual(self.st.get_state(bili.REFRESH_STATE_KEY)["error"], "")
@@ -610,7 +611,7 @@ class TestBiliQrLoginAndRefresh(unittest.TestCase):
             refresh={"code": 0, "data": {"status": 0, "refresh_token": ""}},
             on_confirm=lambda *a: confirm_called.append(a[1]),
         )
-        with patch.object(links, "_public", return_value=True), patch("httpx.Client.stream", stream_missing_rt):
+        with patch.object(net, "_public", return_value=True), patch("httpx.Client.stream", stream_missing_rt):
             r = bili.maybe_refresh_cookie(self.st, force=True, now=100.0)
         self.assertEqual(r["status"], "error")
         self.assertEqual(confirm_called, [])
@@ -619,7 +620,7 @@ class TestBiliQrLoginAndRefresh(unittest.TestCase):
 
         # 2. Disk replace failure during atomic save: neither saved, no .tmp left, confirm not called
         stream_full = self._refresh_stream(on_confirm=lambda *a: confirm_called.append(a[1]))
-        with patch.object(links, "_public", return_value=True), patch("httpx.Client.stream", stream_full), \
+        with patch.object(net, "_public", return_value=True), patch("httpx.Client.stream", stream_full), \
              patch("ai.keys.os.replace", side_effect=OSError("disk full")):
             r = bili.maybe_refresh_cookie(self.st, force=True, now=200.0)
         self.assertEqual(r["status"], "error")
@@ -630,7 +631,7 @@ class TestBiliQrLoginAndRefresh(unittest.TestCase):
 
         # 3. confirm/refresh failure AFTER save: new credentials stay saved
         stream_confirm_fails = self._refresh_stream(confirm={"code": -400, "message": "bad"})
-        with patch.object(links, "_public", return_value=True), patch("httpx.Client.stream", stream_confirm_fails):
+        with patch.object(net, "_public", return_value=True), patch("httpx.Client.stream", stream_confirm_fails):
             r = bili.maybe_refresh_cookie(self.st, force=True, now=300.0)
         self.assertEqual(r["status"], "ok")
         self.assertTrue(r["refreshed"])
@@ -649,20 +650,20 @@ class TestBiliQrLoginAndRefresh(unittest.TestCase):
                     refresh={"code": code, "message": "mismatch"} if case == "refresh_mismatch" else None,
                     seen=seen,
                 )
-                with patch.object(links, "_public", return_value=True), patch("httpx.Client.stream", stream):
+                with patch.object(net, "_public", return_value=True), patch("httpx.Client.stream", stream):
                     r = bili.maybe_refresh_cookie(self.st, now=5000.0)
                 self.assertEqual(r["status"], "needs_relogin")
                 self.assertIn("需要重新扫码登录", r["detail"])
 
                 # Even after a later public Bilibili read succeeds, relogin stays flagged in the panel
-                sources.record(sources.get("bili"))
+                runtime.record("bili")
                 desc = sources.descriptor(sources.get("bili"), {}, self.st)
                 self.assertTrue(desc["attention"])
                 self.assertIn("需要重新扫码登录", desc["relogin"])
 
                 # Subsequent periodic ticks skip without hitting Bilibili again
                 n_before = len(seen)
-                with patch.object(links, "_public", return_value=True), patch("httpx.Client.stream", stream):
+                with patch.object(net, "_public", return_value=True), patch("httpx.Client.stream", stream):
                     r2 = bili.maybe_refresh_cookie(self.st, force=True, now=5000.0 + 90_000.0)
                 self.assertEqual(r2, {"status": "skipped", "reason": "needs_relogin"})
                 self.assertEqual(len(seen), n_before)
@@ -693,7 +694,7 @@ class TestBiliQrLoginAndRefresh(unittest.TestCase):
         # Once-a-day gate + refresh=false stops after /cookie/info without altering credentials
         seen = []
         ok_info = self._refresh_stream(info={"code": 0, "data": {"refresh": False, "timestamp": 1000}}, seen=seen)
-        with patch.object(links, "_public", return_value=True), patch("httpx.Client.stream", ok_info):
+        with patch.object(net, "_public", return_value=True), patch("httpx.Client.stream", ok_info):
             self.assertEqual(bili.maybe_refresh_cookie(self.st, now=100_000.0), {"status": "ok", "refreshed": False})
             self.assertEqual(len(seen), 1)
             self.assertEqual(keys.get("bilibili_cookie"), self.OLD_COOKIE)
@@ -731,7 +732,7 @@ class TestBiliQrLoginAndRefresh(unittest.TestCase):
 
         seen = []
         ok_info = self._refresh_stream(info={"code": 0, "data": {"refresh": False, "timestamp": 1000}}, seen=seen)
-        with patch.object(links, "_public", return_value=True), patch("httpx.Client.stream", ok_info):
+        with patch.object(net, "_public", return_value=True), patch("httpx.Client.stream", ok_info):
             r = bili.maybe_refresh_cookie(self.st, now=100_010.0)
         self.assertEqual(r, {"status": "ok", "refreshed": False})
         self.assertEqual(len(seen), 1)

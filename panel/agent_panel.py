@@ -1,6 +1,6 @@
 """Backend API for the local /agent management panel (served by panel/server.py).
 
-Reads/writes `data/bot.db` via `wxbot.store.Store` (WAL + busy_timeout=5000) and materializes
+Reads/writes `data/bot.db` via `wxbot.core.store.Store` (WAL + busy_timeout=5000) and materializes
 config edits atomically to `config.local.toml`, so changes made in the browser take effect
 immediately in the running `monitor.py` process (hot-reloaded) without a restart.
 """
@@ -16,20 +16,25 @@ from urllib.parse import quote
 import tomlkit
 
 import ai
-from ai import decisions as ai_decisions, keys as ai_keys, registry as ai_registry, usage
+from ai import decisions as ai_decisions
+from ai import keys as ai_keys
+from ai import registry as ai_registry
+from ai import usage
 from panel import chat_view, usage_stats
-from wxbot import llm, plugins, skills, sources, stt  # the panel's env has no frida: never wxbot.transport.local.sender
-from wxbot.transport import base as transport_base
-from wxbot.config import (CONFIG_LOCK, _merge, chat_attached_plugins, chat_emoji_cfg, chat_group_cfg, chat_llm_cfg,
-                          chat_memory_enabled, chat_models_cfg, chat_plugin_cfg, chat_proactive_enabled, chat_profile,
-                          chat_quiet_hours, chat_timezone, is_group_chat, load_config, local_config_path,
-                          plugin_global_cfg, write_local_config)
-from wxbot.cron import CronError, build_rule as build_cron_rule
-from wxbot.log import log
-from wxbot.lunar import next_trigger_at, parse_local_iso, parse_lunar_iso, repeat_rule
+from wxbot import (channels, plugins, prompts, skills, sources, stt, transport)  # the panel's env has no frida: never wxbot.transport.local.sender
+from wxbot.core.config import (CONFIG_LOCK, _merge, chat_attached_plugins, chat_emoji_cfg, chat_group_cfg, chat_llm_cfg,
+                               chat_memory_enabled, chat_models_cfg, chat_plugin_cfg, chat_proactive_enabled,
+                               chat_profile, chat_quiet_hours, chat_timezone, is_group_chat, load_config,
+                               local_config_path, plugin_global_cfg, write_local_config)
+from wxbot.core.cron import CronError
+from wxbot.core.cron import build_rule as build_cron_rule
+from wxbot.core.log import log
+from wxbot.core.lunar import next_trigger_at, parse_local_iso, parse_lunar_iso, repeat_rule
+from wxbot.core.paths import DATA, ROOT
+from wxbot.core.store import CONFIG_APPLIED_KEY, PROFILE_IDS_KEY, SENDER_STATUS_KEY, Store
+from wxbot.infra import runtime
 from wxbot.memory import MemoryManager
-from wxbot.paths import DATA, ROOT
-from wxbot.store import CONFIG_APPLIED_KEY, PROFILE_IDS_KEY, SENDER_STATUS_KEY, Store
+from wxbot.transport import base as transport_base
 
 _STORE: Store | None = None
 _STORE_PATH: str | None = None
@@ -247,8 +252,7 @@ def chat_directory(cfg: dict | None = None, fetch=None) -> dict:
     """The bot account's chats for the 「+」 picker: `{"chats": [{chat, name, is_group, at, watched}], "error"}`.
     Read live from the transport (`wxbot.transport.chat_directory`); `watched`: already in chats / mention / listen."""
     cfg = cfg or load_config()
-    if fetch is None:
-        from wxbot.transport import chat_directory as fetch
+    fetch = fetch or transport.chat_directory
     try:
         rows = fetch(cfg)
     except SystemExit as e:  # the transports' setup errors (no account, daemon unreachable)
@@ -989,10 +993,10 @@ def test_skill(body: dict, cfg: dict | None = None, db_path: str | None = None) 
 
     t = time.monotonic()
     with usage.scope(kind="plugin", feature=sk.id, action="test", chat=chat):
-        reply = llm.reply(chat_llm_cfg(cfg, chat, resolved=resolved), [{"role": "user", "text": text, "time": time.time()}],
-                          group=is_group_chat(chat), extra=guide, tools=specs,
-                          tool_handlers={k: traced(k, f) for k, f in handlers.items()},
-                          max_tool_rounds=skills.TOOL_ROUNDS, tz=chat_timezone(cfg, chat, resolved=resolved))
+        reply = prompts.reply(chat_llm_cfg(cfg, chat, resolved=resolved), [{"role": "user", "text": text, "time": time.time()}],
+                              group=is_group_chat(chat), extra=guide, tools=specs,
+                              tool_handlers={k: traced(k, f) for k, f in handlers.items()},
+                              max_tool_rounds=skills.TOOL_ROUNDS, tz=chat_timezone(cfg, chat, resolved=resolved))
     return {"ok": True, "reply": reply, "calls": calls, "seconds": round(time.monotonic() - t, 1)}
 
 
@@ -1177,8 +1181,6 @@ def test_model(role: str, chat: str = "", cfg: dict | None = None, db_path: str 
     模拟打分), the sample clip transcribed; a chat model calls a tool, reads an image or answers in a JSON schema.
     {ok, use, label, kind, mode, seconds, text, error, at}; kept per role (and chat) in bot.db, so the page shows
     whether the model set now has worked."""
-    from wxbot import channels
-
     cfg, st, profiles, _, _ = _ctx(cfg, db_path)
     rcfg = chat_llm_cfg(cfg, chat, resolved=profiles) if chat else cfg
     kind = test_kind(role)
@@ -1299,10 +1301,10 @@ def save_secret(body: dict, root: str = ROOT, db_path: str | None = None) -> dic
         src = sources.SOURCES[oid]
         if src.qr_cancel:
             src.qr_cancel("")
-        sources.forget_error(src, st)
+        runtime.forget_error(src.id, st)
         st.set_state(sources.CHECK_KEY + src.id, None)  # previous check was for the old cookie
     elif kind == "provider":
-        sources.forget_error(sources.SOURCES["video"], st)  # a key error there was likely this one
+        runtime.forget_error("video", st)  # a key error there was likely this one
     return {"ok": True, "config": config_view(root=root, db_path=db_path)}
 
 
@@ -1318,6 +1320,7 @@ def check_source(body: dict, root: str = ROOT, db_path: str | None = None) -> di
 def _qr_svg(url: str) -> str:
     """Render `url` as a self-contained SVG QR code (crisp in light and dark modes)."""
     import io
+
     import segno
 
     buf = io.BytesIO()
@@ -1386,7 +1389,7 @@ def source_qr_poll(body: dict, root: str = ROOT, db_path: str | None = None) -> 
     st = get_store(db_path)
     if src.on_login:
         src.on_login(st)
-    sources.forget_error(src, st)
+    runtime.forget_error(src.id, st)
     chk = sources.check(src, st) if src.check_login else {"ok": True, "detail": str(res.get("detail") or "登录成功")}
     return {"ok": True, "state": "ok", "detail": chk["detail"], "check": chk,
             "config": config_view(root=root, db_path=db_path)}
@@ -1403,7 +1406,7 @@ def logout_source(body: dict, root: str = ROOT, db_path: str | None = None) -> d
     st = get_store(db_path)
     if src.on_logout:
         src.on_logout(st)
-    sources.forget_error(src, st)
+    runtime.forget_error(src.id, st)
     st.set_state(sources.CHECK_KEY + src.id, None)
     return {"ok": True, "config": config_view(root=root, db_path=db_path)}
 

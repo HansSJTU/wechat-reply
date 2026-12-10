@@ -9,9 +9,12 @@ from urllib.parse import quote
 
 import httpx
 
-from ...log import log, log_throttled
-from ..base import (BaseContacts, DEFAULT_AGENT_WECHAT_URL as DEFAULT_URL, NotReady, Unsupported, is_loopback_url,
-                    chat_directory_rows, member_label, print_chat_list, validate_agent_wechat_url as validate_url)
+from ...core.log import log, log_throttled
+from ...infra import runtime
+from ..base import DEFAULT_AGENT_WECHAT_URL as DEFAULT_URL
+from ..base import (BaseContacts, NotReady, Unsupported, chat_directory_rows, is_loopback_url, member_label,
+                    print_chat_list)
+from ..base import validate_agent_wechat_url as validate_url
 
 STICKER_JOB_WAIT_SECONDS = 30
 JOB_PENDING = ("queued", "running", "pending", "preparing", "downloading", "uploading", "submitting", "projecting")
@@ -198,7 +201,6 @@ class Client:
         return self._request("delete", path, timeout=timeout)
 
     def get_bytes(self, path, max_bytes=0, *, timeout=None, deadline=None) -> bytes:
-        from ... import sites
         url = self._u(path)
         headers = self.headers if url.startswith(self.url + "/") else {}  # the token never leaves the daemon
         kw = {"headers": headers}
@@ -212,7 +214,7 @@ class Client:
             for chunk in r.iter_bytes():
                 buf += chunk
                 if max_bytes and len(buf) > max_bytes:
-                    raise sites.TooBig(len(buf), max_bytes)
+                    raise runtime.TooBig(len(buf), max_bytes)
                 if deadline is not None and time.monotonic() > deadline:
                     raise httpx.ReadTimeout("download deadline exceeded")
             return bytes(buf)

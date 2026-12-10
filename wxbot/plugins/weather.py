@@ -19,14 +19,13 @@ import jwt
 
 from ai import keys, usage
 
-from .. import llm
-from ..config import (_check_hhmm, _check_num, chat_llm_cfg, chat_plugin_cfg, chat_profile, chat_quiet_hours,
-                      chat_timezone)
-from ..log import log, log_throttled
+from ..core.config import (_check_hhmm, _check_num, chat_llm_cfg, chat_plugin_cfg, chat_profile, chat_quiet_hours,
+                           chat_timezone)
+from ..core.log import log, log_throttled
+from ..core.lunar import WEEKDAYS, calendar_table, in_quiet_hours, parse_hhmm, parse_local_iso, quiet_end_timestamp
+from ..core.paths import ROOT
+from ..infra import llm
 from . import ProactivePlugin
-from ..lunar import (WEEKDAYS, calendar_table, in_quiet_hours, parse_hhmm, parse_local_iso,
-                     quiet_end_timestamp)
-from ..paths import ROOT
 
 SEVERITY_RANK = {
     "white": 0, "白色": 0,

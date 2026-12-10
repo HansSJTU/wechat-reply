@@ -6,13 +6,15 @@ import tomllib
 import unittest
 from unittest.mock import patch
 
-import ai
-from ai import registry
 from fake_http import json_response
 from helpers import isolate_keys
-from wxbot import llm
-from wxbot.config import chat_llm_cfg, validate_config
-from wxbot.paths import ROOT
+
+import ai
+from ai import registry
+from wxbot import prompts
+from wxbot.core.config import chat_llm_cfg, validate_config
+from wxbot.core.paths import ROOT
+from wxbot.infra import llm
 
 
 class TestRegistry(unittest.TestCase):
@@ -78,7 +80,7 @@ class TestRegistry(unittest.TestCase):
         m = ai.resolve(chat_llm_cfg(cfg, "c1"), "reply")
         self.assertEqual((m.provider, m.name, m.params), ("deepseek", "deepseek-chat", {"effort": "low"}))
         # the whole config with the chat's [models] (videos, links): the per-chat video model counts
-        from wxbot.config import chat_models_cfg
+        from wxbot.core.config import chat_models_cfg
         cfg["chat_profiles"]["c1"]["models"]["video"] = {"use": "ark/doubao-x"}
         self.assertEqual(ai.resolve(chat_models_cfg(cfg, "c1"), "video").provider, "ark")
         self.assertEqual(ai.resolve(chat_models_cfg(cfg, "c2"), "video").provider, "openrouter")
@@ -106,9 +108,9 @@ class TestChatAdapter(unittest.TestCase):
             "usage": {"prompt_tokens": 10, "completion_tokens": 2}})
         r2 = json_response({"choices": [{"message": {"content": "周五去医院"}}]})
         with patch("ai.keys.get", return_value="k"), patch("httpx.post", side_effect=[r1, r2]) as post:
-            out = llm.reply(self.CFG, [{"role": "user", "text": "哪天去医院", "image_path": None}],
-                            tools=[{"type": "function", "name": "search_memory", "parameters": {"type": "object"}}],
-                            tool_handlers={"search_memory": lambda query: {"day": "周五"}})
+            out = prompts.reply(self.CFG, [{"role": "user", "text": "哪天去医院", "image_path": None}],
+                                tools=[{"type": "function", "name": "search_memory", "parameters": {"type": "object"}}],
+                                tool_handlers={"search_memory": lambda query: {"day": "周五"}})
         self.assertEqual(out, "周五去医院")
         url, first = post.call_args_list[0].args[0], post.call_args_list[0].kwargs["json"]
         self.assertEqual(url, "https://openrouter.ai/api/v1/chat/completions")
@@ -129,8 +131,8 @@ class TestChatAdapter(unittest.TestCase):
         with patch("ai.keys.get", return_value="k"), \
              patch("httpx.post", return_value=json_response({"choices": [{"message": {"content": '{"ok": true}'}}]})) as post:
             self.assertEqual(llm.structured(cfg, "memory", "ins", "text", {"type": "object"}, name="m"), {"ok": True})
-            llm.generate(cfg, "ins", "text", web_search=True, role="memory")
-            llm.generate(no_search, "ins", "text", web_search=True, role="memory")  # moonshot can't search: skipped
+            prompts.generate(cfg, "ins", "text", web_search=True, role="memory")
+            prompts.generate(no_search, "ins", "text", web_search=True, role="memory")  # moonshot can't search: skipped
         body = post.call_args_list[0].kwargs["json"]
         self.assertEqual(body["response_format"]["json_schema"]["name"], "m")
         self.assertEqual(body["reasoning_effort"], "high")
@@ -377,8 +379,8 @@ class TestGeminiVideo(unittest.TestCase):
         self.assertTrue(post.call_args.args[0].endswith("/v1beta/openai/chat/completions"))
 
     def test_files_api_upload_poll_and_delete(self):
-        from types import SimpleNamespace
         import tempfile
+        from types import SimpleNamespace
         calls = []
 
         def send(url, method="post", **kw):
@@ -482,6 +484,7 @@ class TestModelsPanel(unittest.TestCase):
         """The panel offers a role only the providers that can serve it, says when decisions are 模拟打分, fills in a
         provider's usual model, and 试一下 runs the role on a built-in sample, kept per role for the model set now."""
         import tempfile
+
         from panel import agent_panel
 
         v = agent_panel.models_view({"models": {"decide": {"use": "deepseek/deepseek-chat"}}})
@@ -532,6 +535,7 @@ class TestModelsPanel(unittest.TestCase):
         """回复 must call a tool, 表情包识别 read an image, 判断 / 记忆 answer in a JSON schema; a chat's own model is
         tested in that chat and kept under it."""
         import tempfile
+
         from panel import agent_panel
 
         self.assertEqual([agent_panel.test_kind(r) for r in ("reply", "vision", "judge", "memory", "summary", "video", "decide", "stt")],
@@ -619,7 +623,7 @@ class TestModelsPanel(unittest.TestCase):
         self.assertIn("local", [p["id"] for p in v2["providers"] if p["used_by"]])
         # Custom [providers.local] key is accepted by save_secret without being listed in ai.keys.NAMES
         with patch.object(agent_panel, "load_config", return_value=cfg2), \
-             patch.object(agent_panel, "get_store"), patch.object(agent_panel.sources, "forget_error"), \
+             patch.object(agent_panel, "get_store"), patch.object(agent_panel.runtime, "forget_error"), \
              patch.object(agent_panel, "config_view", return_value={}):
             agent_panel.save_secret({"key": "local_api_key", "value": " sk-m \n"})
             self.assertEqual(keys.get("local_api_key"), "sk-m")
@@ -629,7 +633,7 @@ class TestModelsPanel(unittest.TestCase):
     def test_roles_in_use_follow_the_modes_that_call_them(self):
         """模型与密钥 shows a role only while the bot calls it (any chat counting), and only those serve a provider."""
         from panel import agent_panel
-        from wxbot.config import _merge
+        from wxbot.core.config import _merge
         with open(os.path.join(ROOT, "config.toml"), "rb") as f:
             base = tomllib.load(f)
         use = lambda local: agent_panel.roles_in_use(_merge(copy.deepcopy(base), local))  # noqa: E731

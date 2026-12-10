@@ -12,8 +12,8 @@ from urllib.parse import quote
 
 import httpx
 
-from ... import sites
-from ...log import log
+from ...core.log import log
+from ...infra import runtime
 from ..base import ensure_media_dir, save_chat_image, silk_to_wav, voice_wav_path
 from .client import ApiError
 
@@ -102,21 +102,21 @@ def download_asset(client, account: str, mid: str, kind: str, timeout: float, *,
     requested: set[str] = set()
     requested_generic = False
     bad_urls: set[str] = set()
-    last_too_big: sites.TooBig | None = None
+    last_too_big: runtime.TooBig | None = None
     thumb = None
     while (rem := poll_deadline - time.monotonic()) > 0:
         assets = [a for a in list_assets(client, account, mid, timeout=rem) if a.get("kind") == kind]
         full, viable, thumb = _rank_assets(assets, quality, bad_urls, max_bytes, thumb)
         for ready in [a for a in viable if a.get("state") == "available" and a.get("contentUrl")]:
             if max_bytes and _asset_size(ready) > max_bytes:
-                last_too_big = sites.TooBig(_asset_size(ready), max_bytes)
+                last_too_big = runtime.TooBig(_asset_size(ready), max_bytes)
                 bad_urls.add(ready["contentUrl"])
                 continue
             if (rem := poll_deadline - time.monotonic()) <= 0:
                 break
             try:
                 return client.get_bytes(ready["contentUrl"], max_bytes, timeout=rem, deadline=poll_deadline), ready
-            except sites.TooBig as tb:
+            except runtime.TooBig as tb:
                 last_too_big = tb
                 bad_urls.add(ready["contentUrl"])
             except (ApiError, httpx.HTTPError) as e:
@@ -131,7 +131,7 @@ def download_asset(client, account: str, mid: str, kind: str, timeout: float, *,
             if not thumb_inflight:
                 break
         if max_bytes and viable and min(_asset_size(a) for a in viable) > max_bytes:
-            raise sites.TooBig(min(_asset_size(a) for a in viable), max_bytes)
+            raise runtime.TooBig(min(_asset_size(a) for a in viable), max_bytes)
         if allow_transfer and (viable or not full) and (rem := poll_deadline - time.monotonic()) > 0:
             requested_generic, abort = _start_transfer(
                 client, account, mid, kind, full, viable, quality, requested, requested_generic, thumb_inflight, rem)
@@ -177,7 +177,7 @@ def fetch_voice(download, ev: dict) -> dict:
         return {"voice_error": "voice data not found"}
     wav = voice_wav_path(ev["chat"], ev["local_id"])
     if data[:4] == b"RIFF" and data[8:12] == b"WAVE":
-        sites.atomic_write(wav, data)
+        runtime.atomic_write(wav, data)
     elif b"#!SILK" in data[:10]:  # WeChat's raw voice (the local transport's format)
         try:
             silk_to_wav(data, wav)
@@ -245,14 +245,14 @@ def fetch_file(download, file_info: dict, max_bytes: int, timeout: float) -> str
             pass
     try:
         data, _ = download(mid, "file", max(float(timeout), 0.5), max_bytes=max_bytes)
-    except sites.TooBig:
+    except runtime.TooBig:
         return None
     except Exception as e:
         log(f"agent-wechat: file {mid}: {type(e).__name__}: {e}")
         return None
     if data is None:
         return None
-    sites.atomic_write(out, data)
+    runtime.atomic_write(out, data)
     return out
 
 
@@ -263,10 +263,10 @@ def make_video_downloader(download, quality: str):
         s = video_settings(cfg)
         dur_f, max_dur = float(item.get("duration") or 0), int(s["max_duration_seconds"])
         if max_dur > 0 and dur_f > max_dur:
-            raise sites.TooLong(math.ceil(dur_f), max_dur)
+            raise runtime.TooLong(math.ceil(dur_f), max_dur)
         data, asset = download(item["message_id"], "video", max(float(s["download_timeout_seconds"]), 1.0),
                                max_bytes=int(s["max_bytes"]), quality=quality)
-        if not data or not sites.is_mp4(data):
+        if not data or not runtime.is_mp4(data):
             raise RuntimeError("video not fetched or invalid MP4")
         parent = os.path.dirname(os.path.abspath(out_path))
         os.makedirs(parent, mode=0o700, exist_ok=True)
@@ -278,9 +278,9 @@ def make_video_downloader(download, quality: str):
             effective = max(dur_f, probed)
             if max_dur > 0:
                 if effective <= 0:
-                    raise sites.Skipped("无法检测视频时长，跳过")
+                    raise runtime.Skipped("无法检测视频时长，跳过")
                 if effective > max_dur:
-                    raise sites.TooLong(math.ceil(effective), max_dur)
+                    raise runtime.TooLong(math.ceil(effective), max_dur)
             dur_f = effective
             os.replace(tmp, out_path)
         finally:

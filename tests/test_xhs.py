@@ -10,7 +10,9 @@ from unittest.mock import patch
 from fake_http import StreamResponse
 from fake_transport import fake_transport
 from helpers import JPEG_BYTES, MP4_BYTES, temp_store
+
 from wxbot import channels, links, sites, xhs
+from wxbot.infra import net, runtime
 from wxbot.pipeline import Pipeline
 from wxbot.understand import understand
 
@@ -107,7 +109,7 @@ VIDEO_NOTE_HTML = _xhs_html({
 class TestXhsParsing(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        sites.MEDIA.clear()
+        runtime.MEDIA.clear()
 
     def test_extract_text_rich_note_preserves_quoted_undefined(self):
         res = links.extract("https://www.rednote.com/discovery/item/6b064ba3000000002b036c4e", TEXT_RICH_HTML)
@@ -198,19 +200,19 @@ class TestXhsParsing(unittest.TestCase):
 
     def test_get_bytes_refuses_private_address_and_enforces_limit(self):
         with self.assertRaises(PermissionError):
-            links.get_bytes("http://127.0.0.1:8765/secret", max_bytes=1024, timeout=5)
+            net.get_bytes("http://127.0.0.1:8765/secret", max_bytes=1024, timeout=5)
 
         big = StreamResponse(chunks=[b"x" * 600, b"y" * 600], ctype="image/jpeg")
-        with patch.object(links, "_public", return_value=True), \
+        with patch.object(net, "_public", return_value=True), \
              patch("httpx.Client.stream", return_value=big):
-            with self.assertRaisesRegex(sites.TooBig, "超过下载上限 1 KB"):
-                links.get_bytes("https://cdn.example/big.jpg", max_bytes=1000, timeout=5)
+            with self.assertRaisesRegex(runtime.TooBig, "超过下载上限 1 KB"):
+                net.get_bytes("https://cdn.example/big.jpg", max_bytes=1000, timeout=5)
 
 
 class TestXhsSummariesAndDescribe(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        sites.MEDIA.clear()
+        runtime.MEDIA.clear()
 
     def test_summarize_images_downloads_caps_and_dedups_by_note_id(self):
         res = links.extract("https://www.rednote.com/discovery/item/6b0999990000000011112222", IMAGE_HEAVY_HTML)
@@ -232,8 +234,8 @@ class TestXhsSummariesAndDescribe(unittest.TestCase):
             return "**清单**：冲锋衣、登山杖、头灯与2升水。"
 
         cfg = {"links": {"xhs_max_images": 4, "xhs_max_summary_chars": 300}}
-        with patch.object(links, "get_bytes", side_effect=fake_get_bytes), \
-             patch("wxbot.llm.complete", side_effect=fake_post):
+        with patch.object(net, "get_bytes", side_effect=fake_get_bytes), \
+             patch("wxbot.infra.llm.complete", side_effect=fake_post):
             s1 = xhs.summarize_images({}, res, cfg)
             # Same note_id under a different share URL reuses cache
             res2 = {**res, "url": "https://www.rednote.com/discovery/item/6b0999990000000011112222?share_id=other"}
@@ -263,8 +265,8 @@ class TestXhsSummariesAndDescribe(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as d:
             out_mp4 = os.path.join(d, "1_xhs.mp4")
-            with patch.object(sites, "media_path", return_value=out_mp4), \
-                 patch.object(links, "get_bytes", side_effect=fake_get_bytes), \
+            with patch.object(runtime, "media_path", return_value=out_mp4), \
+                 patch.object(net, "get_bytes", side_effect=fake_get_bytes), \
                  patch.object(channels.keys, "get", return_value="ark-key"), \
                  patch.object(channels, "summarize_video", return_value="主持人搞笑展示今年攒钱不易。") as sv:
                 s1, p1 = xhs.summarize_video_note("wxid_u", 1, res, {})
@@ -284,7 +286,7 @@ class TestXhsSummariesAndDescribe(unittest.TestCase):
 
             # Duration cap enforced before downloading
             too_long = {**res["xhs"], "video_duration": 999}
-            with self.assertRaises(sites.TooLong):
+            with self.assertRaises(runtime.TooLong):
                 xhs.download_video(too_long, out_mp4, {"channels": {"max_duration_seconds": 300}})
 
     def test_describe_and_read_link_for_all_three_xhs_modes(self):
@@ -294,8 +296,8 @@ class TestXhsSummariesAndDescribe(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             mp4 = os.path.join(d, "v.mp4")
             with patch.object(links, "_get", return_value=(vurl.replace("xiaohongshu", "rednote"), "text/html", VIDEO_NOTE_HTML)), \
-                 patch.object(sites, "media_path", return_value=mp4), \
-                 patch.object(links, "get_bytes", return_value=(MP4_BYTES, "video/mp4")), \
+                 patch.object(runtime, "media_path", return_value=mp4), \
+                 patch.object(net, "get_bytes", return_value=(MP4_BYTES, "video/mp4")), \
                  patch.object(channels.keys, "get", return_value="ark-key"), \
                  patch.object(channels, "summarize_video", return_value="短视频调侃打工赚钱难。"):
                 done = links.describe(
@@ -318,8 +320,8 @@ class TestXhsSummariesAndDescribe(unittest.TestCase):
         iurl = "https://www.xiaohongshu.com/discovery/item/6b0999990000000011112222?xsec_token=i1"
         got_img = []
         with patch.object(links, "_get", return_value=(iurl.replace("xiaohongshu", "rednote"), "text/html", IMAGE_HEAVY_HTML)), \
-             patch.object(links, "get_bytes", return_value=(JPEG_BYTES, "image/jpeg")), \
-             patch("wxbot.llm.complete", return_value="图里列了冲锋衣、登山杖和2L水袋。"):
+             patch.object(net, "get_bytes", return_value=(JPEG_BYTES, "image/jpeg")), \
+             patch("wxbot.infra.llm.complete", return_value="图里列了冲锋衣、登山杖和2L水袋。"):
             done = links.describe([iurl], {}, {}, lambda u, text: got_img.append((u, text)))
             self.assertIsNotNone(done)
             self.assertTrue(done.wait(5))
@@ -345,7 +347,7 @@ class TestXhsSummariesAndDescribe(unittest.TestCase):
 
         # 3b. ...the images fail -> the long caption still gets a text 简介
         links._pages.clear()
-        sites.MEDIA.clear()
+        runtime.MEDIA.clear()
         got_txt = []
         with patch.object(links, "_get", return_value=(turl.replace("xiaohongshu", "rednote"), "text/html", TEXT_RICH_HTML)), \
              patch.object(xhs, "summarize_images", side_effect=RuntimeError("cdn 403")), \
@@ -375,7 +377,7 @@ class TestXhsSummariesAndDescribe(unittest.TestCase):
 class TestXhsPipelineAndChatView(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        sites.MEDIA.clear()
+        runtime.MEDIA.clear()
 
     def test_understand_formats_app_type_4_xhs_video_card(self):
         ev = {
@@ -446,7 +448,7 @@ class TestXhsPipelineAndChatView(unittest.TestCase):
         }
         with patch("wxbot.pipeline.links.describe", side_effect=fake_desc), \
              patch.object(Pipeline, "_describe_channel", fake_channel), \
-             patch("wxbot.pipeline.llm.reply", side_effect=lambda c, h, **kw: (seen_hist.append(h) or "太真实了")):
+             patch("wxbot.pipeline.prompts.reply", side_effect=lambda c, h, **kw: (seen_hist.append(h) or "太真实了")):
             pipe.on_message(ev_on)
             end = time.time() + 3.0
             while not sent and time.time() < end:
@@ -505,7 +507,7 @@ MEDIA_ONLY_HTML = _xhs_html({
 class TestXhsReviewFixes(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        sites.MEDIA.clear()
+        runtime.MEDIA.clear()
 
     def test_meta_fallback_never_uses_og_image(self):
         page = ('<meta property="og:title" content="小红书 - 你的生活兴趣社区">'
@@ -557,18 +559,18 @@ class TestXhsReviewFixes(unittest.TestCase):
         u_txt = "https://www.xiaohongshu.com/discovery/item/6b064ba3000000002b036c4e?xsec_token=t"
         res = links.extract(u_txt, TEXT_RICH_HTML)
         key = next(iter(xhs.media_keys({**res, "url": u_txt})))
-        mine, _ = sites.MEDIA.claim(key, 3600, 0)
+        mine, _ = runtime.MEDIA.claim(key, 3600, 0)
         try:
             with patch.object(links, "_get", return_value=(u_txt, "text/html", TEXT_RICH_HTML)):
                 out = links.tool([u_txt], {})[1](u_txt)
         finally:
-            sites.MEDIA.finish(key, mine)
+            runtime.MEDIA.finish(key, mine)
         self.assertIn("正文已经在这里", out["partial"])
         self.assertIn("第一篇讲系统架构", out["text"])
 
         # 5. In-flight video summary reports background progress
         u_busy = "https://www.xiaohongshu.com/discovery/item/6b053ede000000002501e480?xsec_token=busy"
-        sites.MEDIA.inflight["xhs_vid:6b053ede000000002501e480"] = threading.Event()
+        runtime.MEDIA.inflight["xhs_vid:6b053ede000000002501e480"] = threading.Event()
         with patch.object(links, "_get", return_value=(u_busy.replace("xiaohongshu", "rednote"), "text/html", VIDEO_NOTE_HTML)):
             out = links.tool([u_busy], {})[1](u_busy)
         self.assertIn("还在后台解析中", out["partial"])
@@ -591,7 +593,7 @@ class TestXhsReviewFixes(unittest.TestCase):
     def test_no_viewable_image_skips_the_step_instead_of_ticking_it(self):
         url = "https://www.xiaohongshu.com/discovery/item/6b064ba3000000002b036c4e?xsec_token=t"
         saved, got = [], []
-        st = sites.Steps(saved.append, clock=lambda: 1.0)
+        st = runtime.Steps(saved.append, clock=lambda: 1.0)
         with patch.object(links, "_get", return_value=(url, "text/html", TEXT_RICH_HTML)), \
              patch.object(xhs, "summarize_images", return_value=""), \
              patch.object(links, "summarize", return_value="整理了十篇论文。"):
@@ -603,8 +605,8 @@ class TestXhsReviewFixes(unittest.TestCase):
 
     def test_cached_media_uses_each_kind_own_ttl(self):
         two_h_ago = time.time() - 7200
-        sites.MEDIA.data["xhs_vid:v1"] = (two_h_ago, {"kind": "video", "summary": "视频", "path": None})
-        sites.MEDIA.data["xhs_img:i1"] = (two_h_ago, {"kind": "image", "summary": "图片", "path": None})
+        runtime.MEDIA.data["xhs_vid:v1"] = (two_h_ago, {"kind": "video", "summary": "视频", "path": None})
+        runtime.MEDIA.data["xhs_img:i1"] = (two_h_ago, {"kind": "image", "summary": "图片", "path": None})
         cfg = {"channels": {"cache_minutes": 180}, "links": {"cache_minutes": 60}}
         self.assertEqual(sites.media_state({"xhs_vid:v1": "video"}, cfg)[0]["summary"], "视频")
         self.assertEqual(sites.media_state({"xhs_img:i1": "image"}, cfg), (None, None))
@@ -612,15 +614,15 @@ class TestXhsReviewFixes(unittest.TestCase):
     def test_cached_video_gets_a_file_per_chat(self):
         res = links.extract("https://www.rednote.com/discovery/item/6b053ede000000002501e480", VIDEO_NOTE_HTML)
         with tempfile.TemporaryDirectory() as d, \
-             patch.object(sites, "DATA", d), \
-             patch.object(links, "get_bytes", return_value=(MP4_BYTES, "video/mp4")) as gb, \
+             patch.object(runtime, "DATA", d), \
+             patch.object(net, "get_bytes", return_value=(MP4_BYTES, "video/mp4")) as gb, \
              patch.object(channels.keys, "get", return_value="ark-key"), \
              patch.object(channels, "summarize_video", return_value="视频简介") as sv:
             s1, p1 = xhs.summarize_video_note("wxid_a", 1, res, {})
             s2, p2 = xhs.summarize_video_note("wxid_b", 7, res, {})
             self.assertEqual((s1, s2), ("视频简介", "视频简介"))
             self.assertNotEqual(p1, p2)
-            self.assertEqual(p2, sites.media_path("wxid_b", 7, "xhs", "6b053ede000000002501e480"))
+            self.assertEqual(p2, runtime.media_path("wxid_b", 7, "xhs", "6b053ede000000002501e480"))
             with open(p2, "rb") as f:
                 self.assertEqual(f.read(), MP4_BYTES)
             self.assertEqual(gb.call_count, 1)
@@ -630,7 +632,7 @@ class TestXhsReviewFixes(unittest.TestCase):
 class TestOversizedVideo(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        sites.MEDIA.clear()
+        runtime.MEDIA.clear()
 
     def test_oversized_video_is_skipped_unseen_and_marked(self):
         res = links.extract("https://www.rednote.com/discovery/item/6b053ede000000002501e480", VIDEO_NOTE_HTML)
@@ -641,11 +643,11 @@ class TestOversizedVideo(unittest.TestCase):
         got, saved = [], []
         with patch.object(links, "fetch", return_value=res), \
              patch.object(channels.keys, "get", return_value="ark-key"), \
-             patch.object(links, "get_bytes", side_effect=AssertionError("downloaded")), \
+             patch.object(net, "get_bytes", side_effect=AssertionError("downloaded")), \
              patch.object(links, "summarize", return_value="主持人吐槽今年攒钱难。"):
             done = links.describe([url], {}, cfg,
                                   lambda u, text, video_path=None: got.append(text),
-                                  chat="wxid_u", local_id=1, steps=sites.Steps(saved.append))
+                                  chat="wxid_u", local_id=1, steps=runtime.Steps(saved.append))
             self.assertTrue(done.wait(5))
         last = saved[-1]
         self.assertEqual([(st["name"], st["state"]) for st in last["steps"]],
@@ -659,10 +661,10 @@ class TestOversizedVideo(unittest.TestCase):
 
         def big(url, **kw):
             tried.append(url)
-            raise sites.TooBig(0, kw["max_bytes"])
+            raise runtime.TooBig(0, kw["max_bytes"])
 
-        with patch.object(links, "get_bytes", side_effect=big), self.assertRaises(sites.TooBig):
-            sites.download_mp4(["https://a/1.mp4", "https://b/1.mp4"], 50_000_000, 5, "ua")
+        with patch.object(net, "get_bytes", side_effect=big), self.assertRaises(runtime.TooBig):
+            net.download_mp4(["https://a/1.mp4", "https://b/1.mp4"], 50_000_000, 5, "ua")
         self.assertEqual(tried, ["https://a/1.mp4"])
 
 

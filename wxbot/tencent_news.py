@@ -12,7 +12,8 @@ import re
 from urllib.parse import urlsplit
 
 from . import sites
-from .sites import UA_DESKTOP, https
+from .infra import markup, net, runtime, textutil
+from .infra.net import UA_DESKTOP, https
 
 TENCENT_HOSTS = ("inews.qq.com", "news.qq.com", "new.qq.com", "xw.qq.com")
 _PATH_ID_RE = re.compile(r"^/(?:rain/a|a|k|w|wxn|hotevent|cmsid)/([0-9A-Za-z]{8,32})(?:\.html)?(?:/|$)", re.I)
@@ -33,7 +34,7 @@ def parse_url(url: str) -> dict | None:
         p = urlsplit((url or "").strip())
     except ValueError:
         return None
-    if p.scheme not in ("http", "https") or not sites.host_in(p.hostname, TENCENT_HOSTS):
+    if p.scheme not in ("http", "https") or not net.host_in(p.hostname, TENCENT_HOSTS):
         return None
     path = p.path or ""
     m = _PATH_ID_RE.match(path) or _OMN_ID_RE.match(path)
@@ -69,7 +70,7 @@ def _build_result(canon: str, data: dict, aid: str) -> dict:
     raw_content = (data.get("originContent") or {}).get("text") or ""
     attrs = data.get("originAttribute") or {}
     has_video = any(k.startswith("VIDEO_") for k in attrs) or bool(data.get("videoArr"))
-    text = sites.squeeze_lines(sites.strip_html(raw_content))
+    text = markup.squeeze_lines(markup.strip_html(raw_content))
     image_urls = _extract_images(attrs)
     desc = next((s for k in ("desc", "abstract") if (s := " ".join((data.get(k) or "").split())) and s != title), "")
 
@@ -116,7 +117,7 @@ def _build_topic_result(canon: str, data: dict, ld: dict, aid: str) -> dict:
         blocks.append(f"{head}\n{desc}" if desc else head)
     return {
         "url": canon, "title": title or "腾讯新闻专题", "source": "腾讯新闻专题",
-        "date": sites.format_ts(data.get("UpdateTime")) or first_date,
+        "date": textutil.format_ts(data.get("UpdateTime")) or first_date,
         "description": (first_desc or title)[:160], "text": "\n\n".join(blocks),
         "tencent": {"kind": "topic", "id": aid, "author": "", "image_urls": [], "video_duration": 0},
     }
@@ -126,11 +127,11 @@ def extract_rain(url: str, page: str, *, info: dict | None = None) -> dict:
     """Parse a `news.qq.com/rain/a/<id>` SSR HTML page (`window.DATA` + JSON-LD) into a `links.extract` dict.
     Not named `extract`: links.extract would hand it the mobile share pages, which only the generic reader reads."""
     if "babyhome.htm" in url or "404 您访问的页面找不到了" in page:
-        raise sites.Gone("腾讯新闻内容不存在或已被删除")
-    data = sites.js_object(page, _DATA_RE)
-    ld = sites.ld_json(page)
+        raise runtime.Gone("腾讯新闻内容不存在或已被删除")
+    data = markup.js_object(page, _DATA_RE)
+    ld = markup.ld_json(page)
     if data and data.get("isDeleted") == 1:
-        raise sites.Gone("腾讯新闻内容不存在或已被删除")
+        raise runtime.Gone("腾讯新闻内容不存在或已被删除")
     aid = ((data or {}).get("cms_id") or (info or parse_url(url) or {}).get("id") or "").strip()
     canon = f"https://news.qq.com/rain/a/{aid}" if aid else url
     if ld.get("@type") == "CollectionPage":
@@ -142,20 +143,18 @@ def extract_rain(url: str, page: str, *, info: dict | None = None) -> dict:
 
 def fetch(url: str, cfg=None) -> dict:
     """Fetch a Tencent News article, video, or hot-event topic from `news.qq.com/rain/a/<id>`."""
-    from . import links
-
-    s = links.settings(cfg)
+    s = sites.settings(cfg)
     info = parse_url(url)
     if info is None:
         raise RuntimeError("暂不支持该腾讯新闻链接类型")
-    final, status, _, page = links.request_text(
+    final, status, _, page = net.request_text(
         f"https://news.qq.com/rain/a/{info['id']}", max_bytes=int(s["max_bytes"]), timeout=float(s["timeout_seconds"]),
         ua=UA_DESKTOP, headers={"Referer": "https://news.qq.com/",
                                 "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
         allow_statuses=(200, 403, 404, 410), clip=True,
     )
     if status in (404, 410):
-        raise sites.Gone("腾讯新闻内容不存在或已被删除")
+        raise runtime.Gone("腾讯新闻内容不存在或已被删除")
     if status == 403:
         raise RuntimeError("腾讯新闻触发访问限制，暂时读不到这条内容；可按标题上网搜索")
     return extract_rain(final, page, info=info)
@@ -163,18 +162,17 @@ def fetch(url: str, cfg=None) -> dict:
 
 def body_length(text: str) -> int:
     """Meaningful text length of a Tencent News article (excluding whitespace and punctuation)."""
-    return sites.text_length(text)
+    return textutil.text_length(text)
 
 
 def needs_image_summary(res: dict, cfg=None) -> bool:
     """True only when a Tencent News article is image-only (`body_length < tencent_image_text_threshold`)."""
-    from . import links
-    return sites.needs_image_summary(res, "tencent", links.settings(cfg), "tencent", body_length,
+    return sites.needs_image_summary(res, "tencent", sites.settings(cfg), "tencent", body_length,
                                      skip=lambda d: d.get("kind") == "video")
 
 
 def _ident(res: dict) -> str:
-    return res["tencent"]["id"] or sites.short_hash(res.get("url"))
+    return res["tencent"]["id"] or textutil.short_hash(res.get("url"))
 
 
 def media_keys(res: dict) -> dict[str, str]:

@@ -8,55 +8,22 @@ link in the background when it arrives (and writes its 简介), so the tool call
 """
 import datetime
 import html as htmlmod
-import importlib.util
-import ipaddress
-import json
 import re
-import socket
 import threading
 import time
-from urllib.parse import urljoin, urlsplit
-
-import httpx
+from urllib.parse import urlsplit
 
 from ai import usage
 
-from . import bili, reply_steps, sites, sources
-from .log import log
+from . import bili, sites, sources
+from .core.log import log
+from .infra import llm, markup, net, reply_steps, runtime, textutil
 
-UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) "
-      "Mobile/15E148 MicroMessenger/8.0.50(0x18003237) NetType/WIFI Language/zh_CN")
 # URLs in a text message or a history line; stops at CJK, quotes, brackets and the full-width punctuation
 # that usually follows a pasted link
 URL_RE = re.compile(r"https?://[^\s　-〿一-鿿＀-￯<>\"'()（）【】\[\]]+")
-# WeChat's own placeholders (转账, "版本不支持" for 视频号 / new card types): nothing to read there
-# Clash / Surge "fake-ip" DNS answers: a proxy carries those, they are not local services
-FAKE_IP = ipaddress.ip_network("198.18.0.0/15")
-MAX_REDIRECTS = 5
-DEFAULTS = {"enabled": True, "max_chars": 6000, "timeout_seconds": 15, "max_bytes": 8_000_000,
-            "cache_minutes": 60, "prefetch": True, "summary": True,
-            "max_per_message": 2, "xhs_video": True, "xhs_images": True,
-            "xhs_image_text_threshold": 0, "xhs_max_images": 6,
-            "xhs_image_max_bytes": 5_000_000, "xhs_max_summary_chars": 400,
-            "bili_short_video": True, "bili_short_video_max_seconds": 300,
-            "bili_subtitle_max_chars": 24000,
-            "weibo_video": True, "weibo_images": True,
-            "weibo_image_text_threshold": 0, "weibo_max_images": 6,
-            "weibo_image_max_bytes": 5_000_000, "weibo_max_summary_chars": 400,
-            "zhihu_question_answers": 3, "zhihu_images": True, "zhihu_image_text_threshold": 0,
-            "zhihu_max_images": 6, "zhihu_image_max_bytes": 5_000_000, "zhihu_max_summary_chars": 400,
-            "douban_topic_replies": 5,
-            "toutiao_images": True, "toutiao_image_text_threshold": 200,
-            "toutiao_max_images": 6, "toutiao_image_max_bytes": 5_000_000, "toutiao_max_summary_chars": 400,
-            "tencent_images": True, "tencent_image_text_threshold": 50,
-            "tencent_max_images": 6, "tencent_image_max_bytes": 5_000_000, "tencent_max_summary_chars": 400}
 
-_pages = sites.Cache()  # url -> fetch() result; not errors, so the next read (read_link) tries again
-
-
-def settings(cfg=None) -> dict:
-    """The [links] table with defaults (all defaults without a config)."""
-    return {**DEFAULTS, **((cfg or {}).get("links") or {})}
+_pages = runtime.Cache()  # url -> fetch() result; not errors, so the next read (read_link) tries again
 
 
 def find_urls(text) -> list[str]:
@@ -67,95 +34,6 @@ def find_urls(text) -> list[str]:
         if u not in out:
             out.append(u)
     return out
-
-
-readable = sites.readable  # links worth opening (not WeChat placeholder pages)
-
-
-def _public(host) -> bool:
-    """Every address `host` resolves to is public (or a proxy's fake IP)."""
-    try:
-        infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
-    except socket.gaierror:
-        return False
-    for info in infos:
-        ip = ipaddress.ip_address(info[4][0].split("%")[0])
-        if getattr(ip, "ipv4_mapped", None):
-            ip = ip.ipv4_mapped
-        if ip in FAKE_IP:
-            continue
-        if not ip.is_global or ip.is_multicast:
-            return False
-    return bool(infos)
-
-
-def _ua_for_host(host: str | None) -> str:
-    """User-Agent for `host`: plain browser UAs for platforms that reject or OAuth-redirect MicroMessenger."""
-    r = sources.reader_for_host(host)
-    return r.ua if r else UA
-
-
-def _hop(url: str) -> str:
-    """The host of one request on the way: an http(s) URL whose host resolves only to public addresses."""
-    p = urlsplit(url)
-    if p.scheme not in ("http", "https") or not p.hostname:
-        raise ValueError(f"not an http(s) URL: {url[:80]}")
-    if not _public(p.hostname):
-        raise PermissionError(f"{p.hostname} is not a public address")
-    return p.hostname
-
-
-def _set_cookies(headers) -> list[str]:
-    """All `Set-Cookie` header lines from an httpx Headers (or dict mock)."""
-    if hasattr(headers, "get_list"):
-        return list(headers.get_list("set-cookie"))
-    raw = next((v for k, v in headers.items() if k.lower() == "set-cookie"), None)
-    if raw is None:
-        return []
-    return list(raw) if isinstance(raw, (list, tuple)) else [str(raw)]
-
-
-def _request(url: str, *, method: str = "GET", max_bytes: int = 8_000_000, timeout: float = 15.0,
-             ua: str | None = UA, headers: dict | None = None, cookie_header: str = "", cookie_hosts=(),
-             data: dict | None = None, allow_statuses=(200,), http2: bool = False, clip: bool = False,
-             text_only: bool = False, out_cookies: list[str] | None = None) -> tuple[str, int, str, bytes, str]:
-    """(final url, status, content type, body, encoding). Redirects are followed by hand so every hop's host is
-    checked with `_public`; `cookie_header` goes only to hosts in `cookie_hosts`, so a cross-domain redirect
-    never carries it (and `out_cookies`, when given, only records `Set-Cookie` from hosts in `cookie_hosts` if
-    specified). ua None: the site's own UA per hop (_ua_for_host). A body past `max_bytes` is cut (`clip`) or
-    an error; text_only refuses non-page content types."""
-    base = {"Accept-Language": "zh-CN,zh;q=0.9", **{k: v for k, v in (headers or {}).items() if k.lower() != "cookie"}}
-    with httpx.Client(timeout=float(timeout), follow_redirects=False, trust_env=True,
-                      http2=http2 and importlib.util.find_spec("h2") is not None) as c:
-        for _ in range(MAX_REDIRECTS + 1):
-            host = _hop(url)
-            hop = {"User-Agent": ua or _ua_for_host(host), **base}
-            if cookie_header and sites.host_in(host, cookie_hosts):
-                hop["Cookie"] = cookie_header
-            with c.stream(method, url, headers=hop, data=data) as r:
-                if out_cookies is not None and (not cookie_hosts or sites.host_in(host, cookie_hosts)):
-                    out_cookies.extend(_set_cookies(r.headers))
-                if r.is_redirect and r.headers.get("location"):
-                    url = urljoin(url, r.headers["location"])
-                    if method == "POST" and r.status_code in (301, 302, 303):
-                        method, data = "GET", None
-                    continue
-                if r.status_code not in allow_statuses:
-                    raise RuntimeError(f"HTTP {r.status_code}")
-                ctype = r.headers.get("content-type", "").split(";")[0].strip().lower()
-                if text_only and ctype and not (ctype.startswith("text/") or ctype == "application/xhtml+xml"):
-                    raise RuntimeError(f"not a web page ({ctype})")
-                if not clip:  # known up front: nothing downloaded for nothing
-                    sites.check_length_header(r.headers, max_bytes)
-                buf = bytearray()
-                for chunk in r.iter_bytes():
-                    buf += chunk
-                    if len(buf) > max_bytes:
-                        if clip:
-                            break
-                        raise sites.TooBig(0, max_bytes)
-                return str(r.url), r.status_code, ctype, bytes(buf[:max_bytes]), r.encoding or "utf-8"
-        raise RuntimeError("too many redirects")
 
 
 # (host, path_re, new_host): share URLs whose sibling host serves clean server-rendered HTML
@@ -177,48 +55,9 @@ def _rewrite_url(url: str) -> str:
 
 def _get(url, s) -> tuple[str, str, str]:
     """(final url, content type, page text) of a shared link, with each site's own User-Agent."""
-    final, _, ctype, raw, enc = _request(_rewrite_url(url), max_bytes=int(s["max_bytes"]),
-                                         timeout=float(s["timeout_seconds"]), ua=None, clip=True, text_only=True)
+    final, _, ctype, raw, enc = net._request(_rewrite_url(url), max_bytes=int(s["max_bytes"]),
+                                             timeout=float(s["timeout_seconds"]), ua=None, clip=True, text_only=True)
     return final, ctype, raw.decode(enc, errors="replace")
-
-
-def request_text(url: str, **kw) -> tuple[str, int, str, str]:
-    """(final url, status, content type, text); keywords as `_request`."""
-    final, status, ctype, raw, enc = _request(url, **kw)
-    return final, status, ctype, raw.decode(enc, errors="replace")
-
-
-def request_json(url: str, *, max_bytes: int = 4_000_000, **kw) -> tuple[str, dict]:
-    final, _, _, text = request_text(url, max_bytes=max_bytes, **kw)
-    parsed = json.loads(text)
-    if not isinstance(parsed, dict):
-        raise ValueError("expected JSON object")
-    return final, parsed
-
-
-def request_json_cookies(url: str, *, max_bytes: int = 4_000_000, **kw) -> tuple[str, dict, list[str]]:
-    """Like `request_json`, also returning the response's `Set-Cookie` header lines."""
-    cookies: list[str] = []
-    final, parsed = request_json(url, max_bytes=max_bytes, out_cookies=cookies, **kw)
-    return final, parsed, cookies
-
-
-def resolve_url(url: str, *, timeout: float = 15.0, ua: str | None = None) -> str:
-    """Where a short link leads: redirects followed (each hop checked), the final page not read."""
-    with httpx.Client(timeout=float(timeout), follow_redirects=False, trust_env=True) as c:
-        for _ in range(MAX_REDIRECTS + 1):
-            headers = {"User-Agent": ua or _ua_for_host(_hop(url)), "Accept-Language": "zh-CN,zh;q=0.9"}
-            with c.stream("GET", url, headers=headers) as r:
-                if not (r.is_redirect and r.headers.get("location")):
-                    return str(r.url)
-                url = urljoin(url, r.headers["location"])
-        raise RuntimeError("too many redirects")
-
-
-def get_bytes(url: str, max_bytes: int, timeout: float, ua: str = UA, headers: dict | None = None) -> tuple[bytes, str]:
-    """(body, content type) of a media download, at most `max_bytes` (else an error)."""
-    _, _, ctype, raw, _ = _request(url, max_bytes=max_bytes, timeout=timeout, ua=ua, headers=headers)
-    return raw, ctype
 
 
 def _js_var(page, name):
@@ -244,7 +83,7 @@ def _embedded_body(page: str) -> str:
     for pat in _EMBEDDED_BODY_RES:
         if m := pat.search(page):
             frag = re.sub(r'\\(["\'/])', r"\1", m.group(m.lastindex))
-            if text := sites.strip_html(_CMS_PLACEHOLDER_RE.sub("", frag)):
+            if text := markup.strip_html(_CMS_PLACEHOLDER_RE.sub("", frag)):
                 return text
     return ""
 
@@ -262,7 +101,7 @@ def _body(page):
     except ImportError:
         pass
     m = re.search(r'(?is)<div[^>]+id="js_content"[^>]*>(.*?)<script', page)
-    return sites.strip_html(m.group(1) if m else re.sub(r"(?is)<head.*?</head>", "", page))
+    return markup.strip_html(m.group(1) if m else re.sub(r"(?is)<head.*?</head>", "", page))
 
 
 def _page_meta(url, page) -> tuple[str, str]:
@@ -271,12 +110,12 @@ def _page_meta(url, page) -> tuple[str, str]:
     try:
         import trafilatura
     except ImportError:
-        return "", sites.meta(page, "og:site_name")
+        return "", markup.meta(page, "og:site_name")
     doc = trafilatura.extract_metadata(page, default_url=url, date_config={
         "extensive_search": False, "original_date": True,
-        "max_date": datetime.datetime.now(sites.BEIJING).strftime("%Y-%m-%d")})
+        "max_date": datetime.datetime.now(textutil.BEIJING).strftime("%Y-%m-%d")})
     site = doc.sitename or ""
-    return doc.date or "", "" if sites.host_in(urlsplit(url).hostname, (site.lower(),)) else site
+    return doc.date or "", "" if net.host_in(urlsplit(url).hostname, (site.lower(),)) else site
 
 
 class NoArticle(RuntimeError):
@@ -288,8 +127,8 @@ def extract(url, page) -> dict:
     host = (urlsplit(url).hostname or "").lower()
     if (r := sources.reader_for_host(host)) and (fn := getattr(r.mod, "extract", None)) and r.recognizes(url):
         return fn(url, page)
-    res = {"url": url, "title": sites.meta(page, "og:title") or _js_var(page, "msg_title"), "source": "", "date": "",
-           "description": sites.meta(page, "og:description") or sites.meta(page, "description")}
+    res = {"url": url, "title": markup.meta(page, "og:title") or _js_var(page, "msg_title"), "source": "", "date": "",
+           "description": markup.meta(page, "og:description") or markup.meta(page, "description")}
     if not res["title"]:
         m = re.search(r"(?is)<title[^>]*>(.*?)</title>", page)
         res["title"] = htmlmod.unescape(m.group(1)).strip() if m else ""
@@ -328,8 +167,8 @@ def _wait_seconds(url, s) -> float:
 def fetch(url, cfg=None, *, max_wait=None) -> dict:
     """{url, title, source, date, description, text, truncated} or {url, error}; cached.
     max_wait caps how long to wait for someone else's fetch of `url` (read_link waits less than a prefetch)."""
-    s = settings(cfg)
-    if not readable(url):
+    s = sites.settings(cfg)
+    if not net.readable(url):
         return {"url": url, "error": "不是可以打开的网页链接"}
     if off := sources.blocked(url, cfg):
         return {"url": url, "error": off}
@@ -343,7 +182,7 @@ def fetch(url, cfg=None, *, max_wait=None) -> dict:
     landed = url  # where the link leads: 系统插件 switches and bookkeeping go by it, not by a short link
     try:
         if (r := sources.reader_for_host(urlsplit(url).hostname)) and r.is_short(url):
-            landed = resolve_url(url, timeout=float(s["timeout_seconds"]))
+            landed = net.resolve_url(url, timeout=float(s["timeout_seconds"]))
             sources.check_enabled(landed, cfg)
         target_url = landed
         res = _platform_fetch(target_url, cfg)
@@ -381,7 +220,7 @@ def fetch(url, cfg=None, *, max_wait=None) -> dict:
         log(f"links: {url[:80]} failed: {res['error']}")
     _pages.finish(url, mine, None if res.get("error") else res)
     bili_err = bili.cookie_error(res)
-    sources.record(sources.for_url(landed) or sources.SOURCES["web"], res.get("error") or bili_err, landed)
+    runtime.record((sources.for_url(landed) or sources.SOURCES["web"]).id, res.get("error") or bili_err, landed)
     if bili_err:
         bili.on_cookie_error()
     return _clip(res, s)
@@ -408,7 +247,6 @@ QUESTION_SUMMARY_PROMPT = (
 def summarize(llm_cfg, res, cfg=None) -> str:
     """A 50-100 字 简介 of a fetched page (fetch()'s result), '' when there is no article text; a 知乎
     question's 简介 lists its answerers' views (up to 300 字)."""
-    from . import llm
     if res.get("error") or not res.get("text"):
         return ""
     question = bool((res.get("zhihu") or {}).get("answers"))
@@ -419,14 +257,14 @@ def summarize(llm_cfg, res, cfg=None) -> str:
     return " ".join(llm._clean(text).split())[:300 if question else 150]
 
 
-def describe(urls, llm_cfg, cfg, on_summary, *, chat="", local_id=None, allow_video=True, steps=sites.NO_STEPS):
+def describe(urls, llm_cfg, cfg, on_summary, *, chat="", local_id=None, allow_video=True, steps=runtime.NO_STEPS):
     """In the background: read each URL (this is also the prefetch) and, with [links] summary on, call
     on_summary(url, 简介[, video_path=...]) for every readable page / 小红书 / 抖音 / 哔哩哔哩 / 微博 / 知乎 / 豆瓣 / 今日头条 / 腾讯新闻 share.
-    Each step, and why a link got no 简介, goes to `steps` (sites.Steps) for the /agent chat view.
+    Each step, and why a link got no 简介, goes to `steps` (runtime.Steps) for the /agent chat view.
     Returns a completion Event when any URL is a media-capable platform share (小红书 / 哔哩哔哩 / 微博 / 知乎 / 今日头条 / 腾讯新闻)
     so the pipeline can wait briefly before replying, else None."""
-    s = settings(cfg)
-    urls = [u for u in urls if readable(u) and not sources.blocked(u, cfg)][:int(s["max_per_message"])]
+    s = sites.settings(cfg)
+    urls = [u for u in urls if net.readable(u) and not sources.blocked(u, cfg)][:int(s["max_per_message"])]
     if not (s["enabled"] and urls and (s["prefetch"] or s["summary"])):
         return None
     # general shorteners (t.cn) have no source in for_url, so we don't wait on them
@@ -443,7 +281,7 @@ def describe(urls, llm_cfg, cfg, on_summary, *, chat="", local_id=None, allow_vi
         kind: 视频 / 看图."""
         try:
             return fn()
-        except sites.Skipped as e:
+        except runtime.Skipped as e:
             log(f"links: {kind}总结 of {u[:60]} skipped: {e}")
             notes.append(f"视频没有处理：{e}")
             steps.skip(notes[-1])
@@ -573,8 +411,8 @@ INSTRUCTIONS = ("聊天里有人分享了链接、公众号文章、小红书、
 
 def tool(urls, cfg=None):
     """(tool spec, handler) of read_link for these chat URLs, or (None, None) when there are none / it is off."""
-    s = settings(cfg)
-    urls = [u for u in urls if readable(u)]
+    s = sites.settings(cfg)
+    urls = [u for u in urls if net.readable(u)]
     if not (s["enabled"] and urls):
         return None, None
 

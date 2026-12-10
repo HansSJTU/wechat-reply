@@ -8,7 +8,7 @@ Merges, per watched chat:
   data/reply_live.json        a reply being written: its tool steps so far (wxbot/reply_steps.py REPLY_LIVE)
   data/group_decisions.jsonl  the judge's verdict on each burst nobody @-ed the bot in (Decisions API probabilities)
 开启 / 关闭 markers are read back from the command messages, parsed as wxbot/pipeline.py does.
-Stdlib only (config via wxbot/config.py); everything stays on this machine.
+Stdlib only (config via wxbot/core/config.py); everything stays on this machine.
 """
 import json
 import os
@@ -18,11 +18,11 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 
-from wxbot.config import chat_group_cfg, is_group_chat, load_config, merge_profiles, switch_words
-from wxbot.paths import DATA
-from wxbot.reply_steps import LIVE_KEEP, REPLY_LIVE
-from wxbot.sites import media_name, read_live
-from wxbot.store import PROFILE_IDS_KEY
+from wxbot.core.config import chat_group_cfg, is_group_chat, load_config, merge_profiles, switch_words
+from wxbot.core.paths import DATA
+from wxbot.core.store import PROFILE_IDS_KEY
+from wxbot.infra.reply_steps import LIVE_KEEP, REPLY_LIVE
+from wxbot.infra.runtime import media_name, read_live
 from wxbot.understand import card_url, command, format_file
 
 VOICE_STT = os.path.join(DATA, "voice_stt.jsonl")
@@ -86,7 +86,7 @@ def _switch_row(con, chat):
 
 
 def _state(con, key: str, default=None):
-    """A value the bot saved in bot.db's watcher_state (wxbot/store.py Store.get_state)."""
+    """A value the bot saved in bot.db's watcher_state (wxbot/core/store.py Store.get_state)."""
     row = con.execute("select value from watcher_state where key = ?", (key,)).fetchone() if con else None
     try:
         return json.loads(row[0]) if row else default
@@ -254,7 +254,7 @@ def stamp() -> str:
 
 def _decisions(chat_id, msgs):
     """The judge's verdicts for this chat, keyed by the local_id of the burst's last message. The `responses`
-    judge gives no facts, need or conf (wxbot/llm.py judge)."""
+    judge gives no facts, need or conf (wxbot/prompts.py judge)."""
     out = {}
     for r in _jsonl(os.path.join(DATA, "group_decisions.jsonl")):
         if r.get("chat") != chat_id or not r.get("ids"):

@@ -5,11 +5,13 @@ import stat
 import unittest
 from unittest.mock import patch
 
-from ai import keys
 from helpers import isolate_keys, run_ui_js, temp_store
+
+from ai import keys
 from panel import agent_panel
 from wxbot import bili, links, sources, zhihu
-from wxbot.paths import ROOT
+from wxbot.core.paths import ROOT
+from wxbot.infra import net, runtime
 
 ZC0 = '2|1:0|10:1700000000|4:z_c0|92:Mi4xQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=|abcdef0123'  # base64 with `=`
 
@@ -24,8 +26,8 @@ class TestSources(unittest.TestCase):
         self.root, self.keys_file = isolate_keys(self, *auth_envs, "OPENAI_API_KEY",
                                                  initial='# my keys\nopenai_api_key = "sk-x"  # keep me\n')
         _, self.st = temp_store(self)
-        sources.set_store(self.st)
-        self.addCleanup(sources.set_store, None)
+        runtime.set_store(self.st)
+        self.addCleanup(runtime.set_store, None)
         with open(os.path.join(self.root, "config.toml"), "w", encoding="utf-8") as f:
             f.write("[links]\nzhihu_enabled = true\n")
 
@@ -49,24 +51,24 @@ class TestSources(unittest.TestCase):
              patch.object(links, "_get", side_effect=AssertionError):
             self.assertIn("已在「媒体与内容」里关闭", links.fetch("https://www.zhihu.com/question/42", off)["error"])
         # a t.cn link that lands on 知乎 is stopped there, and nothing is cached or blamed on 微博
-        with patch.object(links, "resolve_url", return_value="https://www.zhihu.com/question/7"), \
+        with patch.object(net, "resolve_url", return_value="https://www.zhihu.com/question/7"), \
              patch.object(links, "_platform_fetch", side_effect=AssertionError):
             self.assertIn("知乎", links.fetch("https://t.cn/xyz", off)["error"])
         self.assertIsNone(links._pages.get("https://t.cn/xyz", 3600))
-        self.assertIsNone(self.st.get_state(sources.HEALTH_KEY + "weibo"))
+        self.assertIsNone(self.st.get_state(runtime.HEALTH_KEY + "weibo"))
         # a page read before its site was switched off is not served from the cache afterwards
-        with patch.object(links, "resolve_url", return_value="https://www.zhihu.com/question/9"), \
+        with patch.object(net, "resolve_url", return_value="https://www.zhihu.com/question/9"), \
              patch.object(links, "_platform_fetch", return_value={
                  "url": "https://www.zhihu.com/question/9", "title": "t", "text": "答案", "description": ""}):
             self.assertEqual(links.fetch("https://t.cn/cached", {})["text"], "答案")
         self.assertIn("知乎", links.fetch("https://t.cn/cached", off)["error"])
         self.assertEqual(links.fetch("https://t.cn/cached", {})["text"], "答案")  # still cached for when it's back on
         # a failure after the redirect counts for the site it landed on
-        with patch.object(links, "resolve_url", return_value="https://www.zhihu.com/question/8"), \
+        with patch.object(net, "resolve_url", return_value="https://www.zhihu.com/question/8"), \
              patch.object(links, "_platform_fetch", side_effect=RuntimeError("知乎触发访问限制")):
             links.fetch("https://t.cn/abc8", {})
-        self.assertIn("访问限制", self.st.get_state(sources.HEALTH_KEY + "zhihu")["error"])
-        self.assertIsNone(self.st.get_state(sources.HEALTH_KEY + "weibo"))
+        self.assertIn("访问限制", self.st.get_state(runtime.HEALTH_KEY + "zhihu")["error"])
+        self.assertIsNone(self.st.get_state(runtime.HEALTH_KEY + "weibo"))
 
     def test_set_value_keeps_the_file_and_is_read_without_restart(self):
         keys.set_value("zhihu_cookie", "z_c0=abc")
@@ -90,7 +92,7 @@ class TestSources(unittest.TestCase):
 
         # Zhihu is the manual-paste exception: accepts full cookie or bare z_c0, cleans Cookie: prefix, clears errors
         zh = sources.get("zhihu")
-        sources.record(zh, "知乎触发访问限制")
+        runtime.record(zh.id, "知乎触发访问限制")
         self.st.set_state(sources.CHECK_KEY + "zhihu", {"ok": False, "detail": "登录已失效", "at": 100})
         res_zh = self.save(key="zhihu_cookie", value=f"  Cookie: z_c0={ZC0}\n")
         self.assertEqual(keys.get("zhihu_cookie"), f"z_c0={ZC0}")
@@ -122,7 +124,7 @@ class TestSources(unittest.TestCase):
         zh = sources.get("zhihu")
         att = lambda: sources.descriptor(zh, {}, self.st)["attention"]  # noqa: E731
         with patch("wxbot.sources.time.time", return_value=100):
-            sources.record(zh, "知乎触发访问限制")
+            runtime.record(zh.id, "知乎触发访问限制")
         self.assertTrue(att())                                   # needs a cookie, latest read failed
         with patch("wxbot.sources.time.time", return_value=200), \
              patch.object(zh, "check_login", return_value={"ok": True, "detail": "已登录"}):
@@ -133,7 +135,7 @@ class TestSources(unittest.TestCase):
             self.assertIn("TimeoutError", sources.check(zh, self.st)["detail"])
         self.assertTrue(att())
         with patch("wxbot.sources.time.time", return_value=400):
-            sources.record(zh)
+            runtime.record(zh.id)
         self.assertFalse(att())                                  # ... and so does a later good read
         self.assertFalse(sources.descriptor(zh, {"links": {"zhihu_enabled": False}}, self.st)["attention"])
 
@@ -142,18 +144,18 @@ class TestSources(unittest.TestCase):
                "bili": {"kind": "video", "need_login_subtitle": True, "has_cookie": True, "has_subtitles": False}}
         with patch.object(links, "_platform_fetch", return_value=res):
             links.fetch("https://www.bilibili.com/video/BV1", {})
-        self.assertIn("B站登录已失效", self.st.get_state(sources.HEALTH_KEY + "bili")["error"])
+        self.assertIn("B站登录已失效", self.st.get_state(runtime.HEALTH_KEY + "bili")["error"])
         self.assertEqual(bili.cookie_error({"bili": {**res["bili"], "has_cookie": False}}), "")
 
-        @sources.tracking("video")
+        @runtime.tracking("video")
         def ark():
             raise RuntimeError("Ark HTTP 401")
         with self.assertRaises(RuntimeError):
             ark()
-        self.assertIn("401", self.st.get_state(sources.HEALTH_KEY + "video")["error"])
+        self.assertIn("401", self.st.get_state(runtime.HEALTH_KEY + "video")["error"])
         self.assertTrue(sources.descriptor(sources.get("video"), {}, self.st)["attention"])  # the Ark key is its
 
-        @sources.tracking("video")
+        @runtime.tracking("video")
         def openrouter_broke():  # out of credit: the 视频理解 source asks for the user too
             raise RuntimeError("OpenRouter HTTP 402: This request requires at least $1.00 in balance for video.")
         with self.assertRaises(RuntimeError):
@@ -161,7 +163,7 @@ class TestSources(unittest.TestCase):
         self.assertTrue(sources.descriptor(sources.get("video"), {}, self.st)["attention"])
 
     def test_each_plugin_shows_its_own_settings(self):
-        from wxbot.config import load_config
+        from wxbot.core.config import load_config
         cfg = load_config(os.path.join(ROOT, "config.toml"))
         keys_of = {sid: sources.setting_keys(src, cfg) for sid, src in sources.SOURCES.items()}
         self.assertEqual(keys_of["finder"], ["finder_enabled"])
@@ -209,7 +211,7 @@ class TestSources(unittest.TestCase):
 
     def test_sources_view_renders(self):
         keys.set_value("zhihu_cookie", f"z_c0={ZC0}")
-        sources.record(sources.get("zhihu"), "知乎触发访问限制")
+        runtime.record("zhihu", "知乎触发访问限制")
         bili.save_session("SESSDATA=bili_secret; bili_jct=bili_jct_secret", "bili_rt_SECRET")
         keys.set_value("openrouter_api_key", "sk-or-SECRET-1234")
         with patch("panel.agent_panel._chat_name_map", return_value={}), \

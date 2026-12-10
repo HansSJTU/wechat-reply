@@ -5,7 +5,7 @@ import uuid
 from urllib.parse import quote
 
 from ... import emoji as emoji_mod
-from ...log import log
+from ...core.log import log
 from .client import JOB_OK, STICKER_JOB_WAIT_SECONDS, call_with_auth, wait_media_job
 
 STICKER_REMOTE_SYNC_INTERVAL = 1800  # periodic remote reconcile (local daemon snapshots checked every 60s)
@@ -243,7 +243,7 @@ def sync_stickers(client, account: str, store, cfg=None, llm_cfg: dict | None = 
 
 def sync_loop(client, account: str, store, closed, get_cfg, *, is_ready, on_auth_error=None):
     """Background 60s loop keeping Saved stickers and added official packs synced with bot.db."""
-    from ...config import chat_llm_cfg
+    from ...core.config import chat_llm_cfg
 
     last_remote = -STICKER_REMOTE_SYNC_INTERVAL
     last_sig = None

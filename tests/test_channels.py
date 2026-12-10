@@ -9,20 +9,21 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from ai.registry import ROLES
-
 import httpx
-
-from fake_http import json_response, request as panel_request
+from fake_http import json_response
+from fake_http import request as panel_request
 from fake_transport import fake_transport
 from helpers import MP4_BYTES, temp_store
-from wxbot import channels, sites
+
+from ai.registry import ROLES
+from wxbot import channels
+from wxbot.core.store import Store
+from wxbot.infra import runtime
 from wxbot.pipeline import Pipeline
 from wxbot.transport import NotReady, Refused
 from wxbot.transport.local import channels_cdn
 from wxbot.transport.local.sender import NativeSender
 from wxbot.transport.local.source import Source
-from wxbot.store import Store
 from wxbot.understand import understand
 
 VIDEO_XML = """<?xml version="1.0"?>
@@ -142,7 +143,7 @@ class TestCgiAndDownload(unittest.TestCase):
     def setUp(self):
         channels_cdn._auth_token = ""
         channels_cdn._auth_expires = 0.0
-        sites.MEDIA.clear()
+        runtime.MEDIA.clear()
 
     def test_fetch_detail_caches_token_and_refreshes_on_timeout(self):
         calls = []
@@ -215,7 +216,7 @@ class TestCgiAndDownload(unittest.TestCase):
                 return mp4_enc, "video/mp4"
 
             with patch.object(channels_cdn, "fetch_detail", return_value=detail), \
-                 patch.object(channels_cdn.links, "get_bytes", side_effect=fake_dl):
+                 patch.object(channels_cdn.net, "get_bytes", side_effect=fake_dl):
                 info = channels_cdn.download(MagicMock(), finder, out, {})
             self.assertEqual(len(tried), 2)
             self.assertEqual(info["size"], len(mp4_plain))
@@ -225,7 +226,7 @@ class TestCgiAndDownload(unittest.TestCase):
             self.assertFalse(os.path.exists(out + ".part"))
 
             # Duration and media_type guards reject before hitting CGI
-            with self.assertRaises(sites.TooLong):
+            with self.assertRaises(runtime.TooLong):
                 channels_cdn.download(MagicMock(), {**finder, "duration": 999}, out, {"channels": {"max_duration_seconds": 300}})
             with self.assertRaisesRegex(RuntimeError, "not a video"):
                 channels_cdn.download(MagicMock(), {**finder, "media_type": 2}, out, {})
@@ -247,7 +248,7 @@ def _write_mp4(d: str, name: str = "v.mp4", data: bytes = MP4_BYTES) -> str:
 
 class TestArkSummarizeAndDescribe(unittest.TestCase):
     def setUp(self):
-        sites.MEDIA.clear()
+        runtime.MEDIA.clear()
         keyed = patch.object(channels, "missing_key", return_value=False)  # not the real secrets file
         keyed.start()
         self.addCleanup(keyed.stop)
@@ -368,7 +369,7 @@ class TestArkSummarizeAndDescribe(unittest.TestCase):
         finder = {"object_id": "555", "nonce_id": "n555", "duration": 41, "media_type": 4}
         mp4 = os.path.join(d, "555.mp4")
 
-        with patch.object(sites, "media_path", return_value=mp4), \
+        with patch.object(runtime, "media_path", return_value=mp4), \
              patch.object(channels, "summarize", return_value="提醒停用纳米海绵。") as sm:
             dl = MagicMock(return_value={"path": mp4, "size": 2048, "duration": 41, "media_type": 4})
             self.assertTrue(channels.describe(dl, "c1", 1, finder, {}, lambda s, _p: store.append_text(mid1, f"\n简介：{s}")).wait(5))
@@ -505,7 +506,7 @@ class TestSummarizeSteps(unittest.TestCase):
 
     def _run(self, cfg, size, *, compress=None, posts=(), gets=(), video_url=""):
         saved = []
-        steps = sites.Steps(lambda pic: saved.append(pic))
+        steps = runtime.Steps(lambda pic: saved.append(pic))
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "v.mp4")
             with open(p, "wb") as f:
@@ -553,7 +554,7 @@ class TestSummarizeSteps(unittest.TestCase):
                                ("视频理解", "ok", "火山方舟 · doubao-seed-2-1-lite-260915")])
 
         # no key: the failure lands on 视频理解, not on the download that came before it
-        steps = sites.Steps(lambda pic: None)
+        steps = runtime.Steps(lambda pic: None)
         steps.start("下载视频")
         with patch.object(channels.keys, "get", return_value=""), \
              self.assertRaisesRegex(RuntimeError, "ark_api_key"):
@@ -615,7 +616,7 @@ class TestPipelineChannels(unittest.TestCase):
                     pipe._ingest("g@chatroom", ev_grp)
                 self.assertFalse(pipe._eligible(ev_grp))
 
-                # 1:1 开启 chat: waits on _channel_done so llm.reply sees appended 简介
+                # 1:1 开启 chat: waits on _channel_done so prompts.reply sees appended 简介
                 def fake_describe(sender, chat, lid, f, cfg, on_summary, **kw):
                     ev = threading.Event()
                     def work():
@@ -630,7 +631,7 @@ class TestPipelineChannels(unittest.TestCase):
                          "finder": finder, "is_group": False, "sender": "wxid_on", "sender_name": "友",
                          "reply": "always", "is_self": False}
                 with patch("wxbot.pipeline.channels.describe", side_effect=fake_describe), \
-                     patch("wxbot.pipeline.llm.reply", side_effect=lambda c, h, **kw: (seen_hist.append(h) or "收到，确实别用了")):
+                     patch("wxbot.pipeline.prompts.reply", side_effect=lambda c, h, **kw: (seen_hist.append(h) or "收到，确实别用了")):
                     pipe.on_message(ev_on)
                     end = time.time() + 3.0
                     while not sent and time.time() < end:
@@ -711,13 +712,13 @@ class TestNativeSenderCgi(unittest.TestCase):
                 with self.assertRaises(Refused):
                     sender.download_video("wxid_me", "a" * 40, "0" * 32, expected_size=len(mp4), timeout=5.0)
 
-                with self.assertRaises(sites.TooBig):
+                with self.assertRaises(runtime.TooBig):
                     sender.download_video("wxid_me", "a" * 40, "b" * 32, expected_size=9999, max_bytes=100)
 
 
 class TestUserChatVideos(unittest.TestCase):
     def setUp(self):
-        sites.MEDIA.clear()
+        runtime.MEDIA.clear()
         keyed = patch.object(channels, "missing_key", return_value=False)  # not the real secrets file
         keyed.start()
         self.addCleanup(keyed.stop)
@@ -779,9 +780,9 @@ class TestUserChatVideos(unittest.TestCase):
                 self.assertEqual(f.read(), mp4)
 
             # 3. Duration and max_bytes limits reject early
-            with self.assertRaises(sites.TooLong):
+            with self.assertRaises(runtime.TooLong):
                 channels_cdn.download_chat_video(sender, {**video, "duration": 500}, out2, {"channels": {"max_duration_seconds": 300}})
-            with self.assertRaisesRegex(sites.TooBig, "100 MB，超过下载上限 1 KB"):
+            with self.assertRaisesRegex(runtime.TooBig, "100 MB，超过下载上限 1 KB"):
                 channels_cdn.download_chat_video(sender, {**video, "length": 100_000_000}, out2, {"channels": {"max_bytes": 1000}})
 
     def test_describe_video_dedups_and_respects_toggle(self):
@@ -796,7 +797,7 @@ class TestUserChatVideos(unittest.TestCase):
                 st.add_memory_raw(mid1, "c1", 1.0, "user", "[视频（12秒）]")
                 mid2 = st.add("c2", "user", "[视频（12秒）]", at=2.0)
                 mp4 = os.path.join(d, "v.mp4")
-                with patch.object(sites, "media_path", return_value=mp4), \
+                with patch.object(runtime, "media_path", return_value=mp4), \
                      patch.object(channels, "summarize_video", return_value="小朋友在客厅骑平衡车。") as sm:
                     dl = MagicMock(return_value={"path": mp4, "size": 2048, "duration": 12, "origin": "cdn"})
                     e1 = channels.describe_video(dl, "c1", 1, video, {}, lambda s, _p: st.append_text(mid1, f"\n简介：{s}"))
@@ -839,7 +840,7 @@ class TestUserChatVideos(unittest.TestCase):
                     pipe._ingest("wxid_off", ev_off)
                     dv.assert_not_called()
 
-                # 1:1 开启 chat: waits on video summary and passes 简介 to llm.reply
+                # 1:1 开启 chat: waits on video summary and passes 简介 to prompts.reply
                 def fake_dv(sender, chat, lid, v, cfg, on_summary, **kw):
                     ev = threading.Event()
                     def work():
@@ -853,7 +854,7 @@ class TestUserChatVideos(unittest.TestCase):
                 ev_on = {"chat": "wxid_u", "local_id": 2, "time": now, "type": "video", "video": video,
                          "is_group": False, "sender": "wxid_u", "sender_name": "友", "reply": "always", "is_self": False}
                 with patch("wxbot.pipeline.channels.describe_video", side_effect=fake_dv), \
-                     patch("wxbot.pipeline.llm.reply", side_effect=lambda c, h, **kw: (seen_hist.append(h) or "好可爱的小猫")):
+                     patch("wxbot.pipeline.prompts.reply", side_effect=lambda c, h, **kw: (seen_hist.append(h) or "好可爱的小猫")):
                     pipe.on_message(ev_on)
                     end = time.time() + 3.0
                     while not sent and time.time() < end:
@@ -867,9 +868,9 @@ class TestUserChatVideos(unittest.TestCase):
                           "is_group": True, "sender": "u1", "sender_name": "张三", "reply": "mention", "is_self": False}
                 verdict = {"api": "decisions", "to": "group", "kind": "share", "rule": "share", "reply": True, "reason": "share"}
                 with patch("wxbot.pipeline.channels.describe_video", side_effect=fake_dv), \
-                     patch("wxbot.pipeline.llm.judge", side_effect=lambda l, g, tr, *a, **kw: (judged.append(tr) or verdict)), \
+                     patch("wxbot.pipeline.prompts.judge", side_effect=lambda l, g, tr, *a, **kw: (judged.append(tr) or verdict)), \
                      patch.object(pipe, "_record"), \
-                     patch("wxbot.pipeline.llm.reply", return_value="小猫睡得真香"):
+                     patch("wxbot.pipeline.prompts.reply", return_value="小猫睡得真香"):
                     pipe.on_message(ev_grp)
                     end = time.time() + 3.0
                     while len(sent) < 2 and time.time() < end:
@@ -887,7 +888,7 @@ class TestUserChatVideos(unittest.TestCase):
                 ev_fail = {"chat": "g2@chatroom", "local_id": 4, "time": now, "type": "video", "video": video,
                            "is_group": True, "sender": "u1", "sender_name": "甲", "reply": "mention", "is_self": False}
                 with patch("wxbot.pipeline.channels.describe_video", side_effect=fake_fail), \
-                     patch("wxbot.pipeline.llm.judge") as jm:
+                     patch("wxbot.pipeline.prompts.judge") as jm:
                     pipe._ingest("g2@chatroom", ev_fail)
                     pipe._respond("g2@chatroom", [ev_fail])
                     jm.assert_not_called()
@@ -932,8 +933,8 @@ class TestWebVideoView(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             mdir = os.path.join(d, "media")
             os.makedirs(mdir)
-            with patch.object(sites, "DATA", d):
-                ch_mp4 = sites.media_path(chat, 109, "ch", "15061099739276512496")
+            with patch.object(runtime, "DATA", d):
+                ch_mp4 = runtime.media_path(chat, 109, "ch", "15061099739276512496")
             vid_mp4 = os.path.join(mdir, "shared_cached_vid.mp4")
             for p in (ch_mp4, vid_mp4):
                 with open(p, "wb") as f:
@@ -1008,7 +1009,7 @@ class TestReviewFixes(unittest.TestCase):
         self.assertEqual(slot, [("ok", 0, 0, b"x")])
 
     def test_claim_does_not_take_over_busy_worker(self):
-        cache = sites.Cache()
+        cache = runtime.Cache()
         key = "review:busy"
         busy = cache.inflight[key] = threading.Event()
         self.assertEqual(cache.claim(key, 3600, 0.02), (None, None))  # still busy after the wait: give up
@@ -1025,16 +1026,16 @@ class TestReviewFixes(unittest.TestCase):
         got = []
         try:
             dl = MagicMock(return_value={"path": "/x/777.mp4", "size": 1024, "duration": 10, "media_type": 4})
-            with patch.object(sites, "media_path", return_value="/x/777.mp4"), \
+            with patch.object(runtime, "media_path", return_value="/x/777.mp4"), \
                  patch.object(channels, "summarize", side_effect=["", "第二次有了。"]) as sm:
                 self.assertTrue(channels.describe(dl, "c1", 1, finder, {}, lambda *a: got.append(a)).wait(5))
-                self.assertNotIn("777", sites.MEDIA.data)
+                self.assertNotIn("777", runtime.MEDIA.data)
                 self.assertTrue(channels.describe(dl, "c2", 2, finder, {}, lambda *a: got.append(a)).wait(5))
             self.assertEqual(dl.call_count, 2)
             self.assertEqual(sm.call_count, 2)
             self.assertEqual(got, [("第二次有了。", "/x/777.mp4")])
         finally:
-            sites.MEDIA.clear()
+            runtime.MEDIA.clear()
 
     def test_video_file_id_prefers_tagged_field(self):
         src = Source.__new__(Source)

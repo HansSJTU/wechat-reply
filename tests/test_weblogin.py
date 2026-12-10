@@ -10,7 +10,8 @@ import time
 import unittest
 from unittest.mock import patch
 
-from wxbot import paths, weblogin
+from wxbot.core import paths
+from wxbot.infra import weblogin
 
 
 class FakeLoginProc:
@@ -189,7 +190,7 @@ class TestWebLogin(unittest.TestCase):
         with patch.object(weblogin, "ensure_helper", return_value="/fake/bin"), \
              patch.object(weblogin.subprocess, "Popen", return_value=p_stuck):
             tok_to = login.start(timeout=30)["token"]
-        with patch("wxbot.weblogin.time.monotonic", return_value=weblogin._active.started_at + 40):
+        with patch("wxbot.infra.weblogin.time.monotonic", return_value=weblogin._active.started_at + 40):
             r_to = login.poll(tok_to)
         self.assertEqual(r_to["state"], "expired")
         self.assertTrue(p_stuck.terminated)

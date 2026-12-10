@@ -4,10 +4,12 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from ai import keys
 from helpers import JPEG_BYTES, isolate_keys
 from test_weblogin import FakeLoginProc, wait_active_done
-from wxbot import links, sites, weblogin, zhihu
+
+from ai import keys
+from wxbot import links, zhihu
+from wxbot.infra import net, runtime, weblogin
 from wxbot.transport.local.source import Source
 from wxbot.understand import understand
 
@@ -118,7 +120,7 @@ class TestZhihu(unittest.TestCase):
 
         # Without cookie -> reports restriction honestly and tells reply model to search by title
         with patch.object(zhihu.keys, "get", return_value=""), \
-             patch.object(links, "request_text", return_value=(url, 403, "text/html", zse_html)):
+             patch.object(net, "request_text", return_value=(url, 403, "text/html", zse_html)):
             res = links.fetch(url)
         self.assertIn("未登录", res["error"])
         self.assertIn("按标题上网搜索", res["error"])
@@ -132,7 +134,7 @@ class TestZhihu(unittest.TestCase):
             return u, 403, "text/html", zse_html
 
         with patch.object(zhihu.keys, "get", return_value="z_c0=old; d_c0=d"), \
-             patch.object(links, "request_text", side_effect=fake_text):
+             patch.object(net, "request_text", side_effect=fake_text):
             res2 = links.fetch(url)
         self.assertEqual(len(calls), 2)
         self.assertEqual(calls[0][1], "z_c0=old; d_c0=d")
@@ -143,7 +145,7 @@ class TestZhihu(unittest.TestCase):
         links._pages.clear()
         home_html = _zhihu_html({"answers": {"999999": {"id": 999999, "content": "<p>首页随机回答</p>"}}})
         with patch.object(zhihu.keys, "get", return_value=""), \
-             patch.object(links, "request_text", return_value=("https://www.zhihu.com/", 200, "text/html", home_html)):
+             patch.object(net, "request_text", return_value=("https://www.zhihu.com/", 200, "text/html", home_html)):
             res3 = links.fetch("https://www.zhihu.com/question/19550225/answer/12224365")
         self.assertIn("error", res3)
 
@@ -158,7 +160,7 @@ class TestZhihu(unittest.TestCase):
             "content": "<p>从生产压测数据看，吞吐量翻了一倍。</p>",
         })
         with patch.object(zhihu.keys, "get", return_value="z_c0=valid"), \
-             patch.object(links, "request_text", return_value=(url, 200, "application/json", ans_json)):
+             patch.object(net, "request_text", return_value=(url, 200, "application/json", ans_json)):
             _, read = links.tool([url], {})
             out = read(url)
         self.assertEqual(out["title"], "如何评价这次架构升级？")
@@ -182,7 +184,7 @@ class TestZhihu(unittest.TestCase):
             raise AssertionError(f"unexpected URL: {u}")
 
         with patch.object(zhihu.keys, "get", return_value="z_c0=valid"), \
-             patch.object(links, "request_text", side_effect=fake_text):
+             patch.object(net, "request_text", side_effect=fake_text):
             res = links.fetch(url)
         self.assertEqual(res["title"], "API 返回的专栏文章")
         self.assertIn("通过接口直接读到的全文", res["text"])
@@ -196,7 +198,7 @@ class TestZhihu(unittest.TestCase):
             ]
         })
         with patch.object(zhihu.keys, "get", return_value="z_c0=valid"), \
-             patch.object(links, "request_text", return_value=(qurl, 200, "application/json", q_json)):
+             patch.object(net, "request_text", return_value=(qurl, 200, "application/json", q_json)):
             qres = links.fetch(qurl)
         self.assertEqual(qres["title"], "咖啡机怎么选？")
         self.assertIn("【甲的回答】", qres["text"])
@@ -234,11 +236,11 @@ class TestZhihu(unittest.TestCase):
 class TestZhihuImagesAndAnswers(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        sites.MEDIA.clear()
+        runtime.MEDIA.clear()
 
     def test_login_check_on_a_firewall_page(self):
         with patch.object(zhihu.keys, "get", return_value="z_c0=x"), \
-             patch.object(links, "request_text", return_value=("u", 200, "text/html", "<html>安全验证</html>")):
+             patch.object(net, "request_text", return_value=("u", 200, "text/html", "<html>安全验证</html>")):
             self.assertEqual(zhihu.check_login()["ok"], False)
             self.assertIn("登录已失效", zhihu.check_login()["detail"])
 
@@ -269,7 +271,7 @@ class TestZhihuImagesAndAnswers(unittest.TestCase):
 
         cfg = {"links": {"zhihu_question_answers": 5}}
         with patch.object(zhihu.keys, "get", return_value="z_c0=valid"), \
-             patch.object(links, "request_text", side_effect=fake_text):
+             patch.object(net, "request_text", side_effect=fake_text):
             res = links.fetch(qurl, cfg)
         self.assertIn("limit=5&", seen[0])
         self.assertIn("【答主5的回答】", res["text"])
@@ -290,7 +292,7 @@ class TestZhihuImagesAndAnswers(unittest.TestCase):
                 "paging": {"totals": 42}}
         cfg = {"links": {"zhihu_question_answers": 3, "max_chars": 3000}}
         with patch.object(zhihu.keys, "get", return_value="z_c0=valid"), \
-             patch.object(links, "request_text", return_value=(qurl, 200, "application/json", json.dumps(data))):
+             patch.object(net, "request_text", return_value=(qurl, 200, "application/json", json.dumps(data))):
             res = links.fetch(qurl, cfg)
         # the long first answer is cut so the other two still fit
         self.assertIn("……（后略）", res["text"])
@@ -300,17 +302,17 @@ class TestZhihuImagesAndAnswers(unittest.TestCase):
         self.assertEqual(zhihu.read_label(res), "读取链接 · 3/42 个回答")
         self.assertEqual(zhihu.read_label({"zhihu": {"kind": "answer"}}), "")
 
-        with patch("wxbot.llm.complete", return_value="问咖啡机怎么选。答主1：半自动更香；答主2：全自动省心。") as post:
+        with patch("wxbot.infra.llm.complete", return_value="问咖啡机怎么选。答主1：半自动更香；答主2：全自动省心。") as post:
             out = links.summarize({}, res, cfg)
         self.assertIn("答主1：半自动更香", out)
         self.assertIn("逐个列回答者", json.dumps(post.call_args.args[2:], ensure_ascii=False))
-        with patch("wxbot.llm.complete", return_value="文章简介") as post:
+        with patch("wxbot.infra.llm.complete", return_value="文章简介") as post:
             links.summarize({}, {"url": "u", "text": "正文"}, cfg)
         self.assertNotIn("逐个列回答者", json.dumps(post.call_args.args[2:], ensure_ascii=False))
 
         # the read step's chip says how many answers it read
         saved = []
-        st = sites.Steps(saved.append, clock=lambda: 1.0)
+        st = runtime.Steps(saved.append, clock=lambda: 1.0)
         with patch.object(links, "fetch", return_value=res), patch.object(links, "summarize", return_value="简介"):
             done = links.describe([qurl], {}, cfg, lambda u, t: None, steps=st)
             self.assertTrue(done.wait(5))
@@ -365,9 +367,9 @@ class TestZhihuImagesAndAnswers(unittest.TestCase):
                                      '<img data-original="https://pic2.zhimg.com/v2-ffff6666_r.jpg"/>'})
         got = []
         with patch.object(zhihu.keys, "get", return_value="z_c0=valid"), \
-             patch.object(links, "request_text", return_value=(url, 200, "application/json", ans)), \
-             patch.object(links, "get_bytes", return_value=(JPEG_BYTES, "image/jpeg")) as gb, \
-             patch("wxbot.llm.complete", return_value="两张截图对比了新旧版本的跑分。"):
+             patch.object(net, "request_text", return_value=(url, 200, "application/json", ans)), \
+             patch.object(net, "get_bytes", return_value=(JPEG_BYTES, "image/jpeg")) as gb, \
+             patch("wxbot.infra.llm.complete", return_value="两张截图对比了新旧版本的跑分。"):
             done = links.describe([url], {}, {}, lambda u, text: got.append((u, text)))
             self.assertTrue(done.wait(5))
             _, read = links.tool([url], {})
@@ -407,7 +409,7 @@ class TestZhihuImagesAndAnswers(unittest.TestCase):
             return u, 200, "application/json", json.dumps({"id": "u1", "name": "知乎答主"})
 
         with patch.object(zhihu.keys, "get", return_value=bare), \
-             patch.object(links, "request_text", side_effect=fake_text):
+             patch.object(net, "request_text", side_effect=fake_text):
             chk = zhihu.check_login()
         self.assertEqual(chk, {"ok": True, "detail": "已登录：知乎答主"})
         self.assertEqual(seen, [("https://www.zhihu.com/api/v4/me", f"z_c0={bare}", zhihu.ZHIHU_COOKIE_HOSTS)])

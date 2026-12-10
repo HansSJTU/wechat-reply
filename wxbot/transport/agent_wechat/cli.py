@@ -9,9 +9,10 @@ from urllib.parse import quote
 
 import httpx
 
-from ... import sites
+from ...infra import runtime
 from .. import base
-from . import client as client_mod, send, stickers
+from . import client as client_mod
+from . import send, stickers
 from .client import ApiError, Client, NoAccountError, list_chats, pick_account, unwrap
 
 _DAEMON_HINT = "Install and start it: scripts/setup.sh (or scripts/install.sh wx)"
@@ -59,7 +60,7 @@ class AgentWeChatCli:
         print(send.send_sticker(self.client, self._account()["id"], to, st))
 
     def sync_emoji(self, store, cfg, tag_limit, no_vision):
-        from ...config import chat_llm_cfg
+        from ...core.config import chat_llm_cfg
         lcfg = None if no_vision else chat_llm_cfg(cfg, "")
         stats = stickers.sync_stickers(self.client, self._account()["id"], store, cfg, llm_cfg=lcfg,
                                        tag_limit=tag_limit, remote_sync=True, max_attempts=0)
@@ -110,7 +111,7 @@ class AgentWeChatCli:
             except ApiError:
                 png = None  # no QR yet (or a saved device is being tried)
             if png and png.startswith(b"\x89PNG") and png != shown:
-                sites.atomic_write(qr_path, png)
+                runtime.atomic_write(qr_path, png)
                 shown = png
                 print(f"Scan the QR code with the bot account's WeChat: {qr_path}", flush=True)
                 if shutil.which("open"):  # macOS; elsewhere open the printed file yourself

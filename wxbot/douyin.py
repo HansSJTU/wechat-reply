@@ -1,6 +1,6 @@
 """Douyin (抖音) shared links: short-link resolution and mobile share-page text parsing.
 
-Shared `v.douyin.com/xxxx` links resolve via HTTP 302 (`links.resolve_url`) to `iesdouyin.com/share/video|note/<id>`
+Shared `v.douyin.com/xxxx` links resolve via HTTP 302 (`net.resolve_url`) to `iesdouyin.com/share/video|note/<id>`
 or `www.douyin.com/video|note/<id>`. Fetching `https://www.iesdouyin.com/share/<kind>/<id>/` with an iOS Safari UA
 parses `window._ROUTER_DATA` (or `<script id="RENDER_DATA">`) for title, author, date, caption text and engagement
 stats when Douyin serves them; videos are not downloaded and images are not summarized.
@@ -13,7 +13,9 @@ import re
 from urllib.parse import parse_qs, urlsplit
 
 from . import sites
-from .sites import UA_IOS, meta
+from .infra import markup, net, runtime, textutil
+from .infra.markup import meta
+from .infra.net import UA_IOS
 
 DOUYIN_HOSTS = ("douyin.com", "iesdouyin.com")
 DOUYIN_SHORT_HOSTS = ("v.douyin.com",)
@@ -25,7 +27,7 @@ _GENERIC_TITLES = ("在抖音记录美好生活", "抖音-记录美好生活", "
 
 
 def is_short_host(host: str | None) -> bool:
-    return sites.host_in(host, DOUYIN_SHORT_HOSTS)
+    return net.host_in(host, DOUYIN_SHORT_HOSTS)
 
 
 def parse_url(url: str) -> dict | None:
@@ -35,7 +37,7 @@ def parse_url(url: str) -> dict | None:
     except ValueError:
         return None
     host = (p.hostname or "").lower().rstrip(".")
-    if not sites.host_in(host, DOUYIN_HOSTS) or is_short_host(host):
+    if not net.host_in(host, DOUYIN_HOSTS) or is_short_host(host):
         return None
     path = p.path or ""
     if (m := _VIDEO_RE.match(path)):
@@ -50,7 +52,7 @@ def parse_url(url: str) -> dict | None:
 
 def _router_data(page: str) -> dict | None:
     """Decode `window._ROUTER_DATA = {...}` (or fallback URL-encoded `<script id="RENDER_DATA">`)."""
-    return sites.js_object(page, _ROUTER_RE) or sites.render_data(page)
+    return markup.js_object(page, _ROUTER_RE) or markup.render_data(page)
 
 
 def _find_item(router: dict) -> tuple[dict | None, str, bool]:
@@ -105,7 +107,7 @@ def format_stats(stats: dict) -> str:
 
 
 def _clean_desc(desc: str) -> str:
-    return sites.squeeze_lines((desc or "").replace("\r\n", "\n").replace("\r", "\n"))
+    return markup.squeeze_lines((desc or "").replace("\r\n", "\n").replace("\r", "\n"))
 
 
 def _is_generic_title(title: str) -> bool:
@@ -141,7 +143,7 @@ def extract(url: str, page: str) -> dict:
         author = str(author_obj.get("nickname") or "").strip()
         desc = _clean_desc(str(item.get("desc") or ""))
         title = _pick_title(item, desc, author)
-        date = sites.format_ts(item.get("create_time") or item.get("createTime"))
+        date = textutil.format_ts(item.get("create_time") or item.get("createTime"))
         is_note = info.get("kind") == "note" or str(item.get("aweme_type") or item.get("awemeType") or "") in ("2", "68")
         canon_kind = "note" if is_note else "video"
         canonical = f"https://www.douyin.com/{canon_kind}/{aweme_id}" if aweme_id else url
@@ -191,14 +193,12 @@ def extract(url: str, page: str) -> dict:
 
 def fetch(url: str, cfg=None) -> dict:
     """Fetch a Douyin post via its mobile share page (`iesdouyin.com/share/...`, iOS UA)."""
-    from . import links
-
-    s = links.settings(cfg)
+    s = sites.settings(cfg)
     info = parse_url(url)
     if info is None:
         raise RuntimeError("暂不支持该抖音链接类型")
     share_url = f"https://www.iesdouyin.com/share/{info['kind']}/{info['id']}/"
-    final, status, _, page = links.request_text(
+    final, status, _, page = net.request_text(
         share_url,
         max_bytes=int(s["max_bytes"]),
         timeout=float(s["timeout_seconds"]),
@@ -211,7 +211,7 @@ def fetch(url: str, cfg=None) -> dict:
         clip=True,
     )
     if status in (404, 410):
-        raise sites.Gone("抖音作品不存在或已被删除")
+        raise runtime.Gone("抖音作品不存在或已被删除")
     if status == 403:
         raise RuntimeError("抖音触发访问限制，暂时读不到这条内容；可按标题上网搜索")
     return extract(final, page)

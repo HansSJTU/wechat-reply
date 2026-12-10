@@ -7,12 +7,14 @@ import unittest
 import wave
 from unittest.mock import patch
 
-import ai
-from ai import usage
 from fake_http import json_response, request
 from helpers import run_ui_js
+
+import ai
+from ai import usage
 from panel import chat_view, server
-from wxbot import config, stt
+from wxbot import stt
+from wxbot.core import config
 
 
 def _make_wav_file(path: str, seconds: float = 0.2, rate: int = 16000) -> str:

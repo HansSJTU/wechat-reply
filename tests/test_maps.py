@@ -9,16 +9,17 @@ from unittest.mock import patch
 from urllib.parse import urlsplit
 
 import httpx
-
-from ai import keys
 from fake_http import json_response
 from fake_transport import fake_transport
 from helpers import isolate_keys, run_ui_js, temp_store
+
+from ai import keys
 from panel import agent_panel
 from wxbot import maps, plugins, sources
+from wxbot.core.config import chat_plugin_cfg, validate_config
+from wxbot.core.paths import ROOT
+from wxbot.infra import runtime
 from wxbot.maps import amap, google
-from wxbot.config import chat_plugin_cfg, validate_config
-from wxbot.paths import ROOT
 from wxbot.pipeline import Pipeline
 
 KEY = "amapSECRETkey0123456789"
@@ -61,8 +62,8 @@ class TestAmapTools(unittest.TestCase):
     def setUp(self):
         _, self.keys_file = isolate_keys(self, "AMAP_KEY", initial=f'amap_key = "{KEY}"\n')
         _, self.st = temp_store(self)
-        sources.set_store(self.st)
-        self.addCleanup(sources.set_store, None)
+        runtime.set_store(self.st)
+        self.addCleanup(runtime.set_store, None)
         self.cfg = {"amap": {"enabled": True}}
         self.profiles = {CHAT: AMAP}
 
@@ -247,8 +248,8 @@ class TestGoogleMaps(unittest.TestCase):
         _, self.keys_file = isolate_keys(self, "GOOGLE_MAPS_API_KEY", "AMAP_KEY",
                                          initial=f'google_maps_key = "{GKEY}"\n')
         _, self.st = temp_store(self)
-        sources.set_store(self.st)
-        self.addCleanup(sources.set_store, None)
+        runtime.set_store(self.st)
+        self.addCleanup(runtime.set_store, None)
         self.cfg = {"google_maps": {"enabled": True}}
         self.profiles = {CHAT: GMAP}
 
@@ -551,7 +552,7 @@ class TestMapsInReplies(unittest.TestCase):
             return "好的"
 
         now = int(time.time())
-        with patch("wxbot.pipeline.llm.reply", side_effect=fake_reply):
+        with patch("wxbot.pipeline.prompts.reply", side_effect=fake_reply):
             for i, chat in enumerate((CHAT, "wxid_other"), 1):
                 pipe.on_message({"chat": chat, "local_id": i, "time": now, "type": "text", "text": f"回外婆家多久 {i}",
                                  "is_group": False, "sender": chat, "sender_name": "甲", "reply": "always", "is_self": False})

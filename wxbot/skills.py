@@ -18,7 +18,9 @@ import threading
 import zipfile
 from dataclasses import dataclass, field
 
-from . import paths, reply_steps, sites
+from .core import paths
+from .core.config import chat_plugin_cfg, chat_profile
+from .infra import reply_steps, runtime
 
 PREFIX = "skill-"                      # plugin id = PREFIX + name
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -221,7 +223,6 @@ def read_text(sk: Skill, rel: str) -> str:
 # ---- the reply model's tools ----
 def attached(cfg, chat: str, resolved=None) -> list[tuple[Skill, str]]:
     """(skill, load mode) of each usable skill `chat` has on, by name. A chat with none never reads data/skills."""
-    from .config import chat_plugin_cfg, chat_profile
     ids = sorted(p for p in chat_profile(cfg, chat, resolved=resolved).get("plugins") or {} if p.startswith(PREFIX))
     have = usable() if ids else {}
     out = []
@@ -298,7 +299,7 @@ def tools(cfg, chat: str, resolved=None):
 def _write(full: str, text: str):
     """Through a temporary file of its own (two saves at once can't share one), so the bot never reads half
     of a file."""
-    sites.atomic_write(full, text.encode("utf-8"))
+    runtime.atomic_write(full, text.encode("utf-8"))
 
 
 def _new(name: str) -> str:

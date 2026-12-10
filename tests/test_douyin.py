@@ -4,10 +4,11 @@ import json
 import os
 import threading
 import unittest
-from urllib.parse import quote
 from unittest.mock import patch
+from urllib.parse import quote
 
 from wxbot import douyin, links
+from wxbot.infra import net
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 VIDEO_HTML = open(os.path.join(FIXTURES, "douyin_video_router.html"), encoding="utf-8").read()
@@ -112,14 +113,14 @@ class TestDouyinParsingAndExtraction(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "未能解析抖音页面内容"):
             douyin.extract(url, "<html><head><title>在抖音记录美好生活 - 抖音</title></head><body></body></html>")
 
-        with patch.object(links, "request_text", return_value=(url, 404, "text/html", "")):
+        with patch.object(net, "request_text", return_value=(url, 404, "text/html", "")):
             res = links.fetch("https://www.douyin.com/video/7300000000000000003")
         self.assertIn("不存在或已被删除", res["error"])
 
-        with patch.object(links, "request_text", return_value=(url, 403, "text/html", "")):
+        with patch.object(net, "request_text", return_value=(url, 403, "text/html", "")):
             self.assertIn("访问限制", links.fetch("https://www.douyin.com/video/7300000000000000006")["error"])
 
-        with patch.object(links, "request_text", return_value=(url, 200, "text/html", ARGUS_HTML)):
+        with patch.object(net, "request_text", return_value=(url, 200, "text/html", ARGUS_HTML)):
             self.assertIn("未返回作品数据", links.fetch("https://www.douyin.com/video/7300000000000000007")["error"])
 
     def test_meta_fallback_for_non_generic_og_tags(self):
@@ -146,10 +147,10 @@ class TestDouyinDescribeIntegration(unittest.TestCase):
             got.append((u, text))
             done_cb.set()
 
-        with patch.object(links, "resolve_url", return_value=resolved) as rs, \
-             patch.object(links, "request_text", return_value=(resolved, 200, "text/html", VIDEO_HTML)), \
-             patch.object(links, "get_bytes", side_effect=AssertionError("must not download media")), \
-             patch("wxbot.llm.complete", return_value="介绍三分钟在家做手冲咖啡的控水要点。"):
+        with patch.object(net, "resolve_url", return_value=resolved) as rs, \
+             patch.object(net, "request_text", return_value=(resolved, 200, "text/html", VIDEO_HTML)), \
+             patch.object(net, "get_bytes", side_effect=AssertionError("must not download media")), \
+             patch("wxbot.infra.llm.complete", return_value="介绍三分钟在家做手冲咖啡的控水要点。"):
             # Text-only reader does not block pipeline before replying (returns None, like 豆瓣 / 公众号)
             ev = links.describe([short_url], {}, {}, on_summary)
             self.assertIsNone(ev)

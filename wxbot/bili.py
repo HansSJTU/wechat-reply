@@ -30,9 +30,10 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from ai import keys, usage
 
-from . import sites
-from .log import log
-from .sites import UA_DESKTOP, UA_IOS, https
+from . import channels, sites
+from .core.log import log
+from .infra import llm, markup, net, runtime, textutil
+from .infra.net import UA_DESKTOP, UA_IOS, https
 
 BILI_COOKIE_HOSTS = ("bilibili.com",)
 BILI_SHORT_HOSTS = ("b23.tv", "bili2233.cn", "acg.tv")
@@ -92,7 +93,7 @@ _ERROR_TRIGGER_COOLDOWN = 60.0
 
 
 def is_bili_url(url: str | None) -> bool:
-    return sites.url_in(url, BILI_HOSTS)
+    return net.url_in(url, BILI_HOSTS)
 
 
 def format_time(seconds) -> str:
@@ -123,7 +124,7 @@ def parse_url(url: str) -> dict | None:
     except ValueError:
         return None
     host = (p.hostname or "").lower().rstrip(".")
-    if not sites.host_in(host, BILI_COOKIE_HOSTS):
+    if not net.host_in(host, BILI_COOKIE_HOSTS):
         return None
     path = p.path or ""
     qs = parse_qs(p.query)
@@ -169,14 +170,12 @@ def _user_cookie() -> str:
 
 def check_login() -> dict:
     """Whether `bilibili_cookie` is still logged in ({ok, detail}), for the /agent 系统插件 check."""
-    from . import links
-
     cookie = _user_cookie()
     if not cookie:
         return {"ok": True, "detail": "未登录：可读视频信息与公开字幕，需要登录的 AI 字幕读不到"}
-    _, data = links.request_json("https://api.bilibili.com/x/web-interface/nav", timeout=10, ua=UA_DESKTOP,
-                                 headers={"Referer": "https://www.bilibili.com/"},
-                                 cookie_header=cookie, cookie_hosts=BILI_COOKIE_HOSTS)
+    _, data = net.request_json("https://api.bilibili.com/x/web-interface/nav", timeout=10, ua=UA_DESKTOP,
+                               headers={"Referer": "https://www.bilibili.com/"},
+                               cookie_header=cookie, cookie_hosts=BILI_COOKIE_HOSTS)
     d = data.get("data") or {}
     if d.get("isLogin"):
         return {"ok": True, "detail": f"已登录：{d.get('uname')}"}
@@ -193,17 +192,17 @@ def cookie_error(res: dict) -> str:
 
 # ---- Web QR login & automatic cookie refresh ---------------------------------
 
-cookies_from_set_cookie = sites.cookies_from_set_cookie
+cookies_from_set_cookie = net.cookies_from_set_cookie
 
 
 def format_session_cookie(cookies: dict[str, str]) -> str:
     """Assemble the canonical Bilibili session cookie string in standard field order."""
-    return sites.format_cookies(cookies, _SESSION_COOKIES)
+    return net.format_cookies(cookies, _SESSION_COOKIES)
 
 
 def save_session(cookie: str, refresh_token: str) -> None:
     """Persist `bilibili_cookie` and `bilibili_refresh_token` atomically (both or neither)."""
-    parsed = sites.parse_cookies(cookie)
+    parsed = net.parse_cookies(cookie)
     rt = (refresh_token or "").strip()
     if not parsed.get("SESSDATA") or not parsed.get("bili_jct"):
         raise ValueError("B站登录 Cookie 不完整（缺少 SESSDATA 或 bili_jct）")
@@ -216,9 +215,7 @@ def save_session(cookie: str, refresh_token: str) -> None:
 
 def qr_start(timeout: float = 10.0) -> dict:
     """Request a new web QR login URL and 32-char token (`qrcode_key`) from Bilibili."""
-    from . import links
-
-    _, data = links.request_json(
+    _, data = net.request_json(
         "https://passport.bilibili.com/x/passport-login/web/qrcode/generate",
         timeout=timeout,
         ua=UA_DESKTOP,
@@ -235,12 +232,10 @@ def qr_start(timeout: float = 10.0) -> dict:
 def qr_poll(token: str, timeout: float = 10.0) -> dict:
     """Poll Bilibili web QR login state: waiting (86101), scanned (86090), expired (86038), or ok (0).
     Persists the new session atomically on `ok` and never returns raw credentials."""
-    from . import links
-
     key = (token or "").strip()
     if not _QR_KEY_RE.fullmatch(key):
         raise ValueError("无效的二维码标识")
-    _, data, set_cookies = links.request_json_cookies(
+    _, data, set_cookies = net.request_json_cookies(
         "https://passport.bilibili.com/x/passport-login/web/qrcode/poll?" + urlencode({"qrcode_key": key}),
         timeout=timeout,
         ua=UA_DESKTOP,
@@ -369,15 +364,14 @@ def _record_relogin(store, prev: dict, detail: str, now: float) -> None:
     """Persist a permanent refresh failure so the panel asks the user to scan QR again."""
     if store is None:
         return
-    from . import sources
 
     try:
         with store.transaction():
             store.set_state(REFRESH_STATE_KEY, _refresh_state(now, prev.get("refreshed_at") or 0.0, relogin=True,
                                                               error=detail, error_at=now))
-            cur = store.get_state(sources.HEALTH_KEY + "bili") or {}
+            cur = store.get_state(runtime.HEALTH_KEY + "bili") or {}
             cur.update({"error_at": now, "error": detail[:300], "url": ""})
-            store.set_state(sources.HEALTH_KEY + "bili", cur)
+            store.set_state(runtime.HEALTH_KEY + "bili", cur)
     except Exception as e:
         log(f"bili: failed to record relogin state: {type(e).__name__}: {e}")
 
@@ -398,7 +392,7 @@ def maybe_refresh_cookie(store, cfg=None, *, force: bool = False, now: float | N
     Saves the new cookie + refresh token atomically BEFORE calling `confirm/refresh` to retire the old
     session, so a local disk failure can never leave us with a retired cookie on disk.
     """
-    from . import links, sources
+    from . import sources
 
     if not _refresh_lock.acquire(blocking=False):
         return {"status": "busy"}
@@ -425,7 +419,7 @@ def maybe_refresh_cookie(store, cfg=None, *, force: bool = False, now: float | N
         if not forced and now - float(prev.get("error_at") or 0.0) < REFRESH_RETRY:
             return {"status": "skipped", "reason": "retry_later"}
 
-        old_cookies = sites.parse_cookies(cookie)
+        old_cookies = net.parse_cookies(cookie)
         old_csrf = old_cookies.get("bili_jct", "")
         if not old_csrf:
             detail = "需要重新扫码登录（Cookie 缺少 bili_jct）"
@@ -436,7 +430,7 @@ def maybe_refresh_cookie(store, cfg=None, *, force: bool = False, now: float | N
         hdrs = {"Referer": "https://www.bilibili.com/"}
         try:
             # 1. Ask Bilibili whether this session needs refreshing
-            _, info = links.request_json(
+            _, info = net.request_json(
                 "https://passport.bilibili.com/x/passport-login/web/cookie/info?" + urlencode({"csrf": old_csrf}),
                 timeout=timeout,
                 ua=UA_DESKTOP,
@@ -461,7 +455,7 @@ def maybe_refresh_cookie(store, cfg=None, *, force: bool = False, now: float | N
             # 2. Fetch one-time refresh_csrf via RSA-OAEP-SHA256 correspondPath
             ts_ms = int(info_data.get("timestamp") or int(now * 1000))
             cpath = correspond_path(ts_ms)
-            _, _, _, html = links.request_text(
+            _, _, _, html = net.request_text(
                 f"https://www.bilibili.com/correspond/1/{cpath}",
                 timeout=timeout,
                 ua=UA_DESKTOP,
@@ -474,7 +468,7 @@ def maybe_refresh_cookie(store, cfg=None, *, force: bool = False, now: float | N
                 raise RuntimeError("correspond page missing refresh_csrf")
 
             # 3. Request new session cookies + new refresh_token
-            _, ref, set_cookies = links.request_json_cookies(
+            _, ref, set_cookies = net.request_json_cookies(
                 "https://passport.bilibili.com/x/passport-login/web/cookie/refresh",
                 method="POST",
                 timeout=timeout,
@@ -519,7 +513,7 @@ def maybe_refresh_cookie(store, cfg=None, *, force: bool = False, now: float | N
         # 5. Retire the old session (new credentials are already safely persisted)
         confirm_err = ""
         try:
-            _, conf = links.request_json(
+            _, conf = net.request_json(
                 "https://passport.bilibili.com/x/passport-login/web/confirm/refresh",
                 method="POST",
                 timeout=timeout,
@@ -538,12 +532,12 @@ def maybe_refresh_cookie(store, cfg=None, *, force: bool = False, now: float | N
         if store is not None:
             try:
                 with store.transaction():
-                    health = store.get_state(sources.HEALTH_KEY + "bili") or {}
+                    health = store.get_state(runtime.HEALTH_KEY + "bili") or {}
                     health.pop("error_at", None)
                     health.pop("error", None)
                     health.pop("url", None)
                     health["ok_at"] = now
-                    store.set_state(sources.HEALTH_KEY + "bili", health)
+                    store.set_state(runtime.HEALTH_KEY + "bili", health)
             except Exception as e:
                 log(f"bili: health update after refresh failed: {type(e).__name__}: {e}")
         if confirm_err:
@@ -557,8 +551,6 @@ def maybe_refresh_cookie(store, cfg=None, *, force: bool = False, now: float | N
 
 def _buvid_cookies(timeout: float) -> tuple[str, str]:
     """Anonymous buvid3 / buvid4 from Bilibili's finger/spi endpoint, cached in memory."""
-    from . import links
-
     global _buvid_cache
     now = time.time()
     with _session_lock:
@@ -567,7 +559,7 @@ def _buvid_cookies(timeout: float) -> tuple[str, str]:
         if now - _failed_at["spi"] < _FAIL_TTL:
             return "", ""
     try:
-        _, data = links.request_json(
+        _, data = net.request_json(
             "https://api.bilibili.com/x/frontend/finger/spi",
             timeout=timeout,
             ua=UA_DESKTOP,
@@ -616,7 +608,6 @@ def wbi_sign(params: dict, img_key: str, sub_key: str, wts: int | None = None) -
 
 
 def _wbi_keys(timeout: float, cookie: str) -> tuple[str, str]:
-    from . import links
 
     global _wbi_cache
     now = time.time()
@@ -626,7 +617,7 @@ def _wbi_keys(timeout: float, cookie: str) -> tuple[str, str]:
         if now - _failed_at["nav"] < _FAIL_TTL:
             return "", ""
     try:
-        _, data = links.request_json(
+        _, data = net.request_json(
             "https://api.bilibili.com/x/web-interface/nav",
             timeout=timeout,
             ua=UA_DESKTOP,
@@ -706,8 +697,6 @@ def _can_use_embedded_subtitles(vd: dict, cid: int, part: int) -> bool:
 def _fetch_subtitle_for_video(vd: dict, aid: int, cid: int, part: int, timeout: float, cookie: str) -> tuple[str, str, bool]:
     """Extract subtitle transcript for a Bilibili video part.
     Returns `(transcript, lan, need_login_subtitle)`."""
-    from . import links
-
     sub_obj = vd.get("subtitle") if isinstance(vd.get("subtitle"), dict) else {}
     embedded = sub_obj.get("list") or sub_obj.get("subtitles") or []
     track = pick_subtitle_track(embedded) if _can_use_embedded_subtitles(vd, cid, part) else None
@@ -720,7 +709,7 @@ def _fetch_subtitle_for_video(vd: dict, aid: int, cid: int, part: int, timeout: 
             params = wbi_sign(params, img_k, sub_k)
         api_url = "https://api.bilibili.com/x/player/wbi/v2?" + urlencode(params)
         try:
-            _, pdata = links.request_json(
+            _, pdata = net.request_json(
                 api_url,
                 timeout=timeout,
                 ua=UA_DESKTOP,
@@ -746,7 +735,7 @@ def _fetch_subtitle_for_video(vd: dict, aid: int, cid: int, part: int, timeout: 
     # Subtitle JSON lives on hdslb.com CDN: SSRF-checked, NEVER send Bilibili login cookies.
     # A failed download (timeout, expired auth_key, bad JSON) only loses the subtitles, not the video.
     try:
-        _, bcc = links.request_json(sub_url, timeout=timeout, ua=UA_DESKTOP)
+        _, bcc = net.request_json(sub_url, timeout=timeout, ua=UA_DESKTOP)
     except Exception as e:
         log(f"bili: subtitle download failed (aid={aid}, cid={cid}): {type(e).__name__}: {e}")
         return "", "", need_login
@@ -756,12 +745,11 @@ def _fetch_subtitle_for_video(vd: dict, aid: int, cid: int, part: int, timeout: 
 
 
 def _fetch_video(url: str, info: dict, s: dict) -> dict:
-    from . import links
 
     timeout = float(s["timeout_seconds"])
     cookie = _cookie_header(timeout)
     q = f"bvid={info['bvid']}" if info.get("bvid") else f"aid={info['aid']}"
-    _, data = links.request_json(
+    _, data = net.request_json(
         f"https://api.bilibili.com/x/web-interface/view?{q}",
         timeout=timeout,
         ua=UA_DESKTOP,
@@ -785,7 +773,7 @@ def _fetch_video(url: str, info: dict, s: dict) -> dict:
     owner = vd.get("owner") if isinstance(vd.get("owner"), dict) else {}
     author = str(owner.get("name") or "").strip()
     source = f"哔哩哔哩：{author}" if author else "哔哩哔哩"
-    date = sites.format_ts(vd.get("pubdate") or vd.get("ctime"))
+    date = textutil.format_ts(vd.get("pubdate") or vd.get("ctime"))
     vdesc = " ".join(str(vd.get("desc") or "").split())
 
     transcript, sub_lan, need_login = _fetch_subtitle_for_video(vd, aid, cid, part, timeout, cookie)
@@ -850,7 +838,7 @@ def _extract_opus_modules(modules: list, url: str) -> dict:
         elif mt == "MODULE_TYPE_AUTHOR":
             ma = mod.get("module_author") or {}
             author = str(ma.get("name") or "").strip()
-            date = sites.format_ts(ma.get("pub_ts")) or str(ma.get("pub_time") or "").strip()
+            date = textutil.format_ts(ma.get("pub_ts")) or str(ma.get("pub_time") or "").strip()
         elif mt == "MODULE_TYPE_CONTENT":
             for para in (mod.get("module_content") or {}).get("paragraphs") or []:
                 if not isinstance(para, dict):
@@ -885,7 +873,6 @@ def _extract_opus_modules(modules: list, url: str) -> dict:
 
 
 def _fetch_opus(opus_id: str, url: str, s: dict) -> dict:
-    from . import links
 
     timeout = float(s["timeout_seconds"])
     cookie = _cookie_header(timeout)
@@ -893,7 +880,7 @@ def _fetch_opus(opus_id: str, url: str, s: dict) -> dict:
         "https://api.bilibili.com/x/polymer/web-dynamic/v1/opus/detail?"
         + urlencode({"id": opus_id, "features": _OPUS_FEATURES})
     )
-    _, data = links.request_json(
+    _, data = net.request_json(
         api_url,
         timeout=timeout,
         ua=UA_DESKTOP,
@@ -908,7 +895,7 @@ def _fetch_opus(opus_id: str, url: str, s: dict) -> dict:
             return _extract_opus_modules(modules, f"https://www.bilibili.com/opus/{opus_id}")
 
     # Fallback: fetch opus HTML SSR __INITIAL_STATE__
-    final, _, _, page = links.request_text(
+    final, _, _, page = net.request_text(
         f"https://www.bilibili.com/opus/{opus_id}",
         max_bytes=int(s["max_bytes"]),
         timeout=timeout,
@@ -918,7 +905,7 @@ def _fetch_opus(opus_id: str, url: str, s: dict) -> dict:
         cookie_hosts=BILI_COOKIE_HOSTS,
         clip=True,
     )
-    state = sites.initial_state(page)
+    state = markup.initial_state(page)
     mods = ((state or {}).get("detail") or {}).get("modules") or []
     if mods:
         return _extract_opus_modules(mods, final)
@@ -926,12 +913,11 @@ def _fetch_opus(opus_id: str, url: str, s: dict) -> dict:
 
 
 def _fetch_article(cv_id: str, url: str, s: dict) -> dict:
-    from . import links
 
     timeout = float(s["timeout_seconds"])
     # Mobile endpoint cleanly redirects both legacy and modern cv articles to /opus/{opus_id}
     try:
-        resolved = links.resolve_url(
+        resolved = net.resolve_url(
             f"https://www.bilibili.com/read/mobile?id={cv_id}",
             timeout=timeout,
             ua=UA_IOS,
@@ -943,7 +929,7 @@ def _fetch_article(cv_id: str, url: str, s: dict) -> dict:
         log(f"bili: read/mobile redirect for cv{cv_id} failed: {type(e).__name__}: {e}")
 
     cookie = _cookie_header(timeout)
-    final, _, _, page = links.request_text(
+    final, _, _, page = net.request_text(
         f"https://www.bilibili.com/read/cv{cv_id}",
         max_bytes=int(s["max_bytes"]),
         timeout=timeout,
@@ -956,7 +942,7 @@ def _fetch_article(cv_id: str, url: str, s: dict) -> dict:
     m_op = _OPUS_RE.search(urlsplit(final).path or "")
     if m_op:
         return _fetch_opus(m_op.group(1), final, s)
-    state = sites.initial_state(page)
+    state = markup.initial_state(page)
     if state:
         mods = (state.get("detail") or {}).get("modules") or []
         if mods:
@@ -965,8 +951,8 @@ def _fetch_article(cv_id: str, url: str, s: dict) -> dict:
         if ri:
             title = str(ri.get("title") or "").strip()
             author = str((ri.get("author") or {}).get("name") or "").strip()
-            date = sites.format_ts(ri.get("publish_time") or ri.get("ctime"))
-            text = sites.strip_html(str(ri.get("content") or ""))
+            date = textutil.format_ts(ri.get("publish_time") or ri.get("ctime"))
+            text = markup.strip_html(str(ri.get("content") or ""))
             if not text and isinstance(ri.get("opus"), dict):
                 return _extract_opus_modules(
                     ((ri["opus"].get("content") or {}).get("modules") or []),
@@ -986,9 +972,7 @@ def _fetch_article(cv_id: str, url: str, s: dict) -> dict:
 
 def fetch(url: str, cfg=None) -> dict:
     """Fetch a Bilibili video (metadata + subtitles), column, or opus post."""
-    from . import links
-
-    s = links.settings(cfg)
+    s = sites.settings(cfg)
     info = parse_url(url)
     if info is None:
         raise RuntimeError("暂不支持该 B站链接类型")
@@ -1014,17 +998,15 @@ def fetch(url: str, cfg=None) -> dict:
 
 def summarize_video_subtitles(llm_cfg: dict, res: dict, cfg=None) -> str:
     """Summarize a Bilibili video from its extracted subtitle transcript (never downloads video)."""
-    from . import links, llm
-
     bi = (res or {}).get("bili")
     if not isinstance(bi, dict) or bi.get("kind") != "video" or not bi.get("has_subtitles"):
         return ""
     transcript = (bi.get("full_transcript") or res.get("text") or "").strip()
     if not transcript:
         return ""
-    s = links.settings(cfg)
+    s = sites.settings(cfg)
     budget = int(s.get("bili_subtitle_max_chars", 24000))
-    body_text = sites.sample_text(transcript, budget, "字幕")
+    body_text = textutil.sample_text(transcript, budget, "字幕")
     head_lines = [f"{k}：{res[k]}" for k in ("title", "source", "date") if res.get(k)]
     dur = int(bi.get("duration") or 0)
     if dur > 0:
@@ -1040,9 +1022,8 @@ def summarize_video_subtitles(llm_cfg: dict, res: dict, cfg=None) -> str:
 # ---- Short-video-only fallback (NEVER called for long videos!) ---------------
 def short_video_max_seconds(cfg=None) -> int:
     """Hard duration cap for Bilibili short-video fallback (even if [channels] max_duration_seconds is 0)."""
-    from . import channels, links
     ch_max = int(channels.settings(cfg)["max_duration_seconds"])
-    bili_max = int(links.settings(cfg)["bili_short_video_max_seconds"])
+    bili_max = int(sites.settings(cfg)["bili_short_video_max_seconds"])
     if ch_max > 0 and bili_max > 0:
         return min(ch_max, bili_max)
     return bili_max if bili_max > 0 else 300
@@ -1051,11 +1032,10 @@ def short_video_max_seconds(cfg=None) -> int:
 def is_short_video_eligible(res: dict, cfg=None) -> bool:
     """True ONLY for short Bilibili videos (`0 < duration <= max_duration_seconds`) that have NO subtitles.
     Long videos and unknown-duration videos ALWAYS return False (never downloaded)."""
-    from . import channels, links
     bi = res.get("bili")
     if not bi or bi.get("kind") != "video" or res.get("error") or bi.get("has_subtitles"):
         return False
-    if not (links.settings(cfg)["bili_short_video"] and channels.settings(cfg)["enabled"]):
+    if not (sites.settings(cfg)["bili_short_video"] and channels.settings(cfg)["enabled"]):
         return False
     return 0 < int(bi.get("duration") or 0) <= short_video_max_seconds(cfg) and bool(bi.get("bvid") and bi.get("cid"))
 
@@ -1067,7 +1047,6 @@ def media_key(bvid: str, part: int = 1) -> str:
 
 def download_short_video(bi: dict, out_path: str, cfg=None) -> dict:
     """Download the compact progressive HTML5 MP4 for a short Bilibili video (SSRF-checked)."""
-    from . import channels, links
     ch = channels.settings(cfg)
     max_dur = short_video_max_seconds(cfg)
     max_bytes = int(ch["max_bytes"])
@@ -1079,7 +1058,7 @@ def download_short_video(bi: dict, out_path: str, cfg=None) -> dict:
     if not (bvid and cid):
         raise RuntimeError("missing Bilibili bvid/cid")
 
-    _, pdata = links.request_json(
+    _, pdata = net.request_json(
         "https://api.bilibili.com/x/player/playurl?"
         + urlencode({"bvid": bvid, "cid": cid, "qn": 32, "fnval": 1, "platform": "html5", "high_quality": 1}),
         timeout=timeout, ua=UA_DESKTOP, headers={"Referer": f"https://www.bilibili.com/video/{bvid}"},
@@ -1089,14 +1068,14 @@ def download_short_video(bi: dict, out_path: str, cfg=None) -> dict:
     if pdata.get("code") != 0 or not durl:
         raise RuntimeError(f"Bilibili playurl unavailable (code={pdata.get('code')})")
     entry = durl[0]
-    sites.check_size(int(entry.get("size") or 0), max_bytes)
+    runtime.check_size(int(entry.get("size") or 0), max_bytes)
     urls = [https(u) for u in [entry.get("url"), *(entry.get("backup_url") or [])] if u]
-    mp4, _ = sites.download_mp4(urls, max_bytes, timeout, UA_DESKTOP, headers={"Referer": "https://www.bilibili.com/"})
-    sites.atomic_write(out_path, mp4)
+    mp4, _ = net.download_mp4(urls, max_bytes, timeout, UA_DESKTOP, headers={"Referer": "https://www.bilibili.com/"})
+    runtime.atomic_write(out_path, mp4)
     return {"path": out_path, "size": len(mp4), "duration": dur}
 
 
-def summarize_short_video(chat: str, local_id, res: dict, cfg=None, steps=sites.NO_STEPS) -> tuple[str, str | None]:
+def summarize_short_video(chat: str, local_id, res: dict, cfg=None, steps=runtime.NO_STEPS) -> tuple[str, str | None]:
     """Download a SHORT Bilibili video without subtitles and summarize via the [channels] video model.
     Never runs for long videos or videos that already have subtitles."""
     if not is_short_video_eligible(res, cfg):
@@ -1105,7 +1084,7 @@ def summarize_short_video(chat: str, local_id, res: dict, cfg=None, steps=sites.
     part = int(bi.get("part") or 1)
     return sites.summarize_video(
         cfg, steps=steps, site="bili", key=media_key(bi["bvid"], part),
-        path=sites.media_path(chat, local_id, "bili", bi["bvid"] + (f"p{part}" if part > 1 else "")),
+        path=runtime.media_path(chat, local_id, "bili", bi["bvid"] + (f"p{part}" if part > 1 else "")),
         download=lambda out: download_short_video(bi, out, cfg),
         context=(f"B站 UP 主：{bi['author']}" if bi.get("author") else "",
                  f"标题：{res['title']}" if res.get("title") else "",

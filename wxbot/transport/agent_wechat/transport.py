@@ -8,10 +8,11 @@ from urllib.parse import quote
 
 import httpx
 
-from ...log import log
-from ...notify import notice
+from ...core.log import log
+from ...core.notify import notice
 from ..base import BUILD_ATTEMPTS, NotReady, Unsupported, Watch, build_with_retry, deliver_event, ensure_media_dir
-from . import client as client_mod, media, messages, send, stickers
+from . import client as client_mod
+from . import media, messages, send, stickers
 from .client import (ApiError, Client, Contacts, NoAccountError, TerminalSendError, epoch, list_chats, pick_account,
                      recover_expired_cursor, unwrap)
 
