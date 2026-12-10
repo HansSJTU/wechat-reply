@@ -7,10 +7,41 @@ Most push messages and need the chat's 主动消息 on. A `reply_tool` plugin (t
 gives the reply model tools while it is attached, needs no 主动消息, and the scheduler leaves it alone. The skills
 in data/skills are reply-tool plugins too (`_skills.py`): one per skill, listed after the built-in ones.
 """
+import copy
 import importlib
 import pkgutil
 
-from ..core.config import chat_plugin_cfg
+from ..core import schema
+from ..core.config import _merge, chat_profile
+
+
+# ---- a plugin's settings: global [plugins.<id>], a chat's own [chat_profiles.<chat>.plugins.<id>] ----
+def plugin_global_cfg(cfg: dict, plugin_id: str) -> dict:
+    """Global settings of `plugin_id`: the plugin's built-in defaults with `[plugins.<id>]` on top."""
+    p = get_plugin(plugin_id)
+    return _merge(copy.deepcopy(p.defaults) if p else {}, (cfg.get("plugins") or {}).get(plugin_id) or {})
+
+
+def chat_attached_plugins(cfg: dict, chat: str, resolved=None) -> list[str]:
+    """IDs in the chat's `[chat_profiles.<chat>.plugins]` table (a paused `false` still counts as attached):
+    registered plugins in registry order, then unknown ones."""
+    ptbl = chat_profile(cfg, chat, resolved=resolved).get("plugins") or {}
+    known = plugin_ids()
+    return [p for p in known if p in ptbl] + sorted(p for p in ptbl if p not in known)
+
+
+def chat_plugin_cfg(cfg, chat: str, plugin_id: str, resolved=None) -> dict:
+    """Global plugin settings with the chat's `plugins.<id>` on top: `true`/`false` sets `enabled`, a table
+    overrides keys (enabled unless it says otherwise). Not enabled when the plugin is not attached, or when it
+    pushes and the chat is not proactive (a reply tool needs no 主动消息)."""
+    base = plugin_global_cfg(cfg, plugin_id)
+    prof = chat_profile(cfg, chat, resolved=resolved)
+    p = get_plugin(plugin_id)
+    on = prof.get("proactive", False) or (p is not None and p.reply_tool)
+    val = (prof.get("plugins") or {}).get(plugin_id, False) if on else False
+    if isinstance(val, dict):
+        return {"enabled": True, **_merge(base, val)}
+    return {**base, "enabled": bool(val)}
 
 
 class ProactivePlugin:
@@ -95,3 +126,42 @@ def list_plugins() -> list[ProactivePlugin]:
 
 def plugin_ids() -> tuple[str, ...]:
     return (*PLUGINS, *_skills.plugins())
+
+
+def check_config(cfg: dict) -> None:
+    """[plugins.<id>] and each chat's plugins table, as the plugins read them (a chat's merged with the
+    global one, so a clash across the two shows); settings left where they used to be say where they went."""
+    reg = {p.id: p for p in list_plugins()}
+    pro = cfg.get("proactive") or {}
+    for k in ("max_market_per_day", "max_news_per_day", "news_threshold", *reg):
+        if k in pro:  # moved to [plugins.<id>]: say so rather than silently ignore it
+            raise ValueError(f"proactive.{k} 已移到 [plugins.*]（见 config.toml）")
+    plugs = cfg.get("plugins")
+    if plugs is not None:
+        if not isinstance(plugs, dict):
+            raise ValueError("[plugins] 必须是表")
+        for pid, pval in plugs.items():
+            if not isinstance(pval, dict):
+                raise ValueError(f"[plugins.{pid}] 必须是表")
+            if pid in reg:
+                reg[pid].validate_config(pval, f"plugins.{pid}")
+    for cid, prof in (cfg.get("chat_profiles") or {}).items():
+        pfx = f"chat_profiles.{cid}"
+        if "plugins" in prof:
+            ptbl = prof["plugins"]
+            if not isinstance(ptbl, dict):
+                raise ValueError(f"{pfx}.plugins 必须是表")
+            for pid, fv in ptbl.items():
+                if isinstance(fv, dict):
+                    if "enabled" in fv and not isinstance(fv["enabled"], bool):
+                        raise ValueError(f"{pfx}.plugins.{pid}.enabled 必须是布尔值")
+                    if pid in reg:
+                        reg[pid].validate_config(_merge(plugin_global_cfg(cfg, pid), fv), f"{pfx}.plugins.{pid}")
+                elif not isinstance(fv, bool):
+                    raise ValueError(f"{pfx}.plugins.{pid} 必须是布尔值或表")
+        for pid in reg:
+            if pid in prof:
+                raise ValueError(f"{pfx}.{pid} 已移到 {pfx}.plugins.{pid}")
+
+
+schema.register_check(check_config)

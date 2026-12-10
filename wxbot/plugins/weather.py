@@ -19,13 +19,13 @@ import jwt
 
 from ai import keys, usage
 
-from ..core.config import (_check_hhmm, _check_num, chat_llm_cfg, chat_plugin_cfg, chat_profile, chat_quiet_hours,
-                           chat_timezone)
+from ..core import schema
+from ..core.config import _check_hhmm, chat_llm_cfg, chat_profile, chat_quiet_hours, chat_timezone
 from ..core.log import log, log_throttled
 from ..core.lunar import WEEKDAYS, calendar_table, in_quiet_hours, parse_hhmm, parse_local_iso, quiet_end_timestamp
 from ..core.paths import ROOT
 from ..infra import llm
-from . import ProactivePlugin
+from . import ProactivePlugin, chat_plugin_cfg
 
 SEVERITY_RANK = {
     "white": 0, "白色": 0,
@@ -724,7 +724,7 @@ class WeatherPlugin(ProactivePlugin):
         for k, lo in (("poll_minutes", 1), ("forecast_poll_minutes", 1), ("temp_drop_threshold", 0),
                       ("rain_threshold_mm", 0), ("rain_cooldown_hours", 0), ("merge_minutes", 0)):
             if k in wcfg:
-                _check_num(wcfg[k], f"{pfx}.{k}", lo=lo)
+                schema.check_num(wcfg[k], f"{pfx}.{k}", lo=lo)
         if "alert_min_severity" in wcfg:
             valid = {"white", "blue", "yellow", "orange", "red", "白色", "蓝色", "黄色", "橙色", "红色"}
             if str(wcfg["alert_min_severity"]).strip().lower() not in valid:

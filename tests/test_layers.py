@@ -30,22 +30,18 @@ ALLOWED = {
     "wxbot.main -> wxbot.memory (lazy)", "wxbot.main -> wxbot.pipeline (lazy)",
     "wxbot.main -> wxbot.scheduler (lazy)", "wxbot.main -> wxbot.transport (lazy)",
     "wxbot.main -> wxbot.transport.agent_wechat (lazy)",
-    "wxbot.bootstrap -> wxbot.sources (lazy)", "wxbot.bootstrap -> wxbot.infra.net (lazy)",
-    "wxbot.bootstrap -> wxbot.transport.base (lazy)",
     # the transport is picked at run time: only the local one loads frida
     "wxbot.transport -> wxbot.transport.agent_wechat.cli (lazy)",
     "wxbot.transport -> wxbot.transport.agent_wechat.client (lazy)",
     "wxbot.transport -> wxbot.transport.agent_wechat.transport (lazy)",
     "wxbot.transport -> wxbot.transport.local.source (lazy)",
     "wxbot.transport -> wxbot.transport.local.transport (lazy)",
-    # step 4 (schema): config stops importing what it validates; the transport takes its settings as data
-    "wxbot.core.config -> wxbot.plugins (lazy)", "wxbot.core.config -> wxbot.plugins (up)",
-    "wxbot.core.config -> wxbot.media.emoticons (lazy)", "wxbot.core.config -> wxbot.media.emoticons (up)",
-    "wxbot.core.config -> wxbot.transport.base (lazy)", "wxbot.core.config -> wxbot.transport.base (up)",
+    # step 4c (schema in the panel): the transport reads its settings through config helpers at call time
     "wxbot.transport.agent_wechat.cli -> wxbot.core.config (lazy)",
     "wxbot.transport.agent_wechat.stickers -> wxbot.core.config (lazy)",
     # step 5 (slices): a reader asks the settings registry whether it is on, not the 系统插件 table
     "wxbot.readers.bili -> wxbot.sources (lazy)", "wxbot.readers.bili -> wxbot.sources (up)",
+    "wxbot.skills -> wxbot.plugins (lazy)",
     "wxbot.sources -> wxbot.maps (lazy)",
 }
 

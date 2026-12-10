@@ -19,10 +19,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import holidays
 import httpx
 
-from ..core.config import _check_hhmm, _check_num, _check_str_list, chat_plugin_cfg, chat_timezone
+from ..core import schema
+from ..core.config import _check_hhmm, chat_timezone
 from ..core.log import log_throttled
 from ..core.lunar import WEEKDAYS, parse_hhmm
-from . import ProactivePlugin
+from . import ProactivePlugin, chat_plugin_cfg
 
 PATH_ALERTS_URL = "https://www.panynj.gov/bin/portauthority/alerts"
 UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
@@ -565,7 +566,7 @@ class PathPlugin(ProactivePlugin):
                 raise ValueError(f"{pfx}.weekdays 必须是 1~7 的整数数组（1=周一 .. 7=周日）")
         if "windows" in pcfg:
             ws = pcfg["windows"]
-            _check_str_list(ws, f"{pfx}.windows")
+            schema.check_str_list(ws, f"{pfx}.windows")
             for w in ws:
                 parse_window(w)
         if "exclude_holidays" in pcfg and not isinstance(pcfg["exclude_holidays"], bool):
@@ -577,24 +578,24 @@ class PathPlugin(ProactivePlugin):
                     f"{pfx}.min_severity 无效：{pcfg['min_severity']!r}（可选 minor_delay / significant_delay / suspended）"
                 )
         if "lines" in pcfg:
-            _check_str_list(pcfg["lines"], f"{pfx}.lines")
+            schema.check_str_list(pcfg["lines"], f"{pfx}.lines")
             for ln in pcfg["lines"]:
                 if not normalize_line(ln):
                     raise ValueError(
                         f"{pfx}.lines 包含未知线路：{ln!r}（可选 {', '.join(CANONICAL_LINES)}）"
                     )
         if "stations" in pcfg:
-            _check_str_list(pcfg["stations"], f"{pfx}.stations")
+            schema.check_str_list(pcfg["stations"], f"{pfx}.stations")
             for st in pcfg["stations"]:
                 if not normalize_station(st):
                     raise ValueError(f"{pfx}.stations 包含未知站点：{st!r}（可选 {', '.join(v[0] for v in STATIONS.values())}）")
         if pcfg.get("lines") and pcfg.get("stations") and not watched_lines(pcfg):
             raise ValueError(f"{pfx}.lines 与 stations 没有共同线路：没有任何线路会被监控")
         if "lookback_hours" in pcfg:
-            _check_num(pcfg["lookback_hours"], f"{pfx}.lookback_hours", lo=1, hi=24)
+            schema.check_num(pcfg["lookback_hours"], f"{pfx}.lookback_hours", lo=1, hi=24)
         for k, lo in (("poll_minutes", 1), ("max_alert_age_hours", 0.5), ("max_per_day", 0)):
             if k in pcfg:
-                _check_num(pcfg[k], f"{pfx}.{k}", lo=lo)
+                schema.check_num(pcfg[k], f"{pfx}.{k}", lo=lo)
 
     check = staticmethod(check_path)
 

@@ -16,9 +16,10 @@ import unicodedata
 
 from ai import usage
 
-from .media import docs
+from .core import schema
 from .core.log import log
 from .infra import llm, reply_steps, runtime, textutil
+from .media import docs
 
 DEFAULTS = {
     "enabled": True,
@@ -639,3 +640,11 @@ def tool(chat_files, cfg=None):
     return spec, reply_steps.label(
         read_file, lambda a: {"name": f"读文件 {reply_steps.short(a.get('name'))}", "note": a.get("name") or ""},
         lambda res: f"{len(res.get('text') or '')} 字" + ("，已截断" if res.get("truncated") else ""))
+
+
+schema.register(schema.Section("files", (
+    schema.Field("enabled", "bool"), schema.Field("summary", "bool"), schema.Field("kinds", "strlist"),
+    *(schema.Field(k, "num", lo=lo) for k, lo in (
+        ("max_bytes", 0), ("max_chars", 100), ("wait_seconds", 0), ("reply_wait_seconds", 0),
+        ("textutil_timeout_seconds", 1), ("cache_minutes", 0), ("max_summary_chars", 0)))),
+    defaults=DEFAULTS))

@@ -25,10 +25,12 @@ import json
 import os
 import time
 from dataclasses import dataclass, field
+from urllib.parse import urlparse
 
 import ai
 from ai import usage
 
+from ..core import schema
 from ..core.log import log
 
 DEFAULTS = {"provider": "openai", "prompt": "微信语音。请用简体中文转写，加标点。", "languages": [], "url": "",
@@ -208,3 +210,23 @@ def transcribe(path: str, cfg: dict, *, terms=(), meta: dict | None = None, offl
         fb.extra = {"steps": failed + fb.extra["steps"], "http_error": r.error}
         fb.latency = round(r.latency + fb.latency, 2)
         return fb
+
+
+def _check_stt(tbl: dict, label: str):
+    if tbl.get("provider", "openai") not in ("openai", "http"):
+        raise ValueError(f"{label}.provider 只能是 openai 或 http")
+    if tbl.get("fallback", "") not in ("", "openai"):
+        raise ValueError(f"{label}.fallback 只能是 openai 或空")
+    url = urlparse(tbl.get("url", "") if isinstance(tbl.get("url", ""), str) else "")
+    if tbl.get("provider") == "http" and not (url.scheme in ("http", "https") and url.hostname):
+        raise ValueError(f"{label}.provider = http 时，{label}.url 要是 http(s) 地址")
+    if not isinstance(tbl.get("offline", False), bool):
+        raise ValueError(f"{label}.offline 必须是 true 或 false")
+    if (tbl.get("offline") and tbl.get("provider") == "http"  # it acts only with the HTTP service
+        and url.hostname not in ("127.0.0.1", "localhost", "::1")):  # 关闭 chats' audio stays here
+        raise ValueError(f"{label}.offline 要求 {label}.url 是本机地址（127.0.0.1 / localhost）")
+
+
+schema.register(schema.Section("stt", (
+    schema.Field("prompt", "str"), schema.Field("url", "str"), schema.Field("languages", "strlist"),
+    schema.Field("timeout_seconds", "num", lo=1)), defaults=DEFAULTS, check=_check_stt))

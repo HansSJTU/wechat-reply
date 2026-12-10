@@ -8,7 +8,7 @@ import time
 
 from ai import usage
 
-from .core import lunar
+from .core import lunar, schema
 from .core.config import (chat_group_cfg, chat_llm_cfg, chat_members, chat_memory_enabled, chat_proactive_enabled,
                           chat_quiet_hours, chat_timezone, resolve_chat_profiles)
 from .core.cron import Cron, CronError
@@ -827,3 +827,11 @@ class MemoryManager:
             wait = min(3600.0, 60.0 * (2 ** min(n, 6)))
             self._compact_retry_at[chat] = now + wait
             log(f"[{chat}] memory compact failed ({n}x, retry in {wait / 60:.0f}m): {why}")
+
+
+schema.register(schema.Section("memory", (
+    schema.Field("implicit_min_confidence", "num", lo=0, hi=1), schema.Field("daily_compact_hour", "num", lo=0, hi=23),
+    schema.Field("default_reminder_hour", "num", lo=0, hi=23),
+    *(schema.Field(k, "num", lo=lo) for k, lo in (
+        ("extract_idle_seconds", 0), ("extract_max_messages", 1), ("core_max_items", 1),
+        ("recent_episodes_hours", 0), ("recent_episodes_limit", 0), ("timeout_seconds", 1))))))

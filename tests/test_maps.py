@@ -16,11 +16,12 @@ from helpers import isolate_keys, run_ui_js, temp_store
 from ai import keys
 from panel import agent_panel
 from wxbot import maps, plugins, sources
-from wxbot.core.config import chat_plugin_cfg, validate_config
+from wxbot.core.config import validate_config
 from wxbot.core.paths import ROOT
 from wxbot.infra import runtime
 from wxbot.maps import amap, google
 from wxbot.pipeline import Pipeline
+from wxbot.plugins import chat_plugin_cfg
 
 KEY = "amapSECRETkey0123456789"
 CHAT = "wxid_family"

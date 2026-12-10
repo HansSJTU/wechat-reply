@@ -11,9 +11,9 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from ..core.config import _check_num, _check_str_list, chat_plugin_cfg
+from ..core import schema
 from ..core.log import log
-from . import ProactivePlugin
+from . import ProactivePlugin, chat_plugin_cfg
 
 TZ_CN = ZoneInfo("Asia/Shanghai")
 TZ_HK = ZoneInfo("Asia/Hong_Kong")
@@ -315,10 +315,10 @@ class MarketPlugin(ProactivePlugin):
 
     def validate_config(self, mcfg: dict, pfx: str) -> None:
         if "symbols" in mcfg:
-            _check_str_list(mcfg["symbols"], f"{pfx}.symbols")
+            schema.check_str_list(mcfg["symbols"], f"{pfx}.symbols")
         for k, lo in (("poll_minutes", 1), ("default_change_pct", 0), ("index_change_pct", 0), ("max_per_day", 0)):
             if k in mcfg:
-                _check_num(mcfg[k], f"{pfx}.{k}", lo=lo)
+                schema.check_num(mcfg[k], f"{pfx}.{k}", lo=lo)
 
     check = staticmethod(check_market)
 

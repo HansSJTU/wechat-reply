@@ -19,7 +19,7 @@ import zipfile
 from dataclasses import dataclass, field
 
 from .core import paths
-from .core.config import chat_plugin_cfg, chat_profile
+from .core.config import chat_profile
 from .infra import reply_steps, runtime
 
 PREFIX = "skill-"                      # plugin id = PREFIX + name
@@ -223,12 +223,13 @@ def read_text(sk: Skill, rel: str) -> str:
 # ---- the reply model's tools ----
 def attached(cfg, chat: str, resolved=None) -> list[tuple[Skill, str]]:
     """(skill, load mode) of each usable skill `chat` has on, by name. A chat with none never reads data/skills."""
+    from . import plugins  # same layer, and plugins/_skills imports this module: at call time (step 5 splits them)
     ids = sorted(p for p in chat_profile(cfg, chat, resolved=resolved).get("plugins") or {} if p.startswith(PREFIX))
     have = usable() if ids else {}
     out = []
     for pid in ids:
         sk = have.get(pid[len(PREFIX):])
-        pc = chat_plugin_cfg(cfg, chat, pid, resolved=resolved) if sk else {"enabled": False}
+        pc = plugins.chat_plugin_cfg(cfg, chat, pid, resolved=resolved) if sk else {"enabled": False}
         if pc["enabled"]:
             out.append((sk, pc["load"]))
     return out

@@ -38,14 +38,15 @@ import uuid
 from ai import usage
 
 from . import plugins, prompts
-from .core.config import (chat_llm_cfg, chat_members, chat_plugin_cfg, chat_proactive_enabled, chat_quiet_hours,
-                          chat_timezone, resolve_chat_profiles)
+from .core.config import (chat_llm_cfg, chat_members, chat_proactive_enabled, chat_quiet_hours, chat_timezone,
+                          resolve_chat_profiles)
 from .core.log import log
 from .core.lunar import (calendar_table, day_start, event_date, in_quiet_hours, next_trigger_at, parse_local_iso,
                          quiet_end_timestamp)
 from .core.paths import ROOT
 from .core.store import Store
 from .infra import llm
+from .plugins import chat_plugin_cfg
 
 PRE_CHECK_SCHEMA = {
     "type": "object",

@@ -9,9 +9,11 @@ place is in mainland China and the call goes to 高德 or Google accordingly.
 """
 import re
 
-from ..core.config import chat_plugin_cfg, chat_profile
+from ..core import schema
+from ..core.config import chat_profile
 from ..core.log import log
 from ..infra.reply_steps import label, short
+from ..plugins import chat_plugin_cfg
 from . import amap, google
 from .common import MODES, MapError
 
@@ -154,3 +156,10 @@ def tools(cfg, chat: str, resolved=None):
 
     return specs, {"map_search": label(map_search, search_step, search_result),
                    "map_route": label(map_route, route_step, route_result)}, instructions(provs, places)
+
+
+for _sec in ("amap", "google_maps"):  # each provider's table (the key is in secrets/keys.toml)
+    schema.register(schema.Section(_sec, (
+        schema.Field("enabled", "bool"), schema.Field("details", "bool"), schema.Field("language", "str"),
+        schema.Field("max_results", "num", lo=1, hi=20), schema.Field("radius_meters", "num", lo=1, hi=50000),
+        schema.Field("timeout_seconds", "num", lo=1))))

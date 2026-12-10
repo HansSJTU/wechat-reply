@@ -1,6 +1,6 @@
 # wxbot 架构重构方案（2026-12-10）
 
-> 修订：已并入 2026-12-10 三轮讨论定下的决定，见第 5 节。第 1–3 步已完成，实际落地情况见第 6 节。
+> 修订：已并入 2026-12-10 三轮讨论定下的决定，见第 5 节。第 1–3 步和第 4 步的第一批已完成，实际落地情况见第 6 节。
 
 ## 1. 现状：病根在哪
 
@@ -384,4 +384,42 @@ wxbot/
 
 - 站点共用的 `Reader` / `Post` / 设置没有放进 `readers/__init__.py`，而是 `readers/sites.py`。原因有两个：一是站点模块从自己所在包的 `__init__` 里 import 并不顺手；二是模块不改名，各站点原有的 `sites.X` 写法都不用动。`base` 这个名字有 31 处局部变量，也排除了。
 - 编排部分叫 `features/links.py`，不叫 `content.py`：`content` 有 19 处局部变量，而且 `links` 这个名字原本就是它的。
+
+### 第 4 步 · 第一批（4a）：声明式校验，切断 config 的环
+
+第 4 步按配置段拆成三批，各自提交：
+
+- **4a**：Schema 与校验（本批）。
+- **4b**：配置格式改成 `[links.<site>]` + `[video]`。
+- **4c**：面板保存和前端共用这份 Schema。
+
+**4a 做了什么**
+
+- `core/schema.py`（约 150 行）：
+  - `Field`：类型（bool / num / str / strlist / table / bool_or_table）、上下限，以及写特殊规则的 `check` 钩子。
+  - `Section`：一个配置表的字段、默认值，加整表的 `check`；`per_chat` 指明会话可以在 `[chat_profiles.<chat>]` 里覆盖哪张表，`per_chat_bool` 表示会话也可以只写 true / false 当开关。
+  - 注册表，以及 `register_check`（对整份配置的检查）。
+  - 没加载完就校验会 `raise`，避免漏检。
+- 配置表由它们的主人模块各自登记：
+  - `core/config.py`：`[reply]`、`[llm]`、`[group]`、`[summary]`、`[proactive]`；
+  - `transport/base.py`：`[wechat]`；
+  - `media/stt.py`：`[stt]`；
+  - `media/emoticons.py`：`[emoji]`，带默认值；
+  - `files.py`：`[files]`；
+  - `memory.py`：`[memory]`；
+  - `maps`：`[amap]`、`[google_maps]`；
+  - `plugins`：`[plugins]` 和各会话的插件表，用 `register_check` 登记。
+- `validate_config` 从约 230 行降到约 50 行，只保留 `config` 自己的部分：整体结构、`[models]`、各会话 profile 里的单项、旧键迁移提示。
+- `config` 不再 import `plugins`、`emoticons` 和 `transport`：
+  - `plugin_global_cfg`、`chat_attached_plugins`、`chat_plugin_cfg` 搬进 `plugins/__init__.py`，它们本来就是插件自己的事；
+  - `chat_emoji_cfg` 的默认值改从注册表取。
+- `bootstrap.BUILTIN` 是这些登记模块的唯一清单，`load_all()` 按清单 import，然后才允许校验。
+- 效果：
+  - `config` / `transport` 那组环消失，剩下 `maps / plugins / skills` 三个同层模块（第 5 步），和 `bili ↔ sources`（第 5 步）。
+  - 延迟 import 降到 31 处。
+  - 新增 `tests/test_schema.py`，测试共 565 个，全过。
+
+**和计划不同之处**
+
+`Configurable` / `Auth` 还没有放进 `core/schema.py`：它们要取代 `sources.Source`，属于第 5 步。4a 先用 `Section` 描述「一张表长什么样」，第 5 步再把 `Section` 挂到 `Configurable` 上。
 

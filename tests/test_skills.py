@@ -19,9 +19,10 @@ from helpers import run_ui_js, temp_store
 from panel import agent_panel
 from wxbot import plugins, skills
 from wxbot.core import paths
-from wxbot.core.config import chat_plugin_cfg, validate_config
+from wxbot.core.config import validate_config
 from wxbot.core.paths import ROOT
 from wxbot.pipeline import Pipeline
+from wxbot.plugins import chat_plugin_cfg
 
 CHAT = "wxid_family"
 MD = """---

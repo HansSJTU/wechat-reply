@@ -22,6 +22,7 @@ from collections.abc import Callable
 from typing import Protocol
 from urllib.parse import urlsplit
 
+from ..core import schema
 from ..core.config import is_group_chat
 from ..core.log import log
 from ..core.paths import DATA
@@ -383,3 +384,20 @@ def print_chat_list(rows: list[dict], query: str | None = None):
             continue
         when = datetime.datetime.fromtimestamp(ts).strftime("%m-%d %H:%M") if ts else ""
         print(f"{when:12} {name}  [{cid}]")
+
+
+def _check_transport(val, label):
+    if val is not None and val not in KINDS:
+        raise ValueError(f"{label} 必须是 {' / '.join(KINDS)}")
+
+
+def _check_daemon_url(val, label):
+    if not isinstance(val, str):
+        raise ValueError(f"{label} 必须是字符串")
+    if val:
+        validate_agent_wechat_url(val)
+
+
+schema.register(schema.Section("wechat", (
+    schema.Field("transport", check=_check_transport), schema.Field("agent_wechat_url", check=_check_daemon_url),
+    schema.Field("agent_wechat_account", "str"))))

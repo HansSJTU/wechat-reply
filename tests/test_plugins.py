@@ -72,19 +72,19 @@ class TestPluginArchitecture(unittest.TestCase):
                 },
             },
         }
-        self.assertEqual(config.chat_attached_plugins(cfg, "commute@chatroom"), ["weather", "market", "path"])
-        p_cfg = config.chat_plugin_cfg(cfg, "commute@chatroom", "path")
+        self.assertEqual(plugins.chat_attached_plugins(cfg, "commute@chatroom"), ["weather", "market", "path"])
+        p_cfg = plugins.chat_plugin_cfg(cfg, "commute@chatroom", "path")
         self.assertTrue(p_cfg["enabled"])
         self.assertEqual(p_cfg["poll_minutes"], 4)
         self.assertEqual(p_cfg["lines"], ["NWK-WTC"])
         self.assertEqual(p_cfg["windows"], ["07:00-10:30 to_ny", "17:00-18:30 to_nj"])  # built-in default
         self.assertTrue(p_cfg["exclude_holidays"])
         self.assertEqual(p_cfg["stations"], [])
-        self.assertFalse(config.chat_plugin_cfg(cfg, "commute@chatroom", "market")["enabled"])
-        self.assertFalse(config.chat_plugin_cfg(cfg, "commute@chatroom", "news")["enabled"])
-        self.assertEqual(config.plugin_global_cfg(cfg, "news")["max_per_day"], 4)
+        self.assertFalse(plugins.chat_plugin_cfg(cfg, "commute@chatroom", "market")["enabled"])
+        self.assertFalse(plugins.chat_plugin_cfg(cfg, "commute@chatroom", "news")["enabled"])
+        self.assertEqual(plugins.plugin_global_cfg(cfg, "news")["max_per_day"], 4)
         # Master proactive=False disables effective plugin even when attached
-        self.assertFalse(config.chat_plugin_cfg(cfg, "quiet@chatroom", "path")["enabled"])
+        self.assertFalse(plugins.chat_plugin_cfg(cfg, "quiet@chatroom", "path")["enabled"])
 
     def test_pre_plugin_config_keys_are_rejected(self):
         for bad in ({"proactive": {"weather": {"poll_minutes": 20}}},
@@ -105,7 +105,7 @@ class TestPluginArchitecture(unittest.TestCase):
             def check(self, cfg, store, profiles, is_chat_on, now=None, force=False, sent_statuses=("sent",)):
                 out = []
                 for chat in profiles:
-                    c = config.chat_plugin_cfg(cfg, chat, self.id, resolved=profiles)
+                    c = plugins.chat_plugin_cfg(cfg, chat, self.id, resolved=profiles)
                     if c.get("enabled") and is_chat_on(chat):
                         out.append({"chat": chat, "source": self.id, "dedup_key": f"dummy:{int(now or 0)}",
                                     "payload": {"threshold": c["threshold"]}})
@@ -577,8 +577,8 @@ market = { enabled = true, symbols = ["VOO"] }
                 self.assertEqual(list(r_add["detail"]["plugins"]), ["path"])
                 cfg1 = config.load_config(base_p)
                 profs1 = config.resolve_chat_profiles(cfg1)
-                self.assertTrue(config.chat_plugin_cfg(cfg1, "commute@chatroom", "path", resolved=profs1)["enabled"])
-                self.assertFalse(config.chat_plugin_cfg(cfg1, "family@chatroom", "path", resolved=profs1)["enabled"])
+                self.assertTrue(plugins.chat_plugin_cfg(cfg1, "commute@chatroom", "path", resolved=profs1)["enabled"])
+                self.assertFalse(plugins.chat_plugin_cfg(cfg1, "family@chatroom", "path", resolved=profs1)["enabled"])
 
                 # 2) Edit per-chat PATH parameters via save_chat_config
                 r_upd = agent_panel.save_chat_config({
@@ -593,7 +593,7 @@ market = { enabled = true, symbols = ["VOO"] }
                 }, root=d, db_path=dbp)
                 self.assertTrue(r_upd["ok"])
                 cfg2 = config.load_config(base_p)
-                p_eff = config.chat_plugin_cfg(cfg2, "commute@chatroom", "path", resolved=config.resolve_chat_profiles(cfg2))
+                p_eff = plugins.chat_plugin_cfg(cfg2, "commute@chatroom", "path", resolved=config.resolve_chat_profiles(cfg2))
                 self.assertEqual((p_eff["windows"], p_eff["weekdays"], p_eff["exclude_holidays"],
                                   p_eff["stations"], p_eff["lines"]), (
                     ["07:30-10:00 to_ny", "17:00-19:00 to_nj"], [1, 2, 3, 4], False,

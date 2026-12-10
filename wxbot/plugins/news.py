@@ -18,12 +18,13 @@ import httpx
 
 from ai import usage
 
-from ..core.config import _check_num, _check_str_list, chat_llm_cfg, chat_plugin_cfg, chat_quiet_hours, chat_timezone
+from ..core import schema
+from ..core.config import chat_llm_cfg, chat_quiet_hours, chat_timezone
 from ..core.log import log
 from ..core.lunar import day_start, in_quiet_hours
 from ..core.store import Store
 from ..infra import llm
-from . import ProactivePlugin
+from . import ProactivePlugin, chat_plugin_cfg
 
 UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"}
 HTML_TAG = re.compile(r"<[^>]+>")
@@ -358,12 +359,12 @@ class NewsPlugin(ProactivePlugin):
     def validate_config(self, ncfg: dict, pfx: str) -> None:
         for k in ("topics", "rss_urls"):
             if k in ncfg:
-                _check_str_list(ncfg[k], f"{pfx}.{k}")
+                schema.check_str_list(ncfg[k], f"{pfx}.{k}")
         if "news_threshold" in ncfg:
-            _check_num(ncfg["news_threshold"], f"{pfx}.news_threshold", lo=0, hi=1)
+            schema.check_num(ncfg["news_threshold"], f"{pfx}.news_threshold", lo=0, hi=1)
         for k, lo in (("poll_minutes", 1), ("max_age_hours", 0.1), ("max_judge_per_poll", 1), ("max_per_day", 0)):
             if k in ncfg:
-                _check_num(ncfg[k], f"{pfx}.{k}", lo=lo)
+                schema.check_num(ncfg[k], f"{pfx}.{k}", lo=lo)
 
     check = staticmethod(check_news)
 

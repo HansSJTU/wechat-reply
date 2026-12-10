@@ -20,12 +20,12 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from ai import usage
 
+from ..core import schema
 from ..core.log import log
 from ..core.paths import DATA
 from ..core.pb import parse
 from ..infra import llm, net, runtime
 from .images import image_kind, normalize_image
-
 
 MEDIA_DIR = os.path.join(DATA, "media")
 MD5_RE = re.compile(r"^[0-9a-f]{32}$")
@@ -403,3 +403,12 @@ def describe_incoming(ev: dict, store, llm_cfg: dict, cfg, on_done, *,
         return None
     threading.Thread(target=work, name=f"emoji-{info['md5'][:8]}", daemon=True).start()
     return done
+
+
+schema.register(schema.Section("emoji", (
+    *(schema.Field(k, "bool") for k in ("enabled", "send_enabled", "auto_judge", "sync_emoticon_db", "collect_received")),
+    *(schema.Field(k, "num", lo=lo) for k, lo in (
+        ("min_gap_seconds", 0), ("reply_to_sticker_cooldown_seconds", 0), ("max_per_hour", 0), ("max_per_turn", 1),
+        ("inline_catalog_limit", 1), ("download_timeout_seconds", 1), ("vision_timeout_seconds", 1),
+        ("wait_seconds", 0), ("max_bytes", 1024)))),
+    defaults=DEFAULTS, per_chat="emoji", per_chat_bool=True))
