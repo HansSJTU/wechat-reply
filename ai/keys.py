@@ -17,14 +17,14 @@ NAMES = {
     "siliconflow_api_key": "SILICONFLOW_API_KEY",
     "gemini_api_key": "GEMINI_API_KEY",
     "volcspeech_api_key": "VOLCSPEECH_API_KEY",
-    # QWeather (wxbot/plugins/weather.py): JWT (host + developer id + project + key id + Ed25519 key file) or an API key
+    # QWeather (wxbot/features/weather.py): JWT (host + developer id + project + key id + Ed25519 key file) or an API key
     "qweather_host": "QWEATHER_HOST",
     "qweather_developer_id": "QWEATHER_DEVELOPER_ID",
     "qweather_project_id": "QWEATHER_PROJECT_ID",
     "qweather_key_id": "QWEATHER_KEY_ID",
     "qweather_private_key_path": "QWEATHER_PRIVATE_KEY_PATH",
     "qweather_api_key": "QWEATHER_API_KEY",
-    # map keys for the map_search / map_route reply tools (wxbot/maps): 高德「Web服务」, Google Maps Platform
+    # map keys for the map_search / map_route reply tools (wxbot/features/maps): 高德「Web服务」, Google Maps Platform
     "amap_key": "AMAP_KEY",
     "google_maps_key": "GOOGLE_MAPS_API_KEY",
     # Optional site cookies / tokens for shared link readers (wxbot/bili.py, wxbot/zhihu.py, wxbot/weibo.py)

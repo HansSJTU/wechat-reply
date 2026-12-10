@@ -12,7 +12,8 @@ from ...core.log import log
 from ...media import emoticons
 from ...media.images import normalize_image
 from ..base import NotReady, Unsupported
-from .client import JOB_OK, JOB_PENDING, JOB_TERMINAL_BAD, STICKER_JOB_WAIT_SECONDS, ApiError, TerminalSendError, call_with_auth, is_not_ready, map_daemon_errors, poll_get, unwrap, wait_media_job
+from .client import (JOB_OK, JOB_PENDING, JOB_TERMINAL_BAD, STICKER_JOB_WAIT_SECONDS, ApiError, TerminalSendError,
+                     call_with_auth, is_not_ready, map_daemon_errors, poll_get, unwrap, wait_media_job)
 
 SEND_WAIT_SECONDS = 20
 STICKER_SEND_WAIT_SECONDS = 30

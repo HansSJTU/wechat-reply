@@ -25,7 +25,9 @@ from ...core.paths import ROOT
 from ...media import emoticons
 from ...media.images import image_kind
 from .. import base as transport_base
-from ..base import QUOTED, TYPES, BaseContacts, Refused, Watch, build_with_retry, chat_directory_rows, deliver_event, ensure_media_dir, format_quoted_finder, print_chat_list, save_chat_image, silk_to_wav, voice_wav_path
+from ..base import (QUOTED, TYPES, BaseContacts, Refused, Watch, build_with_retry, chat_directory_rows, deliver_event,
+                    ensure_media_dir, format_quoted_finder, print_chat_list, save_chat_image, silk_to_wav,
+                    voice_wav_path)
 from .livedb import LiveDB
 from .wxcrypto import MissingImageKey, decrypt_image, key_for_db
 

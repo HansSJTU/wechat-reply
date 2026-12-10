@@ -1,5 +1,5 @@
 """Offline tests for document extraction (wxbot/media/docs.py), WeChat file location/caching/summary/tool
-(wxbot/files.py), appattach parsing (wxbot/transport/local/source.py), understand.py rendering, pipeline & chat_view."""
+(wxbot/features/files.py), appattach parsing (wxbot/transport/local/source.py), understand.py rendering, pipeline & chat_view."""
 import datetime
 import hashlib
 import json
@@ -20,10 +20,10 @@ import pypdf
 from fake_transport import fake_transport
 from helpers import close_panel_store
 
-from wxbot import files
 from wxbot.core import config as cfg_mod
 from wxbot.core.paths import ROOT
 from wxbot.core.store import Store
+from wxbot.features import files
 from wxbot.infra import llm, runtime
 from wxbot.media import docs
 from wxbot.pipeline import Pipeline

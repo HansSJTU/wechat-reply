@@ -14,8 +14,8 @@ from panel import agent_panel
 from wxbot.core import config
 from wxbot.core.paths import ROOT
 from wxbot.core.store import CONFIG_APPLIED_KEY, PROFILE_IDS_KEY, Store
+from wxbot.features.memory import MemoryManager
 from wxbot.main import ConfigReloader
-from wxbot.memory import MemoryManager
 from wxbot.pipeline import Pipeline
 from wxbot.scheduler import ProactiveScheduler
 from wxbot.transport.local.source import Source

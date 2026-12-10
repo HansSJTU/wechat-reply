@@ -14,15 +14,15 @@ from .transport import base as transport_base
 # Every module that registers something on import. A new reader, feature or config table goes here.
 BUILTIN = (
     "wxbot.readers.web",        # 链接解析 and 公众号; the [links] table (readers/sites.py)
-    "wxbot.files",              # 文件; [files]
-    *(f"wxbot.plugins.{m}" for m in ("weather", "market", "news", "path")),  # the pushers, in the 插件 page's order
-    "wxbot.maps",               # 高德 / Google 地图: Configurables, chat attachables, their tools; [amap], [google_maps]
-    "wxbot.skills",             # each skill in data/skills as a chat attachable, and their tools
+    "wxbot.features.files",     # 文件; [files]
+    *(f"wxbot.features.{m}" for m in ("weather", "market", "news", "path")),  # the pushers, in the 插件 page's order
+    "wxbot.features.maps",      # 高德 / Google 地图: Configurables, chat attachables, their tools; [amap], [google_maps]
+    "wxbot.features.skills",    # each skill in data/skills as a chat attachable, and their tools
     *(f"wxbot.readers.{m}" for m in ("xhs", "douyin", "bili", "weibo", "zhihu", "douban", "toutiao",
                                      "tencent_news", "channels")),  # the sites and 视频号, each with its reader
     "wxbot.media.videos",       # 视频理解; [video]
     "wxbot.features",           # the chat slices' registries; checks [plugins] and each chat's plugins table
-    "wxbot.memory",             # [memory]
+    "wxbot.features.memory",    # [memory]
     "wxbot.media.emoticons",    # [emoji]
     "wxbot.media.stt",          # [stt]
     "wxbot.transport.base",     # [wechat]

@@ -19,10 +19,10 @@ from fake_transport import fake_transport
 from helpers import close_panel_store, run_ui_js, temp_store
 
 from panel import agent_panel, chat_view
-from wxbot import emoji
 from wxbot.core import config as wxcfg
 from wxbot.core.paths import ROOT
 from wxbot.core.pb import field, parse
+from wxbot.features import emoji
 from wxbot.media import emoticons
 from wxbot.pipeline import Pipeline
 from wxbot.transport import NotReady

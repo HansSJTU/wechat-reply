@@ -1,6 +1,6 @@
 """Google 地图: places (Places API (New) Text Search) and routes (Routes API computeRoutes: driving, public
 transit, walking), for places outside mainland China. Two fixed hosts (places.googleapis.com, routes.googleapis.com);
-the key `google_maps_key` in secrets/keys.toml goes in a header, never in a URL. wxbot/maps/__init__.py makes the tools.
+the key `google_maps_key` in secrets/keys.toml goes in a header, never in a URL. wxbot/features/maps/__init__.py makes the tools.
 
 Cost: Google bills each request at the dearest field it asks for. Searches ask only Text Search Pro fields (5,000
 free a month) unless [google_maps] details is on (rating, phone, opening: Enterprise, 1,000 free); routes ask no
@@ -13,8 +13,8 @@ import httpx
 
 from ai import keys
 
-from ..core import schema
-from ..infra import runtime
+from ...core import schema
+from ...infra import runtime
 from .common import COORD_RE, MAP_LABELS, MODES, MapError, km, meters_between, minutes, num, scrub
 from .common import settings as _settings
 

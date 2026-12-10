@@ -1,6 +1,6 @@
 """高德地图 (AMap): places by keyword in a city or around a place, and routes (driving, public transit, walking),
 from the AMap Web Service API (restapi.amap.com, a fixed host: nothing the chat says can point a request anywhere
-else) with the key `amap_key` in secrets/keys.toml. Mainland China only. wxbot/maps/__init__.py makes the tools.
+else) with the key `amap_key` in secrets/keys.toml. Mainland China only. wxbot/features/maps/__init__.py makes the tools.
 
 Only the fields worth saying in a chat go back to the model (name, address, distance, time, cost, lines).
 The key travels in the query string, so no request URL or exception text carrying it is logged or returned.
@@ -9,8 +9,8 @@ import httpx
 
 from ai import keys
 
-from ..core import schema
-from ..infra import runtime
+from ...core import schema
+from ...infra import runtime
 from .common import COORD_RE, MAP_LABELS, MODES, MapError, km, minutes, scrub
 from .common import settings as _settings
 

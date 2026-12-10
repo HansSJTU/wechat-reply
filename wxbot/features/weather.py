@@ -25,8 +25,7 @@ from ..core.log import log, log_throttled
 from ..core.lunar import WEEKDAYS, calendar_table, in_quiet_hours, parse_hhmm, parse_local_iso, quiet_end_timestamp
 from ..core.paths import ROOT
 from ..infra import llm
-from .. import features
-from ..features import chat_plugin_cfg
+from . import ChatAttachable, Pusher, chat_plugin_cfg, register_attachable, register_pusher
 
 SEVERITY_RANK = {
     "white": 0, "白色": 0,
@@ -674,7 +673,7 @@ def check_weather(cfg, store, profiles: dict[str, dict], is_chat_on, now: float 
     return out_events
 
 
-class WeatherPlugin(features.ChatAttachable, features.Pusher):
+class WeatherPlugin(ChatAttachable, Pusher):
     id = "weather"
     name = "和风天气"
     description = "官方气象预警、未来 2 小时临近降雨、次日剧烈降温与大风预警（按作息择机提醒）"
@@ -801,5 +800,5 @@ class WeatherPlugin(features.ChatAttachable, features.Pusher):
 
 
 PLUGIN = WeatherPlugin()
-features.register_attachable(PLUGIN)
-features.register_pusher(PLUGIN)
+register_attachable(PLUGIN)
+register_pusher(PLUGIN)

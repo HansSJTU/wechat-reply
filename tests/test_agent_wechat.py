@@ -1009,7 +1009,7 @@ class TestEdges(Base):
 
 class TestFiles(unittest.TestCase):
     def test_cache_key_tells_messages_apart_and_agent_wechat_error(self):
-        from wxbot import files
+        from wxbot.features import files
         a = {"name": "notes.txt", "size": 10, "time": 100, "message_id": "m1"}
         self.assertNotEqual(files._cache_key(a), files._cache_key({**a, "message_id": "m2"}))
         old_fetcher = files._fetcher
@@ -1342,7 +1342,7 @@ class TestParityAndStickers(Base):
         self.assertEqual((svk.call_count, got_v), (3, ["s1", "s2", "s3"]))
 
     def test_file_content_hash_cache_dedup(self):
-        from wxbot import files
+        from wxbot.features import files
         from wxbot.media import docs
 
         files._files.clear()

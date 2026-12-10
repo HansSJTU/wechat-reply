@@ -16,10 +16,10 @@ import unicodedata
 
 from ai import usage
 
-from .core import schema
-from .core.log import log
-from .infra import llm, reply_steps, runtime, textutil
-from .media import docs
+from ..core import schema
+from ..core.log import log
+from ..infra import llm, reply_steps, runtime, textutil
+from ..media import docs
 
 DEFAULTS = {
     "enabled": True,

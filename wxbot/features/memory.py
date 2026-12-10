@@ -8,13 +8,15 @@ import time
 
 from ai import usage
 
-from .core import lunar, schema
-from .core.config import chat_group_cfg, chat_llm_cfg, chat_members, chat_memory_enabled, chat_proactive_enabled, chat_quiet_hours, chat_timezone, resolve_chat_profiles
-from .core.cron import Cron, CronError
-from .core.cron import build_rule as build_cron_rule
-from .core.log import log
-from .core.lunar import calendar_table, in_quiet_hours, next_trigger_at, parse_local_iso, parse_lunar_iso, parse_lunar_parts, repeat_rule, solar_to_lunar
-from .infra import llm
+from ..core import lunar, schema
+from ..core.config import (chat_group_cfg, chat_llm_cfg, chat_members, chat_memory_enabled, chat_proactive_enabled,
+                           chat_quiet_hours, chat_timezone, resolve_chat_profiles)
+from ..core.cron import Cron, CronError
+from ..core.cron import build_rule as build_cron_rule
+from ..core.log import log
+from ..core.lunar import (calendar_table, in_quiet_hours, next_trigger_at, parse_local_iso, parse_lunar_iso,
+                          parse_lunar_parts, repeat_rule, solar_to_lunar)
+from ..infra import llm
 
 EXTRACT_SCHEMA = {
     "type": "object",

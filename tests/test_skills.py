@@ -1,5 +1,5 @@
-"""Skills (wxbot/skills.py): data/skills/<name>/SKILL.md + text files as per-chat reply-tool plugins `skill-<name>`
-(wxbot/plugins/_skills.py): parsing and writing SKILL.md, what makes one unusable, the reply model's use_skill /
+"""Skills (wxbot/features/skills.py): data/skills/<name>/SKILL.md + text files as per-chat reply-tool plugins `skill-<name>`
+(wxbot/features/skills.py): parsing and writing SKILL.md, what makes one unusable, the reply model's use_skill /
 read_skill_file tools (never outside the skill's folder, never a script), imports, the /agent panel's API and pages,
 and the reply pipeline. No model is called: the reply model is a fake."""
 import base64
@@ -17,13 +17,12 @@ from fake_transport import fake_transport
 from helpers import run_ui_js, temp_store
 
 from panel import agent_panel
-from wxbot import skills
+from wxbot import features
 from wxbot.core import paths
 from wxbot.core.config import validate_config
 from wxbot.core.paths import ROOT
+from wxbot.features import chat_plugin_cfg, skills
 from wxbot.pipeline import Pipeline
-from wxbot.features import chat_plugin_cfg
-from wxbot import features
 
 CHAT = "wxid_family"
 MD = """---

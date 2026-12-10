@@ -1,6 +1,6 @@
 """L2: WeChat stickers (type 47, <emoji>) as media: parsing their XML, download and decryption, the
 files under data/media, and vision tagging (once per MD5). What the reply model may send and when
-is wxbot/emoji.py. A sticker is a dict keyed like the bot.db `stickers` columns (md5, file_len,
+is wxbot/features/emoji.py. A sticker is a dict keyed like the bot.db `stickers` columns (md5, file_len,
 emoji_type, official_desc, cdn_url, …), whether parsed from a message or read from the catalog.
 
 Offline isolation: downloading and vision tagging run ONLY for 开启 chats (or an explicit sync of

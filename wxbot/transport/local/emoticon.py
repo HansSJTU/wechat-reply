@@ -1,6 +1,6 @@
 """The bot account's stickers from the official client's databases (local transport): its favorites and installed
 packs in `emoticon.db`, and the stickers received earlier in 开启 chats. Sticker files and tagging live in
-`wxbot/media/emoticons.py`, what the reply model may send in `wxbot/emoji.py`.
+`wxbot/media/emoticons.py`, what the reply model may send in `wxbot/features/emoji.py`.
 """
 import glob
 import os

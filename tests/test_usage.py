@@ -18,10 +18,10 @@ from wxbot import prompts
 from wxbot.core.config import chat_llm_cfg
 from wxbot.core.store import Store
 from wxbot.features import links
+from wxbot.features import news as news_plugin
+from wxbot.features import weather as weather_plugin
+from wxbot.features.memory import MemoryManager
 from wxbot.media import videos
-from wxbot.memory import MemoryManager
-from wxbot.plugins import news as news_plugin
-from wxbot.plugins import weather as weather_plugin
 from wxbot.scheduler import ProactiveScheduler
 
 TZ_SH = ZoneInfo("Asia/Shanghai")
@@ -245,7 +245,7 @@ class TestCallSiteInstrumentation(unittest.TestCase):
                     planner({"chat": chat, "kind": "temp_drop", "location": "杭州", "payload": {"date": "2026-11-28", "drop_min": 8, "drop_max": 6}})
             fake_news = [{"source_name": "财联社", "title": "重磅政策", "body": "内容", "url": "",
                           "published_at": now - 60, "top_tier": True, "hash": "h1", "origins": ["public"]}]
-            with patch("wxbot.plugins.news.fetch_all_news", return_value=fake_news), \
+            with patch("wxbot.features.news.fetch_all_news", return_value=fake_news), \
                  patch("httpx.post", side_effect=[news_dec_body, draft_body]):
                 with usage.scope(kind="plugin", feature="news"):  # as ProactiveScheduler runs plugin.check
                     evs = news_plugin.check_news(cfg, self.store, sched.profiles, lambda c: True, now=now)

@@ -1,4 +1,4 @@
-// Skills (wxbot/skills.py): data/skills/<name>/SKILL.md + text files, each a per-chat plugin `skill-<name>`.
+// Skills (wxbot/features/skills.py): data/skills/<name>/SKILL.md + text files, each a per-chat plugin `skill-<name>`.
 // 系统设定 → 提醒与插件 lists them (the first few, then 全部技能), opens one to edit its text and files, and makes new
 // ones (blank, a pasted SKILL.md, or an imported zip / folder). A chat's 插件 page adds them and tries one sentence.
 

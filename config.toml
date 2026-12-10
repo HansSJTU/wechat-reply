@@ -190,7 +190,7 @@ max_summary_chars = 400     # max characters kept from the 腾讯新闻 image su
 [links.finder]              # 视频号 cards shared in a chat (wxbot/readers/channels.py), summarized by [video]
 enabled = true
 
-[files]                     # received files (base == 49, app_type == 6; wxbot/files.py & wxbot/media/docs.py): read_file tool + 简介
+[files]                     # received files (base == 49, app_type == 6; wxbot/features/files.py & wxbot/media/docs.py): read_file tool + 简介
 enabled = true              # 开启 chats only: read WeChat's own unencrypted copies under msg/file/ (nothing copied to data/)
 summary = true              # write a short 简介 under the file in bot.db (history + memory): one [models.link_summary] call
 kinds = ["pdf", "docx", "pptx", "xlsx", "doc", "rtf", "txt", "md", "csv"]  # enabled file types (legacy .ppt / .xls unsupported)
@@ -202,7 +202,7 @@ textutil_timeout_seconds = 15  # subprocess timeout for macOS textutil (.doc / .
 cache_minutes = 60          # extracted text kept in memory only (no extra files written to disk)
 max_summary_chars = 220     # max characters kept from the file 简介 (0 = unlimited)
 
-[amap]                      # 高德地图 (wxbot/maps/amap.py), mainland China, for the map_search / map_route reply tools.
+[amap]                      # 高德地图 (wxbot/features/maps/amap.py), mainland China, for the map_search / map_route reply tools.
                             # Off until turned on here, a chat adds the 高德地图 plugin ([chat_profiles.<chat>.plugins] amap = true)
                             # and secrets/keys.toml has amap_key (Web服务)
 enabled = false             # /agent 提醒与插件 → 回复工具 → 高德地图; off: no chat gets it
@@ -210,7 +210,7 @@ max_results = 5             # places per search handed to the model (1–20)
 radius_meters = 3000        # how far map_search looks around a place (max 50000)
 timeout_seconds = 10        # per AMap request
 
-[google_maps]               # Google 地图 (wxbot/maps/google.py), outside mainland China, same tools. Off until turned on here, a chat
+[google_maps]               # Google 地图 (wxbot/features/maps/google.py), outside mainland China, same tools. Off until turned on here, a chat
                             # adds the Google 地图 plugin (plugins.google_maps = true) and secrets/keys.toml has
                             # google_maps_key. Needs a proxy from mainland networks
 enabled = false             # /agent 提醒与插件 → 回复工具 → Google 地图; off: no chat gets it

@@ -473,3 +473,38 @@ wxbot/
 - **`save_chat_config` 没改成按表驱动。** 它的分支大多在规整面板编辑器传来的输入（空串就删键、按默认值类型转换、清洗坐标、插件开关简写），而不是在重复 Schema 的校验规则。硬塞进字段表，得给 Schema 加一套「规整」钩子，风险大、收益小。原来真正重复的是扁平别名，已经合并。
 - **`schema.js` 保留。** 它描述的是面板的页面布局：分页、分节、顺序、文案和显示条件。这属于前端展示，不是 Schema 的重复。
 
+
+### 第 5 步（5a / 5b / 5c）：切片协议取代 `Source` 和 `ProactivePlugin`
+
+**5a：系统插件由各模块自己声明**
+
+- `core/schema.py` 加了 `Configurable` 和 `Auth`（普通 dataclass：测试要 patch `auth` 上的回调，所以没设 frozen）及其注册表。`Configurable` 管名字、说明、站点域名、对应的 Reader、配置表（默认 `links.<id>`）、开关键和默认开关、设置标签；`Auth` 管 Key 粘贴、扫码、Cookie 检测和登录 / 登出回调。
+- 每个站点、`readers/web`（链接解析、公众号）、视频号、视频理解、文件、高德、Google 地图都在自己的文件末尾声明 `CONFIG = schema.register_configurable(...)`。
+- `sources.py` 只剩给面板用的视图：按 `ORDER` 排序、`descriptor`、密钥状态、`check`。它不再 import 任何站点，`bili ↔ sources` 的环随之消失。`sites.readers()` 从已注册的 `Configurable` 里取 Reader。
+- 顺带修了 4b 留下的 bug：知乎、今日头条、腾讯新闻的图片设置在面板里显隐失灵，原因是显示条件写成了 `links.<站点>_.images`。新测试检查每个设置标签的条件都指向这张表里真实存在的键。
+
+**5b：会话插件拆成三个切片**
+
+- `features/__init__.py` 定义 `ChatAttachable`（会话能添加的；全局设置、单会话设置、面板描述）、`Pusher`（轮询或排提醒；要开主动消息）、`ToolProvider`（给回复模型的工具）和它们的注册表，不 import 任何功能。原来 `plugins/__init__.py` 里的配置辅助函数和 `[plugins]` 校验也搬了过来。
+- 「这个插件要不要开主动消息」原来靠 `reply_tool = True` 标记，现在由它是不是 `Pusher` 推出来；面板拿到的 `reply_tool` 字段不变。
+- 天气、行情、新闻、PATH 各自登记为 attachable 和 pusher。地图在 `features/maps/__init__.py` 登记两个 attachable（高德、Google）和一个 tool provider；技能在 `features/skills.py` 登记一组会变的 attachable（跟着 `data/skills/` 走，面板新建的技能不用重启就出现）和一个 tool provider。`plugins/_maps.py`、`amap.py`、`google_maps.py`、`_skills.py` 删掉了，`maps → plugins → skills` 的环随之消失。
+- 消费方只看自己那一面：调度器只看 pushers（不再跳过 `reply_tool`），回复流程依次调用每个 tool provider（技能需要的额外工具轮数由 provider 的 `tool_rounds` 给出），面板只看 attachables。
+- `bootstrap.load_all()` 最后跑 `features.check_slices()`：每个 pusher 都必须是 attachable；和某个 `Configurable` 同 `id` 的 attachable 名字必须一致（高德的 `Configurable` 和会话插件都叫「高德地图」）。
+
+**5c：功能模块搬进 `features/`**
+
+- `git mv`：`plugins/{weather,market,news,path}.py`、`maps/`、`skills.py`、`emoji.py`、`files.py`、`memory.py` → `features/`，`wxbot/plugins/` 整个删掉。包内模块直接从本包导入切片（`from . import ChatAttachable, Pusher, …`）。
+- README 的「可插拔主动插件」改了写法：原来写的是「目录下放个 `.py` 并导出 `PLUGIN` 就自动注册」，现在要继承切片、在模块末尾登记，再加进 `bootstrap.BUILTIN`。
+
+**和第 2.4 节设计不一样的地方**
+
+- **`ChatAttachable` 和 `Pusher` 是基类，不是 frozen dataclass。** 推送插件本来就是带方法的对象（`check`、`draft_event`、`test_chat`），换成 dataclass 只会多一层转发。`Configurable` 和 `Auth` 是 dataclass，但没设 frozen，原因见 5a。
+- **地图的切片没有全写在 `amap.py` 里。** `Configurable` 在 `amap.py` / `google.py`（它们的 Key 和全局设置）；两个 `ChatAttachable` 和工具在 `maps/__init__.py`，因为工具是两家共用的（都加时按在不在中国大陆挑一家），所以只有一个 tool provider `maps`，不是每家一个。
+- **一致性检查只比名字。** `Configurable` 没有分类字段（系统设定页按 `ORDER` 分组），所以没有分类可比。
+- **`sources.py` 还在 `wxbot/` 顶层**，分层测试里按 L4 算。它是面板的视图，第 6 步拆面板后端时再决定归属。
+
+**结果**
+
+- 依赖图里没有环了（第 1 步前是一个 20 个模块的大环）。
+- 函数内 import 只剩 `main.py` 按命令组装各部分（10 处），这正是 2.10 节说的「启动组装集中一处」。分层测试的白名单只剩 `main` 和 transport 按模式选实现这两类。
+- 568 个测试全过。面板实测：提醒与插件页的 4 个推送插件、2 个地图、技能都在各自分组；插件描述和 main 上正在跑的旧版面板逐字段对比，只有 `secrets_ready` 不同（worktree 里没有 `secrets/`），临时复制进来的技能描述完全一致。

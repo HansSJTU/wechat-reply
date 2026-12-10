@@ -11,12 +11,12 @@ from zoneinfo import ZoneInfo
 from helpers import close_panel_store, run_ui_js, temp_store
 
 from panel import agent_panel
+from wxbot import features
 from wxbot.core import config
 from wxbot.core.paths import ROOT
 from wxbot.core.store import PROFILE_IDS_KEY, Store
-from wxbot.plugins import path as path_plugin
+from wxbot.features import path as path_plugin
 from wxbot.scheduler import ProactiveScheduler
-from wxbot import features
 
 TZ_NY = ZoneInfo("America/New_York")
 TZ_SH = ZoneInfo("Asia/Shanghai")
@@ -269,7 +269,7 @@ class TestPathPlugin(unittest.TestCase):
                 t1 = datetime.datetime(2026, 11, 24, 8, 5, tzinfo=TZ_NY)
                 down = [_alert(301, 1, t1, "PATHAlert", "08:05 AM: JSQ-33 suspended due to signal problem."),
                         _alert(302, 1, t1, "PATHAlert", "08:05 AM: NWK-bound NWK-WTC trains suspended.")]
-                with patch("wxbot.plugins.path.fetch_path_alerts", return_value=down), \
+                with patch("wxbot.features.path.fetch_path_alerts", return_value=down), \
                      patch("wxbot.scheduler.prompts.generate", side_effect=fake_gen):
                     sched.tick_watchers(t1.timestamp())
                 self.assertEqual(sent, ["PATH 停运了。"])
@@ -278,7 +278,7 @@ class TestPathPlugin(unittest.TestCase):
                 up = down + [_alert(301, 2, t2, "PATHAlert", "08:35 AM: JSQ-33 resuming normal service.", state="Closed"),
                              _alert(302, 2, t2, "PATHAlert", "08:35 AM: NWK-WTC resuming normal service.", state="Closed")]
                 n = len(prompts)
-                with patch("wxbot.plugins.path.fetch_path_alerts", return_value=up), \
+                with patch("wxbot.features.path.fetch_path_alerts", return_value=up), \
                      patch("wxbot.scheduler.prompts.generate", side_effect=fake_gen):
                     sched.tick_watchers(t2.timestamp())
                 self.assertEqual(sent, ["PATH 停运了。", "PATH 已恢复正常。"])
@@ -413,13 +413,13 @@ class TestPathPlugin(unittest.TestCase):
 
                 # Outside commute hours (Tue 14:00 NY): zero HTTP fetches!
                 t_off = datetime.datetime(2026, 11, 24, 14, 0, tzinfo=TZ_NY)
-                with patch("wxbot.plugins.path.fetch_path_alerts") as mock_fetch:
+                with patch("wxbot.features.path.fetch_path_alerts") as mock_fetch:
                     sched.tick_watchers(t_off.timestamp())
                     mock_fetch.assert_not_called()
 
                 # US federal holiday (Thanksgiving Thu 2026-11-26 08:15 NY): zero HTTP fetches when exclude_holidays=True!
                 t_hol = datetime.datetime(2026, 11, 26, 8, 15, tzinfo=TZ_NY)
-                with patch("wxbot.plugins.path.fetch_path_alerts") as mock_fetch:
+                with patch("wxbot.features.path.fetch_path_alerts") as mock_fetch:
                     sched.tick_watchers(t_hol.timestamp())
                     mock_fetch.assert_not_called()
 
@@ -435,7 +435,7 @@ class TestPathPlugin(unittest.TestCase):
                 t_on = datetime.datetime(2026, 11, 24, 8, 15, tzinfo=TZ_NY)
                 raw_nj_only = [_alert(7776, 500, t_on, "PATHAlert: Signal Failure",
                                       "08:15 AM: NWK-bound NWK-WTC trains suspended due to signal failure.")]
-                with patch("wxbot.plugins.path.fetch_path_alerts", return_value=raw_nj_only), \
+                with patch("wxbot.features.path.fetch_path_alerts", return_value=raw_nj_only), \
                      patch("wxbot.scheduler.prompts.generate", side_effect=fake_gen):
                     sched.tick_watchers(t_on.timestamp())
                 self.assertEqual(sent, [])
@@ -447,7 +447,7 @@ class TestPathPlugin(unittest.TestCase):
                 st.log_proactive(chat_commute, "weather", "rain", "sent", "快下雨了", at=t_on2.timestamp() - 300)
                 raw = [_alert(7777, 501, t_on2, "PATHAlert: Signal Failure",
                               "08:19 AM: NWK-WTC, JSQ-33 suspended due to signal failure at Journal Square. NJT Rail cross-honoring.")]
-                with patch("wxbot.plugins.path.fetch_path_alerts", return_value=raw), \
+                with patch("wxbot.features.path.fetch_path_alerts", return_value=raw), \
                      patch("wxbot.scheduler.prompts.generate", side_effect=fake_gen):
                     sched.tick_watchers(t_on2.timestamp())
                 self.assertEqual(len(sent), 1)
@@ -463,7 +463,7 @@ class TestPathPlugin(unittest.TestCase):
                     _alert(7777, 511, t_upd, "PATHAlert Update", "08:23 AM: NWK-WTC, JSQ-33 still suspended."),
                 ]
                 n_prompts = len(seen_prompts)
-                with patch("wxbot.plugins.path.fetch_path_alerts", return_value=raw_upd), \
+                with patch("wxbot.features.path.fetch_path_alerts", return_value=raw_upd), \
                      patch("wxbot.scheduler.prompts.generate", side_effect=fake_gen):
                     sched.tick_watchers(t_upd.timestamp())
                 self.assertEqual(len(seen_prompts), n_prompts + 1)
@@ -476,7 +476,7 @@ class TestPathPlugin(unittest.TestCase):
                     _alert(7778, 502, t_eve, "PATHAlert", "05:30 PM: WTC-bound NWK-WTC trains suspended."),
                     _alert(7779, 503, t_eve, "PATHAlert", "05:30 PM: JSQ-bound JSQ-33 trains suspended at 33 St."),
                 ]
-                with patch("wxbot.plugins.path.fetch_path_alerts", return_value=raw_eve), \
+                with patch("wxbot.features.path.fetch_path_alerts", return_value=raw_eve), \
                      patch("wxbot.scheduler.prompts.generate", side_effect=fake_gen):
                     sched.tick_watchers(t_eve.timestamp())
                 self.assertEqual(len(sent), 3)  # only the JSQ-bound one
@@ -625,8 +625,8 @@ market = { enabled = true, symbols = ["VOO"] }
                 # 6) Dry-run test_plugin for PATH works anytime (even outside commute hours)
                 t_wknd = datetime.datetime(2026, 11, 28, 12, 0, tzinfo=TZ_NY)
                 raw = [_alert(888, 99, t_wknd, "PATHAlert", "12:00 PM: HOB-WTC suspended due to signal issue.")]
-                with patch("wxbot.plugins.path.fetch_path_alerts", return_value=raw), \
-                     patch("wxbot.plugins.path.time.time", return_value=t_wknd.timestamp()):
+                with patch("wxbot.features.path.fetch_path_alerts", return_value=raw), \
+                     patch("wxbot.features.path.time.time", return_value=t_wknd.timestamp()):
                     tres = agent_panel.test_plugin("commute@chatroom", "path", cfg=config.load_config(base_p), db_path=dbp)
                 self.assertEqual((tres["ok"], tres["in_window"], len(tres["matched_events"])), (True, False, 1))
 
@@ -784,7 +784,7 @@ must(headerStatusHtml({{ ...live, bot_reload_error: "x" }}).includes("加载失�
                 self.assertIn("path", json.loads(raw)["detail"]["plugins"])
 
                 tbody = json.dumps({"chat": "commute@chatroom", "plugin": "path"}).encode()
-                with patch("wxbot.plugins.path.fetch_path_alerts", return_value=[]):
+                with patch("wxbot.features.path.fetch_path_alerts", return_value=[]):
                     code, raw, _ = _invoke("POST", "/api/agent/plugin/test", tbody)
                 self.assertEqual((code, json.loads(raw)["plugin"]), (200, "path"))
 

@@ -21,9 +21,9 @@ from panel import agent_panel
 from wxbot import prompts
 from wxbot.core import config, lunar
 from wxbot.core import log as wxlog
-from wxbot.memory import MemoryManager
+from wxbot.features import market, news, weather
+from wxbot.features.memory import MemoryManager
 from wxbot.pipeline import Pipeline
-from wxbot.plugins import market, news, weather
 from wxbot.scheduler import ProactiveScheduler
 from wxbot.transport import NotReady
 
@@ -328,7 +328,7 @@ class TestMemoryStore(unittest.TestCase):
                           "content": "要去医院复查", "valid_until_iso": None}],
             "implicit_reminders": [],
         }
-        with patch("wxbot.memory.llm.structured", return_value=fake_extract), \
+        with patch("wxbot.features.memory.llm.structured", return_value=fake_extract), \
              patch.object(st, "set_memory_cursor", side_effect=RuntimeError("disk full")):
             with self.assertRaises(RuntimeError):
                 mem.extract_chat(chat, now=now)
@@ -336,7 +336,7 @@ class TestMemoryStore(unittest.TestCase):
         self.assertEqual(st.list_facts(chat), [])
         self.assertEqual(st.memory_cursor(chat)["last_msg_id"], 0)
 
-        with patch("wxbot.memory.llm.structured", return_value=fake_extract):
+        with patch("wxbot.features.memory.llm.structured", return_value=fake_extract):
             mem.extract_chat(chat, now=now)
         self.assertEqual(len(st.list_episodes(chat)), 1)
         self.assertEqual(len(st.list_facts(chat)), 1)
@@ -344,7 +344,7 @@ class TestMemoryStore(unittest.TestCase):
 
 
 class TestMemoryManager(unittest.TestCase):
-    """Extraction, compaction and what replies get from memory (wxbot/memory.py)."""
+    """Extraction, compaction and what replies get from memory (wxbot/features/memory.py)."""
 
     def test_memory_extraction_compaction_and_tools(self):
         _, st = temp_store(self)
@@ -377,7 +377,7 @@ class TestMemoryManager(unittest.TestCase):
                  "has_exact_time": False, "context_note": "低置信度客套", "confidence": 0.4},
             ],
         }
-        with patch("wxbot.memory.llm.structured", return_value=fake_extract):
+        with patch("wxbot.features.memory.llm.structured", return_value=fake_extract):
             res = mem.extract_chat(chat, now=now)
         self.assertTrue(res["episode"])
         self.assertEqual(res["facts_added"], 1)
@@ -422,14 +422,14 @@ class TestMemoryManager(unittest.TestCase):
             inner["second"] = m2.extract_chat(chat, now=now, force=True)
             return {"episode": {"worth_saving": False, "title": "", "summary": "", "entities": []},
                     "fact_ops": [], "implicit_reminders": []}
-        with patch("wxbot.memory.llm.structured", side_effect=slow_structured):
+        with patch("wxbot.features.memory.llm.structured", side_effect=slow_structured):
             m1.extract_chat(chat, now=now, force=True)
         self.assertEqual(inner["second"], {"skipped": "busy"})
 
         # 2) extraction failure backs off instead of retrying every 60s
         st.add_memory_raw(2, chat, now - 900, "user", "爸爸：好的")
         calls = []
-        with patch("wxbot.memory.llm.structured", side_effect=lambda *a, **kw: (calls.append(1), (_ for _ in ()).throw(RuntimeError("down")))):
+        with patch("wxbot.features.memory.llm.structured", side_effect=lambda *a, **kw: (calls.append(1), (_ for _ in ()).throw(RuntimeError("down")))):
             m1.tick(now)
             m1.tick(now + 60)   # inside backoff window
             m1.tick(now + 180)  # past 2m backoff
@@ -496,7 +496,7 @@ class TestMemoryManager(unittest.TestCase):
 
 
 class TestReminderTool(unittest.TestCase):
-    """The manage_reminder tool (wxbot/memory.py)."""
+    """The manage_reminder tool (wxbot/features/memory.py)."""
 
     def _tools(self, st, chat, now=None):
         mem = MemoryManager(_base_cfg(chat), st)
@@ -525,7 +525,7 @@ class TestReminderTool(unittest.TestCase):
         chat = "g1@chatroom"
         cfg = _base_cfg(chat)
         now = datetime.datetime(2026, 11, 23, 12, 0, tzinfo=TZ_SH).timestamp()
-        with patch("wxbot.memory.time.time", return_value=now):
+        with patch("wxbot.features.memory.time.time", return_value=now):
             mr = self._tools(st, chat, now)
             # Yearly lunar (2026-08-15 already passed in Sep 2026 -> advances to 2027 lunar 8-15 = 2027-09-15)
             r_yr = self._call(mr, action="add", title="买月饼", trigger_local_iso="2026-08-15 08:00",
@@ -569,7 +569,7 @@ class TestReminderTool(unittest.TestCase):
         chat = "g1@chatroom"
         cfg = _base_cfg(chat, stop_file=os.path.join(d, "STOP"))
         now = datetime.datetime(2026, 11, 24, 10, 0, tzinfo=TZ_SH).timestamp()
-        with patch("wxbot.memory.time.time", return_value=now):
+        with patch("wxbot.features.memory.time.time", return_value=now):
             mr = self._tools(st, chat, now)
             rid = self._call(mr, action="add", title="吃药", trigger_local_iso="2026-11-25 08:00",
                              repeat_type="daily")["id"]
@@ -599,7 +599,7 @@ class TestReminderTool(unittest.TestCase):
         _, st = temp_store(self)
         chat = "g1@chatroom"
         now = datetime.datetime(2026, 11, 24, 10, 0, tzinfo=TZ_SH).timestamp()
-        with patch("wxbot.memory.time.time", return_value=now):
+        with patch("wxbot.features.memory.time.time", return_value=now):
             mr = self._tools(st, chat, now)
             rid = self._call(mr, action="add", title="吃药", trigger_local_iso="2026-11-25 08:00",
                              repeat_type="daily")["id"]
@@ -614,7 +614,7 @@ class TestReminderTool(unittest.TestCase):
         self.assertEqual(nxt.strftime("%Y-%m-%d %H:%M"), "2026-11-26 09:00")  # not back to 08:00
 
         # a title-only edit keeps the rule untouched
-        with patch("wxbot.memory.time.time", return_value=now):
+        with patch("wxbot.features.memory.time.time", return_value=now):
             self.assertTrue(self._call(mr, reminder_id=rid, title="吃降压药")["ok"])
         self.assertEqual(st.get_reminder(rid)["repeat_rule"]["hour"], 9)
 
@@ -625,7 +625,7 @@ class TestReminderTool(unittest.TestCase):
         rule = {"type": "yearly", "month": 12, "day": 20, "hour": 8, "minute": 0, "advance_days": [1, 0]}
         trig = lunar.next_trigger_at(rule, "solar", TZ_SH, now)
         rid = st.add_reminder(chat, "anniversary", "爸爸生日", trig, repeat_rule=rule, pre_check=False)
-        with patch("wxbot.memory.time.time", return_value=now):
+        with patch("wxbot.features.memory.time.time", return_value=now):
             res = self._call(self._tools(st, chat, now), reminder_id=rid, trigger_local_iso="2026-12-20 09:30")
         self.assertTrue(res["ok"])
         rem = st.get_reminder(rid)
@@ -639,7 +639,7 @@ class TestReminderTool(unittest.TestCase):
         now = datetime.datetime(2026, 11, 24, 10, 0, tzinfo=TZ_SH).timestamp()
         rid = st.add_reminder(chat, "explicit", "交水电费", now - 3600, pre_check=False)
         st.update_reminder(rid, status="sent", last_fired_at=now - 3600)
-        with patch("wxbot.memory.time.time", return_value=now):
+        with patch("wxbot.features.memory.time.time", return_value=now):
             mr = self._tools(st, chat, now)
             upd = self._call(mr, reminder_id=rid, trigger_local_iso="2026-11-25 10:00")
             cancel = self._call(mr, action="cancel", reminder_id=rid)
@@ -889,7 +889,7 @@ class TestPipelineMemory(unittest.TestCase):
         self.assertIn("America/New_York", mr_schema["description"])
         self.assertIn("America/New_York", mr_schema["parameters"]["properties"]["trigger_local_iso"]["description"])
 
-        with patch("wxbot.memory.time.time", return_value=ts):
+        with patch("wxbot.features.memory.time.time", return_value=ts):
             mr = handlers["manage_reminder"]
             add_res = TestReminderTool._call(mr, action="add", title="穿得多一点",
                                              trigger_local_iso="2026-11-24 08:00", target_who="我")
@@ -1090,9 +1090,9 @@ class TestScheduler(unittest.TestCase):
         dry_sent, live_sent = [], []
         dry_sched = ProactiveScheduler(cfg, st, mem, lambda c, t, **kw: (dry_sent.append(t), "dry_run")[1],
                                        is_chat_on=lambda c: True, dry_run=True)
-        with patch("wxbot.plugins.weather._qweather_auth", return_value=None), \
-             patch("wxbot.plugins.news.fetch_all_news", return_value=cand), \
-             patch("wxbot.plugins.news.llm.decide_predicates",
+        with patch("wxbot.features.weather._qweather_auth", return_value=None), \
+             patch("wxbot.features.news.fetch_all_news", return_value=cand), \
+             patch("wxbot.features.news.llm.decide_predicates",
                    return_value={"major_breaking": 0.96, "not_duplicate": 0.99}), \
              patch("wxbot.scheduler.prompts.generate", return_value="央行宣布降息"):
             dry_sched.tick(now)
@@ -1104,9 +1104,9 @@ class TestScheduler(unittest.TestCase):
 
         live_sched = ProactiveScheduler(cfg, st, None, lambda c, t, **kw: (live_sent.append(t), "sent")[1],
                                         is_chat_on=lambda c: True, dry_run=False)
-        with patch("wxbot.plugins.weather._qweather_auth", return_value=None), \
-             patch("wxbot.plugins.news.fetch_all_news", return_value=cand), \
-             patch("wxbot.plugins.news.llm.decide_predicates",
+        with patch("wxbot.features.weather._qweather_auth", return_value=None), \
+             patch("wxbot.features.news.fetch_all_news", return_value=cand), \
+             patch("wxbot.features.news.llm.decide_predicates",
                    return_value={"major_breaking": 0.96, "not_duplicate": 0.99}), \
              patch("wxbot.scheduler.prompts.generate", return_value="央行宣布降息"):
             live_sched.tick_watchers(now)
@@ -1114,7 +1114,7 @@ class TestScheduler(unittest.TestCase):
 
 
 class TestWeather(unittest.TestCase):
-    """QWeather polling, alert keys, timing and weather reminders (wxbot/plugins/weather.py)."""
+    """QWeather polling, alert keys, timing and weather reminders (wxbot/features/weather.py)."""
 
     def test_qweather_jwt_and_rules(self):
         # Verify real Ed25519 JWT signing & cryptographic verification
@@ -1165,7 +1165,7 @@ class TestWeather(unittest.TestCase):
         weather._JWT_CACHE.clear()
         keys_map = {"qweather_host": "h.qweatherapi.com", "qweather_project_id": "p", "qweather_key_id": "k",
                     "qweather_private_key_path": "/nonexistent/key.pem"}
-        with patch("wxbot.plugins.weather.keys.get", side_effect=lambda k: keys_map.get(k, "")), \
+        with patch("wxbot.features.weather.keys.get", side_effect=lambda k: keys_map.get(k, "")), \
              patch("ai.log.log", side_effect=logged.append):
             for i in range(5):
                 self.assertEqual(weather.check_weather({}, None, {}, lambda c: True, now=1000.0 + i * 60), [])
@@ -1288,9 +1288,9 @@ class TestWeather(unittest.TestCase):
         def poll(t, snap, planner=None):
             full = {"location": "杭州", "coord": "120.16,30.27", "warnings": [], "minutely": {}, "daily": [], **snap,
                     "fetched_at": t}
-            with patch("wxbot.plugins.weather._qweather_auth", return_value=("h", {})), \
-                 patch("wxbot.plugins.weather.fetch_weather_snapshot", return_value=full), \
-                 patch("wxbot.plugins.weather.make_timing_planner", return_value=planner):
+            with patch("wxbot.features.weather._qweather_auth", return_value=("h", {})), \
+                 patch("wxbot.features.weather.fetch_weather_snapshot", return_value=full), \
+                 patch("wxbot.features.weather.make_timing_planner", return_value=planner):
                 return weather.check_weather(cfg, sched.store, sched.profiles, lambda c: True, now=t)
         return chat, st, sched, sent, poll
 
@@ -1455,7 +1455,7 @@ class TestWeather(unittest.TestCase):
 
 
 class TestMarketAndNews(unittest.TestCase):
-    """Market and news watchers (wxbot/plugins/market.py, news.py)."""
+    """Market and news watchers (wxbot/features/market.py, news.py)."""
 
     def test_cls_sign_matches_reference(self):
         import hashlib
@@ -1475,7 +1475,7 @@ class TestMarketAndNews(unittest.TestCase):
         # Tencent quote parser & step anomaly evaluation
         fake_fields = ["1", "贵州茅台", "600519", "1600.00", "1500.00"] + ["0"] * 27 + ["6.67"]
         fake_body = f'v_sh600519="{"~".join(fake_fields)}";\n'.encode("gbk")
-        with patch("wxbot.plugins.market.httpx.get", return_value=SimpleNamespace(status_code=200, content=fake_body)):
+        with patch("wxbot.features.market.httpx.get", return_value=SimpleNamespace(status_code=200, content=fake_body)):
             qs = market.fetch_tencent_quotes(["sh600519"])
         self.assertEqual(qs["sh600519"]["change_pct"], 6.67)
         evs = market.evaluate_quote("g1", {"symbol": "sh600519", "label": "茅台", "params": {"change_pct": 4.0, "target_above": 1580}},
@@ -1505,8 +1505,8 @@ class TestMarketAndNews(unittest.TestCase):
             {"major_breaking": 0.95, "not_duplicate": 0.98},
             {"major_breaking": 0.30, "not_duplicate": 0.99},
         ])
-        with patch("wxbot.plugins.news.fetch_all_news", return_value=cand), \
-             patch("wxbot.plugins.news.llm.decide_predicates", side_effect=lambda *a, **kw: next(probs)):
+        with patch("wxbot.features.news.fetch_all_news", return_value=cand), \
+             patch("wxbot.features.news.llm.decide_predicates", side_effect=lambda *a, **kw: next(probs)):
             hits = news.check_news(cfg, st, cfg["chat_profiles"], lambda c: True, now=now)
         self.assertEqual([h["dedup_key"] for h in hits], ["news:h_big"])
 
@@ -1531,7 +1531,7 @@ class TestMarketAndNews(unittest.TestCase):
         st.upsert_watch_item(chat, "market", "usNVDA", label="英伟达")
         stale = {"usNVDA": {"symbol": "usNVDA", "name": "NVIDIA", "price": 150.0, "prev_close": 140.0,
                             "change_pct": 7.14, "day": "2026-11-25", "source": "yahoo"}}
-        with patch("wxbot.plugins.market.fetch_quotes", return_value=stale):
+        with patch("wxbot.features.market.fetch_quotes", return_value=stale):
             self.assertEqual(market.check_market(cfg, st, cfg["chat_profiles"], lambda c: True, now=now), [])
 
     def test_news_judge_cap_and_failed_judge_retried(self):
@@ -1550,8 +1550,8 @@ class TestMarketAndNews(unittest.TestCase):
                 raise RuntimeError("timeout")
             return {"major_breaking": 0.1, "not_duplicate": 1.0}
 
-        with patch("wxbot.plugins.news.fetch_all_news", return_value=cand), \
-             patch("wxbot.plugins.news.llm.decide_predicates", side_effect=judge):
+        with patch("wxbot.features.news.fetch_all_news", return_value=cand), \
+             patch("wxbot.features.news.llm.decide_predicates", side_effect=judge):
             news.check_news(cfg, st, cfg["chat_profiles"], lambda c: True, now=now)
         self.assertEqual(len(calls), 3)  # capped per poll
         judged = st.get_state(f"news:judged:{chat}")
@@ -1571,8 +1571,8 @@ class TestMarketAndNews(unittest.TestCase):
 
         # 1) Quiet hours (02:00 local): no Decisions API calls at all
         t_night = datetime.datetime(2026, 11, 24, 2, 0, tzinfo=TZ_SH).timestamp()
-        with patch("wxbot.plugins.news.fetch_all_news") as mock_fetch, \
-             patch("wxbot.plugins.news.llm.decide_predicates") as mock_judge:
+        with patch("wxbot.features.news.fetch_all_news") as mock_fetch, \
+             patch("wxbot.features.news.llm.decide_predicates") as mock_judge:
             self.assertEqual(news.check_news(cfg, st, cfg["chat_profiles"], lambda c: True, now=t_night), [])
             mock_fetch.assert_not_called()
             mock_judge.assert_not_called()
@@ -1581,8 +1581,8 @@ class TestMarketAndNews(unittest.TestCase):
         t_day = datetime.datetime(2026, 11, 24, 10, 0, tzinfo=TZ_SH).timestamp()
         cand = [{"source_name": "PrivateA", "title": "A群专属订阅消息", "body": "内部动态", "url": "",
                  "published_at": t_day - 60, "top_tier": False, "hash": "h_priv", "origins": [feed_a]}]
-        with patch("wxbot.plugins.news.fetch_all_news", return_value=cand), \
-             patch("wxbot.plugins.news.llm.decide_predicates",
+        with patch("wxbot.features.news.fetch_all_news", return_value=cand), \
+             patch("wxbot.features.news.llm.decide_predicates",
                    return_value={"major_breaking": 0.95, "not_duplicate": 0.99}) as mock_judge:
             evs = news.check_news(cfg, st, cfg["chat_profiles"], lambda c: True, now=t_day)
         self.assertEqual([e["chat"] for e in evs], ["chatA"])
@@ -1604,8 +1604,8 @@ class TestMarketAndNews(unittest.TestCase):
             judge_calls.append(1)
             return {"major_breaking": 0.99, "not_duplicate": 0.99}
 
-        with patch("wxbot.plugins.news.fetch_all_news", return_value=cand), \
-             patch("wxbot.plugins.news.llm.decide_predicates", side_effect=judge), \
+        with patch("wxbot.features.news.fetch_all_news", return_value=cand), \
+             patch("wxbot.features.news.llm.decide_predicates", side_effect=judge), \
              patch("wxbot.scheduler.prompts.generate", side_effect=lambda cfg_, ins, txt, **kw: txt[:12]):
             for ev in news.check_news(cfg, st, cfg["chat_profiles"], lambda c: True, now=t0):
                 sched._process_watcher_event(ev, t0)
@@ -1690,7 +1690,7 @@ class TestAddressFactsAndEpisodeWindow(unittest.TestCase):
         st.add_memory_raw(msg_id, chat, now - 60, "user", "张三：以后叫我哥")
         res = {"episode": {"worth_saving": False, "title": "", "summary": "", "entities": []},
                "fact_ops": fact_ops, "implicit_reminders": []}
-        with patch("wxbot.memory.llm.structured", return_value=res):
+        with patch("wxbot.features.memory.llm.structured", return_value=res):
             return mem.extract_chat(chat, now=now, force=True)
 
     @staticmethod
@@ -1744,7 +1744,7 @@ class TestAddressFactsAndEpisodeWindow(unittest.TestCase):
             return {"archive_ids": [], "merged_facts": [
                 {"category": "preference", "subject": "称呼:张三", "content": "大哥", "valid_until_iso": None}]}
 
-        with patch("wxbot.memory.llm.structured", side_effect=compact):
+        with patch("wxbot.features.memory.llm.structured", side_effect=compact):
             mem.compact_chat(chat, now=now, force=True)
         self.assertNotIn("称呼", seen["text"])
         self.assertEqual([f["content"] for f in st.list_facts(chat) if f["subject"] == "称呼:张三"], ["哥"])
@@ -1792,7 +1792,7 @@ class TestDailyEpisodeRollup(unittest.TestCase):
             return {"title": "快递与爬山", "summary": "张三的快递到了；李四约明天爬山；王五周末回家。",
                     "entities": ["张三", "李四"]}
 
-        with patch("wxbot.memory.llm.structured", side_effect=rollup):
+        with patch("wxbot.features.memory.llm.structured", side_effect=rollup):
             stats = mem.compact_chat(chat, now=now)
         self.assertEqual(stats["days_rolled"], 1)
         self.assertEqual([c[0] for c in calls], ["memory_daily_rollup"])  # 11-22 has one episode: no call
@@ -1808,19 +1808,19 @@ class TestDailyEpisodeRollup(unittest.TestCase):
         hits = st.search_memory(chat, query="爬山", now=now)["episodes"]  # search follows the swap
         self.assertEqual([e["source_type"] for e in hits], ["daily"])
 
-        with patch("wxbot.memory.llm.structured", side_effect=AssertionError("no call expected")):
+        with patch("wxbot.features.memory.llm.structured", side_effect=AssertionError("no call expected")):
             self.assertEqual(mem.compact_chat(chat, now=now + 3600, force=True)["days_rolled"], 0)
 
     def test_failed_rollup_keeps_episodes_and_off_chat_is_skipped(self):
         st, chat, mem, now = self._setup()
-        with patch("wxbot.memory.llm.structured", side_effect=RuntimeError("timeout")):
+        with patch("wxbot.features.memory.llm.structured", side_effect=RuntimeError("timeout")):
             stats = mem.compact_chat(chat, now=now)
         self.assertEqual((stats["days_rolled"], stats["days_failed"]), (0, 1))
         self.assertEqual(len(st.episodes_on_day(chat, "2026-11-23")), 3)
         self.assertEqual(st.memory_cursor(chat)["last_compact_day"], "")  # today stays due: retried soon
 
         off = MemoryManager(_base_cfg(chat), st, is_chat_on=lambda c: False)
-        with patch("wxbot.memory.llm.structured", side_effect=AssertionError("关闭: no call")):
+        with patch("wxbot.features.memory.llm.structured", side_effect=AssertionError("关闭: no call")):
             self.assertEqual(off.compact_chat(chat, now=now + 86400)["days_rolled"], 0)
 
     def test_tick_retries_failed_rollup_on_backoff(self):
@@ -1835,8 +1835,8 @@ class TestDailyEpisodeRollup(unittest.TestCase):
                 raise ConnectionError("[Errno 8] nodename nor servname provided, or not known")
             return {"title": "快递与爬山", "summary": "张三的快递到了。", "entities": []}
 
-        with patch.object(mem, "extract_chat"), patch("wxbot.memory.llm.structured", side_effect=flaky), \
-                patch("wxbot.memory.log"):
+        with patch.object(mem, "extract_chat"), patch("wxbot.features.memory.llm.structured", side_effect=flaky), \
+                patch("wxbot.features.memory.log"):
             mem.tick(now=now)
             self.assertEqual(calls, ["memory_daily_rollup"])
             mem.tick(now=now + 60)  # still backing off: no call
@@ -1927,7 +1927,7 @@ class TestCronReminders(unittest.TestCase):
         mr = handlers["manage_reminder"]
         base = dict(title="", trigger_local_iso="", target_who="", reminder_id=None,
                     repeat_type="", calendar_type="solar", context_note="", cron_expr="")
-        with patch("wxbot.memory.time.time", return_value=now):
+        with patch("wxbot.features.memory.time.time", return_value=now):
             res = mr(**{**base, "action": "add", "title": "打卡", "repeat_type": "cron",
                         "cron_expr": "0 8 * * 1-5"})
             self.assertTrue(res["ok"], res)

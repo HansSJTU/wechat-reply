@@ -5,7 +5,6 @@ import re
 
 import ai
 
-
 # web search answers carry markdown citations; WeChat shows them raw
 LINK = re.compile(r"\s*\(\[([^\]]*)\]\([^)]*\)\)|\[([^\]]*)\]\(https?://[^)]*\)")
 

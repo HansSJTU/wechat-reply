@@ -38,7 +38,7 @@ deepseek_api_key = ""
 # Or plain API key header if using API Key credentials:
 # qweather_api_key = ""
 
-# Optional: map keys for the map_search / map_route reply tools (wxbot/maps). A chat uses one by adding its plugin
+# Optional: map keys for the map_search / map_route reply tools (wxbot/features/maps). A chat uses one by adding its plugin
 # in /agent (会话 → 插件: 高德地图 / Google 地图), i.e. [chat_profiles.<chat>.plugins] amap / google_maps = true.
 # 高德: a 「Web服务」 key from lbs.amap.com (free quota for certified personal developers).
 # amap_key = ""

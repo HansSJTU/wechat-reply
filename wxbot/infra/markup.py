@@ -4,7 +4,6 @@ import json
 import re
 from urllib.parse import unquote
 
-
 _STATE_RE = re.compile(r"window\.__INITIAL_STATE__\s*=\s*")
 _JS_UNDEF_RE = re.compile(r'"(?:\\.|[^"\\])*"|\bundefined\b')
 _LD_JSON_RE = re.compile(r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', re.I | re.S)

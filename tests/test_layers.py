@@ -12,7 +12,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # their package are placed by where they are going.
 LAYERS = {
     "wxbot": 0, "wxbot.core": 0, "wxbot.infra": 1, "wxbot.media": 2, "wxbot.readers": 3, "wxbot.features": 4,
-    "wxbot.files": 4, "wxbot.emoji": 4, "wxbot.memory": 4, "wxbot.skills": 4, "wxbot.maps": 4, "wxbot.plugins": 4,
     "wxbot.sources": 4,
     "wxbot.main": 5, "wxbot.pipeline": 5, "wxbot.scheduler": 5, "wxbot.understand": 5, "wxbot.prompts": 5,
     "wxbot.housekeeping": 5, "wxbot.bootstrap": 5,
@@ -25,9 +24,9 @@ LAYERS = {
 ALLOWED = {
     # app assembly: main loads the transport and the bot's parts only for the command it runs
     "wxbot.main -> wxbot.readers.bili (lazy)", "wxbot.main -> wxbot.core.config (lazy)",
-    "wxbot.main -> wxbot.core.store (lazy)", "wxbot.main -> wxbot.files (lazy)",
+    "wxbot.main -> wxbot.core.store (lazy)", "wxbot.main -> wxbot.features.files (lazy)",
     "wxbot.main -> wxbot.housekeeping (lazy)", "wxbot.main -> wxbot.infra.reply_steps (lazy)",
-    "wxbot.main -> wxbot.memory (lazy)", "wxbot.main -> wxbot.pipeline (lazy)",
+    "wxbot.main -> wxbot.features.memory (lazy)", "wxbot.main -> wxbot.pipeline (lazy)",
     "wxbot.main -> wxbot.scheduler (lazy)", "wxbot.main -> wxbot.transport (lazy)",
     "wxbot.main -> wxbot.transport.agent_wechat (lazy)",
     # the transport is picked at run time: only the local one loads frida

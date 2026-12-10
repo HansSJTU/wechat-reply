@@ -1,4 +1,4 @@
-"""Map tools (wxbot/maps): 高德 and Google 地图 as per-chat plugins (reply tools, no 主动消息), the chat's 常用地点, trimmed answers, the keys never leaving
+"""Map tools (wxbot/features/maps): 高德 and Google 地图 as per-chat plugins (reply tools, no 主动消息), the chat's 常用地点, trimmed answers, the keys never leaving
 keys.toml, panel wiring. Every map call here is a fake `httpx.get` / `httpx.post`: tests never reach a map service."""
 import json
 import os
@@ -15,14 +15,13 @@ from helpers import isolate_keys, run_ui_js, temp_store
 
 from ai import keys
 from panel import agent_panel
-from wxbot import maps, sources
+from wxbot import features, sources
 from wxbot.core.config import validate_config
 from wxbot.core.paths import ROOT
+from wxbot.features import chat_plugin_cfg, maps
+from wxbot.features.maps import amap, google
 from wxbot.infra import runtime
-from wxbot.maps import amap, google
 from wxbot.pipeline import Pipeline
-from wxbot.features import chat_plugin_cfg
-from wxbot import features
 
 KEY = "amapSECRETkey0123456789"
 CHAT = "wxid_family"

@@ -1,6 +1,6 @@
 """Skills: instructions and reference files the owner writes for the reply model, one folder each under
 data/skills/<name>/ in the Agent Skills layout (SKILL.md with `name` and `description` up front, plus optional text
-files). Each usable skill is a per-chat reply-tool plugin `skill-<name>` (wxbot/plugins/_skills.py) that a chat adds
+files). Each usable skill is a per-chat reply-tool plugin `skill-<name>` (SkillPlugin below) that a chat adds
 in its 插件 page; it needs no 主动消息 and never changes whether the bot speaks, only how it answers.
 
 The reply model sees only each attached skill's name and description; it opens one with use_skill and reads its
@@ -18,10 +18,10 @@ import threading
 import zipfile
 from dataclasses import dataclass, field
 
-from . import features
-from .core import paths
-from .core.config import chat_profile
-from .infra import reply_steps, runtime
+from ..core import paths
+from ..core.config import chat_profile
+from ..infra import reply_steps, runtime
+from . import ChatAttachable, chat_plugin_cfg, register_attachables, register_tools
 
 PREFIX = "skill-"                      # plugin id = PREFIX + name
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -229,7 +229,7 @@ def attached(cfg, chat: str, resolved=None) -> list[tuple[Skill, str]]:
     out = []
     for pid in ids:
         sk = have.get(pid[len(PREFIX):])
-        pc = features.chat_plugin_cfg(cfg, chat, pid, resolved=resolved) if sk else {"enabled": False}
+        pc = chat_plugin_cfg(cfg, chat, pid, resolved=resolved) if sk else {"enabled": False}
         if pc["enabled"]:
             out.append((sk, pc["load"]))
     return out
@@ -414,7 +414,7 @@ def detail(sk: Skill) -> dict:
 LOAD = {"auto": "按需", "always": "总是"}
 
 
-class SkillPlugin(features.ChatAttachable):
+class SkillPlugin(ChatAttachable):
     category = "技能"
     defaults = {"load": "auto"}
     param_meta = {"load": {"label": "加载方式", "enum": LOAD, "seg": True,
@@ -452,5 +452,5 @@ class _SkillTools:
         return tools(cfg, chat, resolved=resolved)
 
 
-features.register_attachables(skill_plugins)
-features.register_tools(_SkillTools())
+register_attachables(skill_plugins)
+register_tools(_SkillTools())

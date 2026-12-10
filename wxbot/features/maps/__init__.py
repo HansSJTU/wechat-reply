@@ -11,12 +11,11 @@ import re
 
 from ai import keys
 
-from ..core import schema
-from ..core.config import chat_profile
-from ..core.log import log
-from ..infra.reply_steps import label, short
-from .. import features
-from ..features import chat_plugin_cfg
+from ...core import schema
+from ...core.config import chat_profile
+from ...core.log import log
+from ...infra.reply_steps import label, short
+from .. import ChatAttachable, chat_plugin_cfg, register_attachable, register_tools
 from . import amap, google
 from .common import MODES, MapError
 
@@ -169,14 +168,14 @@ for _sec in ("amap", "google_maps"):  # each provider's table (the key is in sec
 
 
 # ---- the slices: each provider a chat can add, the tools they share (their Configurables: amap.py, google.py)
-class MapPlugin(features.ChatAttachable):
+class MapPlugin(ChatAttachable):
     """A map provider a chat adds in its 插件 page: its reply model gets map_search / map_route. Its key and global
     settings stay with the provider ([amap] / [google_maps], 系统设定 → 提醒与插件 → 回复工具); a chat's 常用地点 is
     its `places`, edited on this plugin's page."""
     category = "回复工具"
 
     def __init__(self, provider, description: str):
-        self.provider = provider  # wxbot/maps/amap.py or google.py
+        self.provider = provider  # wxbot/features/maps/amap.py or google.py
         self.id = provider.ID
         self.name = provider.CONFIG.name
         self.description = description
@@ -194,6 +193,6 @@ class _MapTools:
         return tools(cfg, chat, resolved=resolved)
 
 
-features.register_attachable(MapPlugin(amap, "回复时能查国内的地点、附近的店和路线（开车、公交地铁、步行）"))
-features.register_attachable(MapPlugin(google, "回复时能查国外的地点、附近的店和路线（开车、公共交通、步行）"))
-features.register_tools(_MapTools())
+register_attachable(MapPlugin(amap, "回复时能查国内的地点、附近的店和路线（开车、公交地铁、步行）"))
+register_attachable(MapPlugin(google, "回复时能查国外的地点、附近的店和路线（开车、公共交通、步行）"))
+register_tools(_MapTools())

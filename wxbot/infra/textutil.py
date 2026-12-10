@@ -3,7 +3,6 @@ import datetime
 import hashlib
 import re
 
-
 BEIJING = datetime.timezone(datetime.timedelta(hours=8))
 _PUNCT_RE = re.compile(r"[\s，。！？、；：,.!?;:/\\\-~～\[\]()（）【】]+")
 

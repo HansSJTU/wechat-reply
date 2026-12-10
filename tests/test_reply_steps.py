@@ -13,8 +13,8 @@ from fake_http import json_response
 from helpers import run_ui_js
 
 import ai
-from wxbot import maps
 from wxbot.core.store import Store
+from wxbot.features import maps
 from wxbot.infra import reply_steps
 
 

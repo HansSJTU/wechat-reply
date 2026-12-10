@@ -1,4 +1,4 @@
-"""Unified proactive scheduler: reminders, solar/lunar anniversaries, proactive plugins (wxbot/plugins/:
+"""Unified proactive scheduler: reminders, solar/lunar anniversaries, proactive plugins (wxbot/features/:
 weather, market, news, PATH, ...), and background memory extraction/compaction.
 
 Three independent daemon threads (started at boot, independent of incoming messages), so a slow LLM
@@ -37,15 +37,16 @@ import uuid
 
 from ai import usage
 
-from . import prompts
-from .core.config import chat_llm_cfg, chat_members, chat_proactive_enabled, chat_quiet_hours, chat_timezone, resolve_chat_profiles
+from . import features, prompts
+from .core.config import (chat_llm_cfg, chat_members, chat_proactive_enabled, chat_quiet_hours, chat_timezone,
+                          resolve_chat_profiles)
 from .core.log import log
-from .core.lunar import calendar_table, day_start, event_date, in_quiet_hours, next_trigger_at, parse_local_iso, quiet_end_timestamp
+from .core.lunar import (calendar_table, day_start, event_date, in_quiet_hours, next_trigger_at, parse_local_iso,
+                         quiet_end_timestamp)
 from .core.paths import ROOT
 from .core.store import Store
-from .infra import llm
 from .features import chat_plugin_cfg
-from . import features
+from .infra import llm
 
 PRE_CHECK_SCHEMA = {
     "type": "object",
