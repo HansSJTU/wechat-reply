@@ -36,10 +36,8 @@ ALLOWED = {
     "wxbot.transport -> wxbot.transport.agent_wechat.transport (lazy)",
     "wxbot.transport -> wxbot.transport.local.source (lazy)",
     "wxbot.transport -> wxbot.transport.local.transport (lazy)",
-    # step 5 (slices): a reader asks the settings registry whether it is on, not the 系统插件 table
-    "wxbot.readers.bili -> wxbot.sources (lazy)", "wxbot.readers.bili -> wxbot.sources (up)",
+    # step 5b (slices): skills and the plugins that list them
     "wxbot.skills -> wxbot.plugins (lazy)",
-    "wxbot.sources -> wxbot.maps (lazy)",
 }
 
 

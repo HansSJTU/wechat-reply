@@ -9,7 +9,10 @@ skipped half the config would be worse than none).
 """
 import math
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import Any, NamedTuple
+
+ZERO_OFF = "0 = 不限"  # the panel's help for a limit where 0 means none
 
 
 class Field(NamedTuple):
@@ -31,6 +34,82 @@ class Section(NamedTuple):
     check: Callable[[dict, str], None] | None = None   # (table, label)
     per_chat: str = ""
     per_chat_bool: bool = False   # a chat may also write just true / false there (a switch, the defaults kept)
+
+
+@dataclass
+class Auth:
+    """How a Configurable logs in or holds its key (secrets/keys.toml), and checks it for the panel."""
+    keys: tuple[str, ...] = ()                     # its keys in secrets/keys.toml
+    help: str = ""                                 # the panel's help on its 账号登录 card
+    paste: dict | None = None                      # a credential pasted by hand: {key, help} (知乎's fallback, a map key)
+    kind: str = ""                                 # "key": an API key rather than a login (the panel words it so)
+    clean_paste: Callable[[str], str] | None = None  # normalizes a pasted value
+    check: Callable[[], dict] | None = None        # -> {ok, detail}: the panel's 检测
+    qr_start: Callable[[], dict] | None = None     # -> {token, url} or {token, mode: "window", ...}
+    qr_poll: Callable[[str], dict] | None = None   # (token) -> {state, detail}, saves the session on 'ok'
+    qr_cancel: Callable[[str], None] | None = None  # closes / cancels a login in progress (a native window)
+    qr_mode: str = ""                              # "" (a QR image in the panel) or "window" (a native login window)
+    on_login: Callable[[object], None] | None = None
+    on_logout: Callable[[object], None] | None = None
+    relogin_needed: Callable[[object], str] | None = None  # (store) -> why its saved login must be redone, or ''
+
+    @property
+    def has_qr(self) -> bool:
+        return self.qr_start is not None and self.qr_poll is not None
+
+
+@dataclass
+class Configurable:
+    """Something with global settings the 系统设定 pages show (a 系统插件): its table (`section`), the switch in
+    it, labels for its settings, and its login or key (`auth`). Declared by the module it belongs to; the
+    same `id` ties it to that feature's other slices (a map's chat plugin and reply tools)."""
+    id: str
+    name: str
+    description: str
+    hosts: tuple = ()                              # the links it reads (a site reader's hosts when `reader` is set)
+    reader: Any = None                             # its site reader (wxbot/readers/sites.Reader)
+    section: str = ""                              # its config table, default "links.<id>"
+    keys: tuple = ()                               # its settings, when it shares its table (else the table's own)
+    switch: str = "enabled"
+    default_on: bool = True                        # the switch when the config leaves it out (the maps: off)
+    labels: dict = field(default_factory=dict)     # setting -> {label, help, unit, ...} for the panel
+    keyed: bool = False                            # its errors can be a model API key (系统设定 → 模型) to fix
+    auth: Auth = field(default_factory=Auth)
+
+    def __post_init__(self):
+        self.section = self.section or f"links.{self.id}"
+        if self.reader:
+            self.hosts = self.reader.hosts
+
+    def table(self, cfg) -> dict:
+        """Its config table in `cfg` ({} when absent)."""
+        tbl = cfg or {}
+        for part in self.section.split("."):
+            tbl = tbl.get(part) if isinstance(tbl, dict) else None
+        return tbl if isinstance(tbl, dict) else {}
+
+    def enabled(self, cfg) -> bool:
+        return bool(self.table(cfg).get(self.switch, self.default_on))
+
+
+_CONFIGURABLES: dict[str, Configurable] = {}
+
+
+def register_configurable(c: Configurable) -> Configurable:
+    if c.id in _CONFIGURABLES and _CONFIGURABLES[c.id] is not c:
+        raise ValueError(f"two Configurables named {c.id!r}")
+    _CONFIGURABLES[c.id] = c
+    return c
+
+
+def configurables() -> dict[str, Configurable]:
+    """Every registered Configurable by id, in registration order (wxbot/sources.py orders them for the panel)."""
+    require_loaded()
+    return dict(_CONFIGURABLES)
+
+
+def configurable(cid: str) -> Configurable | None:
+    return _CONFIGURABLES.get(cid)
 
 
 _SECTIONS: dict[str, Section] = {}

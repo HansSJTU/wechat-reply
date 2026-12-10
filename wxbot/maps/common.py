@@ -44,3 +44,9 @@ def meters_between(lat1: float, lng1: float, lat2: float, lng2: float) -> int:
     a = (math.sin((p2 - p1) / 2) ** 2
          + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lng2 - lng1) / 2) ** 2)
     return int(2 * 6371000 * math.asin(math.sqrt(a)))
+
+
+# the providers' settings as the 系统设定 page shows them
+MAP_LABELS = {"max_results": {"label": "结果条数", "unit": "条", "help": "每次搜索交给模型的地点数量（1～20）"},
+               "radius_meters": {"label": "周边搜索半径", "unit": "米", "help": "找某个地点附近的东西时搜多远（最大 50000）"},
+               "timeout_seconds": {"label": "请求超时", "unit": "秒", "advanced": True}}

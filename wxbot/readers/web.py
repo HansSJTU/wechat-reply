@@ -6,8 +6,8 @@ import html as htmlmod
 import re
 from urllib.parse import urlsplit
 
+from ..core import schema
 from ..infra import markup, net, textutil
-
 
 # (host, path_re, new_host): share URLs whose sibling host serves clean server-rendered HTML
 _HOST_REWRITES = (
@@ -122,3 +122,21 @@ def extract(url, page) -> dict:
     if len(res["text"]) < 200 and _JS_PLACEHOLDER_RE.search(res["text"]):
         res["text"] = ""
     return res
+
+
+# what the 系统设定 pages show of it: its settings, switch and login (wxbot/sources.py lists them)
+WEB_CONFIG = schema.register_configurable(schema.Configurable(
+    "web", "链接解析", "聊天里分享的所有链接都经过这里；关掉就一个都不读",
+    section="links",
+    keys=("enabled", "summary", "prefetch", "max_chars", "max_per_message", "timeout_seconds", "max_bytes",
+          "cache_minutes"),
+    labels={"summary": {"label": "生成摘要", "help": "每个链接写一段 50–100 字的摘要，回复和记忆都能用（多一次模型调用）"},
+            "prefetch": {"label": "预读取", "help": "链接一发来就读取，回复时不用再等"},
+            "max_chars": {"label": "正文长度上限", "unit": "字", "advanced": True},
+            "max_per_message": {"label": "单条消息链接上限", "unit": "个", "advanced": True},
+            "timeout_seconds": {"label": "请求超时", "unit": "秒", "advanced": True},
+            "max_bytes": {"label": "网页大小上限", "unit": "MB", "scale": 1_000_000, "advanced": True},
+            "cache_minutes": {"label": "缓存时长", "unit": "分钟", "advanced": True}}))
+MP_CONFIG = schema.register_configurable(schema.Configurable(
+    "mp", "公众号", "读文章正文",
+    hosts=("mp.weixin.qq.com",)))

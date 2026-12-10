@@ -22,6 +22,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from ai import keys
 
+from ..core import schema
 from ..core.log import log
 from ..infra import markup, net, runtime, textutil, weblogin
 from ..infra.markup import meta
@@ -716,3 +717,23 @@ READER = sites.Reader(
     post=sites.Post("这条知乎内容", applies=lambda d: bool(d.get("image_urls"))),
     weapp=sites.WeApp(_weapp_url, appids=("wxeb39b10e39bf6b54",), names=("知乎",), path_prefixes=("zhihu/",)),
 )
+
+
+# what the 系统设定 pages show of it: its settings, switch and login (wxbot/sources.py lists them)
+CONFIG = schema.register_configurable(schema.Configurable(
+    "zhihu", "知乎", "读回答、文章、问题和想法；带图的连图一起看，视频只读标题和简介",
+    reader=READER,
+    labels={"question_answers": {"label": "问题回答数量", "unit": "个", "help": "1～20，按知乎默认排序"},
+            **sites.image_labels("zhihu", "带图的回答")},
+    auth=schema.Auth(
+        check=check_login,
+        qr_start=qr_start,
+        qr_poll=qr_poll,
+        qr_cancel=qr_cancel,
+        qr_mode="window",
+        on_logout=on_logout,
+        keys=("zhihu_cookie",),
+        help="未登录时知乎基本都会拦；推荐点击「扫码登录」弹出知乎官方登录窗口扫码，也可在下方手动粘贴 z_c0 作为备用",
+        paste={"key": "zhihu_cookie",
+               "help": "正常请使用上方「扫码登录」；仅在无法弹窗时作为备用：在浏览器登录 zhihu.com，复制 Cookie 里的 z_c0（只填值也行）"},
+        clean_paste=clean_pasted_cookie)))

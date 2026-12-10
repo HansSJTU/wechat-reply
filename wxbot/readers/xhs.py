@@ -13,6 +13,7 @@ returns SSR HTML containing `window.__INITIAL_STATE__`:
 import re
 from urllib.parse import urlsplit
 
+from ..core import schema
 from ..infra import markup, net, runtime, textutil
 from ..infra.markup import meta
 from ..infra.net import UA_IOS, https
@@ -224,3 +225,10 @@ READER = sites.Reader(
     post=sites.Post("这条小红书笔记", has_video=lambda d: d.get("note_type") == "video" and bool(d.get("video_urls")),
                     summarize_video=summarize_video_note),
 )
+
+
+# what the 系统设定 pages show of it: its settings, switch and login (wxbot/sources.py lists them)
+CONFIG = schema.register_configurable(schema.Configurable(
+    "xhs", "小红书", "读笔记正文；图文笔记连图一起看，视频笔记下载后总结",
+    reader=READER,
+    labels={"video": {"label": "视频笔记摘要", "help": sites.VIDEO_HELP}, **sites.image_labels("xhs", "图文笔记")}))

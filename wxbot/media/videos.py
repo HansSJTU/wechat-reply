@@ -366,3 +366,30 @@ schema.register(schema.Section("video", (
         "download_timeout_seconds", "wait_seconds", "cache_minutes", "max_summary_chars"))),
     defaults=DEFAULTS))
 schema.register_check(_channels_left)
+
+
+# what the 系统设定 pages show of it: its settings, switch and login (wxbot/sources.py lists them)
+CONFIG = schema.register_configurable(schema.Configurable(
+    "video", "视频理解", "所有视频总结都在这里：视频号、聊天视频、小红书 / 微博 / B站视频；关掉就都不总结。"
+                       "用哪个模型在「模型与密钥」里选",
+    section="video",
+    keyed=True,
+    labels={"chat_videos": {"label": "聊天视频摘要", "help": "直接发到聊天里的视频（不是分享链接）也下载后总结"},
+            "max_duration_seconds": {"label": "视频时长上限", "unit": "秒", "help": "更长的视频不总结；" + schema.ZERO_OFF},
+            "max_bytes": {"label": "视频大小上限", "unit": "MB", "scale": 1_000_000},
+            "wait_seconds": {"label": "摘要等待时间", "unit": "秒", "help": "消息里有视频时，回复前最多等它的摘要这么久"},
+            "summary_prompt": {"label": "摘要提示词", "kind": "longstr", "advanced": True},
+            "max_summary_chars": {"label": "摘要长度上限", "unit": "字", "advanced": True, "help": schema.ZERO_OFF},
+            "fps": {"label": "抽帧频率", "unit": "帧", "step": 0.1, "advanced": True, "help": "帧数超过上限时自动降低"},
+            "max_frames": {"label": "最大帧数", "unit": "帧", "advanced": True},
+            "compress_above_mb": {"label": "压缩阈值", "unit": "MB", "step": 0.1, "advanced": True, "help": "0 = 不压缩"},
+            "compress_max_side": {"label": "压缩分辨率", "unit": "像素", "advanced": True},
+            "compress_fps": {"label": "压缩帧率", "unit": "帧/秒", "advanced": True},
+            "compress_crf": {"label": "压缩质量（CRF）", "advanced": True, "help": "越大文件越小、画质越差（18～40）"},
+            "inline_max_mb": {"label": "内联上传上限", "unit": "MB", "advanced": True,
+                              "help": "压缩后的大小；火山方舟更大的走文件上传，其他接口更大的不处理"},
+            "timeout_seconds": {"label": "请求超时", "unit": "秒", "advanced": True},
+            "url_timeout_seconds": {"label": "远程拉取超时", "unit": "秒", "advanced": True,
+                                    "help": "火山方舟自己拉小红书 / 微博视频链接，超时就改传本地文件"},
+            "download_timeout_seconds": {"label": "下载超时", "unit": "秒", "advanced": True},
+            "cache_minutes": {"label": "缓存时长", "unit": "分钟", "advanced": True}}))

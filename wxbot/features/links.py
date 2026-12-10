@@ -97,7 +97,7 @@ def fetch(url, cfg=None, *, max_wait=None) -> dict:
                     time.sleep(1.5)
                     final, ctype, page = web.get_page(final, s)
                     res = extract(final, page)
-        has_media = any(r.page_has_media(d) for r in sources.READERS if (d := res.get(r.id)))
+        has_media = any(r.page_has_media(d) for r in sites.readers() if (d := res.get(r.id)))
         if not res["text"] and not has_media and not res.get("partial"):  # pages that render with scripts: the meta description is all there is
             res["error" if not res["description"] else "partial"] = (
                 "网页没有可读的正文（要在浏览器里运行脚本才显示）" + ("，只读到了摘要；要细节就按标题上网搜索"
@@ -111,9 +111,9 @@ def fetch(url, cfg=None, *, max_wait=None) -> dict:
         res = {"url": url, "error": f"{type(e).__name__}: {e}"[:200]}
         log(f"links: {url[:80]} failed: {res['error']}")
     _pages.finish(url, mine, None if res.get("error") else res)
-    site_err = next((e for r in sources.READERS if r.after_fetch and res.get(r.id) is not None
+    site_err = next((e for r in sites.readers() if r.after_fetch and res.get(r.id) is not None
                      and (e := r.after_fetch(res))), "")  # e.g. a 哔哩哔哩 cookie that stopped working
-    runtime.record((sources.for_url(landed) or sources.SOURCES["web"]).id, res.get("error") or site_err, landed)
+    runtime.record((sources.for_url(landed) or sources.get("web")).id, res.get("error") or site_err, landed)
     return _clip(res, s)
 
 
@@ -135,7 +135,7 @@ def summarize(llm_cfg, res, cfg=None) -> str:
     ask for its own prompt and length (Reader.summary_prompt: a 知乎 question lists its answerers' views)."""
     if res.get("error") or not res.get("text"):
         return ""
-    prompt, limit = next((p for r in sources.READERS if r.summary_prompt and res.get(r.id) is not None
+    prompt, limit = next((p for r in sites.readers() if r.summary_prompt and res.get(r.id) is not None
                           and (p := r.summary_prompt(res))), (SUMMARY_PROMPT, 150))
     head = "\n".join(f"{k}：{res[k]}" for k in ("title", "source", "date") if res.get(k))
     with usage.scope(action="article_summary"):
@@ -166,7 +166,7 @@ def describe(urls, llm_cfg, cfg, on_summary, *, chat="", local_id=None, allow_vi
     def media(u, res):
         """(简介, video path) from a post's video or images; ('', None): nothing worth a 简介; None: no
         media 简介, so the text gets one."""
-        return next((r.media(u, res, job) for r in sources.READERS if res.get(r.id) is not None), None)
+        return next((r.media(u, res, job) for r in sites.readers() if res.get(r.id) is not None), None)
 
     def run():
         try:
@@ -175,7 +175,7 @@ def describe(urls, llm_cfg, cfg, on_summary, *, chat="", local_id=None, allow_vi
                     try:
                         steps.start("读取链接")
                         res = fetch(u, cfg)
-                        if label := next(filter(None, (r.read_label(res) for r in sources.READERS if r.read_label)), ""):
+                        if label := next(filter(None, (r.read_label(res) for r in sites.readers() if r.read_label)), ""):
                             steps.rename(label)
                         if res.get("error"):
                             job.failures.append(f"读取失败：{res['error'][:150]}")
@@ -251,7 +251,7 @@ def tool(urls, cfg=None):
         # the reply is waiting on this call: past the plain-page wait, fetch it ourselves rather than
         # wait out a slow 哔哩哔哩 / 微博 / 知乎 prefetch (up to 6 × timeout_seconds)
         res = fetch(target, cfg, max_wait=float(s["timeout_seconds"]) + 5)
-        for r in sources.READERS:
+        for r in sites.readers():
             if (data := res.get(r.id)) is not None:
                 r.read_link_view(res, data, cfg, target)
                 del res[r.id]

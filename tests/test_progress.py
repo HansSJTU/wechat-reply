@@ -241,13 +241,13 @@ class TestVideoSteps(unittest.TestCase):
 
 class TestAttention(unittest.TestCase):
     def test_only_fixable_errors_ask_for_the_user(self):
-        zh = sources.SOURCES["zhihu"]
+        zh = sources.get("zhihu")
         self.assertFalse(sources._attention(zh, {"ok_at": 1, "error_at": 2, "error": "HTTP 404"}, None))
         self.assertFalse(sources._attention(zh, {"error_at": 2, "error": "ReadTimeout: timed out"}, None))
         self.assertTrue(sources._attention(zh, {"ok_at": 1, "error_at": 2, "error": "知乎触发访问限制或 zhihu_cookie 已失效"}, None))
-        self.assertFalse(sources._attention(sources.SOURCES["weibo"], {"error_at": 2, "error": "微博访客 Cookie 获取失败"}, None))
-        self.assertTrue(sources._attention(sources.SOURCES["video"], {"error_at": 2, "error": "Ark HTTP 400: InvalidParameter x"}, None))
-        self.assertFalse(sources._attention(sources.SOURCES["xhs"], {"error_at": 2, "error": "小红书要求登录"}, None))  # no cookie to fix
+        self.assertFalse(sources._attention(sources.get("weibo"), {"error_at": 2, "error": "微博访客 Cookie 获取失败"}, None))
+        self.assertTrue(sources._attention(sources.get("video"), {"error_at": 2, "error": "Ark HTTP 400: InvalidParameter x"}, None))
+        self.assertFalse(sources._attention(sources.get("xhs"), {"error_at": 2, "error": "小红书要求登录"}, None))  # no cookie to fix
 
     def test_a_new_key_forgets_the_old_error(self):
         _, st = temp_store(self)

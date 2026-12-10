@@ -352,7 +352,7 @@ class SourceQrEndpointsTest(unittest.TestCase):
         from ai import keys
         from wxbot import sources
 
-        auth_envs = [keys.NAMES[k] for s in sources.SOURCES.values() for k in s.auth_keys]
+        auth_envs = [keys.NAMES[k] for s in sources.all_sources().values() for k in s.auth.keys]
         self.root, self.keys_file = isolate_keys(self, *auth_envs, "OPENAI_API_KEY",
                                                  initial='# test keys\nopenai_api_key = "sk-test"\n')
         with open(os.path.join(self.root, "config.toml"), "w", encoding="utf-8") as f:
@@ -400,7 +400,7 @@ class SourceQrEndpointsTest(unittest.TestCase):
         # Zhihu paste cancels any open login window, never echoes secret, and pairs with /source/check + /logout
         bare_zc0 = "2|1:0|10:1700000000|4:z_c0|92:SECRET_ZHIHU_B64=|abcdef0123"
         canceled = []
-        with patch.object(sources.get("zhihu"), "qr_cancel", side_effect=canceled.append):
+        with patch.object(sources.get("zhihu").auth, "qr_cancel", side_effect=canceled.append):
             code, raw, _ = self._post("/api/agent/secret", {"key": "zhihu_cookie", "value": f"Cookie: {bare_zc0}\n"})
         self.assertEqual((code, canceled), (200, [""]))
         self.assertNotIn("SECRET_ZHIHU_B64", raw.decode("utf-8"))
@@ -409,7 +409,7 @@ class SourceQrEndpointsTest(unittest.TestCase):
         self.assertTrue(zh_desc["auth"]["set"] and zh_desc["qr_login"])
         self.assertEqual((zh_desc["auth"]["paste"]["key"], zh_desc["qr_mode"]), ("zhihu_cookie", "window"))
 
-        with patch.object(sources.get("zhihu"), "check_login", return_value={"ok": True, "detail": "已登录：知乎用户"}):
+        with patch.object(sources.get("zhihu").auth, "check", return_value={"ok": True, "detail": "已登录：知乎用户"}):
             code, raw, _ = self._post("/api/agent/source/check", {"source": "zhihu"})
         self.assertEqual((code, json.loads(raw)["check"]["detail"]), (200, "已登录：知乎用户"))
 
@@ -434,7 +434,7 @@ class SourceQrEndpointsTest(unittest.TestCase):
         bili_src = sources.get("bili")
         qr_key = "0123456789abcdef0123456789abcdef"
         qr_url = f"https://account.bilibili.com/h5/account-h5/auth/scan-web?navhide=1&qrcode_key={qr_key}&from="
-        with patch.object(bili_src, "qr_start", return_value={"token": qr_key, "url": qr_url}):
+        with patch.object(bili_src.auth, "qr_start", return_value={"token": qr_key, "url": qr_url}):
             code, raw, hdr = self._post("/api/agent/source/qr/start", {"source": "bili"})
         self.assertEqual(code, 200)
         self.assertTrue(hdr["Content-Type"].startswith("application/json"))
@@ -446,7 +446,7 @@ class SourceQrEndpointsTest(unittest.TestCase):
         self.assertIn("viewBox=", svg)
 
         self.assertEqual(self._post("/api/agent/source/qr/poll", {"source": "bili", "token": "bad!"})[0], 400)
-        with patch.object(bili_src, "qr_poll", return_value={"state": "waiting", "detail": "等待扫码"}):
+        with patch.object(bili_src.auth, "qr_poll", return_value={"state": "waiting", "detail": "等待扫码"}):
             code, raw, _ = self._post("/api/agent/source/qr/poll", {"source": "bili", "token": qr_key})
         self.assertEqual((code, json.loads(raw)), (200, {"ok": True, "state": "waiting", "detail": "等待扫码"}))
         self.assertEqual(keys.get("bilibili_cookie"), "")
@@ -461,8 +461,8 @@ class SourceQrEndpointsTest(unittest.TestCase):
             bili.save_session(sess_cookie, sess_rt)
             return {"state": "ok", "detail": "登录成功"}
 
-        with patch.object(bili_src, "qr_poll", side_effect=fake_bili_poll), \
-             patch.object(bili_src, "check_login", return_value={"ok": True, "detail": "已登录：测试UP主"}):
+        with patch.object(bili_src.auth, "qr_poll", side_effect=fake_bili_poll), \
+             patch.object(bili_src.auth, "check", return_value={"ok": True, "detail": "已登录：测试UP主"}):
             code, raw, _ = self._post("/api/agent/source/qr/poll", {"source": "bili", "token": qr_key})
         text = raw.decode("utf-8")
         for secret in ("secret_qr_sess", "secret_qr_jct", "secret_qr_refresh_token", "bilibili_refresh_token"):
@@ -485,18 +485,18 @@ class SourceQrEndpointsTest(unittest.TestCase):
         # 2) Window mode (weibo): start returns mode="window", cancel delegates, ok saves, logout fires on_logout
         wb_src = sources.get("weibo")
         tok = "weibo_win_tok_12345678"
-        with patch.object(wb_src, "qr_start", return_value={"token": tok, "mode": "window", "detail": "已打开登录窗口"}):
+        with patch.object(wb_src.auth, "qr_start", return_value={"token": tok, "mode": "window", "detail": "已打开登录窗口"}):
             code, raw, _ = self._post("/api/agent/source/qr/start", {"source": "weibo"})
         self.assertEqual((code, json.loads(raw)), (
             200, {"ok": True, "source": "weibo", "token": tok, "mode": "window", "image": "", "detail": "已打开登录窗口"}))
 
         canceled = []
-        with patch.object(wb_src, "qr_cancel", side_effect=canceled.append):
+        with patch.object(wb_src.auth, "qr_cancel", side_effect=canceled.append):
             code, raw, _ = self._post("/api/agent/source/qr/cancel", {"source": "weibo", "token": tok})
         self.assertEqual((code, json.loads(raw), canceled), (200, {"ok": True}, [tok]))
         self.assertEqual(self._post("/api/agent/source/qr/poll", {"source": "weibo", "token": "bad!"})[0], 400)
 
-        with patch.object(wb_src, "qr_poll", return_value={"state": "canceled", "detail": "已关闭登录窗口"}):
+        with patch.object(wb_src.auth, "qr_poll", return_value={"state": "canceled", "detail": "已关闭登录窗口"}):
             code, raw, _ = self._post("/api/agent/source/qr/poll", {"source": "weibo", "token": tok})
         self.assertEqual((code, json.loads(raw), keys.get("weibo_cookie")),
                          (200, {"ok": True, "state": "canceled", "detail": "已关闭登录窗口"}, ""))
@@ -509,8 +509,8 @@ class SourceQrEndpointsTest(unittest.TestCase):
             weibo.save_session(wb_cookie)
             return {"state": "ok", "detail": "登录成功"}
 
-        with patch.object(wb_src, "qr_poll", side_effect=fake_wb_poll), \
-             patch.object(wb_src, "check_login", return_value={"ok": True, "detail": "已登录：微博测试号"}):
+        with patch.object(wb_src.auth, "qr_poll", side_effect=fake_wb_poll), \
+             patch.object(wb_src.auth, "check", return_value={"ok": True, "detail": "已登录：微博测试号"}):
             code, raw, _ = self._post("/api/agent/source/qr/poll", {"source": "weibo", "token": tok})
         self.assertEqual(code, 200)
         self.assertNotIn("_2A25_WB_SECRET", raw.decode("utf-8"))
@@ -522,7 +522,7 @@ class SourceQrEndpointsTest(unittest.TestCase):
         self.assertEqual((w_desc["qr_mode"], w_desc["auth"]["set"]), ("window", True))
 
         logged_out = []
-        with patch.object(wb_src, "on_logout", side_effect=logged_out.append):
+        with patch.object(wb_src.auth, "on_logout", side_effect=logged_out.append):
             code, raw, _ = self._post("/api/agent/source/logout", {"source": "weibo"})
         self.assertEqual((code, keys.get("weibo_cookie"), len(logged_out)), (200, "", 1))
         self.assertFalse(next(s for s in json.loads(raw)["config"]["sources"] if s["id"] == "weibo")["auth"]["set"])

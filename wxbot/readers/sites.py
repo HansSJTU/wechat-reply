@@ -235,8 +235,13 @@ class Post(NamedTuple):
                               "别凭标题和标签猜，照实说没看到具体内容")
 
 
+def readers() -> tuple["Reader", ...]:
+    """The site readers of every registered Configurable (each site module declares its own), in their order."""
+    return tuple(c.reader for c in schema.configurables().values() if c.reader)
+
+
 class Reader(NamedTuple):
-    """Self-description of a site reader module, attached to its Source in sources.SOURCES. The module's
+    """Self-description of a site reader module, attached to its Source in sources.all_sources(). The module's
     functions are named here and looked up when called (via `mod`, so tests can patch them): `parse_url`
     (optional: which links it reads), `fetcher` (reads a link itself), `parser` (parses a page the generic
     reader fetched)."""
@@ -302,3 +307,19 @@ class Reader(NamedTuple):
 
     def page_has_media(self, data: dict) -> bool:
         return self.has_media(data) if self.has_media else bool(self.post and (data.get("image_urls") or data.get("video_urls")))
+
+
+# ---- how the panel shows the sites' settings (their Configurables) -------------------------------
+VIDEO_HELP = "下载后交给「视频理解」总结"
+
+
+# How the /agent panel shows a setting: label, help, unit, advanced (folded under 高级设置), scale (stored value =
+# shown value × scale: bytes shown as MB), when (shown only while {"<section>.<key>": value} holds, as in
+# panel/ui/schema.js). 小红书, 微博, 知乎, 今日头条 and 腾讯新闻 summarize posts with images the same way.
+def image_labels(site: str, what: str) -> dict:
+    on = {"when": {f"links.{site}.images": True}}
+    return {"images": {"label": "图片识别", "help": f"{what}连图片一起总结"},
+            "image_text_threshold": {"label": "识图字数阈值", "unit": "字", "advanced": True, "help": "0 = 有图就看", **on},
+            "max_images": {"label": "识图数量上限", "unit": "张", "advanced": True, **on},
+            "image_max_bytes": {"label": "单张图片大小上限", "unit": "MB", "scale": 1_000_000, "advanced": True, **on},
+            "max_summary_chars": {"label": "识图摘要长度上限", "unit": "字", "advanced": True, "help": schema.ZERO_OFF, **on}}

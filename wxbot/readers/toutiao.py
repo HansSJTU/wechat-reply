@@ -13,6 +13,7 @@ import html as htmlmod
 import re
 from urllib.parse import parse_qs, urlsplit
 
+from ..core import schema
 from ..core.log import log
 from ..infra import markup, net, runtime, textutil
 from ..infra.markup import meta
@@ -377,3 +378,10 @@ READER = sites.Reader(
     "toutiao", __name__, TOUTIAO_HOSTS, UA_IOS, fetcher="fetch", parser="extract", is_short_url=is_short_url, requests=3,
     post=sites.Post("这条今日头条内容", applies=lambda d: d.get("kind") != "video" and bool(d.get("image_urls"))),
 )
+
+
+# what the 系统设定 pages show of it: its settings, switch and login (wxbot/sources.py lists them)
+CONFIG = schema.register_configurable(schema.Configurable(
+    "toutiao", "今日头条", "读头条文章、微头条和视频标题；以图为主的帖子连图一起看，视频不下载",
+    reader=READER,
+    labels=sites.image_labels("toutiao", "以图为主的帖子")))

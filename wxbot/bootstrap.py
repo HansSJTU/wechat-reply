@@ -8,14 +8,18 @@ import importlib
 from . import sources
 from .core import schema
 from .infra import net
+from .readers import sites
 from .transport import base as transport_base
 
 # Every module that registers something on import. A new reader, feature or config table goes here.
 BUILTIN = (
-    "wxbot.sources",            # the 系统插件 table, with every site reader
+    "wxbot.readers.web",        # 链接解析 and 公众号; the [links] table (readers/sites.py)
+    "wxbot.files",              # 文件; [files]
+    "wxbot.maps",               # 高德 / Google 地图; [amap], [google_maps]
+    *(f"wxbot.readers.{m}" for m in ("xhs", "douyin", "bili", "weibo", "zhihu", "douban", "toutiao",
+                                     "tencent_news", "channels")),  # the sites and 视频号, each with its reader
+    "wxbot.media.videos",       # 视频理解; [video]
     "wxbot.plugins",            # the per-chat plugins; checks [plugins] and each chat's plugins table
-    "wxbot.maps",               # [amap], [google_maps]
-    "wxbot.files",              # [files]
     "wxbot.memory",             # [memory]
     "wxbot.media.emoticons",    # [emoji]
     "wxbot.media.stt",          # [stt]
@@ -32,7 +36,7 @@ def load_all() -> None:
         importlib.import_module(name)
     net.set_ua_lookup(lambda host: (r.ua if (r := sources.reader_for_host(host)) else None))
     transport_base.set_weapp_resolver(lambda appid, uname, src_low, path_low, qs: next(
-        (r.weapp.url(path_low, qs) for r in sources.READERS
+        (r.weapp.url(path_low, qs) for r in sites.readers()
          if r.weapp and r.weapp.matches(appid, uname, src_low, path_low)), ""))
     schema.mark_loaded()
     _loaded = True

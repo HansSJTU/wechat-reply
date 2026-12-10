@@ -182,7 +182,7 @@ def config_view(root: str = ROOT, db_path: str | None = None) -> dict:
     out["profile_count"] = len(out["local"].get("chat_profiles") or {})
     st = get_store(db_path)
     out["chat_names"] = {**(st.get_state("chat_names", {}) or {}), **out["chat_names"]}
-    out["sources"] = [sources.descriptor(src, out["shared"], st) for src in sources.SOURCES.values()]
+    out["sources"] = [sources.descriptor(src, out["shared"], st) for src in sources.all_sources().values()]
     profiles = out["local"].get("chat_profiles")
     out["models"] = models_view(out["shared"], shared_local, shared_defaults,
                                 in_use=roles_in_use({**out["shared"], "chat_profiles": profiles or {}}),
@@ -1258,8 +1258,8 @@ def test_model(role: str, chat: str = "", cfg: dict | None = None, db_path: str 
 def _secret_owner(name: str, cfg: dict):
     """What a paste-managed secret belongs to: ("source", id), ("provider", id), or ("plugin", id);
     None for QR-only site keys or unknown keys."""
-    for src in sources.SOURCES.values():
-        if src.auth_paste and src.auth_paste["key"] == name:
+    for src in sources.all_sources().values():
+        if src.auth.paste and src.auth.paste["key"] == name:
             return "source", src.id
     for pid, p in ai.providers(cfg).items():
         if p["key"] == name:
@@ -1286,8 +1286,8 @@ def save_secret(body: dict, root: str = ROOT, db_path: str | None = None) -> dic
     kind, oid = owner
     raw = "" if body.get("remove") else str(body.get("value") or "").strip()
     if kind == "source" and raw:
-        src = sources.SOURCES[oid]
-        value = src.clean_paste(raw) if src.clean_paste else raw
+        src = sources.get(oid)
+        value = src.auth.clean_paste(raw) if src.auth.clean_paste else raw
     else:
         value = raw
     if not value and not body.get("remove"):
@@ -1295,9 +1295,9 @@ def save_secret(body: dict, root: str = ROOT, db_path: str | None = None) -> dic
     ai_keys.set_value(name, value)
     st = get_store(db_path)
     if kind == "source":
-        src = sources.SOURCES[oid]
-        if src.qr_cancel:
-            src.qr_cancel("")
+        src = sources.get(oid)
+        if src.auth.qr_cancel:
+            src.auth.qr_cancel("")
         runtime.forget_error(src.id, st)
         st.set_state(sources.CHECK_KEY + src.id, None)  # previous check was for the old cookie
     elif kind == "provider":
@@ -1308,7 +1308,7 @@ def save_secret(body: dict, root: str = ROOT, db_path: str | None = None) -> dic
 def check_source(body: dict, root: str = ROOT, db_path: str | None = None) -> dict:
     """Check a 系统插件's stored login (or anonymous access): does reading work?"""
     src = sources.get(body.get("source"))
-    if not src or not src.check_login:
+    if not src or not src.auth.check:
         raise ValueError("这个系统插件没有登录检测")
     res = sources.check(src, get_store(db_path))
     return {"ok": True, "check": res, "config": config_view(root=root, db_path=db_path)}
@@ -1326,18 +1326,18 @@ def _qr_svg(url: str) -> str:
     return buf.getvalue().decode("utf-8")
 
 
-def _check_auth_writable(src: sources.Source) -> None:
-    for name in src.auth_keys:
+def _check_auth_writable(src: sources.Configurable) -> None:
+    for name in src.auth.keys:
         if ai_keys.in_env(name):
             raise ValueError(f"{name} 由环境变量提供（优先于文件），请改环境变量")
 
 
-def _qr_source(body: dict | None, *, writable: bool = True) -> sources.Source:
+def _qr_source(body: dict | None, *, writable: bool = True) -> sources.Configurable:
     sid = str((body or {}).get("source") or "").strip()
     src = sources.get(sid)
     if not src:
         raise ValueError(f"未知的系统插件：{sid!r}")
-    if not src.has_qr:
+    if not src.auth.has_qr:
         raise ValueError(f"「{src.name}」不支持扫码登录")
     if writable:
         _check_auth_writable(src)
@@ -1348,7 +1348,7 @@ def source_qr_start(body: dict | None = None) -> dict:
     """Start QR login for a content source: returns `{ok, source, token, image}` (SVG data URI)
     or `{ok, source, token, mode: "window", image: "", detail}` for a local native login window."""
     src = _qr_source(body)
-    res = src.qr_start()
+    res = src.auth.qr_start()
     token = str(res.get("token") or "").strip()
     if not token:
         raise RuntimeError(f"申请{src.name}登录二维码失败（缺少 token）")
@@ -1370,8 +1370,8 @@ def source_qr_start(body: dict | None = None) -> dict:
 def source_qr_cancel(body: dict | None = None) -> dict:
     """Cancel an active QR/window login session (e.g. close a native login window)."""
     src = _qr_source(body, writable=False)
-    if src.qr_cancel:
-        src.qr_cancel(str((body or {}).get("token") or "").strip())
+    if src.auth.qr_cancel:
+        src.auth.qr_cancel(str((body or {}).get("token") or "").strip())
     return {"ok": True}
 
 
@@ -1379,15 +1379,15 @@ def source_qr_poll(body: dict, root: str = ROOT, db_path: str | None = None) -> 
     """Poll QR login state for a source; the site module saves its own session on `ok`, then we run `check_login`."""
     src = _qr_source(body)
     token = str((body or {}).get("token") or "").strip()
-    res = src.qr_poll(token)
+    res = src.auth.qr_poll(token)
     state = res.get("state")
     if state != "ok":
         return {"ok": True, "state": state, "detail": str(res.get("detail") or "")}
     st = get_store(db_path)
-    if src.on_login:
-        src.on_login(st)
+    if src.auth.on_login:
+        src.auth.on_login(st)
     runtime.forget_error(src.id, st)
-    chk = sources.check(src, st) if src.check_login else {"ok": True, "detail": str(res.get("detail") or "登录成功")}
+    chk = sources.check(src, st) if src.auth.check else {"ok": True, "detail": str(res.get("detail") or "登录成功")}
     return {"ok": True, "state": "ok", "detail": chk["detail"], "check": chk,
             "config": config_view(root=root, db_path=db_path)}
 
@@ -1396,13 +1396,13 @@ def logout_source(body: dict, root: str = ROOT, db_path: str | None = None) -> d
     """Remove stored login keys for a content source (refused when provided via environment variables)."""
     sid = str((body or {}).get("source") or "").strip()
     src = sources.get(sid)
-    if not src or not src.auth_keys:
+    if not src or not src.auth.keys:
         raise ValueError("这个系统插件没有账号登录")
     _check_auth_writable(src)
-    ai_keys.set_values({k: "" for k in src.auth_keys})
+    ai_keys.set_values({k: "" for k in src.auth.keys})
     st = get_store(db_path)
-    if src.on_logout:
-        src.on_logout(st)
+    if src.auth.on_logout:
+        src.auth.on_logout(st)
     runtime.forget_error(src.id, st)
     st.set_state(sources.CHECK_KEY + src.id, None)
     return {"ok": True, "config": config_view(root=root, db_path=db_path)}

@@ -11,6 +11,7 @@ summarizes them.
 import re
 from urllib.parse import urlsplit
 
+from ..core import schema
 from ..infra import markup, net, runtime, textutil
 from ..infra.net import UA_DESKTOP, https
 from ..media import images
@@ -197,3 +198,10 @@ READER = sites.Reader(
     "tencent", __name__, TENCENT_HOSTS, UA_DESKTOP, fetcher="fetch",
     post=sites.Post("这条腾讯新闻内容", applies=lambda d: d.get("kind") != "video" and bool(d.get("image_urls"))),
 )
+
+
+# what the 系统设定 pages show of it: its settings, switch and login (wxbot/sources.py lists them)
+CONFIG = schema.register_configurable(schema.Configurable(
+    "tencent", "腾讯新闻", "读腾讯新闻文章、热点专题和视频标题；纯图文章连图一起看，视频不下载",
+    reader=READER,
+    labels=sites.image_labels("tencent", "纯图文章")))

@@ -30,6 +30,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from ai import keys, usage
 
+from ..core import schema
 from ..core.log import log
 from ..infra import llm, markup, net, runtime, textutil
 from ..infra.net import UA_DESKTOP, UA_IOS, https
@@ -393,7 +394,6 @@ def maybe_refresh_cookie(store, cfg=None, *, force: bool = False, now: float | N
     Saves the new cookie + refresh token atomically BEFORE calling `confirm/refresh` to retire the old
     session, so a local disk failure can never leave us with a retired cookie on disk.
     """
-    from .. import sources
 
     if not _refresh_lock.acquire(blocking=False):
         return {"status": "busy"}
@@ -402,7 +402,7 @@ def maybe_refresh_cookie(store, cfg=None, *, force: bool = False, now: float | N
         _refresh_force.clear()
         now = time.time() if now is None else float(now)
 
-        if cfg is not None and not sources.SOURCES["bili"].enabled(cfg):
+        if cfg is not None and not CONFIG.enabled(cfg):
             return {"status": "skipped", "reason": "disabled"}
         cookie = _user_cookie()
         old_rt = keys.get("bilibili_refresh_token")
@@ -1184,3 +1184,22 @@ READER = sites.Reader(
     weapp=sites.WeApp(_weapp_url, appids=("wx7564fd5313d24844",), usernames=("gh_cb5dcf221303@app",),
                       names=("哔哩哔哩", "bilibili")),
 )
+
+
+# what the 系统设定 pages show of it: its settings, switch and login (wxbot/sources.py lists them)
+CONFIG = schema.register_configurable(schema.Configurable(
+    "bili", "哔哩哔哩", "读视频信息和字幕；没有字幕的短视频下载后总结，长视频从不下载",
+    reader=READER,
+    labels={"short_video": {"label": "无字幕短视频摘要", "help": sites.VIDEO_HELP},
+            "short_video_max_seconds": {"label": "短视频时长上限", "unit": "秒", "advanced": True, "help": "更长的视频只读字幕",
+                                        "when": {"links.bili.short_video": True}},
+            "subtitle_max_chars": {"label": "字幕长度上限", "unit": "字", "advanced": True}},
+    auth=schema.Auth(
+        check=check_login,
+        qr_start=qr_start,
+        qr_poll=qr_poll,
+        on_login=on_login,
+        on_logout=on_logout,
+        relogin_needed=relogin_needed,
+        keys=("bilibili_cookie", "bilibili_refresh_token"),
+        help="用来读需要登录的 AI 字幕；扫码后机器人维护独立会话并自动续期")))

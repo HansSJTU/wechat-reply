@@ -12,6 +12,7 @@ searching by title instead of guessing.
 import re
 from urllib.parse import parse_qs, urlsplit
 
+from ..core import schema
 from ..infra import markup, net, runtime, textutil
 from ..infra.markup import meta
 from ..infra.net import UA_IOS
@@ -221,3 +222,9 @@ READER = sites.Reader(
     "douyin", __name__, DOUYIN_HOSTS, UA_IOS, fetcher="fetch", parser="extract", short_hosts=DOUYIN_SHORT_HOSTS,
     tool_fields=lambda d: {"stats": st} if (st := format_stats(d.get("stats") or {})) else {},
 )
+
+
+# what the 系统设定 pages show of it: its settings, switch and login (wxbot/sources.py lists them)
+CONFIG = schema.register_configurable(schema.Configurable(
+    "douyin", "抖音", "读抖音作品的标题和文案；抖音的反爬常让分享页读不到内容，视频不下载",
+    reader=READER))

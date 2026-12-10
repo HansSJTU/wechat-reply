@@ -215,10 +215,10 @@ class TestAmapTools(unittest.TestCase):
 
     def test_panel_check_uses_the_stored_key(self):
         f = self.fake({"/v3/geocode/geo": ok(geocodes=[{"location": "116.39,39.90"}])})
-        self.assertEqual(sources.get("amap").check_login(), {"ok": True, "detail": "Key 可用"})
+        self.assertEqual(sources.get("amap").auth.check(), {"ok": True, "detail": "Key 可用"})
         self.assertEqual(f.calls[0][1]["key"], KEY)
         keys.set_value("amap_key", "")
-        self.assertEqual(sources.get("amap").check_login(), {"ok": False, "detail": "还没填 Key"})
+        self.assertEqual(sources.get("amap").auth.check(), {"ok": False, "detail": "还没填 Key"})
 
 
 GKEY = "AIzaGOOGLEsecret0123456789"
@@ -350,7 +350,7 @@ class TestGoogleMaps(unittest.TestCase):
 
     def test_panel_check_asks_ids_only_then_one_route(self):
         f = self.fake(places=json_response({"places": [{"id": "x"}]}), routes=json_response({"routes": [{}]}))
-        self.assertTrue(sources.get("google_maps").check_login()["ok"])
+        self.assertTrue(sources.get("google_maps").auth.check()["ok"])
         self.assertEqual([(h, m) for h, _, m in f.calls],
                          [("places.googleapis.com", "places.id"), ("routes.googleapis.com", "routes.duration")])
 
@@ -430,7 +430,7 @@ class TestBothAndPlaces(unittest.TestCase):
 
 class TestMapsPanel(unittest.TestCase):
     def setUp(self):
-        auth_envs = [keys.NAMES[k] for s in sources.SOURCES.values() for k in s.auth_keys]
+        auth_envs = [keys.NAMES[k] for s in sources.all_sources().values() for k in s.auth.keys]
         self.root, _ = isolate_keys(self, *auth_envs)
         _, self.st = temp_store(self)
         with open(os.path.join(self.root, "config.toml"), "w", encoding="utf-8") as f:

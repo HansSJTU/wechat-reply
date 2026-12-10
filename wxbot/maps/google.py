@@ -13,8 +13,9 @@ import httpx
 
 from ai import keys
 
+from ..core import schema
 from ..infra import runtime
-from .common import COORD_RE, MODES, MapError, km, meters_between, minutes, num, scrub
+from .common import COORD_RE, MAP_LABELS, MODES, MapError, km, meters_between, minutes, num, scrub
 from .common import settings as _settings
 
 ID = "google_maps"
@@ -279,3 +280,23 @@ def check() -> dict:
     except MapError as e:
         return {"ok": False, "detail": str(e)}
     return {"ok": True, "detail": "Key 可用（地点和路线两项 API 都通）"}
+
+
+# what the 系统设定 pages show of it: its settings, switch and login (wxbot/sources.py lists them)
+CONFIG = schema.register_configurable(schema.Configurable(
+    "google_maps", "Google 地图", "回复时查国外的地点、周边和路线（开车、公共交通、步行）；国内数据差。"
+                                  "国内网络连不上 Google，机器人这台电脑要开代理。",
+    section="google_maps",
+    default_on=False,
+    labels={**MAP_LABELS,
+            "language": {"label": "结果语言", "enum": {"zh-CN": "中文", "en": "English"},
+                         "help": "地名和地址用什么语言；没有中文名的地方照样是当地写法"},
+            "details": {"label": "评分、电话和营业时间", "advanced": True,
+                        "help": "搜索结果多带这几项；Google 按更贵的档计费：每月免费 1000 次，不开是 5000 次"}},
+    auth=schema.Auth(
+        check=check,
+        keys=("google_maps_key",),
+        kind="key",
+        help="Google Cloud 控制台 → 新建项目并绑结算账号（要信用卡）→ 启用 Places API (New) 和 Routes API → "
+                     "凭据 → 创建 API 密钥，API 限制只勾这两项。每项每月有免费额度，超出会扣费：可在「配额」里设每日上限",
+        paste={"key": "google_maps_key", "help": "粘贴 Google Maps Platform 的 API 密钥（AIza 开头）"})))

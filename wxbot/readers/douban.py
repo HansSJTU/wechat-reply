@@ -11,6 +11,7 @@ import json
 import re
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from ..core import schema
 from ..core.log import log
 from ..infra import markup, net, runtime
 from ..infra.markup import meta
@@ -554,3 +555,10 @@ READER = sites.Reader(
     "douban", __name__, DOUBAN_HOSTS, UA_DESKTOP, fetcher="fetch", parser="extract", requests=3, read_label=read_label,
     tool_fields=lambda d: {"rating": d["rating"]} if d.get("rating") else {},
 )
+
+
+# what the 系统设定 pages show of it: its settings, switch and login (wxbot/sources.py lists them)
+CONFIG = schema.register_configurable(schema.Configurable(
+    "douban", "豆瓣", "读电影、读书、音乐条目，以及影评、书评、日记和小组帖子",
+    reader=READER,
+    labels={"topic_replies": {"label": "小组帖子回复数", "unit": "条", "help": "0～20，优先取热门回复"}}))

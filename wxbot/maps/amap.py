@@ -9,8 +9,9 @@ import httpx
 
 from ai import keys
 
+from ..core import schema
 from ..infra import runtime
-from .common import COORD_RE, MODES, MapError, km, minutes, scrub
+from .common import COORD_RE, MAP_LABELS, MODES, MapError, km, minutes, scrub
 from .common import settings as _settings
 
 ID = "amap"
@@ -231,3 +232,17 @@ def check() -> dict:
     except MapError as e:
         return {"ok": False, "detail": str(e)}
     return {"ok": True, "detail": "Key 可用"}
+
+
+# what the 系统设定 pages show of it: its settings, switch and login (wxbot/sources.py lists them)
+CONFIG = schema.register_configurable(schema.Configurable(
+    "amap", "高德地图", "回复时查国内的地点、周边和路线（开车、公交地铁、步行）；只覆盖中国。",
+    section="amap",
+    default_on=False,
+    labels=MAP_LABELS,
+    auth=schema.Auth(
+        check=check,
+        keys=("amap_key",),
+        kind="key",
+        help="高德开放平台（lbs.amap.com）→ 应用管理 → 添加 Key，服务平台选「Web服务」；个人认证开发者有免费额度",
+        paste={"key": "amap_key", "help": "粘贴高德「Web服务」类型的 Key"})))

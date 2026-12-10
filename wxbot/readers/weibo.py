@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from ai import keys
 
+from ..core import schema
 from ..core.log import log
 from ..infra import markup, net, runtime, textutil, weblogin
 from ..infra.net import UA_DESKTOP, UA_IOS, https
@@ -673,3 +674,19 @@ READER = sites.Reader(
                     has_video=lambda d: bool(d.get("video_urls")), summarize_video=summarize_video_post),
     weapp=sites.WeApp(_weapp_url, appids=("wx9074de28009e1111",), names=("微博",)),
 )
+
+
+# what the 系统设定 pages show of it: its settings, switch and login (wxbot/sources.py lists them)
+CONFIG = schema.register_configurable(schema.Configurable(
+    "weibo", "微博", "读微博正文、文章和视频；带图的微博连图一起看",
+    reader=READER,
+    labels={"video": {"label": "视频摘要", "help": sites.VIDEO_HELP}, **sites.image_labels("weibo", "带图的微博")},
+    auth=schema.Auth(
+        check=check_login,
+        qr_start=qr_start,
+        qr_poll=qr_poll,
+        qr_cancel=qr_cancel,
+        qr_mode="window",
+        on_logout=on_logout,
+        keys=("weibo_cookie",),
+        help="不登录默认用游客身份读取，一般够用；点击「扫码登录」弹出微博官方登录窗口扫码，登录后可读需要登录的内容")))

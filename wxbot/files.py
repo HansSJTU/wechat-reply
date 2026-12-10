@@ -648,3 +648,25 @@ schema.register(schema.Section("files", (
         ("max_bytes", 0), ("max_chars", 100), ("wait_seconds", 0), ("reply_wait_seconds", 0),
         ("textutil_timeout_seconds", 1), ("cache_minutes", 0), ("max_summary_chars", 0)))),
     defaults=DEFAULTS))
+
+
+# what the 系统设定 pages show of it: its settings, switch and login (wxbot/sources.py lists them)
+CONFIG = schema.register_configurable(schema.Configurable(
+    "files", "文件", "读取聊天里收到的 PDF、Word、PPT、Excel 和纯文本文件，写简介并支持按需查正文",
+    section="files",
+    labels={"summary": {"label": "生成摘要", "help": "收到文件后自动写一段 80–160 字的简介，回复和记忆都能用（多一次模型调用）"},
+            "kinds": {"label": "支持的文件类型", "kind": "strlist", "placeholder": "如 pdf、docx…",
+                      "help": "只读取列出的后缀（支持 pdf / docx / pptx / xlsx / doc / rtf / txt / md / csv）"},
+            "max_bytes": {"label": "文件大小上限", "unit": "MB", "scale": 1_000_000, "help": "更大的文件直接跳过；" + schema.ZERO_OFF},
+            "max_chars": {"label": "正文长度上限", "unit": "字", "advanced": True,
+                          "help": "read_file 工具交给回复模型的最大字数"},
+            "wait_seconds": {"label": "下载等待时间", "unit": "秒", "advanced": True,
+                             "help": "刚收到文件时，最多等微信下载这么久"},
+            "reply_wait_seconds": {"label": "摘要等待时间", "unit": "秒", "advanced": True,
+                                   "help": "消息里有文件时，回复前最多等后台读取和简介这么久"},
+            "textutil_timeout_seconds": {"label": "旧版文档转换超时", "unit": "秒", "advanced": True,
+                                         "help": "macOS textutil 转换 .doc / .rtf 的超时时间"},
+            "cache_minutes": {"label": "缓存时长", "unit": "分钟", "advanced": True,
+                              "help": "仅缓存在内存中，不额外写盘"},
+            "max_summary_chars": {"label": "摘要长度上限", "unit": "字", "advanced": True,
+                                  "help": schema.ZERO_OFF, "when": {"files.summary": True}}}))

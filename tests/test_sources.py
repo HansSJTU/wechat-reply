@@ -14,7 +14,7 @@ from wxbot.core.paths import ROOT
 from wxbot.features import links
 from wxbot.infra import net, runtime
 from wxbot.media import videos
-from wxbot.readers import bili, web, zhihu
+from wxbot.readers import bili, sites, web, zhihu
 
 ZC0 = '2|1:0|10:1700000000|4:z_c0|92:Mi4xQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=|abcdef0123'  # base64 with `=`
 
@@ -25,7 +25,7 @@ class TestSources(unittest.TestCase):
             self.assertEqual(sources._mask(val), f"{len(val)} 字符", val)
 
     def setUp(self):
-        auth_envs = [keys.NAMES[k] for s in sources.SOURCES.values() for k in s.auth_keys]
+        auth_envs = [keys.NAMES[k] for s in sources.all_sources().values() for k in s.auth.keys]
         self.root, self.keys_file = isolate_keys(self, *auth_envs, "OPENAI_API_KEY",
                                                  initial='# my keys\nopenai_api_key = "sk-x"  # keep me\n')
         _, self.st = temp_store(self)
@@ -130,11 +130,11 @@ class TestSources(unittest.TestCase):
             runtime.record(zh.id, "知乎触发访问限制")
         self.assertTrue(att())                                   # needs a cookie, latest read failed
         with patch("wxbot.sources.time.time", return_value=200), \
-             patch.object(zh, "check_login", return_value={"ok": True, "detail": "已登录"}):
+             patch.object(zh.auth, "check", return_value={"ok": True, "detail": "已登录"}):
             sources.check(zh, self.st)
         self.assertFalse(att())                                  # a new cookie that logs in clears it
         with patch("wxbot.sources.time.time", return_value=300), \
-             patch.object(zh, "check_login", side_effect=TimeoutError("slow")):
+             patch.object(zh.auth, "check", side_effect=TimeoutError("slow")):
             self.assertIn("TimeoutError", sources.check(zh, self.st)["detail"])
         self.assertTrue(att())
         with patch("wxbot.sources.time.time", return_value=400):
@@ -168,7 +168,7 @@ class TestSources(unittest.TestCase):
     def test_each_plugin_shows_its_own_settings(self):
         from wxbot.core.config import load_config
         cfg = load_config(os.path.join(ROOT, "config.toml"))
-        keys_of = {sid: sources.setting_keys(src, cfg) for sid, src in sources.SOURCES.items()}
+        keys_of = {sid: sources.setting_keys(src, cfg) for sid, src in sources.all_sources().items()}
         self.assertEqual(keys_of["finder"], ["enabled"])  # [links.finder]
         self.assertEqual(keys_of["video"][:2], ["enabled", "chat_videos"])  # a chat's own videos: 视频理解, not 视频号
         self.assertEqual(keys_of["douyin"], ["enabled"])
@@ -181,13 +181,25 @@ class TestSources(unittest.TestCase):
                 self.assertEqual(sources.get(site).section, f"links.{site}")
                 self.assertCountEqual(keys_of[site], tbl, site)
 
+    def test_a_settings_condition_names_a_setting_of_that_table(self):
+        # a label's `when` ("show this while <path> is …") must point at a real setting, else the panel hides or
+        # shows the row by a key nobody writes (it once read links.zhihu_.images)
+        from wxbot.core.config import load_config
+        cfg = load_config(os.path.join(ROOT, "config.toml"))
+        for src in sources.all_sources().values():
+            for key, meta in src.labels.items():
+                for path in (meta.get("when") or {}):
+                    table, _, name = path.rpartition(".")
+                    self.assertEqual(table, src.section, f"{src.id}.{key}: {path}")
+                    self.assertIn(name, src.table(cfg), f"{src.id}.{key}: {path}")
+
     def test_readers_table_covers_every_site_source(self):
-        # every links source with hosts (other than inline 公众号 `mp`) has a site reader in sources.READERS
-        expected = {s.id for s in sources.SOURCES.values() if s.section.startswith("links.") and s.hosts and s.id != "mp"}
-        self.assertEqual({r.id for r in sources.READERS}, expected)
+        # every links source with hosts (other than inline 公众号 `mp`) has a site reader in sites.readers()
+        expected = {s.id for s in sources.all_sources().values() if s.section.startswith("links.") and s.hosts and s.id != "mp"}
+        self.assertEqual({r.id for r in sites.readers()}, expected)
         seen_appids = set()
-        for r in sources.READERS:
-            src = sources.SOURCES[r.id]
+        for r in sites.readers():
+            src = sources.get(r.id)
             self.assertIs(src.reader, r)
             self.assertEqual(src.hosts, r.hosts)
             self.assertTrue(r.hosts and r.ua)
