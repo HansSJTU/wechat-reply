@@ -1,0 +1,174 @@
+"""A reply's tool calls (maps, skills, read_link / read_file, web search, and any tool added later) are a chain
+of steps in the /agent chat view: live in REPLY_LIVE while the reply is written (a 正在回复 bubble), then on the
+sent row's meta. Internal tools (memory, stickers) stay out of it."""
+import json
+import os
+import sqlite3
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import ai
+from fake_http import json_response
+from helpers import run_ui_js
+from wxbot import maps, reply_steps
+from wxbot.store import Store
+
+
+def live():
+    try:
+        with open(reply_steps.REPLY_LIVE, encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+
+
+def chain(steps):
+    return [(s["name"], s["state"]) for s in steps]
+
+
+class TestReplySteps(unittest.TestCase):
+    def setUp(self):
+        self.now = [100.0]
+        self.steps = reply_steps.ReplySteps("c1", clock=lambda: self.now[0])
+        self.addCleanup(self.steps.close)
+
+    def test_rounds_tools_and_searches_make_the_chain(self):
+        self.assertNotIn("c1", live())  # nothing live until the model starts
+        self.steps.model_start()
+        self.assertEqual(chain(live()["c1"]["steps"]), [("写回复", "run")])
+        self.now[0] = 101.0
+        self.steps.model_done([{"type": "web_search_call", "action": {"query": "灵隐 素斋"}},
+                               {"type": "function_call", "name": "f"}], final=False)
+
+        def lookup(query):
+            self.now[0] = 102.5
+            self.assertEqual(chain(live()["c1"]["steps"])[-1], ("找 " + query, "run"))  # shown while it runs
+            return {"hits": 3}
+
+        fn = reply_steps.label(lookup, lambda a: {"name": f"找 {a['query']}", "tag": "某服务", "kind": "x"},
+                               lambda res: f"{res['hits']} 条")
+        self.assertEqual(self.steps.wrap({"lookup": fn})["lookup"](query="素斋"), {"hits": 3})
+        self.steps.model_start()
+        self.now[0] = 105.0
+        self.steps.model_done([], final=True)
+        got = live()["c1"]
+        self.assertEqual(chain(got["steps"]), [("搜索 灵隐 素斋", "ok"), ("找 素斋", "ok"), ("写回复", "ok")])
+        self.assertEqual(got["steps"][1], {"name": "找 素斋", "tag": "某服务", "kind": "x", "start": 101.0,
+                                           "end": 102.5, "state": "ok", "note": "3 条"})
+        self.assertEqual((got["steps"][2]["start"], got["steps"][2]["end"]), (102.5, 105.0))  # the last round only
+        self.assertEqual(got["steps"][0]["tag"], "联网")
+        self.assertEqual(self.steps.progress()["steps"], got["steps"])
+        self.steps.close()
+        self.assertNotIn("c1", live())
+
+    def test_a_tool_without_a_label_still_shows(self):
+        wrapped = self.steps.wrap({"new_tool": lambda city, days=1: {"ok": True}})["new_tool"]
+        wrapped("杭州", days=3)  # positional too
+        s = self.steps.steps[0]
+        self.assertEqual((s["name"], s["state"]), ("new_tool 杭州", "ok"))
+        self.assertIn('"days": 3', s["note"])
+
+    def test_errors_are_failed_steps(self):
+        h = self.steps.wrap({"a": lambda: {"error": "INVALID_USER_KEY"}, "b": lambda: 1 / 0})
+        h["a"]()
+        with self.assertRaises(ZeroDivisionError):  # ai.generate turns it into the tool's answer
+            h["b"]()
+        self.assertEqual(chain(self.steps.steps), [("a", "bad"), ("b", "bad")])
+        self.assertEqual(self.steps.steps[0]["note"], "INVALID_USER_KEY")
+        self.assertIn("ZeroDivisionError", self.steps.steps[1]["note"])
+
+    def test_a_broken_label_never_breaks_the_tool(self):
+        fn = reply_steps.label(lambda: {"ok": 1}, lambda a: 1 / 0, lambda res: 1 / 0)
+        self.assertEqual(self.steps.wrap({"t": fn})["t"](), {"ok": 1})
+        self.assertEqual(chain(self.steps.steps), [("t", "ok")])
+
+    def test_a_plain_reply_has_no_chain(self):
+        self.steps.model_start()
+        self.steps.model_done([], final=True)
+        self.assertIsNone(self.steps.progress())
+
+
+class TestToolLabels(unittest.TestCase):
+    def test_map_steps_name_the_provider_by_where_the_place_is(self):
+        both = [maps.amap, maps.google]
+        with patch.object(maps, "providers", return_value=both), patch.object(maps, "chat_places", return_value={}), \
+             patch.object(maps.amap, "route", return_value={"distance_km": 18.4, "minutes": 35}), \
+             patch.object(maps.google, "search", return_value={"places": [{"name": "Shake Shack"}]}):
+            _, handlers, _ = maps.tools({}, "c1")
+            steps = reply_steps.ReplySteps("c1")
+            h = steps.wrap(handlers)
+            h["map_route"](origin="家", destination="灵隐寺", mode="driving", city="杭州", in_china=True)
+            h["map_search"](query="burger", city="London", near=None, in_china=False)
+        s = steps.steps
+        self.assertEqual([(x["tag"], x["name"]) for x in s], [("高德", "驾车路线"), ("Google 地图", "搜地点 burger")])
+        self.assertEqual(s[0]["note"], "家 → 灵隐寺 → 18.4 公里 · 约 35 分钟")
+        self.assertEqual(s[1]["note"], "London burger → 1 个：Shake Shack")
+
+
+class TestGenerateTrace(unittest.TestCase):
+    def test_each_round_is_reported(self):
+        seen = []
+        trace = SimpleNamespace(model_start=lambda: seen.append("start"),
+                                model_done=lambda items, final: seen.append(("done", final)))
+        call = {"id": "t1", "type": "function", "function": {"name": "f", "arguments": "{}"}}
+        r1 = json_response({"choices": [{"message": {"content": None, "tool_calls": [call]}}]})
+        r2 = json_response({"choices": [{"message": {"content": "答"}}]})
+        with patch("ai.keys.get", return_value="k"), patch("httpx.post", side_effect=[r1, r2]):
+            ai.generate({}, "openrouter/google/gemini-x", "s", [{"role": "user", "content": "q"}],
+                        tools=[{"type": "function", "name": "f"}], handlers={"f": lambda: {"ok": 1}}, trace=trace)
+        self.assertEqual(seen, ["start", ("done", False), "start", ("done", True)])
+
+
+class TestChatView(unittest.TestCase):
+    def test_pending_reply_then_the_sent_rows_chain(self):
+        from panel import chat_view
+        steps = [{"name": "驾车路线", "tag": "高德", "kind": "map", "start": 1000.0, "state": "run"}]
+        with tempfile.TemporaryDirectory() as d:
+            st = Store(os.path.join(d, "bot.db"))
+            try:
+                st.add("c1", "assistant", "开车 35 分钟", at=900,
+                       progress={"state": "done", "at": 905, "steps": [dict(steps[0], state="ok", end=1001.0)]})
+            finally:
+                st.db.close()
+            live_path = os.path.join(d, "reply_live.json")
+            with open(os.path.join(d, "messages.jsonl"), "w", encoding="utf-8") as f:
+                f.write(json.dumps({"chat": "c1", "chat_name": "妈", "type": "text", "sender": "c1", "time": 990,
+                                    "local_id": 1, "reply": "always", "text": "那附近有什么素斋"}, ensure_ascii=False) + "\n")
+            with patch.object(chat_view, "DATA", d), patch.object(chat_view, "REPLY_LIVE", live_path), \
+                 patch.object(chat_view, "VOICE_STT", os.path.join(d, "voice_stt.jsonl")), \
+                 patch.object(chat_view, "VOICE_LIVE", os.path.join(d, "voice_stt_live.json")), \
+                 patch.object(chat_view, "load_config", return_value={}), \
+                 patch.object(chat_view, "_db", side_effect=lambda: sqlite3.connect(os.path.join(d, "bot.db"))), \
+                 patch.object(chat_view.time, "time", return_value=1002.0):
+                before = chat_view.stamp()
+                with open(live_path, "w", encoding="utf-8") as f:
+                    json.dump({"c1": {"since": 995.0, "at": 1000.0, "steps": steps}}, f)
+                self.assertNotEqual(chat_view.stamp(), before)  # the panel reloads when a step moves
+                items = chat_view.chat("c1")["items"]
+                self.assertEqual(chain(items[0]["progress"]["steps"]), [("驾车路线", "ok")])
+                self.assertEqual([i.get("pending", False) for i in items], [False, False, True])
+                self.assertEqual(items[2]["progress"], {"state": "running", "at": 1000.0, "steps": steps})
+                with patch.object(chat_view.time, "time", return_value=1000.0 + reply_steps.LIVE_KEEP + 1):
+                    self.assertFalse(any(i.get("pending") for i in chat_view.chat("c1")["items"]))  # left behind
+
+    def test_chain_draws_tags(self):
+        out = run_ui_js(self, """
+            const html = chainHtml({state: "done", at: 9, steps: [
+              {name: "搜地点 灵隐寺", tag: "高德", kind: "map", start: 1, end: 1.6, state: "ok", note: "3 个"},
+              {name: "公交路线", tag: "高德", kind: "map", start: 2, end: 2.4, state: "bad", note: "INVALID_USER_KEY"},
+              {name: "写回复", start: 3, end: 7.2, state: "ok"}]});
+            must(html.includes('<span class="tg map">高德</span>搜地点 灵隐寺'), html);
+            must(html.includes('title="INVALID_USER_KEY"'), html);
+            const pend = msgHtml({kind: "msg", time: 1, bot: true, pending: true, text: "",
+              progress: {state: "running", at: Date.now() / 1000, steps: [{name: "写回复", start: Date.now() / 1000, state: "run"}]}},
+              {bot_name: "小助手", periods: []});
+            must(pend.includes("正在回复") && pend.includes("spin"), pend);
+            console.log("ok");
+        """)
+        self.assertEqual(out.strip(), "ok")
+
+
+if __name__ == "__main__":
+    unittest.main()

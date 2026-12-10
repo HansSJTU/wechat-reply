@@ -5,6 +5,7 @@ Merges, per watched chat:
   data/bot.db                 the bot's replies (native sends never reach WeChat's DB) and the 开启/关闭 state
   data/voice_stt.jsonl        the bot's transcription of each voice while the chat was 开启 (text, steps, optional candidates/meta)
   data/voice_stt_live.json    voices still waiting for or going through that (wxbot/understand.py VOICE_LIVE)
+  data/reply_live.json        a reply being written: its tool steps so far (wxbot/reply_steps.py REPLY_LIVE)
   data/group_decisions.jsonl  the judge's verdict on each burst nobody @-ed the bot in (Decisions API probabilities)
 开启 / 关闭 markers are read back from the command messages, parsed as wxbot/pipeline.py does.
 Stdlib only (config via wxbot/config.py); everything stays on this machine.
@@ -14,10 +15,12 @@ import json
 import os
 import re
 import sqlite3
+import time
 import xml.etree.ElementTree as ET
 
 from wxbot.config import is_group_chat, load_config, switch_words
 from wxbot.paths import DATA
+from wxbot.reply_steps import LIVE_KEEP, REPLY_LIVE
 from wxbot.understand import format_file
 
 VOICE_STT = os.path.join(DATA, "voice_stt.jsonl")
@@ -222,20 +225,35 @@ def live_chain(e) -> dict:
             "steps": steps or [{"name": "排队等转写", "state": "run", "start": e.get("since") or 0, "note": ""}]}
 
 
-def _voice_live() -> dict:
+def _live_file(path) -> dict:
     try:
-        with open(VOICE_LIVE, encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             live = json.load(f)
     except (OSError, ValueError):  # none yet
         return {}
     return {k: v for k, v in live.items() if isinstance(v, dict)} if isinstance(live, dict) else {}
 
 
+def _voice_live() -> dict:
+    return _live_file(VOICE_LIVE)
+
+
+def reply_pending(chat_id: str, bot_sender: str) -> dict | None:
+    """The reply the bot is writing in this chat now, as a 正在回复 item with its steps so far (a running chain);
+    None when there is none, or the bot left one behind (stopped mid-reply) more than LIVE_KEEP ago."""
+    e = _live_file(REPLY_LIVE).get(chat_id)
+    if not e or time.time() - (e.get("at") or 0) > LIVE_KEEP:
+        return None
+    return {"kind": "msg", "time": e.get("since") or e["at"], "type": "text", "sender": bot_sender, "bot": True,
+            "pending": True, "text": "", "progress": {"state": "running", "at": e["at"], "steps": e.get("steps") or []}}
+
+
 def stamp() -> str:
     """Moves whenever a file the chat view shows messages, voices or verdicts from does: the panel asks for it
     every second and reloads the open chat only when it moved."""
     out = []
-    for p in (os.path.join(DATA, "messages.jsonl"), VOICE_STT, VOICE_LIVE, os.path.join(DATA, "group_decisions.jsonl")):
+    for p in (os.path.join(DATA, "messages.jsonl"), VOICE_STT, VOICE_LIVE, REPLY_LIVE,
+              os.path.join(DATA, "group_decisions.jsonl")):
         try:
             st = os.stat(p)
             out.append(f"{st.st_mtime_ns}:{st.st_size}")
@@ -415,13 +433,19 @@ def chat(chat_id: str) -> dict:
                 bi["emoji_desc"] = f"[发送状态未确认] {desc}" if uncertain else desc
             elif uncertain:
                 bi["emoji_desc"] = "[发送状态未确认]"
+            if mm.get("progress"):  # the reply's tool steps (wxbot/reply_steps.py)
+                bi["progress"] = mm["progress"]
             items.append(bi)
         else:
             bi = {"kind": "msg", "time": t, "type": "text", "sender": bot_sender, "bot": True,
                   "text": f"[发送状态未确认] {text}" if mm.get("uncertain") else text}
             if mm.get("uncertain"):
                 bi["uncertain"] = True
+            if mm.get("progress"):
+                bi["progress"] = mm["progress"]
             items.append(bi)
+    if (pend := reply_pending(chat_id, bot_sender)):
+        items.append(pend)
     if switch_row and not any(abs(s["time"] - switch_row[1]) < 5 for s in switches):  # set outside a chat command
         switches.append({"kind": "switch", "time": switch_row[1], "on": bool(switch_row[0]), "by": "（直接设置）"})
     switches.sort(key=lambda s: s["time"])

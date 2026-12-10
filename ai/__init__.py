@@ -75,11 +75,13 @@ def _has_video(input: list) -> bool:
 
 
 def generate(cfg, role: str, instructions: str, input: list, *, tools=(), handlers=None, web_search=None,
-             schema=None, schema_name="result", max_tool_rounds=3, timeout=None, action=None, params=None) -> Result:
+             schema=None, schema_name="result", max_tool_rounds=3, timeout=None, action=None, params=None,
+             trace=None) -> Result:
     """One answer from `role`'s model. web_search: a Responses web_search tool, or None (a provider without
     web search answers without it); schema: a strict JSON schema for the answer; params: the role's settings
     overridden for this call (e.g. {"temperature": 0}). After max_tool_rounds rounds of tool calls, the
-    last round is told not to call any."""
+    last round is told not to call any. trace: told of each model round, model_start() before it and
+    model_done(output items, final) after (wxbot/reply_steps.py shows them in the panel)."""
     m = resolve(cfg, role)
     if params:
         m = dataclasses.replace(m, params={**m.params, **params})
@@ -95,11 +97,16 @@ def generate(cfg, role: str, instructions: str, input: list, *, tools=(), handle
     items, text = [], ""
     for step in range(max_tool_rounds + 1):
         last = step == max_tool_rounds
+        if trace:
+            trace.model_start()
         text, out = adapter.call(m, key, req, timeout, action=action,
                                  tool_choice="none" if last and step and (req.tools or req.web_search) else None)
         items += out
         calls = [i for i in out if i.get("type") == "function_call"]
-        if not calls or last or handlers is None:
+        final = not calls or last or handlers is None
+        if trace:
+            trace.model_done(out, final)
+        if final:
             break
         # Stateless roundtrip: echo back EVERY output item of this turn (reasoning items, web_search_call,
         # function_call) before the outputs. Reasoning models reject a function_call that arrives without

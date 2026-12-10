@@ -18,7 +18,7 @@ import threading
 import zipfile
 from dataclasses import dataclass, field
 
-from . import paths
+from . import paths, reply_steps
 
 PREFIX = "skill-"                      # plugin id = PREFIX + name
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -277,14 +277,20 @@ def tools(cfg, chat: str, resolved=None):
     if lazy:
         specs.append(spec("use_skill", "打开一个技能，读到它的做法（instructions）和附带文件清单。",
                           {"name": {"type": "string", "enum": [sk.name for sk in lazy]}}))
-        handlers["use_skill"] = use_skill
+        handlers["use_skill"] = reply_steps.label(
+            use_skill, lambda a: {"name": by_name[a["name"]].label if a.get("name") in by_name else a.get("name"),
+                                  "tag": "技能", "kind": "skill"},
+            lambda res: f"技能正文 {len(res.get('instructions') or '')} 字")
     if with_files:
         specs.append(spec("read_skill_file", f"读技能附带的一个文本文件，一次最多 {MAX_READ_CHARS} 字；"
                                              "没读完时结果里有 next_offset，要后面的内容就带上它再读。",
                           {"name": {"type": "string", "enum": with_files},
                            "path": {"type": "string", "description": "文件在技能里的路径，如 recipes.md"},
                            "offset": {"type": ["integer", "null"], "description": "从第几个字开始读；从头读传 null"}}))
-        handlers["read_skill_file"] = read_skill_file
+        handlers["read_skill_file"] = reply_steps.label(
+            read_skill_file, lambda a: {"name": f"读 {reply_steps.short(a.get('path'))}", "tag": "技能", "kind": "skill",
+                                        "note": f"{a.get('name')}/{a.get('path')}"},
+            lambda res: f"{len(res.get('content') or '')} 字" + ("，没读完" if res.get("next_offset") else ""))
     return specs, handlers, "\n\n".join(parts)
 
 

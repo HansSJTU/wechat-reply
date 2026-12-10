@@ -21,7 +21,7 @@ import httpx
 
 from ai import usage
 
-from . import bili, sites, sources
+from . import bili, reply_steps, sites, sources
 from .log import log
 
 UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) "
@@ -668,4 +668,7 @@ def tool(urls, cfg=None):
             "parameters": {"type": "object", "additionalProperties": False, "required": ["url"],
                            "properties": {"url": {"type": "string", "description": "聊天里出现的完整网址"}}},
             "strict": True}
-    return spec, read_link
+    return spec, reply_steps.label(
+        read_link, lambda a: {"name": f"读取链接 {(urlsplit(a.get('url') or '').hostname or '').removeprefix('www.')}",
+                              "note": a.get("url") or ""},
+        lambda res: reply_steps.short(res.get("title"), 60) or res.get("partial") or "")

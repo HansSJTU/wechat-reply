@@ -162,11 +162,13 @@ function chainHtml(p) {
   const stale = progStale(p);
   return `<div class="chain">${p.steps.map(s => {
     const took = s.end > s.start ? ` <i>${fmtDur(s.end - s.start)}</i>` : "";  // none recorded: no time shown
-    if (s.state === "ok") return `<span class="st"${s.note ? ` title="${esc(s.note)}"` : ""}><span class="mk">✓</span>${esc(s.name)}${took}</span>`;
-    if (s.state === "bad") return `<span class="st bad" title="${esc(s.note || "")}"><span class="mk">✗</span>${esc(s.name)}${took}</span>`;
-    if (s.state === "skip") return `<span class="st skip" title="${esc(s.note || "")}">${esc(s.name)} · 跳过</span>`;
-    if (stale) return `<span class="st skip">${esc(s.name)} · 中断</span>`;
-    return `<span class="st run"><span class="spin"></span>${esc(s.name)} <i>${tick(s.start)}</i></span>`;
+    // a reply tool's step carries who did it (高德, 技能, 联网…), coloured by its kind (wxbot/reply_steps.py)
+    const name = (s.tag ? `<span class="tg ${esc(s.kind || "")}">${esc(s.tag)}</span>` : "") + esc(s.name);
+    if (s.state === "ok") return `<span class="st"${s.note ? ` title="${esc(s.note)}"` : ""}><span class="mk">✓</span>${name}${took}</span>`;
+    if (s.state === "bad") return `<span class="st bad" title="${esc(s.note || "")}"><span class="mk">✗</span>${name}${took}</span>`;
+    if (s.state === "skip") return `<span class="st skip" title="${esc(s.note || "")}">${name} · 跳过</span>`;
+    if (stale) return `<span class="st skip">${name} · 中断</span>`;
+    return `<span class="st run"${s.note ? ` title="${esc(s.note)}"` : ""}><span class="spin"></span>${name} <i>${tick(s.start)}</i></span>`;
   }).join(`<span class="arr">›</span>`)}</div>`;
 }
 
@@ -174,7 +176,9 @@ function msgHtml(i, c) {
   const right = i.bot || i.self;
   const who = i.bot ? (c.bot_name || "机器人") : i.self ? "本账号（手动）" : i.sender;
   let inner;
-  if (i.type === "voice") {
+  if (i.pending) {  // a reply still being written: its steps so far (panel/chat_view.py reply_pending)
+    inner = `<div class="bub pend">${progStale(i.progress) ? "回复中断" : "正在回复…"}</div>`;
+  } else if (i.type === "voice") {
     const w = Math.min(260, 70 + (i.seconds || 0) * 6);
     // how the bot transcribed it (stt_chain, panel/chat_view.py), then what came out
     inner = `<div class="bub voice" data-key="${esc(i.key)}" style="width:${w}px"><span class="ic">▶</span>${i.seconds || ""}″</div>`

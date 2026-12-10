@@ -23,7 +23,7 @@ import time
 
 from ai import usage
 
-from . import channels, emoji, files, links, llm, maps, sites, skills, stt
+from . import channels, emoji, files, links, llm, maps, reply_steps, sites, skills, stt
 from .config import (chat_emoji_cfg, chat_group_cfg, chat_llm_cfg, chat_members, chat_models_cfg, chat_stt_terms,
                      chat_summary_cfg, chat_timezone, resolve_chat_profiles, switch_words)
 from .log import log
@@ -438,16 +438,18 @@ class Pipeline:
             extra = llm.MEMBERS_HEAD + "\n" + members + ("\n" + extra if extra else "")
         reply_kw = {"tz": chat_timezone(self.cfg, chat, resolved=profiles)}
         guides, tools, handlers = [extra], [], {}
+        # the 正在回复 bubble and the chain of tool calls in the chat view (wxbot/reply_steps.py)
+        steps = reply_steps.ReplySteps(chat)
 
-        def offer(specs, fns, guide):  # tools the reply model may call this time, and how to use them
-            guides.append(guide)
+        def offer(specs, fns, guide, shown=True):  # tools the reply model may call this time, and how to use them
+            guides.append(guide)  # shown: each call is a step in the chat view; internal ones (memory, stickers) aren't
             tools.extend(specs)
-            handlers.update(fns)
+            handlers.update(steps.wrap(fns) if shown else fns)
 
         if self.memory:  # each part is empty unless the chat has memory / proactive on
             allow_write = ((not group) or addressed) and not self.dry_run
             offer(*self.memory.build_tools(chat, allow_write_reminders=allow_write, now=now),
-                  self.memory.tool_instructions(chat, now=now, allow_write_reminders=allow_write))
+                  self.memory.tool_instructions(chat, now=now, allow_write_reminders=allow_write), shown=False)
             reply_kw["context"] = self.memory.memory_data(chat, now=now)
         spec, read_link = links.tool([u for h in history for u in links.find_urls(h["text"])], self.cfg)
         if spec:  # someone shared a link in the window: the model may open it
@@ -462,27 +464,30 @@ class Pipeline:
             reply_kw["max_tool_rounds"] = skills.TOOL_ROUNDS
         e_tools, e_handlers, e_guide, e_ctx, planned = emoji.build_tools(
             chat, self.store, self._emoji_cfg(chat, profiles), live_batch=live, now=now)
-        offer(e_tools, e_handlers, e_guide)
+        offer(e_tools, e_handlers, e_guide, shown=False)
         reply_kw["context"] = "\n\n".join(p for p in (reply_kw.get("context"), e_ctx) if p) or None
         extra = "\n\n".join(g for g in guides if g) or None
-        if tools:
-            reply_kw.update(tools=tools, tool_handlers=handlers)
-        t = time.monotonic()
-        reply_action = "auto" if auto else ("mention" if group else "direct")
-        with usage.scope(feature="reply", action=reply_action, chat=chat):
-            text = llm.reply(lcfg, history, group=group, extra=extra, **reply_kw)
-        stickers = planned if text else []  # [不回] cancels the planned stickers too
-        log(f"[{chat}] llm {time.monotonic() - t:.1f}s -> {text[:80]!r}"
-            + (f" +{len(stickers)} sticker(s)" if stickers else "") + (f" (unprompted, {auto})" if auto else ""))
-        text = emoji.clean_reply(text)
-        # whom a group reply answers (one sender's batch): their next message is a follow-up (_follows_bot)
-        to = senders.pop() if group and len(senders := {ev.get("sender") for ev in live}) == 1 else None
-        if text:
-            self._deliver(chat, text, auto=auto, stickers=stickers, to=to)
-        elif stickers:
-            self._deliver_stickers(chat, stickers, auto=auto, to=to)
-        elif auto:
-            self._record(chat, live, None, "reply model backed out")
+        try:
+            if tools:
+                reply_kw.update(tools=tools, tool_handlers=handlers)
+            t = time.monotonic()
+            reply_action = "auto" if auto else ("mention" if group else "direct")
+            with usage.scope(feature="reply", action=reply_action, chat=chat):
+                text = llm.reply(lcfg, history, group=group, extra=extra, trace=steps, **reply_kw)
+            stickers = planned if text else []  # [不回] cancels the planned stickers too
+            log(f"[{chat}] llm {time.monotonic() - t:.1f}s -> {text[:80]!r}"
+                + (f" +{len(stickers)} sticker(s)" if stickers else "") + (f" (unprompted, {auto})" if auto else ""))
+            text = emoji.clean_reply(text)
+            # whom a group reply answers (one sender's batch): their next message is a follow-up (_follows_bot)
+            to = senders.pop() if group and len(senders := {ev.get("sender") for ev in live}) == 1 else None
+            if text:
+                self._deliver(chat, text, auto=auto, stickers=stickers, to=to, progress=steps.progress())
+            elif stickers:
+                self._deliver_stickers(chat, stickers, auto=auto, to=to, progress=steps.progress())
+            elif auto:
+                self._record(chat, live, None, "reply model backed out")
+        finally:
+            steps.close()
 
     def _emoji_cfg(self, chat, profiles):
         """The chat's [emoji] settings; sending is off where the transport cannot send stickers."""
@@ -769,8 +774,9 @@ class Pipeline:
         if stickers and not uncertain:
             self._deliver_stickers(chat, stickers, auto=auto, memorize=memorize, to=meta.get("to"))
 
-    def _deliver_stickers(self, chat, stickers, auto=None, memorize=True, to=None):
-        """Send stickers (type 47, seedless CGI 175); each is kept in the history as "[表情包] …"."""
+    def _deliver_stickers(self, chat, stickers, auto=None, memorize=True, to=None, progress=None):
+        """Send stickers (type 47, seedless CGI 175); each is kept in the history as "[表情包] …". `progress`
+        (the reply's chain, wxbot/reply_steps.py) goes on the first one sent."""
         for st in stickers:
             desc = emoji.display_text(st)
             if self.dry_run:
@@ -791,7 +797,9 @@ class Pipeline:
                                     emoji_path=st["media_path"] or None, client_msg_id=r["client_msg_id"],
                                     new_msg_id=r.get("new_msg_id"), **({"auto": auto} if auto else {}),
                                     **({"to": to} if to else {}),
+                                    **({"progress": progress} if progress else {}),
                                     **({"uncertain": True} if uncertain else {}))
+            progress = None
             self._memorize(chat, row_id, at, "assistant", desc, is_on=memorize and not uncertain)
             log(f"[{chat}] -> sticker {st['md5'][:8]} {'uncertain' if uncertain else 'sent'} "
                 f"({r.get('new_msg_id') or r['client_msg_id']})")

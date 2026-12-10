@@ -16,7 +16,7 @@ import unicodedata
 
 from ai import usage
 
-from . import docs, sites, sources
+from . import docs, reply_steps, sites, sources
 from .log import log
 
 DEFAULTS = {
@@ -633,4 +633,6 @@ def tool(chat_files, cfg=None):
         },
         "strict": True,
     }
-    return spec, read_file
+    return spec, reply_steps.label(
+        read_file, lambda a: {"name": f"读文件 {reply_steps.short(a.get('name'))}", "note": a.get("name") or ""},
+        lambda res: f"{len(res.get('text') or '')} 字" + ("，已截断" if res.get("truncated") else ""))

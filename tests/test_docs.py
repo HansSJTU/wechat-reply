@@ -836,6 +836,14 @@ class TestWeChatFiles(unittest.TestCase):
         self.assertIn("50000 RMB", seen_calls[0]["read"]["text"])
         want_text = f"[文件] contract.pdf（2 页，{size} B）\n简介：服务合同，总价 5 万元，2026 年底交付。"
         self.assertEqual(st.history(chat_on, 0)[0]["text"], want_text)
+        # the read is a step of the reply's chain, kept on the sent row for the chat view (wxbot/reply_steps.py)
+        end = time.time() + 3.0
+        while not (row := st.db.execute("select meta from messages where chat = ? and role = 'assistant'",
+                                         (chat_on,)).fetchone()) and time.time() < end:
+            time.sleep(0.03)
+        prog = json.loads(row[0])["progress"]
+        self.assertEqual([(s["name"], s["state"]) for s in prog["steps"]], [("读文件 contract.pdf", "ok")])
+        self.assertIn("字", prog["steps"][0]["note"])
 
         # Group chat file updates both messages and memory_raw_docs keeping sender prefix
         chat_grp = "g1@chatroom"
