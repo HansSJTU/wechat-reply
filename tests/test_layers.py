@@ -11,12 +11,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # L0 core · L1 infra · L2 media · L3 readers · L4 features · L5 app · L6 panel. Modules not yet moved into
 # their package are placed by where they are going.
 LAYERS = {
-    "wxbot": 0, "wxbot.core": 0, "wxbot.infra": 1,
-    "wxbot.media": 2,
-    "wxbot.readers": 3, "wxbot.sites": 3, "wxbot.bili": 3, "wxbot.zhihu": 3, "wxbot.weibo": 3, "wxbot.xhs": 3, "wxbot.douban": 3,
-    "wxbot.douyin": 3, "wxbot.toutiao": 3, "wxbot.tencent_news": 3,
-    "wxbot.links": 4, "wxbot.files": 4, "wxbot.emoji": 4, "wxbot.memory": 4, "wxbot.skills": 4,
-    "wxbot.maps": 4, "wxbot.plugins": 4, "wxbot.sources": 4,
+    "wxbot": 0, "wxbot.core": 0, "wxbot.infra": 1, "wxbot.media": 2, "wxbot.readers": 3, "wxbot.features": 4,
+    "wxbot.files": 4, "wxbot.emoji": 4, "wxbot.memory": 4, "wxbot.skills": 4, "wxbot.maps": 4, "wxbot.plugins": 4,
+    "wxbot.sources": 4,
     "wxbot.main": 5, "wxbot.pipeline": 5, "wxbot.scheduler": 5, "wxbot.understand": 5, "wxbot.prompts": 5,
     "wxbot.housekeeping": 5, "wxbot.bootstrap": 5,
     "wxbot.transport": 2.5,  # beside the stack: uses L0–L2, used from L3 up
@@ -27,7 +24,7 @@ LAYERS = {
 # step that ends it lands.
 ALLOWED = {
     # app assembly: main loads the transport and the bot's parts only for the command it runs
-    "wxbot.main -> wxbot.bili (lazy)", "wxbot.main -> wxbot.core.config (lazy)",
+    "wxbot.main -> wxbot.readers.bili (lazy)", "wxbot.main -> wxbot.core.config (lazy)",
     "wxbot.main -> wxbot.core.store (lazy)", "wxbot.main -> wxbot.files (lazy)",
     "wxbot.main -> wxbot.housekeeping (lazy)", "wxbot.main -> wxbot.infra.reply_steps (lazy)",
     "wxbot.main -> wxbot.memory (lazy)", "wxbot.main -> wxbot.pipeline (lazy)",
@@ -41,11 +38,6 @@ ALLOWED = {
     "wxbot.transport -> wxbot.transport.agent_wechat.transport (lazy)",
     "wxbot.transport -> wxbot.transport.local.source (lazy)",
     "wxbot.transport -> wxbot.transport.local.transport (lazy)",
-    # step 3 (readers/): the generic article reader (links.extract / _body) moves down to readers/web
-    "wxbot.douban -> wxbot.links (lazy)", "wxbot.douban -> wxbot.links (up)",
-    "wxbot.toutiao -> wxbot.links (lazy)", "wxbot.toutiao -> wxbot.links (up)",
-    "wxbot.weibo -> wxbot.links (lazy)", "wxbot.weibo -> wxbot.links (up)",
-    "wxbot.zhihu -> wxbot.links (lazy)", "wxbot.zhihu -> wxbot.links (up)",
     # step 4 (schema): config stops importing what it validates; the transport takes its settings as data
     "wxbot.core.config -> wxbot.plugins (lazy)", "wxbot.core.config -> wxbot.plugins (up)",
     "wxbot.core.config -> wxbot.media.emoticons (lazy)", "wxbot.core.config -> wxbot.media.emoticons (up)",
@@ -53,7 +45,7 @@ ALLOWED = {
     "wxbot.transport.agent_wechat.cli -> wxbot.core.config (lazy)",
     "wxbot.transport.agent_wechat.stickers -> wxbot.core.config (lazy)",
     # step 5 (slices): a reader asks the settings registry whether it is on, not the 系统插件 table
-    "wxbot.bili -> wxbot.sources (lazy)", "wxbot.bili -> wxbot.sources (up)",
+    "wxbot.readers.bili -> wxbot.sources (lazy)", "wxbot.readers.bili -> wxbot.sources (up)",
     "wxbot.sources -> wxbot.maps (lazy)",
 }
 

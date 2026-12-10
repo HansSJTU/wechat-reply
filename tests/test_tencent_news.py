@@ -7,8 +7,9 @@ from unittest.mock import patch
 
 from helpers import JPEG_BYTES
 
-from wxbot import links, tencent_news
+from wxbot.features import links
 from wxbot.infra import markup, net, runtime
+from wxbot.readers import tencent_news
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 ARTICLE_RAIN_HTML = open(os.path.join(FIXTURES, "tencent_news_article_rain.html"), encoding="utf-8").read()
@@ -67,7 +68,7 @@ class TestTencentNewsParsingAndExtraction(unittest.TestCase):
 
     def test_extract_rain_article(self):
         url = "https://news.qq.com/rain/a/20261201A04LQM00"
-        res = tencent_news.extract_rain(url, ARTICLE_RAIN_HTML)
+        res = tencent_news.extract(url, ARTICLE_RAIN_HTML)
         self.assertEqual(res["url"], url)
         self.assertEqual(res["title"], "C919距离用上国产发动机，又近了一步")
         self.assertEqual(res["source"], "腾讯新闻：观察者网")
@@ -84,7 +85,7 @@ class TestTencentNewsParsingAndExtraction(unittest.TestCase):
 
     def test_extract_rain_topic(self):
         url = "https://news.qq.com/rain/a/UTR2026113031376300"
-        res = tencent_news.extract_rain(url, TOPIC_RAIN_HTML)
+        res = tencent_news.extract(url, TOPIC_RAIN_HTML)
         self.assertEqual(res["url"], url)
         self.assertEqual(res["title"], "金正恩对中国进行国事访问")
         self.assertEqual(res["source"], "腾讯新闻专题")
@@ -95,7 +96,7 @@ class TestTencentNewsParsingAndExtraction(unittest.TestCase):
 
     def test_extract_rain_video(self):
         url = "https://news.qq.com/rain/a/20261201V05OLU00"
-        res = tencent_news.extract_rain(url, VIDEO_RAIN_HTML)
+        res = tencent_news.extract(url, VIDEO_RAIN_HTML)
         self.assertEqual(res["url"], url)
         self.assertEqual(res["title"], "甘肃一保护区拍到雪豹一家三口：成年雪豹缓步走在碎石坡上 两只幼豹来回奔跑")
         self.assertEqual(res["source"], "腾讯新闻视频：新京报我们视频")
@@ -107,9 +108,9 @@ class TestTencentNewsParsingAndExtraction(unittest.TestCase):
 
     def test_deleted_and_404_errors(self):
         with self.assertRaisesRegex(RuntimeError, "不存在或已被删除"):
-            tencent_news.extract_rain("https://news.qq.com/rain/a/20261122A0000000", _rain_html({"cms_id": "20261122A0000000", "isDeleted": 1}))
+            tencent_news.extract("https://news.qq.com/rain/a/20261122A0000000", _rain_html({"cms_id": "20261122A0000000", "isDeleted": 1}))
         with self.assertRaisesRegex(RuntimeError, "不存在或已被删除"):
-            tencent_news.extract_rain("https://h5.news.qq.com/static/babyhome.htm", "<title>404 您访问的页面找不到了_腾讯网</title>")
+            tencent_news.extract("https://h5.news.qq.com/static/babyhome.htm", "<title>404 您访问的页面找不到了_腾讯网</title>")
         self.assertEqual(markup.ld_json('<script type="application/ld+json">{bad</script><script type="application/ld+json">{"@type":"NewsArticle"}</script>'),
                          {"@type": "NewsArticle"})
         self.assertEqual(markup.ld_json("<html></html>"), {})

@@ -424,7 +424,8 @@ class SourceQrEndpointsTest(unittest.TestCase):
         from urllib.parse import unquote
 
         from ai import keys
-        from wxbot import bili, sources, weibo
+        from wxbot import sources
+        from wxbot.readers import bili, weibo
 
         runtime.set_store(self.st)
         self.addCleanup(runtime.set_store, None)

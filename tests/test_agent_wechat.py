@@ -20,6 +20,7 @@ from wxbot import transport
 from wxbot.core import config as wxcfg
 from wxbot.core.store import Store
 from wxbot.infra import runtime
+from wxbot.media import emoticons, videos
 from wxbot.transport import NotReady
 from wxbot.transport import agent_wechat as aw
 from wxbot.transport.agent_wechat import cli as aw_cli
@@ -29,8 +30,6 @@ from wxbot.transport.agent_wechat import messages as aw_messages
 from wxbot.transport.agent_wechat import send as aw_send
 from wxbot.transport.agent_wechat import transport as aw_transport
 from wxbot.transport.base import KINDS
-from wxbot.media import emoticons
-from wxbot.media import videos
 
 A = "acc1"
 ME = "wxid_bot"
@@ -1274,8 +1273,8 @@ class TestParityAndStickers(Base):
         self.assertEqual((ev2["image_format"], ev2["image_is_thumbnail"]), ("jpg", False))
 
     def test_chat_video_duration_writeback_and_content_hash_cache(self):
-        from wxbot.readers import channels
         from wxbot.pipeline import Pipeline
+        from wxbot.readers import channels
 
         runtime.MEDIA.clear()
         t = self.make(base_routes({
@@ -1342,8 +1341,8 @@ class TestParityAndStickers(Base):
         self.assertEqual((svk.call_count, got_v), (3, ["s1", "s2", "s3"]))
 
     def test_file_content_hash_cache_dedup(self):
-        from wxbot.media import docs
         from wxbot import files
+        from wxbot.media import docs
 
         files._files.clear()
         payload = "合同内容：2026年交付。".encode("utf-8")

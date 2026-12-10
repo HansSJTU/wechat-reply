@@ -13,12 +13,11 @@ returns SSR HTML containing `window.__INITIAL_STATE__`:
 import re
 from urllib.parse import urlsplit
 
+from ..infra import markup, net, runtime, textutil
+from ..infra.markup import meta
+from ..infra.net import UA_IOS, https
+from ..media import images, videos
 from . import sites
-from .infra import markup, net, runtime, textutil
-from .infra.markup import meta
-from .infra.net import UA_IOS, https
-from .media import images
-from .media import videos
 
 XHS_HOSTS = ("xiaohongshu.com", "rednote.com", "xhslink.com")
 _NOTE_ID_RE = re.compile(r"/(?:discovery/item|explore)/([0-9a-zA-Z]+)")
@@ -220,7 +219,7 @@ def summarize_video_note(chat: str, local_id, res: dict, cfg=None, steps=runtime
 
 
 READER = sites.Reader(
-    "xhs", __name__, XHS_HOSTS, UA_IOS,
+    "xhs", __name__, XHS_HOSTS, UA_IOS, parser="extract",
     tool_fields=lambda d: {"note_type": d.get("note_type") or "normal"},
     post=sites.Post("这条小红书笔记", has_video=lambda d: d.get("note_type") == "video" and bool(d.get("video_urls")),
                     summarize_video=summarize_video_note),

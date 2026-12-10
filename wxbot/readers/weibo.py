@@ -24,13 +24,12 @@ from urllib.parse import parse_qs, urlsplit
 
 from ai import keys
 
-from . import sites
-from .core.log import log
-from .infra import markup, net, runtime, textutil, weblogin
-from .infra.net import UA_DESKTOP, UA_IOS, https
-from .infra.textutil import BEIJING
-from .media import images
-from .media import videos
+from ..core.log import log
+from ..infra import markup, net, runtime, textutil, weblogin
+from ..infra.net import UA_DESKTOP, UA_IOS, https
+from ..infra.textutil import BEIJING
+from ..media import images, videos
+from . import sites, web
 
 WEIBO_COOKIE_HOSTS = ("weibo.com", "weibo.cn")
 WEIBO_SHORT_HOSTS = ("t.cn",)  # Sina's general shortener: resolved to where it leads, not owned by 微博
@@ -364,7 +363,6 @@ def _extract_video(st: dict) -> tuple[list[str], int]:
 
 
 def _fetch_article(oid: str, url: str, s: dict) -> dict:
-    from . import links
 
     timeout = float(s["timeout_seconds"])
     oid = _strip_oid_prefix(oid)
@@ -417,7 +415,7 @@ def _fetch_article(oid: str, url: str, s: dict) -> dict:
     title = ""
     if (m := re.search(r"(?is)<title[^>]*>(.*?)</title>", page)):
         title = htmlmod.unescape(m.group(1)).strip()
-    body = links._body(page)
+    body = web.article_text(page)
     if not body:
         raise RuntimeError("未能解析微博文章正文")
     return {
@@ -670,7 +668,7 @@ def _weapp_url(path_low: str, qs: dict) -> str:
 
 
 READER = sites.Reader(
-    "weibo", __name__, WEIBO_COOKIE_HOSTS, UA_IOS, short_hosts=WEIBO_SHORT_HOSTS, requests=6,
+    "weibo", __name__, WEIBO_COOKIE_HOSTS, UA_IOS, fetcher="fetch", short_hosts=WEIBO_SHORT_HOSTS, requests=6,
     post=sites.Post("这条微博", applies=lambda d: d.get("kind") == "status" and bool(d.get("image_urls") or d.get("video_urls")),
                     has_video=lambda d: bool(d.get("video_urls")), summarize_video=summarize_video_post),
     weapp=sites.WeApp(_weapp_url, appids=("wx9074de28009e1111",), names=("微博",)),

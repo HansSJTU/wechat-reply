@@ -14,14 +14,15 @@ import ai
 from ai import usage
 from panel import agent_panel, usage_stats
 from panel import server as panel_server
-from wxbot import links, prompts
+from wxbot import prompts
 from wxbot.core.config import chat_llm_cfg
 from wxbot.core.store import Store
+from wxbot.features import links
+from wxbot.media import videos
 from wxbot.memory import MemoryManager
 from wxbot.plugins import news as news_plugin
 from wxbot.plugins import weather as weather_plugin
 from wxbot.scheduler import ProactiveScheduler
-from wxbot.media import videos
 
 TZ_SH = ZoneInfo("Asia/Shanghai")
 

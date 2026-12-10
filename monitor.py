@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.11"
 # dependencies = ["cryptography", "zstandard", "pilk", "httpx", "frida==17.26.3",
-#                 "trafilatura",  # article text of shared links (wxbot/links.py)
+#                 "trafilatura",  # article text of shared links (wxbot/features/links.py)
 #                 "pypdf",  # PDF text extraction (wxbot/docs.py)
 #                 "lunar_python", "cronsim",  # lunar calendar, cron reminders
 #                 "feedparser", "PyJWT",  # news RSS, QWeather auth

@@ -66,7 +66,7 @@ def _messages() -> list[dict]:
         return list(_MESSAGES[1])
 
 
-BRIEF = re.compile(r"\n简介(?:（[^）]*）)?：([^\n]+)")  # appended by wxbot/links.py
+BRIEF = re.compile(r"\n简介(?:（[^）]*）)?：([^\n]+)")  # appended by wxbot/features/links.py
 
 def _db():
     p = os.path.join(DATA, "bot.db")

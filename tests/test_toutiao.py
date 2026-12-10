@@ -6,8 +6,9 @@ from unittest.mock import patch
 
 from helpers import JPEG_BYTES
 
-from wxbot import links, toutiao
+from wxbot.features import links
 from wxbot.infra import net, runtime
+from wxbot.readers import toutiao
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 ARTICLE_INFO_JSON = open(os.path.join(FIXTURES, "toutiao_article_info.json"), encoding="utf-8").read()

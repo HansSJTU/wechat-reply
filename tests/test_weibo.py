@@ -12,9 +12,10 @@ from helpers import JPEG_BYTES, MP4_BYTES, isolate_keys, temp_store
 from test_weblogin import FakeLoginProc, wait_active_done
 
 from ai import keys
-from wxbot import links, weibo
+from wxbot.features import links
 from wxbot.infra import net, runtime, weblogin
 from wxbot.media import videos
+from wxbot.readers import weibo
 
 GEN_VISITOR_BODY = (
     'window.visitor_gray_callback && visitor_gray_callback('

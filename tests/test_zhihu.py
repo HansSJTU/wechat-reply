@@ -8,8 +8,9 @@ from helpers import JPEG_BYTES, isolate_keys
 from test_weblogin import FakeLoginProc, wait_active_done
 
 from ai import keys
-from wxbot import links, zhihu
+from wxbot.features import links
 from wxbot.infra import net, runtime, weblogin
+from wxbot.readers import web, zhihu
 from wxbot.transport.local.source import Source
 from wxbot.understand import understand
 
@@ -227,7 +228,7 @@ class TestZhihu(unittest.TestCase):
         page = ('<html><head><meta property="og:title" content="机器学习专栏">'
                 '<meta property="og:description" content="一个关于机器学习的知乎专栏。"></head><body></body></html>')
         url = "https://www.zhihu.com/column/c_123"
-        with patch.object(links, "_get", return_value=(url, "text/html", page)):
+        with patch.object(web, "get_page", return_value=(url, "text/html", page)):
             res = links.fetch(url)
         self.assertEqual(res["title"], "机器学习专栏")
         self.assertNotIn("error", res)

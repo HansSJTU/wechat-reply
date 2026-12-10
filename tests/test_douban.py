@@ -5,8 +5,9 @@ import os
 import unittest
 from unittest.mock import patch
 
-from wxbot import douban, links
+from wxbot.features import links
 from wxbot.infra import net
+from wxbot.readers import douban
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 MOVIE_JSON = open(os.path.join(FIXTURES, "douban_movie_rexxar.json"), encoding="utf-8").read()

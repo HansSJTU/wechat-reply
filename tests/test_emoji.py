@@ -23,13 +23,13 @@ from wxbot import emoji
 from wxbot.core import config as wxcfg
 from wxbot.core.paths import ROOT
 from wxbot.core.pb import field, parse
+from wxbot.media import emoticons
 from wxbot.pipeline import Pipeline
 from wxbot.transport import NotReady
 from wxbot.transport.local import emoticon
 from wxbot.transport.local.sender import NativeSender
 from wxbot.transport.local.source import Source
 from wxbot.understand import understand
-from wxbot.media import emoticons
 
 PNG_1X1 = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="

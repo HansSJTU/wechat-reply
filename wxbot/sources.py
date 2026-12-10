@@ -13,8 +13,8 @@ from urllib.parse import urlsplit
 
 from ai import keys
 
-from . import bili, douban, douyin, sites, tencent_news, toutiao, weibo, xhs, zhihu
 from .infra import net, runtime
+from .readers import bili, douban, douyin, sites, tencent_news, toutiao, weibo, xhs, zhihu
 
 CHECK_KEY = "source_check:"     # + id: the last login check from the panel {ok, detail, at}
 

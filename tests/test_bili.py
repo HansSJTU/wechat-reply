@@ -15,11 +15,13 @@ from fake_http import StreamResponse
 from helpers import MP4_BYTES, isolate_keys, temp_store
 
 from ai import keys
-from wxbot import bili, links, sources
+from wxbot import sources
+from wxbot.features import links
 from wxbot.infra import net, runtime
+from wxbot.media import videos
+from wxbot.readers import bili
 from wxbot.transport.local.source import Source
 from wxbot.understand import understand
-from wxbot.media import videos
 
 VIEW_LONG_NO_EMBED_SUBS = {
     "code": 0,

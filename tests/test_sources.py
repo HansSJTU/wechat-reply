@@ -9,10 +9,12 @@ from helpers import isolate_keys, run_ui_js, temp_store
 
 from ai import keys
 from panel import agent_panel
-from wxbot import bili, links, sources, zhihu
+from wxbot import sources
 from wxbot.core.paths import ROOT
+from wxbot.features import links
 from wxbot.infra import net, runtime
 from wxbot.media import videos
+from wxbot.readers import bili, web, zhihu
 
 ZC0 = '2|1:0|10:1700000000|4:z_c0|92:Mi4xQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=|abcdef0123'  # base64 with `=`
 
@@ -49,7 +51,7 @@ class TestSources(unittest.TestCase):
         self.assertFalse(sources.get("finder").enabled({"channels": {"finder_enabled": False}}))
         self.assertTrue(sources.get("video").enabled({"channels": {"finder_enabled": False}}))
         with patch.object(links, "_platform_fetch", side_effect=AssertionError), \
-             patch.object(links, "_get", side_effect=AssertionError):
+             patch.object(web, "get_page", side_effect=AssertionError):
             self.assertIn("已在「媒体与内容」里关闭", links.fetch("https://www.zhihu.com/question/42", off)["error"])
         # a t.cn link that lands on 知乎 is stopped there, and nothing is cached or blamed on 微博
         with patch.object(net, "resolve_url", return_value="https://www.zhihu.com/question/7"), \

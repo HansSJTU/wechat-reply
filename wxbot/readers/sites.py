@@ -10,9 +10,9 @@ from urllib.parse import urlsplit
 
 from ai import usage
 
-from .core.log import log
-from .infra import net, runtime
-from .media import videos
+from ..core.log import log
+from ..infra import net, runtime
+from ..media import videos
 
 # ---- [links] settings -------------------------------------------------------------
 DEFAULTS = {"enabled": True, "max_chars": 6000, "timeout_seconds": 15, "max_bytes": 8_000_000,
@@ -124,6 +124,36 @@ def needs_image_summary(res: dict, site: str, settings: dict, prefix: str, lengt
     return limit <= 0 or length(res.get("text") or "") < limit
 
 
+class Describe:
+    """One message's links being given their 简介 (features/links.describe): the models and settings, the
+    step chain the chat view shows, and why a link got no 简介. A reader's media_summary works with it."""
+
+    def __init__(self, llm_cfg: dict, cfg, *, chat: str = "", local_id=None, allow_video: bool = True,
+                 steps=runtime.NO_STEPS):
+        self.llm_cfg, self.cfg, self.chat, self.local_id = llm_cfg, cfg, chat, local_id
+        self.allow_video, self.steps = allow_video, steps
+        self.notes: list[str] = []      # why a link got no 简介
+        self.failures: list[str] = []   # errors
+
+    def note(self, why: str) -> None:
+        self.notes.append(why)
+
+    def attempt(self, kind: str, u: str, fn):
+        """fn(), or None when it was skipped (a video over a cap) or failed — the step says which.
+        kind: 视频 / 看图."""
+        try:
+            return fn()
+        except runtime.Skipped as e:
+            log(f"links: {kind}总结 of {u[:60]} skipped: {e}")
+            self.notes.append(f"视频没有处理：{e}")
+            self.steps.skip(self.notes[-1])
+        except Exception as e:
+            log(f"links: {kind}总结 of {u[:60]} failed: {type(e).__name__}: {e}")
+            self.failures.append(f"{kind}总结失败：{e}"[:200])
+            self.steps.fail(self.failures[-1])
+        return None
+
+
 class Post(NamedTuple):
     """A site whose posts' 简介 can come from their video or images (links.describe & read_link).
     Its module defines needs_image_summary, summarize_images, body_length, SHORT_CAPTION and media_keys."""
@@ -132,10 +162,62 @@ class Post(NamedTuple):
     has_video: Callable[[dict], bool] = lambda d: False
     summarize_video: Callable | None = None          # (chat, local_id, res, cfg, steps=) -> (简介, mp4 path)
 
+    def media_summary(self, reader: "Reader", u: str, res: dict, job: Describe):
+        """(简介, video path) from the post's video, else from its images; ('', None) when its words are too
+        few for a text 简介; None: the text gets one."""
+        mod, video = reader.mod, self.has_video(res[reader.id])
+        tried = False  # the video or images were tried and failed / skipped: no "caption too short" on top
+        if job.allow_video and video:
+            r = job.attempt("视频", u, lambda: self.summarize_video(job.chat, job.local_id, res, job.cfg, steps=job.steps))
+            if r and r[0]:
+                return r
+            tried = r is None
+        if mod.needs_image_summary(res, job.cfg):
+            job.steps.start("看图总结")
+            text = job.attempt("看图", u, lambda: mod.summarize_images(job.llm_cfg, res, job.cfg))
+            if text:
+                return text, None
+            if text == "":  # no error, but nothing to look at: every image failed, too big or an unknown format
+                job.note("图片没能看到（下载失败、太大或格式不支持）")
+                job.steps.skip(job.notes[-1])
+            tried = True  # failed or empty: the step already says why
+        # the caption is only #tags or a few words: a text-only 简介 would be made up from the title and tags
+        if mod.body_length(res.get("text") or "") < mod.SHORT_CAPTION:
+            if not tried:
+                job.note(f"配文太短，内容在{'视频' if video else '图片'}里，没能看到")
+            return "", None
+        return None
+
+    def read_link_view(self, reader: "Reader", res: dict, post: dict, cfg, target: str) -> None:
+        """read_link's answer for a post: its image count and video length, the 简介 of its images or video
+        when ready, else a note on why the model should not guess from the title."""
+        mod, what = reader.mod, self.what
+        if post.get("image_urls"):
+            res["image_count"] = len(post["image_urls"])
+        if post.get("video_duration"):
+            res["video_duration"] = post["video_duration"]
+        is_video = res.get("note_type") == "video" or self.has_video(post)
+        hit, busy = media_state(mod.media_keys({**res, "url": res.get("url") or target}), cfg)
+        if hit:
+            res["video_summary" if hit["kind"] == "video" else "image_summary"] = hit["summary"]
+        elif busy and mod.body_length(res.get("text") or "") >= mod.SHORT_CAPTION:
+            res["partial"] = (f"{what}的{'视频' if busy == 'video' else '图片'}还在后台解析中，"
+                              "正文已经在这里，可以先按正文聊；图里的内容还看不到，别猜")
+        elif busy:
+            res["partial"] = (f"{what}的{'视频' if busy == 'video' else '图片'}还在后台解析中，马上就好；"
+                              "别凭标题和标签猜，可以跟对方说正在看、稍等片刻再问")
+        elif ((post.get("image_urls") or post.get("video_urls")) and not res.get("error")
+              and not res.get("partial")  # fetch()'s own note (meta-only page) is the more accurate one
+              and mod.body_length(res.get("text") or "") < mod.SHORT_CAPTION):
+            res["partial"] = (f"{what}的配文很短或只有 #标签，内容在{'视频' if is_video else '图片'}里，暂时没看到；"
+                              "别凭标题和标签猜，照实说没看到具体内容")
+
 
 class Reader(NamedTuple):
-    """Self-description of a site reader module, attached to its Source in sources.SOURCES.
-    `module` provides optional `parse_url`, `extract`, `fetch` (looked up via `mod` so tests can patch them)."""
+    """Self-description of a site reader module, attached to its Source in sources.SOURCES. The module's
+    functions are named here and looked up when called (via `mod`, so tests can patch them): `parse_url`
+    (optional: which links it reads), `fetcher` (reads a link itself), `parser` (parses a page the generic
+    reader fetched)."""
     id: str
     module: str
     hosts: tuple[str, ...]                            # domains owned by this source (used by sources.for_url)
@@ -148,10 +230,20 @@ class Reader(NamedTuple):
     tool_fields: Callable[[dict], dict] | None = None # res[id] -> extra keys for read_link
     post: Post | None = None
     weapp: WeApp | None = None
+    fetcher: str = ""                                 # (url, cfg) -> result: the site reads its links itself
+    parser: str = ""                                  # (url, page) -> result for a page the generic reader got
+    media_summary: Callable | None = None             # (url, res, Describe) -> like Post.media_summary
+    after_fetch: Callable[[dict], str] | None = None  # res -> an error to record for the source ("" none)
+    summary_prompt: Callable[[dict], tuple[str, int] | None] | None = None  # res -> (prompt, max chars)
+    read_link: Callable[[dict, dict, object], None] | None = None  # (answer, res[id], cfg): fill read_link's answer
 
     @property
     def mod(self) -> ModuleType:
         return sys.modules[self.module]
+
+    def fn(self, role: str) -> Callable:
+        """The module's function named by `role` ("fetcher" / "parser")."""
+        return getattr(self.mod, getattr(self, role))
 
     @property
     def waits(self) -> bool:
@@ -167,6 +259,24 @@ class Reader(NamedTuple):
     def recognizes(self, url: str) -> bool:
         fn = getattr(self.mod, "parse_url", None)
         return fn is None or fn(url) is not None
+
+    def media(self, u: str, res: dict, job: Describe):
+        """(简介, video path) from this site's media for a fetched `res`; ('', None): nothing worth a 简介;
+        None: no media 简介, so the text gets one."""
+        if self.media_summary:
+            return self.media_summary(u, res, job)
+        if self.post and self.post.applies(res[self.id]):
+            return self.post.media_summary(self, u, res, job)
+        return None
+
+    def read_link_view(self, res: dict, data: dict, cfg, target: str) -> None:
+        """read_link's answer (`res`) completed with what this site knows about its post (`data` = res[id])."""
+        if self.tool_fields:
+            res.update(self.tool_fields(data))
+        if self.read_link:
+            self.read_link(res, data, cfg)
+        if self.post:
+            self.post.read_link_view(self, res, data, cfg, target)
 
     def page_has_media(self, data: dict) -> bool:
         return self.has_media(data) if self.has_media else bool(self.post and (data.get("image_urls") or data.get("video_urls")))

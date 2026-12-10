@@ -1,6 +1,6 @@
 # wxbot 架构重构方案（2026-12-10）
 
-> 修订：已并入 2026-12-10 三轮讨论定下的决定，见第 5 节。第 1、2 步已完成，实际落地情况见第 6 节。
+> 修订：已并入 2026-12-10 三轮讨论定下的决定，见第 5 节。第 1–3 步已完成，实际落地情况见第 6 节。
 
 ## 1. 现状：病根在哪
 
@@ -96,10 +96,10 @@ wxbot/
                lunar.py cron.py pb.py
   infra/       net.py markup.py textutil.py runtime.py llm.py reply_steps.py weblogin.py web_login.m
   media/       videos.py images.py emoticons.py docs.py stt.py
-  readers/     __init__.py(Reader 协议 + Post 默认实现 + 注册表)  web.py  bili/  zhihu.py  weibo.py
+  readers/     sites.py(Reader / Post / Describe + 站点设置)  web.py  bili.py  zhihu.py  weibo.py
                xhs.py  douban.py  douyin.py  toutiao.py  tencent_news.py  channels.py(视频号)
   features/    __init__.py(ChatAttachable / ToolProvider / Pusher + 注册表)
-               content.py(现 links 的编排部分)  files.py  emoji.py  memory.py  skills.py
+               links.py(读链接的编排：预读、简介、read_link)  files.py  emoji.py  memory.py  skills.py
                maps/(amap.py google.py common.py)  news.py  weather.py  market.py  path.py
   app/         bootstrap.py main.py pipeline.py scheduler.py understand.py prompts.py housekeeping.py
   transport/   (结构不变)
@@ -114,7 +114,7 @@ wxbot/
 | 现在 | 拆成 | 说明 |
 |---|---|---|
 | `sites.py` | `infra/net.py` + `infra/markup.py` + `infra/textutil.py` + `infra/runtime.py` + `media/images.py`（看图）+ `readers/__init__.py`（Reader / Post） | 编排部分移到上层，`sites` 这个名字不再保留 |
-| `links.py` | `infra/net.py`（`_request`、`resolve_url`、`get_bytes`、`_public`、cookie）+ `readers/web.py`（通用文章抽取：`extract`、`_body`、公众号）+ `features/content.py`（fetch / describe / read_link 编排） | `net` 的 UA 不再反查 `sources`，改由各 Reader 把 `host → ua` 登记进 `net` 的注册表 |
+| `links.py` | `infra/net.py`（`_request`、`resolve_url`、`get_bytes`、`_public`、cookie）+ `readers/web.py`（通用文章抽取：`extract`、`article_text`、公众号）+ `features/links.py`（fetch / describe / read_link 编排） | `net` 的 UA 不再反查 `sources`，改由各 Reader 把 `host → ua` 登记进 `net` 的注册表 |
 | `channels.py` | `media/videos.py`（压缩、视频模型、内容缓存、聊天视频）+ `readers/channels.py`（视频号卡片） | 聊天视频走 `media/videos` 加 transport 提供的下载函数，不再算到视频号头上 |
 | `llm.py` | `infra/llm.py`（通用单轮调用）+ `app/prompts.py`（回复、裁判、群聊总结） | 见 2.1 的归属表 |
 | `emoji.py` | `media/emoticons.py`（文件、校验、打标）+ `features/emoji.py`（挑选、冷却、`send_sticker` 工具） | transport 只依赖前者 |
@@ -357,4 +357,31 @@ wxbot/
 **工具上的一个教训**
 
 拆分脚本最初用一张全局表记录「哪个名字搬去了哪里」。第 2 步同时拆 `channels` 和 `sites`，两边都有 `settings` 和 `summarize_video`，后处理的覆盖了先处理的，把 `channels` 里的引用错指到了 `sites`。测试当场抓到。我把工作区恢复到第 1 步的提交，改成按来源文件分别解析后重做。第 1 步没有同名情况，不受影响。
+
+### 第 3 步（2026-12-10，同一分支）
+
+**做了什么**
+
+- 8 个站点模块（bili、zhihu、weibo、xhs、douban、douyin、toutiao、tencent_news）搬进 `readers/`。原来的 `sites.py` 也搬进来，作为站点共用的部分。
+- `links.py` 拆成两半：
+  - `readers/web.py`（L3）：普通网页和公众号文章的读取与正文抽取。原来的 `_get`、`_body` 改成公开的 `get_page`、`article_text`，站点读不懂页面时退回调用后者。
+  - `features/links.py`（L4）：预读、简介、`read_link` 工具，以及「先问站点、再按普通网页读」的分派。
+- 站点分派改成显式声明：Reader 上的 `fetcher="fetch"`、`parser="extract"` 写明用模块里哪个函数，调用时再按名字取，测试的 `patch.object(zhihu, "fetch")` 照样生效。原来靠「模块里有没有叫 `extract` 的函数」隐式分派，腾讯新闻只好把函数叫 `extract_rain` 来躲开，现在改回了 `extract`。
+- `links` 里的站点特判全部改成 Reader 钩子，`features/links.py` 不再 import 任何具体站点：
+  - `media_summary`：B 站的「字幕 → 短视频 → 长视频不下载」。
+  - `after_fetch`：B 站 Cookie 失效检测，并立即触发续期。
+  - `summary_prompt`：知乎问题改用问答 Prompt，上限 300 字（Prompt 也搬进了 `zhihu.py`）。
+  - `read_link`：B 站视频在 `read_link` 回答里的字段和提示。
+- `Post` 有了默认的 `media_summary` 和 `read_link_view`：「先试视频、再试看图、配文太短不写文字简介」和图文贴的 `read_link` 提示都在这里，5 个图文站点只填声明。原来 `describe` 里共享的 `notes` / `failures` / `attempt` 闭包，改成显式的 `sites.Describe` 对象传给钩子。
+- 效果：
+  - `describe` 从约 140 行降到约 60 行。
+  - 白名单里第 3 步的条目全部删掉，爬虫和 `links` 之间的环消失。
+  - 剩下两个小环：`bili ↔ sources`（第 5 步）和 `config` 那组（第 4 步）。
+  - 延迟 import 降到 39 处。
+- 560 个测试全过，`ruff` 全过。
+
+**和原计划不同的命名**
+
+- 站点共用的 `Reader` / `Post` / 设置没有放进 `readers/__init__.py`，而是 `readers/sites.py`。原因有两个：一是站点模块从自己所在包的 `__init__` 里 import 并不顺手；二是模块不改名，各站点原有的 `sites.X` 写法都不用动。`base` 这个名字有 31 处局部变量，也排除了。
+- 编排部分叫 `features/links.py`，不叫 `content.py`：`content` 有 19 处局部变量，而且 `links` 这个名字原本就是它的。
 

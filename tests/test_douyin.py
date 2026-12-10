@@ -7,8 +7,9 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import quote
 
-from wxbot import douyin, links
+from wxbot.features import links
 from wxbot.infra import net
+from wxbot.readers import douyin
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 VIDEO_HTML = open(os.path.join(FIXTURES, "douyin_video_router.html"), encoding="utf-8").read()

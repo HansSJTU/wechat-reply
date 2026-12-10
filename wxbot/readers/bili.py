@@ -30,11 +30,11 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from ai import keys, usage
 
+from ..core.log import log
+from ..infra import llm, markup, net, runtime, textutil
+from ..infra.net import UA_DESKTOP, UA_IOS, https
+from ..media import videos
 from . import sites
-from .core.log import log
-from .infra import llm, markup, net, runtime, textutil
-from .infra.net import UA_DESKTOP, UA_IOS, https
-from .media import videos
 
 BILI_COOKIE_HOSTS = ("bilibili.com",)
 BILI_SHORT_HOSTS = ("b23.tv", "bili2233.cn", "acg.tv")
@@ -393,7 +393,7 @@ def maybe_refresh_cookie(store, cfg=None, *, force: bool = False, now: float | N
     Saves the new cookie + refresh token atomically BEFORE calling `confirm/refresh` to retire the old
     session, so a local disk failure can never leave us with a retired cookie on disk.
     """
-    from . import sources
+    from .. import sources
 
     if not _refresh_lock.acquire(blocking=False):
         return {"status": "busy"}
@@ -1112,9 +1112,75 @@ def _weapp_url(path_low: str, qs: dict) -> str:
     return ""
 
 
+def media_summary(u: str, res: dict, job: sites.Describe):
+    """A video's 简介 from its subtitles; without them, a short video's own (downloaded), never a long one's.
+    ('', None) for lives, 番剧 and videos left alone; None for 专栏 / 动态 (their text gets one)."""
+    bi = res["bili"]
+    if bi.get("kind") in ("live", "bangumi"):
+        job.note("直播和番剧不写简介")
+        return "", None
+    if bi.get("kind") != "video":
+        return None
+    if bi.get("has_subtitles"):
+        job.steps.start("读字幕写简介")
+        t = time.monotonic()
+        text = summarize_video_subtitles(job.llm_cfg, res, job.cfg)
+        if text:
+            log(f"bili: subtitle 简介 of {u[:60]} ({time.monotonic() - t:.1f}s): {text[:60]}")
+        else:
+            job.note("字幕没能总结出内容")
+        return text, None
+    # no subtitles: long videos are NEVER downloaded; short ones optionally go to the [channels] video model
+    if job.allow_video and is_short_video_eligible(res, job.cfg):
+        r = job.attempt("视频", u, lambda: summarize_short_video(job.chat, job.local_id, res, job.cfg, steps=job.steps))
+        if r is not None and not r[0]:
+            job.note("视频没能总结出内容")
+        return r or ("", None)
+    dur, cap = int(bi.get("duration") or 0), short_video_max_seconds(job.cfg)
+    job.note(f"没有字幕，视频 {dur} 秒超过短视频上限 {cap} 秒，长视频不下载" if dur > cap else
+             "没有字幕，视频没有下载")
+    job.steps.skip(job.notes[-1], name="下载视频")
+    log(f"bili: no 简介 for {u[:60]}: {job.notes[-1]}")
+    return "", None
+
+
+def after_fetch(res: dict) -> str:
+    """A read that shows the cookie has expired: say so in the source's health, and refresh it now."""
+    if err := cookie_error(res):
+        on_cookie_error()
+    return err
+
+
+def read_link(res: dict, bi: dict, cfg) -> None:
+    """read_link's answer for a video: its length and description, the subtitle language, or the downloaded
+    short video's 简介 (or why there is none: the model must not guess from the title)."""
+    if bi.get("kind") != "video":
+        return
+    if bi.get("duration"):
+        res["video_duration"] = bi["duration"]
+    if bi.get("video_desc"):
+        res["video_desc"] = bi["video_desc"][:400]
+    if bi.get("has_subtitles"):
+        if bi.get("subtitle_lan"):
+            res["subtitle_lan"] = bi["subtitle_lan"]
+        return
+    hit, busy = sites.media_state({media_key(bi.get("bvid") or "", int(bi.get("part") or 1)): "video"}, cfg)
+    if hit:
+        res["video_summary"] = hit["summary"]
+    elif busy:
+        res["partial"] = ("这条 B站短视频还在后台解析中，马上就好；"
+                          "别凭标题猜，可以跟对方说正在看、稍等片刻再问")
+    elif not res.get("error") and not res.get("partial"):
+        res["partial"] = (("这个 B站视频没有公开字幕（AI 字幕需要登录），未下载视频；"
+                           if bi.get("need_login_subtitle") and not bi.get("has_cookie") else
+                           "这个 B站视频没有可用字幕，未下载视频；")
+                          + "别凭标题猜内容，照实说看不到视频里的具体内容")
+
+
 READER = sites.Reader(
-    "bili", __name__, BILI_HOSTS, UA_DESKTOP, short_hosts=BILI_SHORT_HOSTS, requests=6,
+    "bili", __name__, BILI_HOSTS, UA_DESKTOP, fetcher="fetch", short_hosts=BILI_SHORT_HOSTS, requests=6,
     has_media=lambda d: d.get("kind") == "video",
+    media_summary=media_summary, after_fetch=after_fetch, read_link=read_link,
     weapp=sites.WeApp(_weapp_url, appids=("wx7564fd5313d24844",), usernames=("gh_cb5dcf221303@app",),
                       names=("哔哩哔哩", "bilibili")),
 )

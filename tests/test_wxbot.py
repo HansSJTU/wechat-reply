@@ -477,8 +477,8 @@ class TestPipeline(unittest.TestCase):
     def test_understand_records_voice_stt_and_passes_terms(self):
         import json
 
-        from wxbot.media import stt
         from wxbot import understand as und
+        from wxbot.media import stt
         with tempfile.TemporaryDirectory() as d:
             stt_p, live_p = os.path.join(d, "voice_stt.jsonl"), os.path.join(d, "voice_stt_live.json")
             seen = {}

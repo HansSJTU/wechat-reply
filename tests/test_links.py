@@ -6,8 +6,9 @@ from unittest.mock import patch
 from fake_http import StreamResponse
 from helpers import temp_store
 
-from wxbot import links, sites, zhihu
+from wxbot.features import links
 from wxbot.infra import markup, net
+from wxbot.readers import sites, web, zhihu
 from wxbot.understand import understand
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
@@ -27,7 +28,7 @@ class LinksTest(unittest.TestCase):
     def test_wechat_page_without_the_article_is_fetched_again(self):
         url = "https://mp.weixin.qq.com/s/retry1"
         pages = iter([(url, "text/html", "<html><title>请稍候</title><body>…</body></html>"), (url, "text/html", WX_PAGE)])
-        with patch.object(links, "_get", side_effect=lambda u, s: next(pages)), patch.object(links.time, "sleep"):
+        with patch.object(web, "get_page", side_effect=lambda u, s: next(pages)), patch.object(links.time, "sleep"):
             res = links.fetch(url)
         self.assertNotIn("error", res)
         self.assertIn("霉苋菜梗", res["text"])
@@ -35,9 +36,9 @@ class LinksTest(unittest.TestCase):
     def test_a_failed_read_is_not_cached(self):
         url = "https://mp.weixin.qq.com/s/retry2"
         bad = (url, "text/html", "<html><body>no article</body></html>")
-        with patch.object(links, "_get", return_value=bad), patch.object(links.time, "sleep"):
+        with patch.object(web, "get_page", return_value=bad), patch.object(links.time, "sleep"):
             self.assertIn("没有文章正文", links.fetch(url)["error"])
-        with patch.object(links, "_get", return_value=(url, "text/html", WX_PAGE)):
+        with patch.object(web, "get_page", return_value=(url, "text/html", WX_PAGE)):
             self.assertIn("霉苋菜梗", links.fetch(url)["text"])  # read_link right after gets a fresh try
 
     def test_find_urls(self):
@@ -82,7 +83,7 @@ class LinksTest(unittest.TestCase):
 
     def test_fetch_caches_and_clips(self):
         page = WX_PAGE.replace("霉苋菜梗是杭州常见的腌制菜。", "长" * 9000)
-        with patch.object(links, "_get", return_value=("https://mp.weixin.qq.com/s/x", "text/html", page)) as g:
+        with patch.object(web, "get_page", return_value=("https://mp.weixin.qq.com/s/x", "text/html", page)) as g:
             a = links.fetch("https://mp.weixin.qq.com/s/x", {"links": {"max_chars": 100}})
             b = links.fetch("https://mp.weixin.qq.com/s/x", {"links": {"max_chars": 100}})
         self.assertEqual(g.call_count, 1)
@@ -171,7 +172,7 @@ class LinksTest(unittest.TestCase):
         html_div = "<html><head><title>App</title></head><body><div>当前浏览器不支持 JavaScript 脚本，请启用 JavaScript。</div></body></html>"
         for i, page in enumerate((html_noscript, html_div)):
             u = f"https://example.com/spa/{i}"
-            with patch.object(links, "_get", return_value=(u, "text/html", page)):
+            with patch.object(web, "get_page", return_value=(u, "text/html", page)):
                 res = links.fetch(u)
             self.assertEqual(res["text"], "")
             self.assertIn("error", res)
@@ -221,8 +222,8 @@ class LinksTest(unittest.TestCase):
             return StreamResponse("<html>ok</html>", url=url, location=loc)
 
         with patch.object(net, "_public", return_value=True), patch("httpx.Client.stream", fake_stream):
-            links._get("http://xhslink.com/a/1", sites.DEFAULTS)
-            links._get("https://mp.weixin.qq.com/s/abc", sites.DEFAULTS)
+            web.get_page("http://xhslink.com/a/1", sites.DEFAULTS)
+            web.get_page("https://mp.weixin.qq.com/s/abc", sites.DEFAULTS)
             self.assertEqual(net.resolve_url("https://b23.tv/abc"), "https://www.bilibili.com/video/BV1x")
             self.assertEqual(net.resolve_url("http://t.cn/abc"), "https://h5.video.weibo.com/show/1")
         ua_by = dict(seen_ua)
@@ -243,7 +244,7 @@ class LinksTest(unittest.TestCase):
         # Unknown shortener redirecting to a registered reader dispatches to that reader's fetch()
         final = "https://www.zhihu.com/question/19550225"
         got = {"url": final, "title": "q", "source": "知乎问题", "date": "", "description": "", "text": "答"}
-        with patch.object(links, "_get", return_value=(final, "text/html", "<html></html>")), \
+        with patch.object(web, "get_page", return_value=(final, "text/html", "<html></html>")), \
              patch.object(zhihu, "fetch", return_value=got) as zf:
             res = links.fetch("https://short.example.com/x")
         self.assertEqual((zf.call_args.args[0], res["title"]), (final, "q"))
@@ -300,15 +301,15 @@ class LinksTest(unittest.TestCase):
 
     def test_host_rewrite(self):
         self.assertEqual(
-            links._rewrite_url("https://m.10jqka.com.cn/20261123/c682124586.shtml?from=wx"),
+            web._rewrite_url("https://m.10jqka.com.cn/20261123/c682124586.shtml?from=wx"),
             "https://news.10jqka.com.cn/20261123/c682124586.shtml?from=wx",
         )
         self.assertEqual(
-            links._rewrite_url("https://www.guancha.cn/ZhengZhi/2026_12_01_910556.shtml"),
+            web._rewrite_url("https://www.guancha.cn/ZhengZhi/2026_12_01_910556.shtml"),
             "https://m.guancha.cn/ZhengZhi/2026_12_01_910556.shtml",
         )
-        self.assertEqual(links._rewrite_url("https://m.10jqka.com.cn/"), "https://m.10jqka.com.cn/")
-        self.assertEqual(links._rewrite_url("https://mp.weixin.qq.com/s/abc"), "https://mp.weixin.qq.com/s/abc")
+        self.assertEqual(web._rewrite_url("https://m.10jqka.com.cn/"), "https://m.10jqka.com.cn/")
+        self.assertEqual(web._rewrite_url("https://mp.weixin.qq.com/s/abc"), "https://mp.weixin.qq.com/s/abc")
 
         for share_url, want_url, fname, want_date in (
             ("https://m.10jqka.com.cn/20261123/c682124586.shtml",

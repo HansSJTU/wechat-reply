@@ -11,10 +11,10 @@ summarizes them.
 import re
 from urllib.parse import urlsplit
 
+from ..infra import markup, net, runtime, textutil
+from ..infra.net import UA_DESKTOP, https
+from ..media import images
 from . import sites
-from .infra import markup, net, runtime, textutil
-from .infra.net import UA_DESKTOP, https
-from .media import images
 
 TENCENT_HOSTS = ("inews.qq.com", "news.qq.com", "new.qq.com", "xw.qq.com")
 _PATH_ID_RE = re.compile(r"^/(?:rain/a|a|k|w|wxn|hotevent|cmsid)/([0-9A-Za-z]{8,32})(?:\.html)?(?:/|$)", re.I)
@@ -124,9 +124,9 @@ def _build_topic_result(canon: str, data: dict, ld: dict, aid: str) -> dict:
     }
 
 
-def extract_rain(url: str, page: str, *, info: dict | None = None) -> dict:
+def extract(url: str, page: str, *, info: dict | None = None) -> dict:
     """Parse a `news.qq.com/rain/a/<id>` SSR HTML page (`window.DATA` + JSON-LD) into a `links.extract` dict.
-    Not named `extract`: links.extract would hand it the mobile share pages, which only the generic reader reads."""
+    Not the reader's `parser`: the mobile share pages are read as ordinary web pages."""
     if "babyhome.htm" in url or "404 您访问的页面找不到了" in page:
         raise runtime.Gone("腾讯新闻内容不存在或已被删除")
     data = markup.js_object(page, _DATA_RE)
@@ -158,7 +158,7 @@ def fetch(url: str, cfg=None) -> dict:
         raise runtime.Gone("腾讯新闻内容不存在或已被删除")
     if status == 403:
         raise RuntimeError("腾讯新闻触发访问限制，暂时读不到这条内容；可按标题上网搜索")
-    return extract_rain(final, page, info=info)
+    return extract(final, page, info=info)
 
 
 def body_length(text: str) -> int:
@@ -194,6 +194,6 @@ def summarize_images(llm_cfg: dict, res: dict, cfg=None) -> str:
 
 
 READER = sites.Reader(
-    "tencent", __name__, TENCENT_HOSTS, UA_DESKTOP,
+    "tencent", __name__, TENCENT_HOSTS, UA_DESKTOP, fetcher="fetch",
     post=sites.Post("这条腾讯新闻内容", applies=lambda d: d.get("kind") != "video" and bool(d.get("image_urls"))),
 )

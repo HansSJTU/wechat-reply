@@ -11,11 +11,11 @@ import json
 import re
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import sites
-from .core.log import log
-from .infra import markup, net, runtime
-from .infra.markup import meta
-from .infra.net import UA_DESKTOP, UA_IOS
+from ..core.log import log
+from ..infra import markup, net, runtime
+from ..infra.markup import meta
+from ..infra.net import UA_DESKTOP, UA_IOS
+from . import sites, web
 
 DOUBAN_HOSTS = ("douban.com",)
 
@@ -455,8 +455,7 @@ def extract(url: str, page: str, *, info: dict | None = None, n_replies: int = 5
         source = f"豆瓣小组：{author}" if author else "豆瓣小组"
 
     if not body:
-        from . import links
-        body = links._body(page)
+        body = web.article_text(page)
     if not body:
         raise RuntimeError("未能解析豆瓣页面正文（可能需要登录或页面结构已变化）；可按标题上网搜索")
     return {
@@ -552,6 +551,6 @@ def fetch(url: str, cfg=None) -> dict:
 
 
 READER = sites.Reader(
-    "douban", __name__, DOUBAN_HOSTS, UA_DESKTOP, requests=3, read_label=read_label,
+    "douban", __name__, DOUBAN_HOSTS, UA_DESKTOP, fetcher="fetch", parser="extract", requests=3, read_label=read_label,
     tool_fields=lambda d: {"rating": d["rating"]} if d.get("rating") else {},
 )

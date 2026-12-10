@@ -1,10 +1,10 @@
 """Regression coverage for the Windows agent runtime and the panel key writer."""
 import os
-from pathlib import Path
 import tempfile
 import threading
 import tomllib
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from ai import keys

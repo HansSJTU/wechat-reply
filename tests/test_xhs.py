@@ -11,10 +11,11 @@ from fake_http import StreamResponse
 from fake_transport import fake_transport
 from helpers import JPEG_BYTES, MP4_BYTES, temp_store
 
-from wxbot import links, sites, xhs
+from wxbot.features import links
 from wxbot.infra import net, runtime
 from wxbot.media import videos
 from wxbot.pipeline import Pipeline
+from wxbot.readers import sites, web, xhs
 from wxbot.understand import understand
 
 
@@ -194,7 +195,7 @@ class TestXhsParsing(unittest.TestCase):
                 }
             }
         })
-        with patch.object(links, "_get", return_value=("https://www.rednote.com/discovery/item/n_empty", "text/html", html)):
+        with patch.object(web, "get_page", return_value=("https://www.rednote.com/discovery/item/n_empty", "text/html", html)):
             res = links.fetch("https://www.xiaohongshu.com/discovery/item/n_empty?xsec_token=1")
         self.assertNotIn("error", res)
         self.assertTrue(xhs.needs_image_summary(res))
@@ -296,7 +297,7 @@ class TestXhsSummariesAndDescribe(unittest.TestCase):
         got = []
         with tempfile.TemporaryDirectory() as d:
             mp4 = os.path.join(d, "v.mp4")
-            with patch.object(links, "_get", return_value=(vurl.replace("xiaohongshu", "rednote"), "text/html", VIDEO_NOTE_HTML)), \
+            with patch.object(web, "get_page", return_value=(vurl.replace("xiaohongshu", "rednote"), "text/html", VIDEO_NOTE_HTML)), \
                  patch.object(runtime, "media_path", return_value=mp4), \
                  patch.object(net, "get_bytes", return_value=(MP4_BYTES, "video/mp4")), \
                  patch.object(videos.keys, "get", return_value="ark-key"), \
@@ -320,7 +321,7 @@ class TestXhsSummariesAndDescribe(unittest.TestCase):
         # 2. Image-heavy note -> multi-image vision summary + read_link exposes image_summary
         iurl = "https://www.xiaohongshu.com/discovery/item/6b0999990000000011112222?xsec_token=i1"
         got_img = []
-        with patch.object(links, "_get", return_value=(iurl.replace("xiaohongshu", "rednote"), "text/html", IMAGE_HEAVY_HTML)), \
+        with patch.object(web, "get_page", return_value=(iurl.replace("xiaohongshu", "rednote"), "text/html", IMAGE_HEAVY_HTML)), \
              patch.object(net, "get_bytes", return_value=(JPEG_BYTES, "image/jpeg")), \
              patch("wxbot.infra.llm.complete", return_value="图里列了冲锋衣、登山杖和2L水袋。"):
             done = links.describe([iurl], {}, {}, lambda u, text: got_img.append((u, text)))
@@ -336,7 +337,7 @@ class TestXhsSummariesAndDescribe(unittest.TestCase):
         # 3. Text-rich note -> caption + images go to the vision LLM by default
         turl = "https://www.xiaohongshu.com/discovery/item/6b064ba3000000002b036c4e?xsec_token=t1"
         got_txt = []
-        with patch.object(links, "_get", return_value=(turl.replace("xiaohongshu", "rednote"), "text/html", TEXT_RICH_HTML)), \
+        with patch.object(web, "get_page", return_value=(turl.replace("xiaohongshu", "rednote"), "text/html", TEXT_RICH_HTML)), \
              patch.object(xhs, "summarize_images", return_value="十篇论文清单，图里是每篇的一句话结论。") as si, \
              patch.object(links, "summarize", return_value="整理了十篇递归自我改进核心论文。") as sm:
             done = links.describe([turl], {}, {}, lambda u, text: got_txt.append((u, text)))
@@ -350,7 +351,7 @@ class TestXhsSummariesAndDescribe(unittest.TestCase):
         links._pages.clear()
         runtime.MEDIA.clear()
         got_txt = []
-        with patch.object(links, "_get", return_value=(turl.replace("xiaohongshu", "rednote"), "text/html", TEXT_RICH_HTML)), \
+        with patch.object(web, "get_page", return_value=(turl.replace("xiaohongshu", "rednote"), "text/html", TEXT_RICH_HTML)), \
              patch.object(xhs, "summarize_images", side_effect=RuntimeError("cdn 403")), \
              patch.object(links, "summarize", return_value="整理了十篇递归自我改进核心论文。"):
             done = links.describe([turl], {}, {}, lambda u, text: got_txt.append((u, text)))
@@ -360,7 +361,7 @@ class TestXhsSummariesAndDescribe(unittest.TestCase):
         # 3c. ...or a caption threshold is set -> text summarize only (no summarize_images)
         links._pages.clear()
         got_txt = []
-        with patch.object(links, "_get", return_value=(turl.replace("xiaohongshu", "rednote"), "text/html", TEXT_RICH_HTML)), \
+        with patch.object(web, "get_page", return_value=(turl.replace("xiaohongshu", "rednote"), "text/html", TEXT_RICH_HTML)), \
              patch.object(xhs, "summarize_images") as si, \
              patch.object(links, "summarize", return_value="整理了十篇递归自我改进核心论文。"):
             done = links.describe([turl], {}, {"links": {"xhs_image_text_threshold": 250}},
@@ -518,7 +519,7 @@ class TestXhsReviewFixes(unittest.TestCase):
         res = xhs.extract(url, page)
         self.assertEqual(res["xhs"]["image_urls"], [])
         self.assertFalse(xhs.needs_image_summary(res, {}))
-        with patch.object(links, "_get", return_value=(url, "text/html", page)):
+        with patch.object(web, "get_page", return_value=(url, "text/html", page)):
             fetched = links.fetch(url, {})
         self.assertIn("partial", fetched)  # no note data: flagged, not passed off as a readable note
 
@@ -530,7 +531,7 @@ class TestXhsReviewFixes(unittest.TestCase):
     def test_read_link_partial_and_inflight_notes(self):
         # 1. Media-only image note without summary
         u_img = "https://www.xiaohongshu.com/discovery/item/6c0000000000000000aaaa01?xsec_token=m"
-        with patch.object(links, "_get", return_value=(u_img, "text/html", MEDIA_ONLY_HTML)):
+        with patch.object(web, "get_page", return_value=(u_img, "text/html", MEDIA_ONLY_HTML)):
             out = links.tool([u_img], {})[1](u_img)
         self.assertEqual(out["text"], "")
         self.assertIn("图片", out["partial"])
@@ -544,7 +545,7 @@ class TestXhsReviewFixes(unittest.TestCase):
             "video": {"media": {"stream": {"h264": [
                 {"masterUrl": "https://sns-v11.rednotecdn.com/h.mp4", "size": 1, "duration": 9000}]}}},
         }}}})
-        with patch.object(links, "_get", return_value=(u_vid, "text/html", vpage)):
+        with patch.object(web, "get_page", return_value=(u_vid, "text/html", vpage)):
             out = links.tool([u_vid], {})[1](u_vid)
         self.assertTrue(out["text"].strip())
         self.assertIn("视频", out["partial"])
@@ -552,7 +553,7 @@ class TestXhsReviewFixes(unittest.TestCase):
         # 3. Meta-only page preserves fetch partial
         u_meta = "https://www.xiaohongshu.com/explore/6c0000000000000000aaaa04"
         mpage = '<meta property="og:title" content="标题"><meta property="og:description" content="一段摘要">'
-        with patch.object(links, "_get", return_value=(u_meta, "text/html", mpage)):
+        with patch.object(web, "get_page", return_value=(u_meta, "text/html", mpage)):
             out = links.tool([u_meta], {})[1](u_meta)
         self.assertIn("只读到了摘要", out["partial"])
 
@@ -562,7 +563,7 @@ class TestXhsReviewFixes(unittest.TestCase):
         key = next(iter(xhs.media_keys({**res, "url": u_txt})))
         mine, _ = runtime.MEDIA.claim(key, 3600, 0)
         try:
-            with patch.object(links, "_get", return_value=(u_txt, "text/html", TEXT_RICH_HTML)):
+            with patch.object(web, "get_page", return_value=(u_txt, "text/html", TEXT_RICH_HTML)):
                 out = links.tool([u_txt], {})[1](u_txt)
         finally:
             runtime.MEDIA.finish(key, mine)
@@ -572,7 +573,7 @@ class TestXhsReviewFixes(unittest.TestCase):
         # 5. In-flight video summary reports background progress
         u_busy = "https://www.xiaohongshu.com/discovery/item/6b053ede000000002501e480?xsec_token=busy"
         runtime.MEDIA.inflight["xhs_vid:6b053ede000000002501e480"] = threading.Event()
-        with patch.object(links, "_get", return_value=(u_busy.replace("xiaohongshu", "rednote"), "text/html", VIDEO_NOTE_HTML)):
+        with patch.object(web, "get_page", return_value=(u_busy.replace("xiaohongshu", "rednote"), "text/html", VIDEO_NOTE_HTML)):
             out = links.tool([u_busy], {})[1](u_busy)
         self.assertIn("还在后台解析中", out["partial"])
         self.assertIn("视频", out["partial"])
@@ -584,7 +585,7 @@ class TestXhsReviewFixes(unittest.TestCase):
             "imageList": [{"urlDefault": "https://sns-web-i10.rednotecdn.com/m/5.jpg"}],
         }}}})
         got = []
-        with patch.object(links, "_get", return_value=(url, "text/html", page)), \
+        with patch.object(web, "get_page", return_value=(url, "text/html", page)), \
              patch.object(xhs, "summarize_images", side_effect=RuntimeError("vision down")), \
              patch.object(links, "summarize", return_value="编出来的简介") as sm:
             self.assertTrue(links.describe([url], {}, {}, lambda *a, **k: got.append(a)).wait(5))
@@ -595,7 +596,7 @@ class TestXhsReviewFixes(unittest.TestCase):
         url = "https://www.xiaohongshu.com/discovery/item/6b064ba3000000002b036c4e?xsec_token=t"
         saved, got = [], []
         st = runtime.Steps(saved.append, clock=lambda: 1.0)
-        with patch.object(links, "_get", return_value=(url, "text/html", TEXT_RICH_HTML)), \
+        with patch.object(web, "get_page", return_value=(url, "text/html", TEXT_RICH_HTML)), \
              patch.object(xhs, "summarize_images", return_value=""), \
              patch.object(links, "summarize", return_value="整理了十篇论文。"):
             self.assertTrue(links.describe([url], {}, {}, lambda u, t: got.append(t), steps=st).wait(5))

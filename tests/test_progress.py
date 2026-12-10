@@ -12,10 +12,12 @@ from fake_http import json_response
 from helpers import MP4_BYTES, run_ui_js, temp_store
 
 import ai
-from wxbot import bili, links, sources
+from wxbot import sources
+from wxbot.features import links
 from wxbot.infra import net, runtime
 from wxbot.media import videos
 from wxbot.pipeline import Pipeline
+from wxbot.readers import bili
 
 URL = "https://www.bilibili.com/video/BV12g14zJE4e"
 XHS = "https://www.xiaohongshu.com/discovery/item/6b053ede000000002501e480"
@@ -182,7 +184,7 @@ class TestDescribeSteps(unittest.TestCase):
     def test_failed_images_do_not_also_say_the_caption_is_short(self):
         res = {"url": XHS, "title": "t", "text": "#好物",
                "xhs": {"note_type": "normal", "image_urls": ["https://sns-img.xhscdn.com/a.jpg"] * 3}}
-        with patch("wxbot.xhs.summarize_images", side_effect=RuntimeError("vision down")):
+        with patch("wxbot.readers.xhs.summarize_images", side_effect=RuntimeError("vision down")):
             _, pic = run_describe(res)
         self.assertEqual(chain(pic), [("读取链接", "ok"), ("看图总结", "bad")])
         self.assertEqual(pic["note"], "看图总结失败：vision down")

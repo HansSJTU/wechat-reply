@@ -177,12 +177,13 @@ class ConfigReloader:
 def run(cfg, dry_run, config_path: str = os.path.join(ROOT, "config.toml")):
     from ai import usage
 
-    from . import bili, files, housekeeping
+    from . import files, housekeeping
     from . import transport as transport_mod
     from .core.config import resolve_chat_profiles
     from .core.store import PROFILE_IDS_KEY, SENDER_STATUS_KEY, Store
     from .memory import MemoryManager
     from .pipeline import Pipeline
+    from .readers import bili
     from .scheduler import ProactiveScheduler
 
     os.makedirs(DATA, mode=0o700, exist_ok=True)

@@ -13,12 +13,12 @@ import html as htmlmod
 import re
 from urllib.parse import parse_qs, urlsplit
 
-from . import sites
-from .core.log import log
-from .infra import markup, net, runtime, textutil
-from .infra.markup import meta
-from .infra.net import UA_IOS, https
-from .media import images
+from ..core.log import log
+from ..infra import markup, net, runtime, textutil
+from ..infra.markup import meta
+from ..infra.net import UA_IOS, https
+from ..media import images
+from . import sites, web
 
 TOUTIAO_HOSTS = ("toutiao.com",)
 _SHORT_PATH_RE = re.compile(r"^/is/[0-9A-Za-z_-]+/?$")
@@ -246,8 +246,7 @@ def extract(url: str, page: str, *, info: dict | None = None) -> dict:
     body_html = art_m.group(1) if art_m else ""
     body = _clean_html(body_html)
     if not body:
-        from . import links
-        body = links._body(page)
+        body = web.article_text(page)
     if not body and (not title or title == "今日头条"):
         raise RuntimeError("未能解析今日头条内容（可能触发风控或页面结构已变化）；可按标题上网搜索")
     kind = info.get("kind") or "article"
@@ -375,6 +374,6 @@ def summarize_images(llm_cfg: dict, res: dict, cfg=None) -> str:
 
 
 READER = sites.Reader(
-    "toutiao", __name__, TOUTIAO_HOSTS, UA_IOS, is_short_url=is_short_url, requests=3,
+    "toutiao", __name__, TOUTIAO_HOSTS, UA_IOS, fetcher="fetch", parser="extract", is_short_url=is_short_url, requests=3,
     post=sites.Post("这条今日头条内容", applies=lambda d: d.get("kind") != "video" and bool(d.get("image_urls"))),
 )

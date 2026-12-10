@@ -12,10 +12,10 @@ searching by title instead of guessing.
 import re
 from urllib.parse import parse_qs, urlsplit
 
+from ..infra import markup, net, runtime, textutil
+from ..infra.markup import meta
+from ..infra.net import UA_IOS
 from . import sites
-from .infra import markup, net, runtime, textutil
-from .infra.markup import meta
-from .infra.net import UA_IOS
 
 DOUYIN_HOSTS = ("douyin.com", "iesdouyin.com")
 DOUYIN_SHORT_HOSTS = ("v.douyin.com",)
@@ -218,6 +218,6 @@ def fetch(url: str, cfg=None) -> dict:
 
 
 READER = sites.Reader(
-    "douyin", __name__, DOUYIN_HOSTS, UA_IOS, short_hosts=DOUYIN_SHORT_HOSTS,
+    "douyin", __name__, DOUYIN_HOSTS, UA_IOS, fetcher="fetch", parser="extract", short_hosts=DOUYIN_SHORT_HOSTS,
     tool_fields=lambda d: {"stats": st} if (st := format_stats(d.get("stats") or {})) else {},
 )

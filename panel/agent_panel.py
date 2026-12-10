@@ -22,7 +22,6 @@ from ai import registry as ai_registry
 from ai import usage
 from panel import chat_view, usage_stats
 from wxbot import plugins, prompts, skills, sources, transport
-from wxbot.media import stt  # the panel's env has no frida: never wxbot.transport.local.sender
 from wxbot.core.config import (CONFIG_LOCK, _merge, chat_attached_plugins, chat_emoji_cfg, chat_group_cfg, chat_llm_cfg,
                                chat_memory_enabled, chat_models_cfg, chat_plugin_cfg, chat_proactive_enabled,
                                chat_profile, chat_quiet_hours, chat_timezone, is_group_chat, load_config,
@@ -34,9 +33,12 @@ from wxbot.core.lunar import next_trigger_at, parse_local_iso, parse_lunar_iso, 
 from wxbot.core.paths import DATA, ROOT
 from wxbot.core.store import CONFIG_APPLIED_KEY, PROFILE_IDS_KEY, SENDER_STATUS_KEY, Store
 from wxbot.infra import runtime
+from wxbot.media import (
+    stt,  # the panel's env has no frida: never wxbot.transport.local.sender
+    videos,
+)
 from wxbot.memory import MemoryManager
 from wxbot.transport import base as transport_base
-from wxbot.media import videos
 
 _STORE: Store | None = None
 _STORE_PATH: str | None = None

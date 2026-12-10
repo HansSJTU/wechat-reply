@@ -22,19 +22,18 @@ import time
 
 from ai import usage
 
-from .readers import channels
-from . import emoji, files, links, maps, prompts, skills
-from .media import stt
+from . import emoji, files, maps, prompts, skills
 from .core.config import (chat_emoji_cfg, chat_group_cfg, chat_llm_cfg, chat_members, chat_models_cfg, chat_stt_terms,
                           chat_summary_cfg, chat_timezone, resolve_chat_profiles, switch_words)
 from .core.log import log
 from .core.notify import notice
 from .core.paths import DATA, ROOT
+from .features import links
 from .infra import llm, net, reply_steps, runtime
+from .media import emoticons, stt, videos
+from .readers import channels
 from .transport import NotReady, Unsupported
 from .understand import card_url, command, format_file, spot_offline, understand, voice_waiting
-from .media import emoticons
-from .media import videos
 
 # what the reply model is told about why it is speaking up unasked (the Decisions API gives no reason text)
 AUTO_HINT = {"bot": "有人没 @ 你但在跟你说话，回应他。",
