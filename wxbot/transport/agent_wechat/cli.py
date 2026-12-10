@@ -14,7 +14,7 @@ from .. import base
 from . import client as client_mod, send, stickers
 from .client import ApiError, Client, NoAccountError, list_chats, pick_account, unwrap
 
-_DAEMON_HINT = "Install and start it: npm install -g @agent-wechat/cli@4.2.0 && wx daemon start"
+_DAEMON_HINT = "Install and start it: scripts/setup.sh (or scripts/install.sh wx)"
 
 
 def _unreachable(url: str, err) -> SystemExit:

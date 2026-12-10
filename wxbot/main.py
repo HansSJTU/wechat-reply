@@ -302,6 +302,16 @@ def login(cfg, force_qr):
     transport.for_cli(cfg).login(force_qr=force_qr)
 
 
+def transport_cmd(cfg):
+    """Print the configured transport, and for agent-wechat its daemon URL (scripts/setup.sh reads this)."""
+    from . import transport
+    kind = transport.kind(cfg)
+    if kind != "agent-wechat":
+        return print(kind)
+    from .transport.agent_wechat import settings
+    print(kind, settings(cfg)["url"])
+
+
 def _bind_cli_account(store, cli, kind: str):
     """Apply the same bot.db account binding guard as `run()` before sticker CLI commands read/write bot.db."""
     from types import SimpleNamespace
@@ -356,6 +366,7 @@ def main():
     r.add_argument("--dry-run", action="store_true", help="log replies instead of sending them")
     lg = sub.add_parser("login", help="sign the bot account in (agent-wechat: scan a QR code)")
     lg.add_argument("--qr", action="store_true", help="skip the saved sign-in and always show a QR code")
+    sub.add_parser("transport", help="print the configured transport (and the agent-wechat daemon URL)")
     c = sub.add_parser("chats", help="list chats")
     c.add_argument("query", nargs="?")
     s = sub.add_parser("send", help="send one text (local: waits for a manual send as seed)")
@@ -375,6 +386,8 @@ def main():
         return transport.for_cli(cfg).list_chats(a.query)
     if a.cmd == "login":
         return login(cfg, a.qr)
+    if a.cmd == "transport":
+        return transport_cmd(cfg)
     if a.cmd == "send":
         return send(cfg, a.to, a.text, a.wait)
     if a.cmd == "send-emoji":

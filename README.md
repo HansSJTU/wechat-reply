@@ -130,49 +130,59 @@ thinking = false
 > [!NOTE]
 > 建议准备一个**独立的备用微信号**。密钥、配置和聊天记录均存在 `.gitignore` 忽略的 `secrets/`、`config.local.toml` 和 `data/` 中。
 
-### 1. 安装依赖并克隆
+需要 Apple Silicon 芯片的 Mac 和 [Homebrew](https://brew.sh)。
+
+### 1. 一键安装
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/HansSJTU/wechat-reply/main/install.sh | bash
+```
+
+脚本把最新发行版下载到 `~/wechat-reply`（可用 `WECHAT_REPLY_DIR` 指定其他位置），然后：
+
+- 用 Homebrew 补装缺少的 `uv`、`ffmpeg`、`node`，并安装经过测试的 `@agent-wechat/cli`；
+- 创建 `secrets/keys.toml` 与 `config.local.toml`（已有则不动）；
+- 弹出二维码，用**助手号**的手机扫码登录（已登录则跳过）；
+- 把 `agent-wechat` 守护进程、机器人和管理面板装成开机自启的后台服务，最后打开管理面板。
+
+中途出错时，按提示处理后在 `~/wechat-reply` 中运行 `scripts/setup.sh` 即可接着装；重复运行不会覆盖已有配置。
+
+### 2. 在管理面板中完成配置
+
+打开 <http://127.0.0.1:8766/agent>：
+
+1. 在 **系统设定 › 模型与密钥** 中至少为一家模型厂商填入 API Key；
+2. 点 **「+」** 添加助手要回复的会话。
+
+保存后立即生效，无需重启。
+
+### 3. 更新与卸载
+
+```bash
+~/wechat-reply/scripts/setup.sh update   # 更新到最新发行版并重启服务
+```
+
+卸载后台服务：依次运行 `scripts/install.sh uninstall`、`scripts/install.sh panel uninstall`、`scripts/install.sh wx uninstall`。配置、聊天记录与助手号登录状态都会保留。
+
+<details>
+<summary><b>手动安装</b></summary>
 
 ```bash
 brew install uv ffmpeg node
 git clone https://github.com/HansSJTU/wechat-reply.git && cd wechat-reply
-```
-
-### 2. 启动 `agent-wechat` 并扫码登录
-
-```bash
 npm install -g @agent-wechat/cli@4.2.0
-wx daemon start                 # 默认监听 127.0.0.1:6174，同机自动读 token
-uv run monitor.py login         # 手机扫码登录助手号
-```
-
-跨机或 Docker 部署见 [`agent-wechat` 文档](https://thisnick.github.io/agent-wechat/)，并在 `secrets/keys.toml` 填 `agent_wechat_token`、`config.local.toml` 设 `[wechat] agent_wechat_url`。
-
-### 3. 配置密钥与会话
-
-```bash
-cp examples/keys.toml secrets/keys.toml && chmod 600 secrets/keys.toml
+scripts/install.sh wx             # agent-wechat 守护进程（127.0.0.1:6174），开机自启
+uv run monitor.py login           # 手机扫码登录助手号
+mkdir -p -m 700 secrets && cp examples/keys.toml secrets/keys.toml && chmod 600 secrets/keys.toml
 cp examples/config.local.toml config.local.toml
-uv run monitor.py chats         # 查看好友和群 ID（wxid / @chatroom）
-```
-
-在 `secrets/keys.toml` 填入所需厂商 Key，在 `config.local.toml` 填入要监听的 `chats` / `mention` / `listen`（也可先跳过，进面板点 **「+」** 勾选）。
-
-### 4. 运行并打开管理面板
-
-```bash
 uv run monitor.py run --dry-run   # 试运行：只打日志不发送
-uv run monitor.py run             # 正式运行
-uv run panel/server.py serve      # 管理面板：http://127.0.0.1:8766/agent
+scripts/install.sh                # 机器人后台服务（日志：data/monitor.log）
+scripts/install.sh panel          # 管理面板后台服务（日志：data/panel.log）
 ```
 
-### 5. 安装为 macOS 后台服务（可选）
+也可以不装后台服务，在前台运行 `uv run monitor.py run` 与 `uv run panel/server.py serve`。`agent-wechat` 跨机或 Docker 部署见 [`agent-wechat` 文档](https://thisnick.github.io/agent-wechat/)，并在 `secrets/keys.toml` 填 `agent_wechat_token`、`config.local.toml` 设 `[wechat] agent_wechat_url`；此时 `scripts/setup.sh` 不会在本机安装守护进程。
 
-```bash
-scripts/install.sh              # 机器人 LaunchAgent（日志：data/monitor.log）
-scripts/install.sh panel        # 面板 LaunchAgent（日志：data/panel.log）
-```
-
-卸载执行 `scripts/install.sh uninstall` 与 `scripts/install.sh panel uninstall`。
+</details>
 
 <details>
 <summary><b>常用命令行速查</b></summary>
@@ -381,7 +391,7 @@ macOS 官方微信不提供机器人 API，`local` 通道从桌面客户端两�
 | `wxbot/plugins/` | 每个会话的插件：主动推送（天气、行情、资讯、PATH 通勤）、回复工具（高德地图、Google 地图）和技能（`data/skills/` 里每个技能一个），放入目录即自动注册 |
 | `ai/` | 模型调度层（`responses` / `chat` / `decisions` / `audio` / `gemini`）、密钥读取与用量统计 |
 | `panel/` | `/agent` 免构建原生管理面板（聊天、记忆、提醒、插件、系统设定、表情包、用量），详见 [`panel/README.md`](panel/README.md) |
-| `scripts/` | macOS LaunchAgent 安装脚本与原生启动器 |
+| `install.sh` · `scripts/` | 一键安装入口与 `setup.sh`、macOS LaunchAgent 安装脚本（机器人、面板、`agent-wechat`）与原生启动器 |
 | `examples/` | 个人配置模板 `config.local.toml`、密钥模板 `keys.toml` 与示例技能 `skills/writing-help/` |
 | `tests/` | 离线单元测试，运行 `uv run tests/run.py` |
 
