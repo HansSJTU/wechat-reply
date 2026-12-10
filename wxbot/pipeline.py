@@ -22,9 +22,8 @@ import time
 
 from ai import usage
 
-from . import emoji, files, maps, prompts, skills
-from .core.config import (chat_emoji_cfg, chat_group_cfg, chat_llm_cfg, chat_members, chat_models_cfg, chat_stt_terms,
-                          chat_summary_cfg, chat_timezone, resolve_chat_profiles, switch_words)
+from . import emoji, files, prompts
+from .core.config import chat_emoji_cfg, chat_group_cfg, chat_llm_cfg, chat_members, chat_models_cfg, chat_stt_terms, chat_summary_cfg, chat_timezone, resolve_chat_profiles, switch_words
 from .core.log import log
 from .core.notify import notice
 from .core.paths import DATA, ROOT
@@ -34,6 +33,7 @@ from .media import emoticons, stt, videos
 from .readers import channels
 from .transport import NotReady, Unsupported
 from .understand import card_url, command, format_file, spot_offline, understand, voice_waiting
+from . import features
 
 # what the reply model is told about why it is speaking up unasked (the Decisions API gives no reason text)
 AUTO_HINT = {"bot": "有人没 @ 你但在跟你说话，回应他。",
@@ -462,11 +462,11 @@ class Pipeline:
         fspec, read_file = files.tool([h["file"] for h in history if h.get("file")], self.cfg)
         if fspec:  # someone sent a file in the window: the model may read it
             offer([fspec], {"read_file": read_file}, files.INSTRUCTIONS)
-        offer(*maps.tools(self.cfg, chat, resolved=profiles))  # 高德 / Google 地图, chosen for this chat
-        s_tools, s_handlers, s_guide = skills.tools(self.cfg, chat, resolved=profiles)  # the chat's skills
-        offer(s_tools, s_handlers, s_guide)
-        if s_tools:  # opening a skill takes a tool round of its own
-            reply_kw["max_tool_rounds"] = skills.TOOL_ROUNDS
+        for tp in features.tool_providers():  # 高德 / Google 地图, the chat's skills: whatever the chat has on
+            t_specs, t_handlers, t_guide = tp.tools(self.cfg, chat, resolved=profiles)
+            offer(t_specs, t_handlers, t_guide)
+            if t_specs and tp.tool_rounds:  # opening a skill takes a tool round of its own
+                reply_kw["max_tool_rounds"] = max(reply_kw.get("max_tool_rounds", 0), tp.tool_rounds)
         e_tools, e_handlers, e_guide, e_ctx, planned = emoji.build_tools(
             chat, self.store, self._emoji_cfg(chat, profiles), live_batch=live, now=now)
         offer(e_tools, e_handlers, e_guide, shown=False)

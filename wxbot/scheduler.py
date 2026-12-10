@@ -37,16 +37,15 @@ import uuid
 
 from ai import usage
 
-from . import plugins, prompts
-from .core.config import (chat_llm_cfg, chat_members, chat_proactive_enabled, chat_quiet_hours, chat_timezone,
-                          resolve_chat_profiles)
+from . import prompts
+from .core.config import chat_llm_cfg, chat_members, chat_proactive_enabled, chat_quiet_hours, chat_timezone, resolve_chat_profiles
 from .core.log import log
-from .core.lunar import (calendar_table, day_start, event_date, in_quiet_hours, next_trigger_at, parse_local_iso,
-                         quiet_end_timestamp)
+from .core.lunar import calendar_table, day_start, event_date, in_quiet_hours, next_trigger_at, parse_local_iso, quiet_end_timestamp
 from .core.paths import ROOT
 from .core.store import Store
 from .infra import llm
-from .plugins import chat_plugin_cfg
+from .features import chat_plugin_cfg
+from . import features
 
 PRE_CHECK_SCHEMA = {
     "type": "object",
@@ -283,9 +282,7 @@ class ProactiveScheduler:
         now = time.time() if now is None else now
         if self._stopped():
             return
-        for plugin in plugins.list_plugins():
-            if plugin.reply_tool:  # tools for the reply model; nothing to poll
-                continue
+        for plugin in features.pushers().values():
             try:
                 with usage.scope(kind="plugin", feature=plugin.id):
                     events = plugin.check(self.cfg, self.store, self.profiles, self.is_chat_on, now=now,
@@ -395,7 +392,7 @@ class ProactiveScheduler:
         return min((d for d in days if d >= 0), default=0)
 
     def _process_reminder(self, rem: dict, now: float):
-        plugin = plugins.get_plugin(rem["kind"])
+        plugin = features.pusher(rem["kind"])
         if plugin is not None:
             self._process_plugin_reminder(plugin, rem, now)
             return
@@ -650,7 +647,7 @@ class ProactiveScheduler:
         dedup_key = ev["dedup_key"]
         window_sec = float(ev.get("dedup_window_hours", 24)) * 3600.0
         brief = json.dumps(ev.get("payload") or {}, ensure_ascii=False)[:160]
-        plugin = plugins.PLUGINS[source]
+        plugin = features.pusher(source)
 
         if not self._can_deliver(chat):
             return
@@ -681,7 +678,7 @@ class ProactiveScheduler:
         # 4. Min gap between plugin pushes (urgent plugins neither wait for it nor hold others back)
         min_gap = float(self.pcfg.get("min_gap_minutes", 30)) * 60.0
         if plugin.min_gap and min_gap > 0:
-            gap_sources = tuple(p.id for p in plugins.list_plugins() if p.min_gap)
+            gap_sources = tuple(p.id for p in features.pushers().values() if p.min_gap)
             last_t = self.store.last_proactive_time(chat, sources=gap_sources, statuses=self.cap_statuses)
             if last_t and (now - last_t) < min_gap:
                 self._log_skip(chat, source, dedup_key, "skipped_cooldown", brief,

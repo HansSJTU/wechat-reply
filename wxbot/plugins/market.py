@@ -13,7 +13,8 @@ import httpx
 
 from ..core import schema
 from ..core.log import log
-from . import ProactivePlugin, chat_plugin_cfg
+from .. import features
+from ..features import chat_plugin_cfg
 
 TZ_CN = ZoneInfo("Asia/Shanghai")
 TZ_HK = ZoneInfo("Asia/Hong_Kong")
@@ -290,7 +291,7 @@ def check_market(cfg, store, profiles: dict[str, dict], is_chat_on, now: float |
     return out_events
 
 
-class MarketPlugin(ProactivePlugin):
+class MarketPlugin(features.ChatAttachable, features.Pusher):
     id = "market"
     name = "股市异动"
     description = "A股 / 港股 / 美股盘中行情监控，达到阶梯涨跌幅或目标价时联网查明原因提醒"
@@ -363,3 +364,5 @@ class MarketPlugin(ProactivePlugin):
 
 
 PLUGIN = MarketPlugin()
+features.register_attachable(PLUGIN)
+features.register_pusher(PLUGIN)

@@ -15,13 +15,14 @@ from helpers import isolate_keys, run_ui_js, temp_store
 
 from ai import keys
 from panel import agent_panel
-from wxbot import maps, plugins, sources
+from wxbot import maps, sources
 from wxbot.core.config import validate_config
 from wxbot.core.paths import ROOT
 from wxbot.infra import runtime
 from wxbot.maps import amap, google
 from wxbot.pipeline import Pipeline
-from wxbot.plugins import chat_plugin_cfg
+from wxbot.features import chat_plugin_cfg
+from wxbot import features
 
 KEY = "amapSECRETkey0123456789"
 CHAT = "wxid_family"
@@ -403,26 +404,26 @@ class TestBothAndPlaces(unittest.TestCase):
             self.assertTrue(sources.get(sid).enabled({sid: {"enabled": True}}))
 
     def test_map_plugins_are_reply_tools_that_need_no_proactive(self):
-        self.assertEqual([(p.id, p.name, p.category) for p in plugins.list_plugins() if p.reply_tool],
+        self.assertEqual([(p.id, p.name, p.category) for p in features.attachables().values() if p.category == "回复工具"],
                          [("amap", "高德地图", "回复工具"), ("google_maps", "Google 地图", "回复工具")])
         prof = {CHAT: {"plugins": {"amap": True, "weather": True}}}  # 主动消息 off
         self.assertTrue(chat_plugin_cfg(self.cfg, CHAT, "amap", resolved=prof)["enabled"])
         self.assertFalse(chat_plugin_cfg(self.cfg, CHAT, "weather", resolved=prof)["enabled"])
-        self.assertTrue(plugins.get_plugin("amap").secrets_ready())
+        self.assertTrue(features.attachable("amap").secrets_ready())
         keys.set_value("amap_key", "")
-        self.assertFalse(plugins.get_plugin("amap").descriptor()["secrets_ready"])
-        self.assertEqual(plugins.get_plugin("google_maps").descriptor()["settings_page"], "proactive|source:google_maps")
+        self.assertFalse(features.attachable("amap").descriptor()["secrets_ready"])
+        self.assertEqual(features.attachable("google_maps").descriptor()["settings_page"], "proactive|source:google_maps")
 
     def test_the_scheduler_never_polls_a_map_plugin(self):
         from wxbot.scheduler import ProactiveScheduler as Scheduler
         sch = Scheduler.__new__(Scheduler)
         sch.cfg, sch.store, sch.profiles, sch.cap_statuses, sch.is_chat_on = {}, None, {}, ("sent",), lambda c: True
-        amap_plugin = plugins.get_plugin("amap")
-        with patch.object(sch, "_stopped", return_value=False), \
-             patch.object(plugins, "list_plugins", return_value=[amap_plugin]), \
-             patch.object(amap_plugin, "check", return_value=[]) as check:
+        # a map provider is attachable but no Pusher: the scheduler only ever polls the pushers
+        self.assertIsNotNone(features.attachable("amap"))
+        self.assertNotIn("amap", features.pushers())
+        self.assertTrue(features.attachable("amap").descriptor()["reply_tool"])
+        with patch.object(sch, "_stopped", return_value=False), patch.object(features, "pushers", return_value={}):
             sch.tick_watchers(now=0)
-        check.assert_not_called()
 
     def test_places_are_said_only_with_map_tools(self):
         self.assertEqual(maps.tools(self.cfg, CHAT, resolved={CHAT: {"places": self.places}}), ([], {}, ""))

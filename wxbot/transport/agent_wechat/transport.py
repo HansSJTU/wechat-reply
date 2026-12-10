@@ -13,8 +13,7 @@ from ...core.notify import notice
 from ..base import BUILD_ATTEMPTS, NotReady, Unsupported, Watch, build_with_retry, deliver_event, ensure_media_dir
 from . import client as client_mod
 from . import media, messages, send, stickers
-from .client import (ApiError, Client, Contacts, NoAccountError, TerminalSendError, epoch, list_chats, pick_account,
-                     recover_expired_cursor, unwrap)
+from .client import ApiError, Client, Contacts, NoAccountError, TerminalSendError, epoch, list_chats, pick_account, recover_expired_cursor, unwrap
 
 SEEN_LIMIT = 200  # recent message IDs kept in bot.db to deduplicate replays across restarts / 410 recovery
 

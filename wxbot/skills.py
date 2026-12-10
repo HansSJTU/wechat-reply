@@ -18,6 +18,7 @@ import threading
 import zipfile
 from dataclasses import dataclass, field
 
+from . import features
 from .core import paths
 from .core.config import chat_profile
 from .infra import reply_steps, runtime
@@ -223,13 +224,12 @@ def read_text(sk: Skill, rel: str) -> str:
 # ---- the reply model's tools ----
 def attached(cfg, chat: str, resolved=None) -> list[tuple[Skill, str]]:
     """(skill, load mode) of each usable skill `chat` has on, by name. A chat with none never reads data/skills."""
-    from . import plugins  # same layer, and plugins/_skills imports this module: at call time (step 5 splits them)
     ids = sorted(p for p in chat_profile(cfg, chat, resolved=resolved).get("plugins") or {} if p.startswith(PREFIX))
     have = usable() if ids else {}
     out = []
     for pid in ids:
         sk = have.get(pid[len(PREFIX):])
-        pc = plugins.chat_plugin_cfg(cfg, chat, pid, resolved=resolved) if sk else {"enabled": False}
+        pc = features.chat_plugin_cfg(cfg, chat, pid, resolved=resolved) if sk else {"enabled": False}
         if pc["enabled"]:
             out.append((sk, pc["load"]))
     return out
@@ -407,3 +407,50 @@ def summary(sk: Skill) -> dict:
 
 def detail(sk: Skill) -> dict:
     return {**summary(sk), "body": sk.body, "files": files(sk)}
+
+
+# ---- the slices: each usable skill a chat can add (`skill-<name>`: 插件 page, 加载方式 按需 / 总是), and the
+# tools that open them. The list follows data/skills, so a skill made in the panel shows up without a restart.
+LOAD = {"auto": "按需", "always": "总是"}
+
+
+class SkillPlugin(features.ChatAttachable):
+    category = "技能"
+    defaults = {"load": "auto"}
+    param_meta = {"load": {"label": "加载方式", "enum": LOAD, "seg": True,
+                           "help": "按需：模型觉得用得上才打开（多一轮工具调用）；总是：正文直接放进每次回复的提示词，"
+                                   "适合很短、几乎每次都用的技能"}}
+
+    def __init__(self, sk: Skill):
+        self.id = sk.id
+        self.name = sk.label
+        self.description = sk.description
+        self.settings_page = f"proactive|skill:{sk.name}"
+
+    def validate_config(self, cfg: dict, pfx: str) -> None:
+        if "load" in cfg and cfg["load"] not in LOAD:
+            raise ValueError(f"{pfx}.load 必须是 {' / '.join(LOAD)}")
+
+
+_built: dict = {"from": None, "plugins": {}}
+
+
+def skill_plugins() -> dict[str, SkillPlugin]:
+    """{plugin id: SkillPlugin} of the usable skills, by name; rebuilt only when data/skills changed."""
+    have = all_skills()  # the same dict until data/skills changes
+    if _built["from"] is not have:
+        _built["plugins"] = {s.id: SkillPlugin(s) for s in have.values() if not s.error}
+        _built["from"] = have
+    return _built["plugins"]
+
+
+class _SkillTools:
+    id = "skills"
+    tool_rounds = TOOL_ROUNDS  # opening a skill takes a tool round of its own
+
+    def tools(self, cfg, chat: str, resolved=None):
+        return tools(cfg, chat, resolved=resolved)
+
+
+features.register_attachables(skill_plugins)
+features.register_tools(_SkillTools())

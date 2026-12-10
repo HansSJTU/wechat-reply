@@ -24,7 +24,8 @@ from ..core.log import log
 from ..core.lunar import day_start, in_quiet_hours
 from ..core.store import Store
 from ..infra import llm
-from . import ProactivePlugin, chat_plugin_cfg
+from .. import features
+from ..features import chat_plugin_cfg
 
 UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"}
 HTML_TAG = re.compile(r"<[^>]+>")
@@ -330,7 +331,7 @@ def check_news(cfg, store, profiles: dict[str, dict], is_chat_on, now: float | N
     return out_events
 
 
-class NewsPlugin(ProactivePlugin):
+class NewsPlugin(features.ChatAttachable, features.Pusher):
     id = "news"
     name = "重大新闻"
     description = "华尔街见闻 / 财联社加红电报 + 精选 RSS，严格 AI 门控只推送真正重磅突发"
@@ -383,3 +384,5 @@ class NewsPlugin(ProactivePlugin):
 
 
 PLUGIN = NewsPlugin()
+features.register_attachable(PLUGIN)
+features.register_pusher(PLUGIN)

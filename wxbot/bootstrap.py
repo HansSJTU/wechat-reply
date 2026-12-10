@@ -5,7 +5,7 @@ Every entry point calls load_all() before anything runs: monitor.py (via wxbot.m
 tests/run.py. Calling it again does nothing."""
 import importlib
 
-from . import sources
+from . import features, sources
 from .core import schema
 from .infra import net
 from .readers import sites
@@ -15,11 +15,13 @@ from .transport import base as transport_base
 BUILTIN = (
     "wxbot.readers.web",        # 链接解析 and 公众号; the [links] table (readers/sites.py)
     "wxbot.files",              # 文件; [files]
-    "wxbot.maps",               # 高德 / Google 地图; [amap], [google_maps]
+    *(f"wxbot.plugins.{m}" for m in ("weather", "market", "news", "path")),  # the pushers, in the 插件 page's order
+    "wxbot.maps",               # 高德 / Google 地图: Configurables, chat attachables, their tools; [amap], [google_maps]
+    "wxbot.skills",             # each skill in data/skills as a chat attachable, and their tools
     *(f"wxbot.readers.{m}" for m in ("xhs", "douyin", "bili", "weibo", "zhihu", "douban", "toutiao",
                                      "tencent_news", "channels")),  # the sites and 视频号, each with its reader
     "wxbot.media.videos",       # 视频理解; [video]
-    "wxbot.plugins",            # the per-chat plugins; checks [plugins] and each chat's plugins table
+    "wxbot.features",           # the chat slices' registries; checks [plugins] and each chat's plugins table
     "wxbot.memory",             # [memory]
     "wxbot.media.emoticons",    # [emoji]
     "wxbot.media.stt",          # [stt]
@@ -39,4 +41,5 @@ def load_all() -> None:
         (r.weapp.url(path_low, qs) for r in sites.readers()
          if r.weapp and r.weapp.matches(appid, uname, src_low, path_low)), ""))
     schema.mark_loaded()
+    features.check_slices()  # slices sharing an id describe one feature
     _loaded = True

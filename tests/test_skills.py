@@ -17,12 +17,13 @@ from fake_transport import fake_transport
 from helpers import run_ui_js, temp_store
 
 from panel import agent_panel
-from wxbot import plugins, skills
+from wxbot import skills
 from wxbot.core import paths
 from wxbot.core.config import validate_config
 from wxbot.core.paths import ROOT
 from wxbot.pipeline import Pipeline
-from wxbot.plugins import chat_plugin_cfg
+from wxbot.features import chat_plugin_cfg
+from wxbot import features
 
 CHAT = "wxid_family"
 MD = """---
@@ -96,7 +97,7 @@ class TestSkillFiles(SkillCase):
         self.assertEqual(got["no-md"], "缺少 SKILL.md")
         self.assertIn("和文件夹名不一样", got["other"])
         self.assertIn("description", got["no-desc"])
-        self.assertFalse([p for p in plugins.plugin_ids() if p.startswith("skill-")])
+        self.assertFalse([p for p in tuple(features.attachables()) if p.startswith("skill-")])
 
     def test_scripts_and_binaries_are_flagged_never_listed(self):
         sk = self.put("pdf", {"SKILL.md": MD.replace("home-recipes", "pdf"), "scripts/fill.py": "print(1)",
@@ -145,11 +146,11 @@ class TestSkillFiles(SkillCase):
         self.assertNotIn("a", skills.all_skills())
 
     def test_a_change_on_disk_is_seen_without_a_restart(self):
-        self.assertIsNone(plugins.get_plugin("skill-a"))
+        self.assertIsNone(features.attachable("skill-a"))
         self.put("a", {"SKILL.md": "---\nname: a\ndescription: d\n---\nb"})
-        self.assertEqual(plugins.get_plugin("skill-a").description, "d")
+        self.assertEqual(features.attachable("skill-a").description, "d")
         self.put("a", {"SKILL.md": "---\nname: a\ndescription: 改了\n---\nb"})
-        self.assertEqual(plugins.get_plugin("skill-a").description, "改了")
+        self.assertEqual(features.attachable("skill-a").description, "改了")
 
 
 class TestImport(SkillCase):
@@ -270,12 +271,12 @@ class TestSkillTools(SkillCase):
         self.assertEqual((specs, "先填单" in guide, "read_skill_file" in guide), ([], True, False))
 
     def test_skill_plugins_are_reply_tools(self):
-        p = plugins.get_plugin("skill-home-recipes")
-        self.assertEqual((p.name, p.category, p.reply_tool, p.settings_page),
+        p = features.attachable("skill-home-recipes")
+        self.assertEqual((p.name, p.category, p.descriptor()["reply_tool"], p.settings_page),
                          ("家常菜谱", "技能", True, "proactive|skill:home-recipes"))
-        self.assertIn("skill-expense", plugins.plugin_ids())
-        self.assertEqual(plugins.plugin_ids()[:4], ("weather", "market", "news", "path"))
-        self.assertIsNone(plugins.get_plugin("skill-broken"))
+        self.assertIn("skill-expense", tuple(features.attachables()))
+        self.assertEqual(tuple(features.attachables())[:4], ("weather", "market", "news", "path"))
+        self.assertIsNone(features.attachable("skill-broken"))
         self.assertTrue(chat_plugin_cfg({}, CHAT, "skill-expense", resolved=self.prof(**{"skill-expense": True}))["enabled"])
         validate_config({"chat_profiles": {CHAT: {"plugins": {"skill-expense": {"load": "always"}}}}})
         with self.assertRaises(ValueError):

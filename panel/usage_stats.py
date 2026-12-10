@@ -9,7 +9,7 @@ from operator import itemgetter
 
 from ai.registry import PROVIDERS
 from ai.usage import TOKENS
-from wxbot import plugins
+from wxbot import features
 
 WEEKDAYS = "一二三四五六日"
 
@@ -49,7 +49,7 @@ API_LABELS = {"responses": "Responses", "decisions": "Decisions", "chat_completi
 def feature_info(key: str) -> tuple[str, str]:
     """(name, description) of a "kind:feature" key."""
     kind, feature = key.split(":", 1)
-    if kind == "plugin" and (plug := plugins.get_plugin(feature)):
+    if kind == "plugin" and (plug := features.attachable(feature)):
         return plug.name or feature, plug.description
     return BUILTIN_FEATURES.get(feature, (feature, ""))
 

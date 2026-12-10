@@ -21,12 +21,9 @@ from ai import keys as ai_keys
 from ai import registry as ai_registry
 from ai import usage
 from panel import chat_view, usage_stats
-from wxbot import plugins, prompts, skills, sources, transport
+from wxbot import prompts, skills, sources, transport
 from wxbot.core import schema
-from wxbot.core.config import (CONFIG_LOCK, FLAT_KEYS, _merge, chat_emoji_cfg, chat_group_cfg, chat_llm_cfg,
-                               chat_memory_enabled, chat_models_cfg, chat_proactive_enabled, chat_profile,
-                               chat_quiet_hours, chat_timezone, is_group_chat, load_config, local_config_path,
-                               write_local_config)
+from wxbot.core.config import CONFIG_LOCK, FLAT_KEYS, _merge, chat_emoji_cfg, chat_group_cfg, chat_llm_cfg, chat_memory_enabled, chat_models_cfg, chat_proactive_enabled, chat_profile, chat_quiet_hours, chat_timezone, is_group_chat, load_config, local_config_path, write_local_config
 from wxbot.core.cron import CronError
 from wxbot.core.cron import build_rule as build_cron_rule
 from wxbot.core.log import log
@@ -36,8 +33,9 @@ from wxbot.core.store import CONFIG_APPLIED_KEY, PROFILE_IDS_KEY, SENDER_STATUS_
 from wxbot.infra import runtime
 from wxbot.media import stt, videos
 from wxbot.memory import MemoryManager
-from wxbot.plugins import chat_attached_plugins, chat_plugin_cfg, plugin_global_cfg
+from wxbot.features import chat_attached_plugins, chat_plugin_cfg, plugin_global_cfg
 from wxbot.transport import base as transport_base
+from wxbot import features
 
 _STORE: Store | None = None
 _STORE_PATH: str | None = None
@@ -112,12 +110,12 @@ def _wait_for_bot_sync(st: Store, target_mtime: float, timeout: float = 1.5) -> 
 
 def list_plugins() -> list[dict]:
     """Registered proactive plugin catalog for the /agent UI."""
-    return [p.descriptor() for p in plugins.list_plugins()]
+    return [p.descriptor() for p in features.attachables().values()]
 
 
 def _plugin_defaults(cfg: dict, pid: str) -> dict:
     """What a chat's `plugins.<pid>` table falls back to: global plugin settings plus per-chat-only defaults."""
-    plug = plugins.get_plugin(pid)
+    plug = features.attachable(pid)
     return {**plugin_global_cfg(cfg, pid), **(plug.chat_extra_defaults if plug else {})}
 
 
@@ -126,7 +124,7 @@ def _chat_plugins(cfg: dict, chat: str, prof: dict, profiles: dict[str, dict], s
     or inherited ('system'), the chat's overrides, and the latest snapshot."""
     out = {}
     for pid in chat_attached_plugins(cfg, chat, resolved=profiles):
-        plug = plugins.get_plugin(pid)
+        plug = features.attachable(pid)
         raw = prof["plugins"][pid]
         own = {k: v for k, v in raw.items() if k != "enabled"} if isinstance(raw, dict) else {}
         eff = chat_plugin_cfg(cfg, chat, pid, resolved=profiles)
@@ -169,7 +167,7 @@ def config_view(root: str = ROOT, db_path: str | None = None) -> dict:
     shared_defaults = _strip_per_chat(out["defaults"])
     # every registered plugin's settings show under [plugins.<id>], also the ones config.toml leaves out
     shared_defaults["plugins"] = {**(shared_defaults.get("plugins") or {}),
-                                  **{p.id: plugin_global_cfg(shared_defaults, p.id) for p in plugins.list_plugins()}}
+                                  **{p.id: plugin_global_cfg(shared_defaults, p.id) for p in features.attachables().values()}}
     shared_local = _strip_per_chat(out["local"])
     out["shared_defaults"] = shared_defaults
     out["shared_local"] = shared_local
@@ -187,7 +185,7 @@ def config_view(root: str = ROOT, db_path: str | None = None) -> dict:
     out["models"] = models_view(out["shared"], shared_local, shared_defaults,
                                 in_use=roles_in_use({**out["shared"], "chat_profiles": profiles or {}}),
                                 tests=st.get_state(MODEL_TESTS_KEY, {}))
-    out["plugin_secrets"] = {pl.id: [sources.secret_status(c) for c in pl.secrets] for pl in plugins.list_plugins() if pl.secrets}
+    out["plugin_secrets"] = {pl.id: [sources.secret_status(c) for c in pl.secrets] for pl in features.attachables().values() if pl.secrets}
     out["sender"] = st.get_state(SENDER_STATUS_KEY)
     out["transport"] = (out["shared"].get("wechat") or {}).get("transport") or transport_base.DEFAULT_KIND
     applied = st.get_state(CONFIG_APPLIED_KEY)
@@ -475,9 +473,9 @@ def mutate_watch(body: dict, db_path: str | None = None) -> dict:
         chat = (body.get("chat") or "").strip()
         watcher = (body.get("watcher") or "").strip()
         key = (body.get("item_key") or "").strip()
-        plug = plugins.get_plugin(watcher)
+        plug = features.attachable(watcher)
         if not chat or not plug or not plug.supports_watch_items or not key:
-            allowed = ", ".join(p.id for p in plugins.list_plugins() if p.supports_watch_items)
+            allowed = ", ".join(p.id for p in features.attachables().values() if p.supports_watch_items)
             raise ValueError(f"chat, watcher ({allowed}), and item_key required")
         params = body.get("params") if isinstance(body.get("params"), dict) else {}
         key, label, params = plug.normalize_watch_item(key, label=(body.get("label") or "").strip(), params=params)
@@ -496,7 +494,7 @@ def trigger_extract(chat: str, cfg: dict | None = None, db_path: str | None = No
 def test_plugin(chat: str, plugin_id: str, cfg: dict | None = None, db_path: str | None = None) -> dict:
     """Dry-run fetch & rule evaluation for one plugin on one chat (never sends to WeChat)."""
     cfg, st, profiles, _, _ = _ctx(cfg, db_path)
-    plug = plugins.get_plugin((plugin_id or "").strip())
+    plug = features.attachable((plugin_id or "").strip())
     if not plug:
         raise ValueError(f"未知插件：{plugin_id!r}")
     if not plug.supports_test:
@@ -892,7 +890,7 @@ def mutate_chat_plugin(body: dict, root: str = ROOT, db_path: str | None = None)
     if not chat or not pid:
         raise ValueError("chat 和 plugin 不能为空")
     if action == "add":
-        if not plugins.get_plugin(pid):
+        if not features.attachable(pid):
             raise ValueError(f"未知插件：{pid!r}")
         init = body.get("config")
         updates = {f"plugins.{pid}": {**init, "enabled": True} if isinstance(init, dict) and init else True}
@@ -1264,7 +1262,7 @@ def _secret_owner(name: str, cfg: dict):
     for pid, p in ai.providers(cfg).items():
         if p["key"] == name:
             return "provider", pid
-    for pl in plugins.list_plugins():
+    for pl in features.attachables().values():
         if name in {c["key"] for c in pl.secrets}:
             return "plugin", pl.id
     return None

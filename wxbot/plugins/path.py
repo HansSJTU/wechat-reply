@@ -23,7 +23,8 @@ from ..core import schema
 from ..core.config import _check_hhmm, chat_timezone
 from ..core.log import log_throttled
 from ..core.lunar import WEEKDAYS, parse_hhmm
-from . import ProactivePlugin, chat_plugin_cfg
+from .. import features
+from ..features import chat_plugin_cfg
 
 PATH_ALERTS_URL = "https://www.panynj.gov/bin/portauthority/alerts"
 UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
@@ -511,7 +512,7 @@ def check_path(cfg, store, profiles: dict[str, dict], is_chat_on, now: float | N
     return out_events
 
 
-class PathPlugin(ProactivePlugin):
+class PathPlugin(features.ChatAttachable, features.Pusher):
     id = "path"
     name = "PATH 通勤监控"
     description = ("工作日通勤时段监控纽约/新泽西 PATH 地铁官方警报（默认早去曼哈顿、晚回新泽西，排除美国法定假日，"
@@ -678,3 +679,5 @@ class PathPlugin(ProactivePlugin):
 
 
 PLUGIN = PathPlugin()
+features.register_attachable(PLUGIN)
+features.register_pusher(PLUGIN)

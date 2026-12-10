@@ -12,8 +12,7 @@ import httpx
 from ...core.log import log, log_throttled
 from ...infra import runtime
 from ..base import DEFAULT_AGENT_WECHAT_URL as DEFAULT_URL
-from ..base import (BaseContacts, NotReady, Unsupported, chat_directory_rows, is_loopback_url, member_label,
-                    print_chat_list)
+from ..base import BaseContacts, NotReady, Unsupported, chat_directory_rows, is_loopback_url, member_label, print_chat_list
 from ..base import validate_agent_wechat_url as validate_url
 
 STICKER_JOB_WAIT_SECONDS = 30

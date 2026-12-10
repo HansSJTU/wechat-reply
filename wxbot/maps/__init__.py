@@ -1,7 +1,7 @@
 """Map tools for the reply model: map_search (places by keyword in a city, or around a place) and map_route (driving,
 public transit, walking), from 高德 (amap.py, mainland China) and Google 地图 (google.py, everywhere else).
 
-Per chat: each provider is a plugin (wxbot/plugins/amap.py, google_maps.py) the chat adds in its 插件 page
+Per chat: each provider is a ChatAttachable (MapPlugin below) the chat adds in its 插件 page
 (`[chat_profiles.<chat>.plugins] amap = true`, `google_maps = true`), and `places` names the places its people mean
 by 家 / 外婆家 / 公司 (one per line, "名字 = 地址"), so 回外婆家怎么走 needs no question back. A provider is used only
 while it is attached and not paused there, on in 系统插件, and has its key. With both, the model says whether a
@@ -9,11 +9,14 @@ place is in mainland China and the call goes to 高德 or Google accordingly.
 """
 import re
 
+from ai import keys
+
 from ..core import schema
 from ..core.config import chat_profile
 from ..core.log import log
 from ..infra.reply_steps import label, short
-from ..plugins import chat_plugin_cfg
+from .. import features
+from ..features import chat_plugin_cfg
 from . import amap, google
 from .common import MODES, MapError
 
@@ -163,3 +166,34 @@ for _sec in ("amap", "google_maps"):  # each provider's table (the key is in sec
         schema.Field("enabled", "bool"), schema.Field("details", "bool"), schema.Field("language", "str"),
         schema.Field("max_results", "num", lo=1, hi=20), schema.Field("radius_meters", "num", lo=1, hi=50000),
         schema.Field("timeout_seconds", "num", lo=1))))
+
+
+# ---- the slices: each provider a chat can add, the tools they share (their Configurables: amap.py, google.py)
+class MapPlugin(features.ChatAttachable):
+    """A map provider a chat adds in its 插件 page: its reply model gets map_search / map_route. Its key and global
+    settings stay with the provider ([amap] / [google_maps], 系统设定 → 提醒与插件 → 回复工具); a chat's 常用地点 is
+    its `places`, edited on this plugin's page."""
+    category = "回复工具"
+
+    def __init__(self, provider, description: str):
+        self.provider = provider  # wxbot/maps/amap.py or google.py
+        self.id = provider.ID
+        self.name = provider.CONFIG.name
+        self.description = description
+        self.settings_page = f"proactive|source:{provider.ID}"
+
+    def secrets_ready(self) -> bool:
+        return bool(keys.get(self.provider.KEY))
+
+
+class _MapTools:
+    id = "maps"
+    tool_rounds = 0
+
+    def tools(self, cfg, chat: str, resolved=None):
+        return tools(cfg, chat, resolved=resolved)
+
+
+features.register_attachable(MapPlugin(amap, "回复时能查国内的地点、附近的店和路线（开车、公交地铁、步行）"))
+features.register_attachable(MapPlugin(google, "回复时能查国外的地点、附近的店和路线（开车、公共交通、步行）"))
+features.register_tools(_MapTools())

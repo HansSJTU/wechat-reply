@@ -36,8 +36,6 @@ ALLOWED = {
     "wxbot.transport -> wxbot.transport.agent_wechat.transport (lazy)",
     "wxbot.transport -> wxbot.transport.local.source (lazy)",
     "wxbot.transport -> wxbot.transport.local.transport (lazy)",
-    # step 5b (slices): skills and the plugins that list them
-    "wxbot.skills -> wxbot.plugins (lazy)",
 }
 
 
