@@ -380,6 +380,53 @@ class TestPipeline(unittest.TestCase):
             finally:
                 st.db.close()
 
+    def test_follow_up_to_the_bot_skips_the_group_wait(self):
+        """A group reply records whom it answers; that sender's next message, with nobody in between, is
+        judged without the wait_seconds; anyone else, a later message or a mixed burst still waits."""
+        with tempfile.TemporaryDirectory() as d:
+            st = Store(os.path.join(d, "bot.db"))
+            try:
+                sent = []
+                pipe = self._make_pipe(st, sent)
+                chat = "g3@chatroom"
+                now = int(time.time())
+                n = iter(range(1, 100))
+
+                def ev(sender, text, t=now, **kw):
+                    return {"chat": chat, "local_id": next(n), "time": t, "type": "text", "text": text,
+                            "is_group": True, "sender": sender, "sender_name": sender, "reply": "mention",
+                            "is_self": False, **kw}
+
+                ask = ev("u1", "@小助 去外婆家多久", t=now - 20, mentions_me=True, at_others=False)
+                with patch("wxbot.pipeline.llm.reply", return_value="你从哪儿出发？"):
+                    pipe.on_message(ask)
+                    end = time.time() + 3.0
+                    while not sent and time.time() < end:
+                        time.sleep(0.03)
+                self.assertEqual(sent[-1][1], "你从哪儿出发？")
+
+                def wait(*batch):
+                    for e in batch:
+                        pipe._ingest(chat, e)
+                    return pipe._group_wait(chat, list(batch))
+
+                answer = ev("u1", "青林湾")
+                self.assertEqual(wait(answer), 0)  # the asker answers right after the reply
+                self.assertEqual(wait(ev("u1", "开车")), 0.15)  # the reply is no longer the message before
+                last = max(r["id"] for r in st.history(chat, 0))
+                self.assertEqual(st.previous(chat, last + 1)["role"], "user")
+
+                pipe._record_sent(chat, "好的", {"client_msg_id": 9}, at=now, to="u1")
+                self.assertEqual(wait(ev("u2", "我也去")), 0.15)  # someone else
+                pipe._record_sent(chat, "好的", {"client_msg_id": 10}, at=now, to="u1")
+                self.assertEqual(wait(ev("u1", "a"), ev("u2", "b")), 0.15)  # a burst of two senders
+                pipe._record_sent(chat, "好的", {"client_msg_id": 11}, at=now - 200, to="u1")
+                self.assertEqual(wait(ev("u1", "c")), 0.15)  # too long after the reply
+                pipe._record_sent(chat, "好的", {"client_msg_id": 12}, at=now, to="u1", uncertain=True)
+                self.assertEqual(wait(ev("u1", "d")), 0.15)  # the reply may not have gone out
+            finally:
+                st.db.close()
+
     def test_off_voice_spots_command_only_with_stt_offline(self):
         """关闭: no STT by default; with [stt] offline (and the HTTP service) the local service hears it, to catch 开启."""
         from wxbot import stt

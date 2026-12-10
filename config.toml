@@ -234,6 +234,7 @@ names = []                  # what people call the bot besides its WeChat nickna
 #  1. free rule: some new message is text, a transcribed voice or a photo, and does not @ someone else
 #     or quote someone else (emoji, links, @所有人 never count)
 #  2. wait_seconds after the last message, so people answer each other first (what they say joins the batch)
+#     (not when the bot just replied to the sender and nobody spoke since: they are answering the bot)
 #  3. judge (judge_api): decisions = [models.decide] (a Decisions API, or a chat model emulating one) answers
 #     who it is for, what it is, and a few facts (answerable? shared with everyone? anything specific to say?
 #     nobody answered yet? one of the `topics`? everyday life chat? does it leave an opening for others?); the

@@ -45,6 +45,7 @@ AUTO_HINT = {"bot": "有人没 @ 你但在跟你说话，回应他。",
              "other": ""}
 DECISIONS = os.path.join(DATA, "group_decisions.jsonl")  # every unprompted-turn verdict, for tuning
 _DECISIONS_LOCK = threading.Lock()
+FOLLOW_UP_SECONDS = 120  # a group message this soon after the bot's reply to its sender is a follow-up: no wait
 
 
 class Pipeline:
@@ -224,13 +225,25 @@ class Pipeline:
 
     def _group_wait(self, chat, batch):
         """An unprompted group turn waits `wait_seconds` after the last message instead of the debounce:
-        people get the first chance to answer each other, and what they say lands in the same batch."""
+        people get the first chance to answer each other, and what they say lands in the same batch.
+        No wait for someone answering the bot's reply to them (a follow-up): the judge still decides."""
         ev = batch[-1]
         g = chat_group_cfg(self.cfg, chat, resolved=self.profiles)
         if (not ev.get("is_group") or not g.get("auto") or any(self._addressed(e) for e in batch)
-                or not self._fresh(ev) or not self._on(chat, ev)):
+                or not self._fresh(ev) or not self._on(chat, ev) or self._follows_bot(chat, batch)):
             return 0
         return float(g.get("wait_seconds", 20))
+
+    def _follows_bot(self, chat, batch):
+        """The batch is one sender's, right after the bot's reply to that sender (FOLLOW_UP_SECONDS),
+        with nobody in between: they are answering the bot, so there is nothing for others to answer first."""
+        senders = {e.get("sender") for e in batch}
+        rows = [e["_row_id"] for e in batch if e.get("_row_id")]
+        if len(senders) != 1 or None in senders or not rows:
+            return False
+        prev = self.store.previous(chat, rows[0])
+        return bool(prev and prev["role"] == "assistant" and prev["meta"].get("to") == batch[0]["sender"]
+                    and not prev["meta"].get("uncertain") and batch[0]["time"] - prev["time"] <= FOLLOW_UP_SECONDS)
 
     # ---- per-chat worker ---------------------------------------------------
     def _chat_loop(self, chat, q):
@@ -462,10 +475,12 @@ class Pipeline:
         log(f"[{chat}] llm {time.monotonic() - t:.1f}s -> {text[:80]!r}"
             + (f" +{len(stickers)} sticker(s)" if stickers else "") + (f" (unprompted, {auto})" if auto else ""))
         text = emoji.clean_reply(text)
+        # whom a group reply answers (one sender's batch): their next message is a follow-up (_follows_bot)
+        to = senders.pop() if group and len(senders := {ev.get("sender") for ev in live}) == 1 else None
         if text:
-            self._deliver(chat, text, auto=auto, stickers=stickers)
+            self._deliver(chat, text, auto=auto, stickers=stickers, to=to)
         elif stickers:
-            self._deliver_stickers(chat, stickers, auto=auto)
+            self._deliver_stickers(chat, stickers, auto=auto, to=to)
         elif auto:
             self._record(chat, live, None, "reply model backed out")
 
@@ -729,7 +744,7 @@ class Pipeline:
         kept in the history but out of long-term memory, like everything else said while off."""
         if self.dry_run:
             log(f"[{chat}] (dry run) would send {text!r}")
-            self._deliver_stickers(chat, stickers or (), auto=auto, memorize=memorize)
+            self._deliver_stickers(chat, stickers or (), auto=auto, memorize=memorize, to=meta.get("to"))
             return
         try:
             r = self.transport.send_text(chat, text)
@@ -752,9 +767,9 @@ class Pipeline:
                           **({"uncertain": True} if uncertain else {}), **meta)
         log(f"[{chat}] -> {'uncertain' if uncertain else 'sent'} ({r.get('detail')})")
         if stickers and not uncertain:
-            self._deliver_stickers(chat, stickers, auto=auto, memorize=memorize)
+            self._deliver_stickers(chat, stickers, auto=auto, memorize=memorize, to=meta.get("to"))
 
-    def _deliver_stickers(self, chat, stickers, auto=None, memorize=True):
+    def _deliver_stickers(self, chat, stickers, auto=None, memorize=True, to=None):
         """Send stickers (type 47, seedless CGI 175); each is kept in the history as "[表情包] …"."""
         for st in stickers:
             desc = emoji.display_text(st)
@@ -775,6 +790,7 @@ class Pipeline:
             row_id = self.store.add(chat, "assistant", desc, at=at, type="emoji", emoji_md5=st["md5"],
                                     emoji_path=st["media_path"] or None, client_msg_id=r["client_msg_id"],
                                     new_msg_id=r.get("new_msg_id"), **({"auto": auto} if auto else {}),
+                                    **({"to": to} if to else {}),
                                     **({"uncertain": True} if uncertain else {}))
             self._memorize(chat, row_id, at, "assistant", desc, is_on=memorize and not uncertain)
             log(f"[{chat}] -> sticker {st['md5'][:8]} {'uncertain' if uncertain else 'sent'} "

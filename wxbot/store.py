@@ -315,6 +315,19 @@ class Store:
             out.append(row)
         return out
 
+    def previous(self, chat, row_id):
+        """The message just before row `row_id` in `chat`: dict(time, role, meta), or None."""
+        with self.lock:
+            row = self.db.execute("select time, role, meta from messages where chat = ? and id < ? "
+                                  "order by id desc limit 1", (chat, row_id)).fetchone()
+        if row is None:
+            return None
+        try:
+            meta = json.loads(row[2]) if row[2] else {}
+        except ValueError:
+            meta = {}
+        return dict(time=row[0], role=row[1], meta=meta if isinstance(meta, dict) else {})
+
     def enabled(self, chat):
         """True / False once the chat was switched with 开启 / 关闭; None before (config decides)."""
         with self.lock:
