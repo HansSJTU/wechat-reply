@@ -1,8 +1,4 @@
-#!/usr/bin/env -S uv run --script
-# /// script
-# requires-python = ">=3.11"
-# dependencies = ["cryptography", "zstandard", "httpx", "frida==17.26.3", "trafilatura", "pypdf", "lunar_python", "cronsim", "feedparser", "PyJWT", "tomlkit", "holidays", "segno"]
-# ///
+#!/usr/bin/env -S uv run
 """Run the offline unit test suite: `uv run tests/run.py [-v] [pattern]`."""
 import os
 import sys

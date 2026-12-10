@@ -1,8 +1,4 @@
-#!/usr/bin/env -S uv run --script
-# /// script
-# requires-python = ">=3.11"
-# dependencies = ["tomlkit"]
-# ///
+#!/usr/bin/env -S uv run
 """One-time conversion of a config file to the per-site tables (docs/architecture-refactor.md, step 4b):
 
   [links] xhs_images = false        ->  [links.xhs] images = false        (every site: mp, xhs, douyin, bili,

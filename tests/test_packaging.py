@@ -1,0 +1,80 @@
+"""pyproject.toml is the one list of what the bot, the panel, the tests and the scripts need (uv.lock pins it):
+every third-party package the code imports is declared there, every declared one is still used, and its version
+is the one `monitor.py --version` prints."""
+import ast
+import os
+import re
+import sys
+import tomllib
+import unittest
+
+import wxbot
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FIRST_PARTY = {"wxbot", "ai", "panel", "tests"}
+IMPORT_TO_DIST = {"jwt": "pyjwt"}  # where the import name isn't the distribution's
+NOT_FROM_PYPI = {"lldb": "Xcode's lldb runs hook_cc.py and provides the module"}
+
+
+def _project() -> dict:
+    with open(os.path.join(ROOT, "pyproject.toml"), "rb") as f:
+        return tomllib.load(f)["project"]
+
+
+def _dist(req: str) -> str:
+    return re.split(r"[<>=!~\[; ]", req, maxsplit=1)[0].lower().replace("_", "-")
+
+
+def _third_party_imports() -> dict[str, set[str]]:
+    """{distribution: files importing it} over the code. A name that is a module of this repo (private_io, which
+    the setup scripts and test_tools.py put on sys.path) is ours."""
+    files = [os.path.join(ROOT, "monitor.py")]
+    for top in ("wxbot", "panel", "ai", "scripts", "tests"):
+        for dp, dns, fns in os.walk(os.path.join(ROOT, top)):
+            dns[:] = [d for d in dns if d != "__pycache__"]
+            files += [os.path.join(dp, f) for f in fns if f.endswith(".py")]
+    ours = {os.path.basename(p)[:-3] for p in files}
+    out: dict[str, set[str]] = {}
+    for path in files:
+        with open(path, encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Import):
+                names = [a.name for a in n.names]
+            elif isinstance(n, ast.ImportFrom) and n.level == 0 and n.module:
+                names = [n.module]
+            else:
+                continue
+            for name in names:
+                top = name.split(".")[0]
+                if top in sys.stdlib_module_names or top in FIRST_PARTY or top in NOT_FROM_PYPI or top in ours:
+                    continue
+                dist = IMPORT_TO_DIST.get(top, top).lower().replace("_", "-")
+                out.setdefault(dist, set()).add(os.path.relpath(path, ROOT))
+    return out
+
+
+class TestPackaging(unittest.TestCase):
+    def test_pyproject_and_wxbot_agree_on_the_version(self):
+        self.assertEqual(_project()["version"], wxbot.__version__)
+
+    def test_what_the_code_imports_is_what_pyproject_declares(self):
+        declared = {_dist(r) for r in _project()["dependencies"]}
+        used = _third_party_imports()
+        self.assertEqual({d: sorted(f) for d, f in used.items() if d not in declared}, {},
+                         "imported but not in pyproject.toml: add it, then `uv lock`")
+        self.assertEqual(sorted(declared - set(used)), [], "declared but never imported: remove it, then `uv lock`")
+
+    def test_entry_points_run_in_the_project_environment(self):
+        """No `# /// script` block, no `--script` shebang: either would make uv run the file in a throwaway
+        environment of its own instead of the locked .venv."""
+        for rel in ("monitor.py", "panel/server.py", "tests/run.py", "scripts/convert_config_tables.py",
+                    "wxbot/transport/local/setup/derive_image_key.py"):
+            with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
+                src = f.read()
+            self.assertNotIn("# /// script", src, rel)
+            self.assertNotIn("--script", src.split("\n", 1)[0], rel)
+
+
+if __name__ == "__main__":
+    unittest.main()

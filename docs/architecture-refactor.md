@@ -550,3 +550,39 @@ wxbot/
 
 - 569 个测试全过（新增 1 个）。
 - 面板实测：概览、模型与密钥 → DeepSeek 子页 → 高级设置折叠页 → 返回，媒体与内容（logo 正常）→ 小红书页关掉「图片识别」，写入的是 `[links.xhs] images = false`（测完删掉了），「+」联系人选择器能打开、能关掉。当前页面没有新的控制台错误。
+
+### 第 7 步：`pyproject.toml` + `uv.lock`
+
+**做了什么**
+
+- 新增 `pyproject.toml`：14 个运行时依赖统一列在 `[project.dependencies]`，每个都注明用途；`frida==17.26.3` 照旧固定版本。`[tool.uv] package = false`：这是在项目目录里运行的应用，不是要构建、安装的库。
+- 生成并提交 `uv.lock`：35 个包，全部来自 PyPI，里面没有本机路径。
+- 删掉 5 个文件的 `# /// script` 块：`monitor.py`、`panel/server.py`、`tests/run.py`、`derive_image_key.py`，以及第 4b 步加的 `scripts/convert_config_tables.py`（设计里只算了前 4 个）。它们第一行的 shebang 去掉了 `--script`（`derive_image_key.py` 没有 shebang）。
+- 新增 `tests/test_packaging.py`（3 个测试）：
+  - `pyproject.toml` 的 `version` 和 `wxbot.__version__` 一致。uv 要求 `[project]` 写版本号，而应用没有安装，`wxbot` 读不到包的元数据，所以两处都写，由测试保证不分叉；
+  - 代码里 import 的每个第三方包都在 `pyproject.toml` 里，`pyproject.toml` 里的每个包也都有代码在用（`jwt` 对应 PyJWT；`lldb` 由 Xcode 提供；`private_io` 这类本仓库模块不算）。这条防的就是这一步要解决的「依赖列表漂移」；
+  - 5 个入口文件里不再有 `# /// script`，第一行也不带 `--script`。
+- README 的仓库结构表加了一行 `pyproject.toml · uv.lock`。
+
+**启动方式没变**
+
+- 两个 `.app` 启动器先 `chdir(PROJECT_DIR)` 再执行 `uv run -q …/monitor.py`、`uv run -q …/panel/server.py serve`。uv 是从当前目录找 `pyproject.toml` 的，所以能用上项目环境，启动器不用重编，macOS 授权保留。
+- `setup.sh` 开头就 `cd` 到项目目录，它调用的 `uv run -q panel/server.py --help`、`monitor.py transport`、`monitor.py --version` 都实测过。
+- 限制：在别的目录用绝对路径执行 `uv run /…/monitor.py`，uv 找不到项目，会在没有依赖的环境里运行。README 里的命令都是在项目目录里执行的，没有受影响。
+
+**和第 2.8 节设计不一样的地方**
+
+- **没有建 `dev` 组。** 测试用到的第三方包全是运行时本来就要的，开发工具（ruff）一直用 `uvx` 临时跑，没有需要单独分组的依赖。等真有了再加。
+- **没法用 `./tests/run.py` 直接执行来验证。** 这几个文件本来就没有可执行位，平时都是 `uv run tests/run.py`。改为用 `uv run tests/run.py`（等价于新 shebang 的命令）跑了全套测试。
+
+**结果**
+
+- 572 个测试全过（新增 3 个）。时间敏感的 `test_follow_up_to_the_bot_skips_the_group_wait` 有一轮偶发失败，单独重跑和再跑全量都通过，和这一步无关（之前就偶发过）。
+- `uv run monitor.py --version` 显示 `wechat-reply 0.1.1`；`monitor.py transport`、面板 `--help`、转换脚本（在示例配置的副本上）都在项目环境里正常运行。
+
+**上线时要做的事（第 1–7 步一起）**
+
+1. 停 bot 和面板；
+2. 合并分支；
+3. 运行 `uv run scripts/convert_config_tables.py`：本机 `config.local.toml` 里有 3 个键要搬到新的表里；
+4. 启动 bot 和面板。第一次启动时，uv 会在项目目录建 `.venv` 并下载依赖（包括 frida），需要联网，也会慢一些。`.venv/` 已经在 `.gitignore` 里。

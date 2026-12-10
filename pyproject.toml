@@ -1,0 +1,26 @@
+# The bot, the panel, the tests and the scripts share one environment: `uv run monitor.py`, `uv run panel/server.py`
+# and `uv run tests/run.py` (from this folder) all use the locked .venv. After changing a dependency here, run
+# `uv lock` and commit uv.lock with it.
+[project]
+name = "wechat-reply"
+version = "0.1.1"  # the same as wxbot.__version__ (`monitor.py --version`); tests/test_layers.py checks they agree
+requires-python = ">=3.11"
+dependencies = [
+    "cronsim",            # cron reminders
+    "cryptography",       # WeChat database and media decryption, the image key
+    "feedparser",         # news RSS
+    "frida==17.26.3",     # the local transport's sender (wxbot/transport/local); pinned to the tested version
+    "holidays",           # US holidays for the PATH plugin
+    "httpx",
+    "lunar_python",       # lunar calendar
+    "pilk",               # WeChat voice (SILK) decoding
+    "PyJWT",              # QWeather auth
+    "pypdf",              # PDF text extraction (wxbot/media/docs.py)
+    "segno",              # QR codes in the panel's site logins
+    "tomlkit",            # editing config.local.toml and secrets/keys.toml in place
+    "trafilatura",        # article text of shared links (wxbot/readers/web.py)
+    "zstandard",          # compressed WeChat message content
+]
+
+[tool.uv]
+package = false  # an app run from its folder, not a library to build and install

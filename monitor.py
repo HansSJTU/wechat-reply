@@ -1,14 +1,4 @@
-#!/usr/bin/env -S uv run --script
-# /// script
-# requires-python = ">=3.11"
-# dependencies = ["cryptography", "zstandard", "pilk", "httpx", "frida==17.26.3",
-#                 "trafilatura",  # article text of shared links (wxbot/features/links.py)
-#                 "pypdf",  # PDF text extraction (wxbot/docs.py)
-#                 "lunar_python", "cronsim",  # lunar calendar, cron reminders
-#                 "feedparser", "PyJWT",  # news RSS, QWeather auth
-#                 "tomlkit",  # writing refreshed credentials in secrets/keys.toml
-#                 "holidays"]  # US holidays for the PATH plugin
-# ///
+#!/usr/bin/env -S uv run
 """WeChat reply bot entry point (the LaunchAgent launcher runs this file; keep its name).
 
   uv run monitor.py [run] [--dry-run]   run the bot (reads config.toml)

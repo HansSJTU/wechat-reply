@@ -394,6 +394,7 @@ macOS 官方微信不提供机器人 API，`local` 通道从桌面客户端两�
 | `install.sh` · `scripts/` | 一键安装入口与 `setup.sh`、macOS LaunchAgent 安装脚本（机器人、面板、`agent-wechat`）与原生启动器 |
 | `examples/` | 个人配置模板 `config.local.toml`、密钥模板 `keys.toml` 与示例技能 `skills/writing-help/` |
 | `tests/` | 离线单元测试，运行 `uv run tests/run.py` |
+| `pyproject.toml` · `uv.lock` | 机器人、面板、测试和脚本共用的依赖清单与锁定版本；在项目目录里 `uv run` 时都用同一个 `.venv`。改了依赖要运行 `uv lock` 并一起提交 `uv.lock` |
 
 ---
 

@@ -1,7 +1,3 @@
-# /// script
-# requires-python = ">=3.10"
-# dependencies = ["cryptography"]
-# ///
 """Derive the V2 image key offline and store it in secrets/wechat_keys.json.
 
 WeChat 4.x (macOS): aes_key = md5(str(uin) + wxid).hexdigest()[:16], xor_key = uin & 0xff.

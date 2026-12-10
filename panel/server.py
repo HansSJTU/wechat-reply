@@ -1,8 +1,4 @@
-#!/usr/bin/env -S uv run --script
-# /// script
-# requires-python = ">=3.11"
-# dependencies = ["cryptography", "zstandard", "httpx", "lunar_python", "cronsim", "feedparser", "PyJWT", "tomlkit", "holidays", "segno"]
-# ///
+#!/usr/bin/env -S uv run
 """The local management panel server:
 
   http://127.0.0.1:8766/agent    the bot's management panel: chats, memory, reminders, plugins, settings, usage
