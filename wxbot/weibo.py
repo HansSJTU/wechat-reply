@@ -24,11 +24,13 @@ from urllib.parse import parse_qs, urlsplit
 
 from ai import keys
 
-from . import channels, sites
+from . import sites
 from .core.log import log
 from .infra import markup, net, runtime, textutil, weblogin
 from .infra.net import UA_DESKTOP, UA_IOS, https
 from .infra.textutil import BEIJING
+from .media import images
+from .media import videos
 
 WEIBO_COOKIE_HOSTS = ("weibo.com", "weibo.cn")
 WEIBO_SHORT_HOSTS = ("t.cn",)  # Sina's general shortener: resolved to where it leads, not owned by 微博
@@ -610,19 +612,19 @@ def summarize_images(llm_cfg: dict, res: dict, cfg=None) -> str:
     head = [f"{k}：{res[k]}" for k in ("source", "date") if res.get(k)]
     if res.get("text"):
         head.append(f"正文：{res['text']}")
-    return sites.summarize_images(llm_cfg, cfg, site="weibo", key=f"wb_img:{_ident(res)}", urls=urls, head=head,
-                                  post="原博", prompt=IMAGE_SUMMARY_PROMPT, ua=UA_DESKTOP,
-                                  headers={"Referer": "https://weibo.com/"})
+    return images.summarize_images(llm_cfg, sites.settings(cfg), site="weibo", key=f"wb_img:{_ident(res)}", urls=urls, head=head,
+                                   post="原博", prompt=IMAGE_SUMMARY_PROMPT, ua=UA_DESKTOP,
+                                   headers={"Referer": "https://weibo.com/"})
 
 
 def _video_max_seconds(cfg=None) -> int:
     """Duration cap for downloading a 微博 video: [channels] max_duration_seconds, 300 s when that is 0."""
-    return int(channels.settings(cfg)["max_duration_seconds"]) or 300
+    return int(videos.settings(cfg)["max_duration_seconds"]) or 300
 
 
 def download_video(wb: dict, out_path: str, cfg=None) -> dict:
     """Download the compact MP4 of a short Weibo video post (SSRF-checked)."""
-    ch = channels.settings(cfg)
+    ch = videos.settings(cfg)
     max_dur = _video_max_seconds(cfg)
     dur = int(wb.get("video_duration") or 0)
     if dur <= 0:  # unknown length may be long: never downloaded
@@ -642,7 +644,7 @@ def summarize_video_post(chat: str, local_id, res: dict, cfg=None, steps=runtime
     wb = res["weibo"]
     if not wb.get("video_urls"):
         return "", None
-    if not (sites.settings(cfg)["weibo_video"] and channels.settings(cfg)["enabled"]):
+    if not (sites.settings(cfg)["weibo_video"] and videos.settings(cfg)["enabled"]):
         return "", None
     if int(wb.get("video_duration") or 0) <= 0:  # unknown length may be long: never downloaded
         return "", None

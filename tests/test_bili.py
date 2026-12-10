@@ -15,10 +15,11 @@ from fake_http import StreamResponse
 from helpers import MP4_BYTES, isolate_keys, temp_store
 
 from ai import keys
-from wxbot import bili, channels, links, sources
+from wxbot import bili, links, sources
 from wxbot.infra import net, runtime
 from wxbot.transport.local.source import Source
 from wxbot.understand import understand
+from wxbot.media import videos
 
 VIEW_LONG_NO_EMBED_SUBS = {
     "code": 0,
@@ -267,7 +268,7 @@ class TestBiliParsingAndSubtitles(unittest.TestCase):
                  patch.object(bili.keys, "get", side_effect=lambda k: "video-key" if k in ("ark_api_key", "openrouter_api_key") else ""), \
                  patch.object(runtime, "media_path", return_value=mp4), \
                  patch.object(net, "get_bytes", return_value=(MP4_BYTES, "video/mp4")) as gb, \
-                 patch.object(channels, "summarize_video", return_value="咖啡师用奶泡拉出一颗心形图案。"):
+                 patch.object(videos, "summarize_video", return_value="咖啡师用奶泡拉出一颗心形图案。"):
                 done = links.describe(
                     [url], {}, {},
                     lambda u, text, video_path=None: got.append((u, text, video_path)),

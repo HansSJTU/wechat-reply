@@ -294,7 +294,7 @@ offline = true        # 可选（仅限本机服务）：关闭会话也离线�
 fallback = "openai"   # 服务不可用或未听清时，自动回退至云端 [models.stt]
 ```
 
-请求以 `multipart/form-data` 发送 `file`（WAV）与元数据 `meta`，服务返回 JSON `{"text": "...", "steps": [...], "candidates": {...}, "meta": {...}, "usage": [...]}`（仅 `text` 必填），并支持流式 NDJSON 实时回报步骤；完整协议见 [`wxbot/stt.py`](wxbot/stt.py)。
+请求以 `multipart/form-data` 发送 `file`（WAV）与元数据 `meta`，服务返回 JSON `{"text": "...", "steps": [...], "candidates": {...}, "meta": {...}, "usage": [...]}`（仅 `text` 必填），并支持流式 NDJSON 实时回报步骤；完整协议见 [`wxbot/media/stt.py`](wxbot/media/stt.py)。
 
 </details>
 

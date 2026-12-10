@@ -19,12 +19,12 @@ from urllib.parse import parse_qs
 
 import zstandard
 
-from ... import emoji as emoji_mod
-from ... import sources
 from ...core.config import is_group_chat
 from ...core.log import log
 from ...core.paths import ROOT
-from ...images import image_kind
+from ...media import emoticons
+from ...media.images import image_kind
+from .. import base as transport_base
 from ..base import (QUOTED, TYPES, BaseContacts, Refused, Watch, build_with_retry, chat_directory_rows, deliver_event,
                     ensure_media_dir, format_quoted_finder, print_chat_list, save_chat_image, silk_to_wav,
                     voice_wav_path)
@@ -263,7 +263,7 @@ class Source(Watch):
                     q.get("sender") in self.my_names())
                 ev["mentions_me"], ev["at_others"] = self.mentions(ev.get("text") or "", text_of(src, src_flag))
         elif base == 47:
-            ev["emoji"] = emoji_mod.parse_emoji_xml(text)
+            ev["emoji"] = emoticons.parse_emoji_xml(text)
         else:
             ev["xml"] = text
         return ev
@@ -480,7 +480,7 @@ class Source(Watch):
                     return title
             return "[链接/文件]"
         if kind == "47":
-            info = emoji_mod.parse_emoji_xml(content)
+            info = emoticons.parse_emoji_xml(content)
             desc = info["official_desc"] or info["attached_text"]
             return f"[表情：{desc}]" if desc else "[表情]"
         return QUOTED.get(_int(kind), "[消息]")
@@ -500,10 +500,7 @@ class Source(Watch):
         path_low = path_part.lstrip("/").lower()
         qs = parse_qs(query_part)
         src_low = (source_name or "").lower()
-        for r in sources.READERS:
-            if r.weapp and r.weapp.matches(appid, uname, src_low, path_low):
-                return r.weapp.url(path_low, qs)
-        return ""
+        return transport_base.weapp_url(appid, uname, src_low, path_low, qs)
 
     @staticmethod
     def _file_attach(node) -> dict | None:

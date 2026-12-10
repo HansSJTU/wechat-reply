@@ -436,7 +436,7 @@ class TestPipeline(unittest.TestCase):
 
     def test_off_voice_spots_command_only_with_stt_offline(self):
         """关闭: no STT by default; with [stt] offline (and the HTTP service) the local service hears it, to catch 开启."""
-        from wxbot import stt
+        from wxbot.media import stt
         from wxbot.understand import spot_offline
         with tempfile.TemporaryDirectory() as d:
             st = Store(os.path.join(d, "bot.db"))
@@ -477,7 +477,7 @@ class TestPipeline(unittest.TestCase):
     def test_understand_records_voice_stt_and_passes_terms(self):
         import json
 
-        from wxbot import stt
+        from wxbot.media import stt
         from wxbot import understand as und
         with tempfile.TemporaryDirectory() as d:
             stt_p, live_p = os.path.join(d, "voice_stt.jsonl"), os.path.join(d, "voice_stt_live.json")

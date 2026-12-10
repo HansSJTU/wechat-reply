@@ -5,7 +5,7 @@ Mobile share URLs (`view.inews.qq.com/a|k/<id>`) render a heavy Next.js shell wi
 and `application/ld+json` (`CollectionPage` with related reports for `UTR...` hot-event topics) without cookies.
 
 Videos report title + description only (never downloaded). Body images are ignored unless the article is
-image-only (`body_length(text) < tencent_image_text_threshold`, default 50 chars), in which case `sites.summarize_images`
+image-only (`body_length(text) < tencent_image_text_threshold`, default 50 chars), in which case `images.summarize_images`
 summarizes them.
 """
 import re
@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from . import sites
 from .infra import markup, net, runtime, textutil
 from .infra.net import UA_DESKTOP, https
+from .media import images
 
 TENCENT_HOSTS = ("inews.qq.com", "news.qq.com", "new.qq.com", "xw.qq.com")
 _PATH_ID_RE = re.compile(r"^/(?:rain/a|a|k|w|wxn|hotevent|cmsid)/([0-9A-Za-z]{8,32})(?:\.html)?(?:/|$)", re.I)
@@ -185,8 +186,8 @@ def summarize_images(llm_cfg: dict, res: dict, cfg=None) -> str:
     head = [f"{k}：{res[k]}" for k in ("title", "source", "date") if res.get(k)]
     if res.get("text"):
         head.append(f"正文：{res['text']}")
-    return sites.summarize_images(
-        llm_cfg, cfg, site="tencent", key=f"tx_img:{_ident(res)}", urls=list(res["tencent"]["image_urls"]),
+    return images.summarize_images(
+        llm_cfg, sites.settings(cfg), site="tencent", key=f"tx_img:{_ident(res)}", urls=list(res["tencent"]["image_urls"]),
         head=head, post="原文", prompt=IMAGE_SUMMARY_PROMPT, ua=UA_DESKTOP,
         headers={"Referer": "https://news.qq.com/"},
     )

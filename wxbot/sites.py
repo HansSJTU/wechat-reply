@@ -1,7 +1,6 @@
 """What the site readers (xhs.py, douyin.py, bili.py, weibo.py, zhihu.py, douban.py, toutiao.py, tencent_news.py)
-share above wxbot/infra: their [links] settings, the image / video 简介 of a post, and the Reader / Post
+share above wxbot/infra and wxbot/media: their [links] settings, a post's video 简介, and the Reader / Post
 descriptors sources.py collects. Becomes readers/__init__.py (docs/architecture-refactor.md, step 3)."""
-import base64
 import sys
 import time
 from collections.abc import Callable
@@ -11,10 +10,9 @@ from urllib.parse import urlsplit
 
 from ai import usage
 
-from . import channels, images
 from .core.log import log
-from .infra import llm, net, runtime
-
+from .infra import net, runtime
+from .media import videos
 
 # ---- [links] settings -------------------------------------------------------------
 DEFAULTS = {"enabled": True, "max_chars": 6000, "timeout_seconds": 15, "max_bytes": 8_000_000,
@@ -41,59 +39,16 @@ def settings(cfg=None) -> dict:
     return {**DEFAULTS, **((cfg or {}).get("links") or {})}
 
 
-# ---- 简介 of a post's images / video -----------------------------------------------
-def summarize_images(llm_cfg, cfg, *, site, key, urls, head, post, prompt, ua, headers=None) -> str:
-    """Download up to `<site>_max_images` of `urls` and write a 简介 of `head` (the post's text lines) plus
-    the images with the vision LLM. post: what the post is called (原笔记 / 原博). Cached in MEDIA under `key`."""
-    s = settings(cfg)
-    timeout = float(s["timeout_seconds"])
-    mine, hit = runtime.MEDIA.claim(key, float(s["cache_minutes"]) * 60,
-                            timeout + float(llm_cfg.get("timeout_seconds", 60)) + 10)
-    if mine is None:
-        return (hit or {}).get("summary", "")
-    result = None
-    try:
-        t0 = time.monotonic()
-        parts = []
-        for u in urls[:max(1, int(s[f"{site}_max_images"]))]:
-            try:
-                raw, _ = net.get_bytes(u, max_bytes=int(s[f"{site}_image_max_bytes"]), timeout=timeout, ua=ua,
-                                       headers={**(headers or {}), "Accept": "image/jpeg,image/png,image/webp,*/*;q=0.5"})
-            except Exception as e:
-                log(f"{site}: image download skipped ({u[:60]}): {type(e).__name__}: {e}")
-                continue
-            if mime := images.image_mime(raw):
-                parts.append({"type": "input_image", "image_url": f"data:{mime};base64,{base64.b64encode(raw).decode()}"})
-        if not parts:
-            return ""
-        dl_s = time.monotonic() - t0
-        text = "\n".join([*head, f"附图：{len(parts)} 张（{post}共 {len(urls)} 张）"])
-        inp = [{"role": "user", "content": [{"type": "input_text", "text": text}, *parts]}]
-        t1 = time.monotonic()
-        with usage.scope(action=f"{site}_images"):
-            out = llm.complete(llm_cfg, "link_summary", prompt, inp)
-        summary = " ".join(llm._clean(out).split())
-        if (limit := int(s[f"{site}_max_summary_chars"])) > 0:
-            summary = summary[:limit]
-        if summary:
-            log(f"{site}: images {key} ({len(parts)}/{len(urls)} imgs, dl {dl_s:.1f}s, "
-                f"ai {time.monotonic() - t1:.1f}s): {summary[:60]}")
-            result = {"kind": "image", "summary": summary, "path": None}
-        return summary
-    finally:
-        runtime.MEDIA.finish(key, mine, result)
-
-
 def summarize_video(cfg, *, site, key, path, download, context=(), steps=runtime.NO_STEPS) -> tuple[str, str | None]:
     """A post's short video: `download(path)` -> {path, size, duration[, url]}, then a 简介 by the video model
-    (channels.summarize_video, with the post's `context` lines ahead of the prompt). (summary, mp4 path),
+    (videos.summarize_video, with the post's `context` lines ahead of the prompt). (summary, mp4 path),
     ('', None) when nothing came of it. Cached in MEDIA under `key`. The 下载视频 and 视频理解 steps go to
     `steps` (summarize_video adds 压缩视频 / 视频理解 there); no video-model key, the same video busy elsewhere, or a video over a cap raises Skipped (after starting
     the step it ends, so the caller's skip lands on it)."""
-    if channels.missing_key(cfg):  # a [models.video] that doesn't resolve goes on, for summarize_video to name it
+    if videos.missing_key(cfg):  # a [models.video] that doesn't resolve goes on, for summarize_video to name it
         steps.start("视频理解")
         raise runtime.Skipped("没有配置视频理解的 API key")
-    ch = channels.settings(cfg)
+    ch = videos.settings(cfg)
     mine, hit = runtime.MEDIA.claim(key, float(ch["cache_minutes"]) * 60,
                             float(ch["download_timeout_seconds"]) + float(ch["timeout_seconds"]) + 10)
     if mine is None:
@@ -108,11 +63,11 @@ def summarize_video(cfg, *, site, key, path, download, context=(), steps=runtime
         t0 = time.monotonic()
         info = download(path)
         dl_s = time.monotonic() - t0
-        prompt = "\n\n".join(p for p in ("\n".join(c for c in context if c), (ch["summary_prompt"] or channels.SUMMARY_PROMPT).strip()) if p)
+        prompt = "\n\n".join(p for p in ("\n".join(c for c in context if c), (ch["summary_prompt"] or videos.SUMMARY_PROMPT).strip()) if p)
         t1 = time.monotonic()
         with usage.scope(action=f"{site}_video"):
-            summary = channels.summarize_video(info["path"], prompt, cfg, duration=info["duration"],
-                                               video_url=info.get("url", ""), steps=steps)
+            summary = videos.summarize_video(info["path"], prompt, cfg, duration=info["duration"],
+                                             video_url=info.get("url", ""), steps=steps)
         if not summary:
             return "", None
         log(f"{site}: video {key} ({info['size'] // 1024} KB, dl {dl_s:.1f}s, ai {time.monotonic() - t1:.1f}s): "
@@ -126,7 +81,7 @@ def summarize_video(cfg, *, site, key, path, download, context=(), steps=runtime
 def media_state(kinds: dict[str, str], cfg) -> tuple[dict | None, str | None]:
     """For read_link: ({kind, summary, path} of the first fresh cached key, or None; 'video' / 'image' when
     one of the keys is still being worked on). kinds: {cache key: 'video' | 'image'}."""
-    ttl = {"video": float(channels.settings(cfg)["cache_minutes"]) * 60,
+    ttl = {"video": float(videos.settings(cfg)["cache_minutes"]) * 60,
            "image": float(settings(cfg)["cache_minutes"]) * 60}
     for key, kind in kinds.items():
         if (hit := runtime.MEDIA.get(key, ttl[kind])) is not None:

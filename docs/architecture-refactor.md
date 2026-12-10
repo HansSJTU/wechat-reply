@@ -1,6 +1,6 @@
 # wxbot 架构重构方案（2026-12-10）
 
-> 修订：已并入 2026-12-10 三轮讨论定下的决定，见第 5 节。第 1 步已完成，实际落地情况见第 6 节。
+> 修订：已并入 2026-12-10 三轮讨论定下的决定，见第 5 节。第 1、2 步已完成，实际落地情况见第 6 节。
 
 ## 1. 现状：病根在哪
 
@@ -62,13 +62,13 @@ weblogin  maps  bili  zhihu  weibo  xhs  douban  douyin  toutiao  tencent_news
  L4  features  content(链接) · files · emoji(挑选/冷却/send_sticker) · memory · skills · maps
                · news · weather · market · path
  L3  readers   web(通用文章) · bili · zhihu · weibo · xhs · douban · douyin · toutiao · tencent_news · finder
- L2  media     video(压缩+视频模型) · images(识别+看图) · stickers(表情包文件/校验/打标) · docs · stt
+ L2  media     videos(压缩+视频模型) · images(识别+看图) · emoticons(表情包文件/校验/打标) · docs · stt
  L1  infra     net(HTTP/SSRF/UA/cookie) · markup(页面解析) · textutil(文本工具) · runtime(Cache/Steps/media 路径/原子写/健康记录)
                · llm(单轮调用/清洗) · reply_steps · weblogin(+web_login.m)
  L0  core      paths · log · notify · config(加载/合并/按聊天取值) · store · schema · lunar · cron · pb
      ai/       (已是独立底层包，不动)
  ─────────────────────────────────────────────────────────────
- transport/    只依赖 L0–L2（表情包改走 media/stickers，聊天视频设置改走 media/video）
+ transport/    只依赖 L0–L2（表情包改走 media/emoticons，聊天视频设置改走 media/videos）
  panel/        L6，最高层：可以往下 import L0–L5 和 transport，只是不得 import wxbot.transport.local；
                wxbot/ 里任何模块都不得 import panel
 ```
@@ -85,8 +85,8 @@ weblogin  maps  bili  zhihu  weibo  xhs  douban  douyin  toutiao  tencent_news
 | `reply_steps.py` | L1 | 只依赖 `paths`、`log` 和 `update_live`，跟 `Steps` 同属步骤追踪设施；L4 的工具和面板的 `chat_view` 都读它 |
 | `weblogin.py` + `web_login.m` | L1 | 只依赖 `paths`，被 L3 的 weibo、zhihu 调用 |
 | `notify.py` | L0 | 被两套 transport 和 pipeline 调用 |
-| 健康记录（现 `sources.tracking` / `record`） | L1 `infra/runtime.py` | L2 的 `media/video` 要用 `@tracking("video")`。`Configurable` 切片只声明要不要记，面板负责读出来展示 |
-| 表情包的存储、MD5 校验、视觉打标 | L2 `media/stickers.py` | transport 有 8 处 import emoji（`emoticon`、`source`、`stickers`、`media`、`send` 都在用）。拆下去以后 transport 对它的依赖就是顺向的 |
+| 健康记录（现 `sources.tracking` / `record`） | L1 `infra/runtime.py` | L2 的 `media/videos` 要用 `@tracking("video")`。`Configurable` 切片只声明要不要记，面板负责读出来展示 |
+| 表情包的存储、MD5 校验、视觉打标 | L2 `media/emoticons.py` | transport 有 8 处 import emoji（`emoticon`、`source`、`stickers`、`media`、`send` 都在用）。拆下去以后 transport 对它的依赖就是顺向的 |
 
 ### 2.2 目录结构
 
@@ -95,9 +95,9 @@ wxbot/
   core/        paths.py log.py notify.py config.py store.py schema.py(Field / Configurable / Auth + 注册表)
                lunar.py cron.py pb.py
   infra/       net.py markup.py textutil.py runtime.py llm.py reply_steps.py weblogin.py web_login.m
-  media/       video.py images.py stickers.py docs.py stt.py
+  media/       videos.py images.py emoticons.py docs.py stt.py
   readers/     __init__.py(Reader 协议 + Post 默认实现 + 注册表)  web.py  bili/  zhihu.py  weibo.py
-               xhs.py  douban.py  douyin.py  toutiao.py  tencent_news.py  finder.py
+               xhs.py  douban.py  douyin.py  toutiao.py  tencent_news.py  channels.py(视频号)
   features/    __init__.py(ChatAttachable / ToolProvider / Pusher + 注册表)
                content.py(现 links 的编排部分)  files.py  emoji.py  memory.py  skills.py
                maps/(amap.py google.py common.py)  news.py  weather.py  market.py  path.py
@@ -115,9 +115,9 @@ wxbot/
 |---|---|---|
 | `sites.py` | `infra/net.py` + `infra/markup.py` + `infra/textutil.py` + `infra/runtime.py` + `media/images.py`（看图）+ `readers/__init__.py`（Reader / Post） | 编排部分移到上层，`sites` 这个名字不再保留 |
 | `links.py` | `infra/net.py`（`_request`、`resolve_url`、`get_bytes`、`_public`、cookie）+ `readers/web.py`（通用文章抽取：`extract`、`_body`、公众号）+ `features/content.py`（fetch / describe / read_link 编排） | `net` 的 UA 不再反查 `sources`，改由各 Reader 把 `host → ua` 登记进 `net` 的注册表 |
-| `channels.py` | `media/video.py`（压缩、视频模型、内容缓存）+ `readers/finder.py`（视频号卡片） | 聊天视频走 `media/video` 加 transport 提供的下载函数，不再算到视频号头上 |
+| `channels.py` | `media/videos.py`（压缩、视频模型、内容缓存、聊天视频）+ `readers/channels.py`（视频号卡片） | 聊天视频走 `media/videos` 加 transport 提供的下载函数，不再算到视频号头上 |
 | `llm.py` | `infra/llm.py`（通用单轮调用）+ `app/prompts.py`（回复、裁判、群聊总结） | 见 2.1 的归属表 |
-| `emoji.py` | `media/stickers.py`（文件、校验、打标）+ `features/emoji.py`（挑选、冷却、`send_sticker` 工具） | transport 只依赖前者 |
+| `emoji.py` | `media/emoticons.py`（文件、校验、打标）+ `features/emoji.py`（挑选、冷却、`send_sticker` 工具） | transport 只依赖前者 |
 
 ### 2.4 融合 1：按 `id` 关联的切片协议，取代 Source + ProactivePlugin + 多处注册
 
@@ -140,7 +140,7 @@ wxbot/
 
 | 放在 | 定义的切片和注册表 | 为什么在这层 |
 |---|---|---|
-| L0 `core/schema.py` | `Configurable`、`Auth`，以及全局设置的注册表 | L0 的 `validate_config`、L2 的 `media/video` 和 `media/stt`、L3 各站点的设置和扫码登录都要用。`Auth` 里只放 `check`、`logout` 这类回调，放在 L0 没问题 |
+| L0 `core/schema.py` | `Configurable`、`Auth`，以及全局设置的注册表 | L0 的 `validate_config`、L2 的 `media/videos` 和 `media/stt`、L3 各站点的设置和扫码登录都要用。`Auth` 里只放 `check`、`logout` 这类回调，放在 L0 没问题 |
 | L3 `readers/__init__.py` | `Reader`、`Post`，以及站点注册表 | L3 的各站点和 L4 的 `content` 要用 |
 | L4 `features/__init__.py` | `ChatAttachable`、`ToolProvider`、`Pusher` | 都是按聊天挂载的行为，只有 L4 和 L5 用 |
 
@@ -163,7 +163,7 @@ wxbot/
 
 **`Post` 提供 `media_summary` 的默认实现，公共流程不散回各站点。** 小红书、微博、知乎、头条、腾讯新闻现在共用 `links.describe` 里的 `post_media`：先试短视频，再试看图，配文短于 `SHORT_CAPTION` 就不写文字简介（防止模型凭标签编内容），并把 `Skipped` 记进步骤。
 
-- 这段流程放进 `readers/__init__.py` 里 `Post` 的默认 `media_summary(res, llm_cfg, cfg, chat, local_id, allow_video, steps)`，往下调 `media/video` 和 `media/images`。
+- 这段流程放进 `readers/__init__.py` 里 `Post` 的默认 `media_summary(res, llm_cfg, cfg, chat, local_id, allow_video, steps)`，往下调 `media/videos` 和 `media/images`。
 - 5 个图文 / 短视频站点仍然只填声明式的 `Post(...)`，只有 B 站覆盖自己的 `media_summary`（字幕 → 短视频 → 长视频不下载）。
 - 先定好返回约定，比如 `(简介, 视频路径, 失败原因)`。现在 `post_media` 靠 `describe` 里闭包共享的 `notes` 和 `attempt` 传递这些，搬出来以后要显式化。
 
@@ -248,7 +248,7 @@ wxbot/
 | 步 | 内容 | 消掉什么 | 风险 / 工作量 |
 |---|---|---|---|
 | 1 | **分层测试**（先带白名单）+ `app/bootstrap.py`；拆 `sites` → `infra/markup`、`infra/textutil`、`infra/runtime`（含健康记录）；把 HTTP 从 `links` 抽到 `infra/net`，加 UA 注册表；`llm` 的通用部分 → `infra/llm`；`reply_steps`、`weblogin` → infra，`notify` → core | 爬虫和 `sites` 里 50 处延迟 `import links/channels` 的大部分；`sites↔links` 的环；各层 → `llm` 的反向依赖 | 低 / 中。纯搬家，行为不变 |
-| 2 | `media/`：`channels` 的引擎 → `media/video`，`sites.summarize_images` → `media/images`，表情包的存储、校验、打标 → `media/stickers`；视频号 → `readers/finder` | `sites→channels/llm`、爬虫→`channels`、transport→`emoji` / `channels` | 低 / 中。表情包拆分涉及 transport 的 8 处 import |
+| 2 | `media/`：`channels` 的引擎 → `media/videos`，`sites.summarize_images` → `media/images`，表情包的存储、校验、打标 → `media/emoticons`；视频号 → `readers/channels` | `sites→channels/llm`、爬虫→`channels`、transport→`emoji` / `channels` | 低 / 中。表情包拆分涉及 transport 的 8 处 import |
 | 3 | `readers/` 包、Reader 协议钩子、`Post` 的默认 `media_summary`；`links` 余下部分 → `readers/web` + `features/content` | `links` 里的 B 站、知乎特判，`extract_rain` 这种命名约定，140 行的 `describe` | 中 / 中。`describe` 的行为要靠现有测试兜住 |
 | 4 | `core/schema` + 声明式字段（带 `check` 钩子和 `bool_or_table`）；`validate_config`、面板保存、前端表单都改由它驱动；配置改成 `[links.<site>]` + `[video]` + `[links.finder]`，附一次性转换脚本 | `config→plugins/emoji/transport` 的环；配置维护三份；`sources.py` 的 `prefix` 认领逻辑 | 中 / 大。字段要逐个迁移，可以按配置段分批做；本机配置只需转 3 个键，测试约 15 个文件要改配置字典 |
 | 5 | 切片协议（`Configurable` / `ChatAttachable` / `ToolProvider` / `Pusher` / `Reader`）取代 `Source` + `ProactivePlugin`；地图、站点设置各回各的文件 | 两套插件概念，地图分在三处 | 中 / 中。面板的两个页面要改成按 `id` 读同一个注册表 |
@@ -260,7 +260,7 @@ wxbot/
 ## 4. 不需要动的地方
 
 - `ai/`：已经是干净的底层包，统一处理 14 家厂商和 4 种模态。
-- `transport/` 的两套实现：结构合理，只需要收紧依赖（表情包改走 `media/stickers`，视频设置改走 `media/video`）。
+- `transport/` 的两套实现：结构合理，只需要收紧依赖（表情包改走 `media/emoticons`，视频设置改走 `media/videos`）。
 - `pipeline`、`memory`、`scheduler` 的内部逻辑：它们的问题只在依赖了谁，不在自身。
 - `pb.py`、`wxcrypto.py`、`livedb.py` 这些协议层的「轮子」：造得值，保留。
 
@@ -329,3 +329,32 @@ wxbot/
 **一个要留意的坑**
 
 把函数内 import 提到顶层时，如果写成 `from .source import account_dir`，名字会在导入时绑死，测试再 patch 模块属性就失效了，而且读到了本机真实的微信账号目录（只读）。凡是测试会 patch 的名字，都改成经由模块访问（`source.account_dir()`）。
+
+### 第 2 步（2026-12-10，同一分支）
+
+**做了什么**
+
+- `media/`（L2）：
+  - `images`、`docs`、`stt` 搬入。
+  - `channels` 的视频引擎拆成 `media/videos.py`：压缩、视频模型、内容缓存，以及聊天视频的后台简介。
+  - `emoji` 的表情包媒体部分拆成 `media/emoticons.py`：解析 XML、下载解密、`data/media` 里的文件、视觉打标。`emoji.py` 只留回复模型的 `send_sticker` 工具、冷却和回复文本清理。
+  - `sites.summarize_images` 并进 `media/images`。它改成接收调用方传入的 `[links]` 设置，不再自己去 `sites` 取，否则 L2 又会往上依赖 L3。
+- `readers/channels.py`（L3）：只剩视频号卡片的读取（`summarize`、`describe`），模块名沿用 `channels`，「Channels」就是视频号的英文名。
+- transport 不再往上依赖：
+  - 表情包改走 `media/emoticons`，视频设置改走 `media/videos`。
+  - 本地 transport 解析小程序卡片原本要遍历站点 Reader 的 `WeApp` 表（往上依赖 L4），现在改由 `transport.base.set_weapp_resolver` 接收，和 UA 表一样由 bootstrap 装入。
+- 白名单里第 2 步的条目全部删掉。延迟 import 从 46 处降到 42 处。原来 12 个模块的大环拆成两个互不相连的小环：
+  - `config` / `plugins` / `skills` / `maps` / `transport`，第 4 步处理；
+  - 爬虫 / `links` / `sources`，第 3 步处理。
+- 560 个测试全过，`ruff` 全过。
+
+**和原计划不同的命名**
+
+- `media/video.py` 叫 `media/videos.py`：`video` 有 16 处局部变量和参数。
+- `media/stickers.py` 叫 `media/emoticons.py`：`pipeline._deliver_stickers` 有个参数就叫 `stickers`，函数里还要调用这个模块，会被遮住。「emoticon」也正是微信给表情包用的名字（`emoticon.db`）。
+- `readers/finder.py` 叫 `readers/channels.py`：`finder` 有 15 处局部变量。
+
+**工具上的一个教训**
+
+拆分脚本最初用一张全局表记录「哪个名字搬去了哪里」。第 2 步同时拆 `channels` 和 `sites`，两边都有 `settings` 和 `summarize_video`，后处理的覆盖了先处理的，把 `channels` 里的引用错指到了 `sites`。测试当场抓到。我把工作区恢复到第 1 步的提交，改成按来源文件分别解析后重做。第 1 步没有同名情况，不受影响。
+

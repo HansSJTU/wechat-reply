@@ -7,11 +7,11 @@ import time
 
 from ai import usage
 
-from . import emoji as emoji_mod
-from . import stt
+from .media import stt
 from .core.log import log
 from .core.paths import DATA
 from .infra import net, runtime, textutil
+from .media import emoticons
 
 # Every transcribed voice: final text, steps, optional candidates / meta (shown in the /agent chat view)
 VOICE_STT = os.path.join(DATA, "voice_stt.jsonl")
@@ -144,12 +144,12 @@ def understand(ev, cfg=None, terms=()):
         dur = int((ev.get("video") or {}).get("duration") or 0)
         return (f"[视频（{dur}秒）]" if dur else "[视频]"), None
     if kind == "emoji":
-        return emoji_mod.display_text(ev.get("emoji")), None
+        return emoticons.display_text(ev.get("emoji")), None
     if kind == "app":
         if ev.get("quote"):
             q = ev["quote"]
             return f"{ev.get('text') or ''}\n（引用 {q.get('sender') or ''}：{q.get('text') or ''}）", None
-        if ev.get("finder"):  # 视频号 shared card (wxbot/channels.py downloads & appends 简介 for 开启 chats)
+        if ev.get("finder"):  # 视频号 shared card (wxbot/readers/channels.py downloads & appends 简介 for 开启 chats)
             f = ev["finder"]
             who = f.get("biz_nickname") or f.get("nickname") or ""
             dur = int(f.get("duration") or 0)

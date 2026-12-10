@@ -16,7 +16,6 @@ import threading
 import time
 
 import lldb
-
 from private_io import create_private  # same directory; `command script import` puts it on sys.path
 
 OUT = None

@@ -12,8 +12,9 @@ from helpers import JPEG_BYTES, MP4_BYTES, isolate_keys, temp_store
 from test_weblogin import FakeLoginProc, wait_active_done
 
 from ai import keys
-from wxbot import channels, links, weibo
+from wxbot import links, weibo
 from wxbot.infra import net, runtime, weblogin
+from wxbot.media import videos
 
 GEN_VISITOR_BODY = (
     'window.visitor_gray_callback && visitor_gray_callback('
@@ -205,7 +206,7 @@ class TestWeibo(unittest.TestCase):
                  patch.object(weibo.keys, "get", side_effect=lambda k: "video-key" if k in ("ark_api_key", "openrouter_api_key") else ""), \
                  patch.object(runtime, "media_path", return_value=mp4), \
                  patch.object(net, "get_bytes", return_value=(MP4_BYTES, "video/mp4")), \
-                 patch.object(channels, "summarize_video", return_value="航天员在空间站展示太空小蛋糕。"):
+                 patch.object(videos, "summarize_video", return_value="航天员在空间站展示太空小蛋糕。"):
                 done = links.describe(
                     [vurl], {}, {},
                     lambda u, text, video_path=None: got_vid.append((u, text, video_path)),
@@ -261,7 +262,7 @@ class TestWeiboReviewFixes(unittest.TestCase):
                "weibo": {"kind": "status", "post_id": "1", "video_urls": ["https://f.video.weibocdn.com/a.mp4"],
                          "video_duration": 0}}
         with patch.object(weibo.keys, "get", return_value="ark-key"), \
-             patch.object(channels.keys, "get", return_value="ark-key"), \
+             patch.object(videos.keys, "get", return_value="ark-key"), \
              patch.object(net, "get_bytes") as gb:
             self.assertEqual(weibo.summarize_video_post("c", 1, res, {}), ("", None))
             res["weibo"]["video_duration"] = 1800  # [channels] max_duration_seconds = 0 still caps at 300 s

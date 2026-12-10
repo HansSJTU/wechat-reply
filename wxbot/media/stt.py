@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 import ai
 from ai import usage
 
-from .core.log import log
+from ..core.log import log
 
 DEFAULTS = {"provider": "openai", "prompt": "微信语音。请用简体中文转写，加标点。", "languages": [], "url": "",
             "offline": False, "timeout_seconds": 60, "fallback": "openai"}  # as in config.toml

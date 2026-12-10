@@ -168,7 +168,7 @@ tencent_max_images = 6      # max images fetched per 腾讯新闻 image-only art
 tencent_image_max_bytes = 5_000_000  # size cap per downloaded 腾讯新闻 image
 tencent_max_summary_chars = 400  # max characters kept from the 腾讯新闻 image summary (0 = unlimited)
 
-[files]                     # received files (base == 49, app_type == 6; wxbot/files.py & wxbot/docs.py): read_file tool + 简介
+[files]                     # received files (base == 49, app_type == 6; wxbot/files.py & wxbot/media/docs.py): read_file tool + 简介
 enabled = true              # 开启 chats only: read WeChat's own unencrypted copies under msg/file/ (nothing copied to data/)
 summary = true              # write a short 简介 under the file in bot.db (history + memory): one [models.link_summary] call
 kinds = ["pdf", "docx", "pptx", "xlsx", "doc", "rtf", "txt", "md", "csv"]  # enabled file types (legacy .ppt / .xls unsupported)
@@ -199,7 +199,7 @@ language = "zh-CN"          # names and addresses in Chinese where Google has th
 details = false             # rating, phone, open now in searches: billed as Text Search Enterprise (1,000 free a
                             # month) instead of Pro (5,000)
 
-[channels]                  # video summaries (wxbot/channels.py): 视频号, chat videos, and the 小红书 / 微博 /
+[channels]                  # video summaries (wxbot/media/videos.py): 视频号, chat videos, and the 小红书 / 微博 /
                             # 哔哩哔哩 videos of [links]. /agent 媒体与内容 shows it as 视频理解 and 视频号; the model
                             # is [models.video]
 enabled = true              # every video summary; false = none (开启 chats only; MP4s go to data/media,
@@ -296,7 +296,7 @@ prompt = """下面是一个微信群的聊天记录，大多是语音转写（[�
 - 只写记录里有的内容；转写不出、意思不清的别猜，也别编。
 - 简短：一般 3～6 条，总共不超过 200 字；内容少就更短，一两句也行。"""
 
-[stt]                       # voices of 开启 chats (wxbot/stt.py has the HTTP service's protocol)
+[stt]                       # voices of 开启 chats (wxbot/media/stt.py has the HTTP service's protocol)
 provider = "openai"         # "openai": [models.stt] (gpt-transcribe); "http": your own STT service at `url`
 prompt = "微信语音。请用简体中文转写，加标点。"  # the chat's stt_terms are appended
 languages = []              # language hints, e.g. ["zh", "en"]; empty = the model detects it

@@ -6,7 +6,7 @@ whereas mobile endpoints work anonymously without cookies:
   - `m.toutiao.com/article|w|video/<id>/` returns SSR HTML embedding URL-encoded `<script id="RENDER_DATA">`.
   - `m.toutiao.com/is/<code>` short links resolve via HTTP 302 (`net.resolve_url`).
 
-Videos report title + description only (never downloaded). Images go through `sites.summarize_images` only when
+Videos report title + description only (never downloaded). Images go through `images.summarize_images` only when
 the post is mostly images (`body_length(text) < toutiao_image_text_threshold`, default 200 chars).
 """
 import html as htmlmod
@@ -18,6 +18,7 @@ from .core.log import log
 from .infra import markup, net, runtime, textutil
 from .infra.markup import meta
 from .infra.net import UA_IOS, https
+from .media import images
 
 TOUTIAO_HOSTS = ("toutiao.com",)
 _SHORT_PATH_RE = re.compile(r"^/is/[0-9A-Za-z_-]+/?$")
@@ -366,8 +367,8 @@ def summarize_images(llm_cfg: dict, res: dict, cfg=None) -> str:
     head = [f"{k}：{res[k]}" for k in ("title", "source", "date") if res.get(k)]
     if res.get("text"):
         head.append(f"正文：{res['text']}")
-    return sites.summarize_images(
-        llm_cfg, cfg, site="toutiao", key=f"tt_img:{_ident(res)}", urls=urls, head=head,
+    return images.summarize_images(
+        llm_cfg, sites.settings(cfg), site="toutiao", key=f"tt_img:{_ident(res)}", urls=urls, head=head,
         post="原文", prompt=IMAGE_SUMMARY_PROMPT, ua=UA_IOS,
         headers={"Referer": "https://m.toutiao.com/"},
     )

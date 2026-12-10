@@ -16,10 +16,11 @@ from fake_transport import fake_transport
 from helpers import MP4_BYTES, temp_store
 
 from ai.registry import ROLES
-from wxbot import channels
 from wxbot.core.store import Store
 from wxbot.infra import runtime
+from wxbot.media import videos
 from wxbot.pipeline import Pipeline
+from wxbot.readers import channels
 from wxbot.transport import NotReady, Refused
 from wxbot.transport.local import channels_cdn
 from wxbot.transport.local.sender import NativeSender
@@ -249,7 +250,7 @@ def _write_mp4(d: str, name: str = "v.mp4", data: bytes = MP4_BYTES) -> str:
 class TestArkSummarizeAndDescribe(unittest.TestCase):
     def setUp(self):
         runtime.MEDIA.clear()
-        keyed = patch.object(channels, "missing_key", return_value=False)  # not the real secrets file
+        keyed = patch.object(videos, "missing_key", return_value=False)  # not the real secrets file
         keyed.start()
         self.addCleanup(keyed.stop)
         ark = patch.dict(ROLES, {"video": ROLES["video"]._replace(default={"use": ARK, "thinking": False})})
@@ -263,7 +264,7 @@ class TestArkSummarizeAndDescribe(unittest.TestCase):
 
             # Inline path: fps scales down from 1.0 to 60/120 = 0.5
             ok_resp = _ark_ok("**注意**：别用纳米海绵。")
-            with patch.object(channels.keys, "get", return_value="ark-test-key"), \
+            with patch.object(videos.keys, "get", return_value="ark-test-key"), \
                  patch("httpx.post", return_value=ok_resp) as post:
                 s = channels.summarize(p, finder, {"channels": {"fps": 1.0, "max_frames": 60, "inline_max_mb": 20}})
             self.assertEqual(s, "注意：别用纳米海绵。")
@@ -276,7 +277,7 @@ class TestArkSummarizeAndDescribe(unittest.TestCase):
 
             # File fallback path when size > inline_max_mb: sets audio preprocess model & deletes uploaded file
             up_resp, st_resp = json_response({"id": "file-1"}), json_response({"status": "active"})
-            with patch.object(channels.keys, "get", return_value="ark-test-key"), \
+            with patch.object(videos.keys, "get", return_value="ark-test-key"), \
                  patch("httpx.post", side_effect=[up_resp, ok_resp]) as post, \
                  patch("httpx.get", return_value=st_resp), \
                  patch("httpx.delete") as delete:
@@ -298,8 +299,8 @@ class TestArkSummarizeAndDescribe(unittest.TestCase):
                     f.write(small_mp4)
                 return True
 
-            with patch.object(channels.keys, "get", return_value="ark-test-key"), \
-                 patch.object(channels, "compress_video", side_effect=fake_compress) as comp, \
+            with patch.object(videos.keys, "get", return_value="ark-test-key"), \
+                 patch.object(videos, "compress_video", side_effect=fake_compress) as comp, \
                  patch("httpx.post", return_value=ok_resp) as post:
                 s3 = channels.summarize(
                     big, finder,
@@ -311,7 +312,7 @@ class TestArkSummarizeAndDescribe(unittest.TestCase):
             self.assertIn("data:video/mp4;base64,", post.call_args.kwargs["json"]["input"][0]["content"][0]["video_url"])
 
             # Custom summary_prompt and max_summary_chars from config are honored
-            with patch.object(channels.keys, "get", return_value="ark-test-key"), \
+            with patch.object(videos.keys, "get", return_value="ark-test-key"), \
                  patch("httpx.post", return_value=_ark_ok("详" * 400)) as post:
                 s4 = channels.summarize(p, finder, {"channels": {"summary_prompt": "自定义提示词", "max_summary_chars": 300}})
             self.assertEqual(len(s4), 300)
@@ -320,9 +321,9 @@ class TestArkSummarizeAndDescribe(unittest.TestCase):
     def test_ark_inline_uses_short_connect_timeout_and_retries_once(self):
         with tempfile.TemporaryDirectory() as d:
             p = _write_mp4(d)
-            with patch.object(channels.keys, "get", return_value="ark-test-key"), \
+            with patch.object(videos.keys, "get", return_value="ark-test-key"), \
                  patch("httpx.post", side_effect=[httpx.ConnectTimeout("bad ip"), _ark_ok("提了吉利星愿。")]) as post:
-                s = channels.summarize_video(p, "p", {"channels": {"compress_above_mb": 0, "timeout_seconds": 90}})
+                s = videos.summarize_video(p, "p", {"channels": {"compress_above_mb": 0, "timeout_seconds": 90}})
             self.assertEqual(s, "提了吉利星愿。")
             self.assertEqual(post.call_count, 2)
             to = post.call_args.kwargs["timeout"]
@@ -333,29 +334,29 @@ class TestArkSummarizeAndDescribe(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = _write_mp4(d)
             # 1. Direct URL succeeds without compressing or uploading local bytes
-            with patch.object(channels.keys, "get", return_value="ark-test-key"), \
-                 patch.object(channels, "compress_video") as comp, \
+            with patch.object(videos.keys, "get", return_value="ark-test-key"), \
+                 patch.object(videos, "compress_video") as comp, \
                  patch("httpx.post", return_value=ok_resp) as post:
-                s = channels.summarize_video(p, "p", {"channels": {"compress_above_mb": 0}}, duration=93,
-                                             video_url="https://f.video.weibocdn.com/a.mp4")
+                s = videos.summarize_video(p, "p", {"channels": {"compress_above_mb": 0}}, duration=93,
+                                           video_url="https://f.video.weibocdn.com/a.mp4")
             self.assertEqual(s, "直连URL总结。")
             comp.assert_not_called()
             vpart = post.call_args.kwargs["json"]["input"][0]["content"][0]
             self.assertEqual((vpart["video_url"], vpart["fps"]), ("https://f.video.weibocdn.com/a.mp4", 0.65))
 
             # 2. Direct URL fails (HTTP 400) -> falls back to local inline base64 upload
-            with patch.object(channels.keys, "get", return_value="ark-test-key"), \
+            with patch.object(videos.keys, "get", return_value="ark-test-key"), \
                  patch("httpx.post", side_effect=[err_resp, fb_resp]) as post:
-                s2 = channels.summarize_video(p, "p", {"channels": {"compress_above_mb": 0}}, duration=93,
-                                              video_url="https://cdn.example/blocked.mp4")
+                s2 = videos.summarize_video(p, "p", {"channels": {"compress_above_mb": 0}}, duration=93,
+                                            video_url="https://cdn.example/blocked.mp4")
             self.assertEqual(s2, "回退上传总结。")
             self.assertTrue(post.call_args.kwargs["json"]["input"][0]["content"][0]["video_url"].startswith("data:video/mp4;base64,"))
 
             # 3. Ark hangs on the URL: it gets url_timeout_seconds (not timeout_seconds), then the upload runs
-            with patch.object(channels.keys, "get", return_value="ark-test-key"), \
+            with patch.object(videos.keys, "get", return_value="ark-test-key"), \
                  patch("httpx.post", side_effect=[httpx.ReadTimeout("hung"), fb_resp]) as post:
-                s3 = channels.summarize_video(p, "p", {"channels": {"compress_above_mb": 0}}, duration=93,
-                                              video_url="https://cdn.example/slow.mp4")
+                s3 = videos.summarize_video(p, "p", {"channels": {"compress_above_mb": 0}}, duration=93,
+                                            video_url="https://cdn.example/slow.mp4")
             self.assertEqual(s3, "回退上传总结。")
             self.assertEqual((post.call_args_list[0].kwargs["timeout"].read, post.call_args_list[1].kwargs["timeout"].read),
                              (30.0, 90.0))
@@ -397,9 +398,9 @@ class TestOpenRouterSummarize(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = _write_mp4(d)
             with usage.use_sink(seen.append), \
-                 patch.object(channels.keys, "get", side_effect=lambda k: "or-key" if k == "openrouter_api_key" else ""), \
+                 patch.object(videos.keys, "get", side_effect=lambda k: "or-key" if k == "openrouter_api_key" else ""), \
                  patch("httpx.post", return_value=self._ok("**博主**探访蛋饼摊。")) as post:
-                s = channels.summarize_video(p, "总结", {**OR_CFG, "channels": {"compress_above_mb": 0}}, duration=120)
+                s = videos.summarize_video(p, "总结", {**OR_CFG, "channels": {"compress_above_mb": 0}}, duration=120)
             self.assertEqual(s, "博主探访蛋饼摊。")
             self.assertEqual(post.call_args.args[0], "https://openrouter.ai/api/v1/chat/completions")
             self.assertEqual(post.call_args.kwargs["headers"], {"Authorization": "Bearer or-key"})
@@ -416,32 +417,32 @@ class TestOpenRouterSummarize(unittest.TestCase):
                              [("openrouter", "chat_completions", "bytedance-seed/seed-2.0-lite", 7725, 183, True)])
 
             # thinking = true turns reasoning on; a custom model is passed through
-            with patch.object(channels.keys, "get", return_value="or-key"), \
+            with patch.object(videos.keys, "get", return_value="or-key"), \
                  patch("httpx.post", return_value=self._ok("好。")) as post:
-                channels.summarize_video(p, "总结", {"channels": {"compress_above_mb": 0}, "models": {"video": {
+                videos.summarize_video(p, "总结", {"channels": {"compress_above_mb": 0}, "models": {"video": {
                     "use": "openrouter/bytedance-seed/seed-2.0-mini", "thinking": True}}})
             self.assertEqual(post.call_args.kwargs["json"]["reasoning"], {"enabled": True})
             self.assertEqual(post.call_args.kwargs["json"]["model"], "bytedance-seed/seed-2.0-mini")
 
             # Only the OpenRouter key counts when OpenRouter is configured: an Ark key alone is "not configured"
-            with patch.object(channels.keys, "get", side_effect=lambda k: "ark" if k == "ark_api_key" else ""):
-                self.assertTrue(channels.missing_key(OR_CFG))
-                self.assertFalse(channels.missing_key({"models": {"video": {"use": ARK}}}))
-            with patch.object(channels.keys, "get", side_effect=lambda k: "ark" if k == "ark_api_key" else ""), \
+            with patch.object(videos.keys, "get", side_effect=lambda k: "ark" if k == "ark_api_key" else ""):
+                self.assertTrue(videos.missing_key(OR_CFG))
+                self.assertFalse(videos.missing_key({"models": {"video": {"use": ARK}}}))
+            with patch.object(videos.keys, "get", side_effect=lambda k: "ark" if k == "ark_api_key" else ""), \
                  self.assertRaisesRegex(RuntimeError, "openrouter_api_key"):
-                channels.summarize_video(p, "总结", OR_CFG)
+                videos.summarize_video(p, "总结", OR_CFG)
             with self.assertRaisesRegex(ValueError, "供应商 nope"):
-                channels.summarize_video(p, "总结", {"models": {"video": {"use": "nope/x"}}})
+                videos.summarize_video(p, "总结", {"models": {"video": {"use": "nope/x"}}})
 
     def test_errors_compression_and_direct_url_fallback(self):
         OR_MODEL = {"models": {"video": {"use": "openrouter/bytedance-seed/seed-2.0-lite"}}}
         r402 = json_response({"error": {"code": 402, "message": "This request requires at least $1.00 in balance for video."}}, 402)
         with tempfile.TemporaryDirectory() as d:
             p = _write_mp4(d)
-            with patch.object(channels.keys, "get", return_value="or-key"):
+            with patch.object(videos.keys, "get", return_value="or-key"):
                 with patch("httpx.post", return_value=r402), \
                      self.assertRaisesRegex(RuntimeError, r"^OpenRouter HTTP 402: This request requires at least \$1\.00"):
-                    channels.summarize_video(p, "p", {**OR_MODEL, "channels": {"compress_above_mb": 0}})
+                    videos.summarize_video(p, "p", {**OR_MODEL, "channels": {"compress_above_mb": 0}})
 
                 # A big video is transcoded and the compact copy is what goes inline (never Ark's /files)
                 small = b"\x00\x00\x00\x1cftypisom" + b"1" * 200
@@ -451,9 +452,9 @@ class TestOpenRouterSummarize(unittest.TestCase):
                         f.write(small)
                     return True
 
-                with patch.object(channels, "compress_video", side_effect=fake_compress) as comp, \
+                with patch.object(videos, "compress_video", side_effect=fake_compress) as comp, \
                      patch("httpx.post", return_value=self._ok("压缩后总结。")) as post:
-                    s = channels.summarize_video(p, "p", {**OR_MODEL, "channels": {"compress_above_mb": 0.0001}}, duration=362)
+                    s = videos.summarize_video(p, "p", {**OR_MODEL, "channels": {"compress_above_mb": 0.0001}}, duration=362)
                 self.assertEqual(s, "压缩后总结。")
                 comp.assert_called_once()
                 self.assertEqual(post.call_count, 1)  # no Ark /files upload on OpenRouter
@@ -462,8 +463,8 @@ class TestOpenRouterSummarize(unittest.TestCase):
 
                 # A 小红书 / 微博 CDN URL is not handed to OpenRouter: the local copy goes up inline
                 with patch("httpx.post", return_value=self._ok("本地上传。")) as post:
-                    s2 = channels.summarize_video(p, "p", {**OR_MODEL, "channels": {"compress_above_mb": 0}},
-                                                  video_url="https://sns-video.xhscdn.com/a.mp4")
+                    s2 = videos.summarize_video(p, "p", {**OR_MODEL, "channels": {"compress_above_mb": 0}},
+                                                video_url="https://sns-video.xhscdn.com/a.mp4")
                 self.assertEqual(s2, "本地上传。")
                 self.assertEqual(post.call_count, 1)
                 self.assertTrue(post.call_args.kwargs["json"]["messages"][0]["content"][0]["video_url"]["url"]
@@ -473,7 +474,7 @@ class TestOpenRouterSummarize(unittest.TestCase):
                 # Over inline_max_mb (compression off or ffmpeg failed): a clear error, nothing sent
                 with patch("httpx.post") as post, \
                      self.assertRaisesRegex(RuntimeError, r"^视频 1 KB 超过内嵌上传上限 0.0001 MB（OpenRouter 只能内嵌上传）"):
-                    channels.summarize_video(p, "p", {**OR_MODEL, "channels": {"compress_above_mb": 0, "inline_max_mb": 0.0001}})
+                    videos.summarize_video(p, "p", {**OR_MODEL, "channels": {"compress_above_mb": 0, "inline_max_mb": 0.0001}})
                 post.assert_not_called()
 
     def test_200_bodies_that_are_errors_and_list_content(self):
@@ -489,13 +490,13 @@ class TestOpenRouterSummarize(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = _write_mp4(d)
             cfg = {"channels": {"compress_above_mb": 0}, "models": {"video": {"use": "openrouter/bytedance-seed/seed-2.0-lite"}}}
-            with usage.use_sink(seen.append), patch.object(channels.keys, "get", return_value="or-key"):
+            with usage.use_sink(seen.append), patch.object(videos.keys, "get", return_value="or-key"):
                 for body, want in ((choice_err, "^OpenRouter HTTP 200: Upstream provider error$"),
                                    (finish_err, "^OpenRouter HTTP 200: "), (top_err, "^OpenRouter HTTP 200: upstream overloaded$")):
                     with patch("httpx.post", return_value=json_response(body)), self.assertRaisesRegex(RuntimeError, want):
-                        channels.summarize_video(p, "p", cfg)
+                        videos.summarize_video(p, "p", cfg)
                 with patch("httpx.post", return_value=json_response(parts)):
-                    self.assertEqual(channels.summarize_video(p, "p", cfg), "第一段，第二段。")
+                    self.assertEqual(videos.summarize_video(p, "p", cfg), "第一段，第二段。")
         # the usage table counts those 200s as failed calls; a null "error" (OpenAI Responses) is no error
         self.assertEqual([e["ok"] for e in seen], [False, False, False, True])
         self.assertFalse(usage.body_error({"error": None, "output": []}))
@@ -511,12 +512,12 @@ class TestSummarizeSteps(unittest.TestCase):
             p = os.path.join(d, "v.mp4")
             with open(p, "wb") as f:
                 f.write(b"\x00\x00\x00\x1cftypisom" + b"0" * (size - 12))
-            with patch.object(channels.keys, "get", return_value="k"), \
-                 patch.object(channels, "compress_video", side_effect=compress or (lambda *a, **k: False)), \
+            with patch.object(videos.keys, "get", return_value="k"), \
+                 patch.object(videos, "compress_video", side_effect=compress or (lambda *a, **k: False)), \
                  patch("httpx.post", side_effect=list(posts)), \
                  patch("httpx.get", side_effect=list(gets)), \
                  patch("httpx.delete"):
-                out = channels.summarize_video(p, "p", cfg, duration=60, video_url=video_url, steps=steps)
+                out = videos.summarize_video(p, "p", cfg, duration=60, video_url=video_url, steps=steps)
         steps.finish()
         return out, [(x["name"], x["state"], x.get("note")) for x in saved[-1]["steps"]]
 
@@ -556,9 +557,9 @@ class TestSummarizeSteps(unittest.TestCase):
         # no key: the failure lands on 视频理解, not on the download that came before it
         steps = runtime.Steps(lambda pic: None)
         steps.start("下载视频")
-        with patch.object(channels.keys, "get", return_value=""), \
+        with patch.object(videos.keys, "get", return_value=""), \
              self.assertRaisesRegex(RuntimeError, "ark_api_key"):
-            channels.summarize_video("/nonexistent.mp4", "p", {}, steps=steps)
+            videos.summarize_video("/nonexistent.mp4", "p", {}, steps=steps)
         steps.fail("no key")
         self.assertEqual([(x["name"], x["state"]) for x in steps.steps], [("下载视频", "ok"), ("视频理解", "bad")])
 
@@ -704,7 +705,7 @@ class TestNativeSenderCgi(unittest.TestCase):
             sender.script = SimpleNamespace(exports_sync=SimpleNamespace(download=fake_dl))
             sender.pid = 123
 
-            with patch("wxbot.transport.local.sender.WECHAT_TMP", channels.os.path.join(d) and __import__("pathlib").Path(d)):
+            with patch("wxbot.transport.local.sender.WECHAT_TMP", __import__("pathlib").Path(d)):
                 got = sender.download_video("wxid_me", "a" * 40, "b" * 32, expected_size=len(mp4), timeout=5.0)
                 self.assertEqual(got, mp4)
                 self.assertEqual(os.listdir(d), [])  # temp file cleaned up
@@ -719,7 +720,7 @@ class TestNativeSenderCgi(unittest.TestCase):
 class TestUserChatVideos(unittest.TestCase):
     def setUp(self):
         runtime.MEDIA.clear()
-        keyed = patch.object(channels, "missing_key", return_value=False)  # not the real secrets file
+        keyed = patch.object(videos, "missing_key", return_value=False)  # not the real secrets file
         keyed.start()
         self.addCleanup(keyed.stop)
         tmp = tempfile.TemporaryDirectory()
@@ -787,8 +788,8 @@ class TestUserChatVideos(unittest.TestCase):
 
     def test_describe_video_dedups_and_respects_toggle(self):
         video = {"me": "wxid_bot", "cdn_url": "a" * 40, "aes_key": "b" * 32, "md5": "m1", "duration": 12}
-        self.assertIsNone(channels.describe_video(MagicMock(), "c1", 1, video, {"channels": {"chat_videos": False}}, lambda *a: None))
-        self.assertIsNone(channels.describe_video(None, "c1", 1, video, {}, lambda *a: None))  # the transport can't
+        self.assertIsNone(videos.describe_video(MagicMock(), "c1", 1, video, {"channels": {"chat_videos": False}}, lambda *a: None))
+        self.assertIsNone(videos.describe_video(None, "c1", 1, video, {}, lambda *a: None))  # the transport can't
 
         with tempfile.TemporaryDirectory() as d:
             st = Store(os.path.join(d, "bot.db"))
@@ -798,11 +799,11 @@ class TestUserChatVideos(unittest.TestCase):
                 mid2 = st.add("c2", "user", "[视频（12秒）]", at=2.0)
                 mp4 = os.path.join(d, "v.mp4")
                 with patch.object(runtime, "media_path", return_value=mp4), \
-                     patch.object(channels, "summarize_video", return_value="小朋友在客厅骑平衡车。") as sm:
+                     patch.object(videos, "summarize_video", return_value="小朋友在客厅骑平衡车。") as sm:
                     dl = MagicMock(return_value={"path": mp4, "size": 2048, "duration": 12, "origin": "cdn"})
-                    e1 = channels.describe_video(dl, "c1", 1, video, {}, lambda s, _p: st.append_text(mid1, f"\n简介：{s}"))
+                    e1 = videos.describe_video(dl, "c1", 1, video, {}, lambda s, _p: st.append_text(mid1, f"\n简介：{s}"))
                     self.assertTrue(e1.wait(5))
-                    e2 = channels.describe_video(dl, "c2", 2, video, {}, lambda s, _p: st.append_text(mid2, f"\n简介：{s}"))
+                    e2 = videos.describe_video(dl, "c2", 2, video, {}, lambda s, _p: st.append_text(mid2, f"\n简介：{s}"))
                     self.assertTrue(e2.wait(5))
                 dl.assert_called_once()
                 sm.assert_called_once()
@@ -836,7 +837,7 @@ class TestUserChatVideos(unittest.TestCase):
                 # 关闭 chat: never triggers describe_video
                 ev_off = {"chat": "wxid_off", "local_id": 1, "time": now, "type": "video", "video": video,
                           "is_group": False, "sender": "wxid_off", "sender_name": "关", "reply": "never", "is_self": False}
-                with patch("wxbot.pipeline.channels.describe_video") as dv:
+                with patch("wxbot.pipeline.videos.describe_video") as dv:
                     pipe._ingest("wxid_off", ev_off)
                     dv.assert_not_called()
 
@@ -853,7 +854,7 @@ class TestUserChatVideos(unittest.TestCase):
                 seen_hist = []
                 ev_on = {"chat": "wxid_u", "local_id": 2, "time": now, "type": "video", "video": video,
                          "is_group": False, "sender": "wxid_u", "sender_name": "友", "reply": "always", "is_self": False}
-                with patch("wxbot.pipeline.channels.describe_video", side_effect=fake_dv), \
+                with patch("wxbot.pipeline.videos.describe_video", side_effect=fake_dv), \
                      patch("wxbot.pipeline.prompts.reply", side_effect=lambda c, h, **kw: (seen_hist.append(h) or "好可爱的小猫")):
                     pipe.on_message(ev_on)
                     end = time.time() + 3.0
@@ -867,7 +868,7 @@ class TestUserChatVideos(unittest.TestCase):
                 ev_grp = {"chat": "g@chatroom", "local_id": 3, "time": now, "type": "video", "video": video,
                           "is_group": True, "sender": "u1", "sender_name": "张三", "reply": "mention", "is_self": False}
                 verdict = {"api": "decisions", "to": "group", "kind": "share", "rule": "share", "reply": True, "reason": "share"}
-                with patch("wxbot.pipeline.channels.describe_video", side_effect=fake_dv), \
+                with patch("wxbot.pipeline.videos.describe_video", side_effect=fake_dv), \
                      patch("wxbot.pipeline.prompts.judge", side_effect=lambda l, g, tr, *a, **kw: (judged.append(tr) or verdict)), \
                      patch.object(pipe, "_record"), \
                      patch("wxbot.pipeline.prompts.reply", return_value="小猫睡得真香"):
@@ -887,7 +888,7 @@ class TestUserChatVideos(unittest.TestCase):
 
                 ev_fail = {"chat": "g2@chatroom", "local_id": 4, "time": now, "type": "video", "video": video,
                            "is_group": True, "sender": "u1", "sender_name": "甲", "reply": "mention", "is_self": False}
-                with patch("wxbot.pipeline.channels.describe_video", side_effect=fake_fail), \
+                with patch("wxbot.pipeline.videos.describe_video", side_effect=fake_fail), \
                      patch("wxbot.pipeline.prompts.judge") as jm:
                     pipe._ingest("g2@chatroom", ev_fail)
                     pipe._respond("g2@chatroom", [ev_fail])
@@ -989,7 +990,7 @@ class TestWebVideoView(unittest.TestCase):
 
 class TestReviewFixes(unittest.TestCase):
     def setUp(self):
-        keyed = patch.object(channels, "missing_key", return_value=False)  # not the real secrets file
+        keyed = patch.object(videos, "missing_key", return_value=False)  # not the real secrets file
         keyed.start()
         self.addCleanup(keyed.stop)
 

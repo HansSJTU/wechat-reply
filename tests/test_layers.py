@@ -12,8 +12,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # their package are placed by where they are going.
 LAYERS = {
     "wxbot": 0, "wxbot.core": 0, "wxbot.infra": 1,
-    "wxbot.channels": 2, "wxbot.images": 2, "wxbot.docs": 2, "wxbot.stt": 2,
-    "wxbot.sites": 3, "wxbot.bili": 3, "wxbot.zhihu": 3, "wxbot.weibo": 3, "wxbot.xhs": 3, "wxbot.douban": 3,
+    "wxbot.media": 2,
+    "wxbot.readers": 3, "wxbot.sites": 3, "wxbot.bili": 3, "wxbot.zhihu": 3, "wxbot.weibo": 3, "wxbot.xhs": 3, "wxbot.douban": 3,
     "wxbot.douyin": 3, "wxbot.toutiao": 3, "wxbot.tencent_news": 3,
     "wxbot.links": 4, "wxbot.files": 4, "wxbot.emoji": 4, "wxbot.memory": 4, "wxbot.skills": 4,
     "wxbot.maps": 4, "wxbot.plugins": 4, "wxbot.sources": 4,
@@ -34,19 +34,13 @@ ALLOWED = {
     "wxbot.main -> wxbot.scheduler (lazy)", "wxbot.main -> wxbot.transport (lazy)",
     "wxbot.main -> wxbot.transport.agent_wechat (lazy)",
     "wxbot.bootstrap -> wxbot.sources (lazy)", "wxbot.bootstrap -> wxbot.infra.net (lazy)",
+    "wxbot.bootstrap -> wxbot.transport.base (lazy)",
     # the transport is picked at run time: only the local one loads frida
     "wxbot.transport -> wxbot.transport.agent_wechat.cli (lazy)",
     "wxbot.transport -> wxbot.transport.agent_wechat.client (lazy)",
     "wxbot.transport -> wxbot.transport.agent_wechat.transport (lazy)",
     "wxbot.transport -> wxbot.transport.local.source (lazy)",
     "wxbot.transport -> wxbot.transport.local.transport (lazy)",
-    # step 2 (media/): the sticker store moves to media/stickers, the video settings to media/video
-    "wxbot.transport.local.emoticon -> wxbot.emoji (up)",
-    "wxbot.transport.local.source -> wxbot.emoji (up)", "wxbot.transport.local.source -> wxbot.sources (up)",
-    "wxbot.transport.local.transport -> wxbot.emoji (lazy)", "wxbot.transport.local.transport -> wxbot.emoji (up)",
-    "wxbot.transport.agent_wechat.media -> wxbot.emoji (lazy)", "wxbot.transport.agent_wechat.media -> wxbot.emoji (up)",
-    "wxbot.transport.agent_wechat.send -> wxbot.emoji (lazy)", "wxbot.transport.agent_wechat.send -> wxbot.emoji (up)",
-    "wxbot.transport.agent_wechat.stickers -> wxbot.emoji (up)",
     # step 3 (readers/): the generic article reader (links.extract / _body) moves down to readers/web
     "wxbot.douban -> wxbot.links (lazy)", "wxbot.douban -> wxbot.links (up)",
     "wxbot.toutiao -> wxbot.links (lazy)", "wxbot.toutiao -> wxbot.links (up)",
@@ -54,11 +48,10 @@ ALLOWED = {
     "wxbot.zhihu -> wxbot.links (lazy)", "wxbot.zhihu -> wxbot.links (up)",
     # step 4 (schema): config stops importing what it validates; the transport takes its settings as data
     "wxbot.core.config -> wxbot.plugins (lazy)", "wxbot.core.config -> wxbot.plugins (up)",
-    "wxbot.core.config -> wxbot.emoji (lazy)", "wxbot.core.config -> wxbot.emoji (up)",
+    "wxbot.core.config -> wxbot.media.emoticons (lazy)", "wxbot.core.config -> wxbot.media.emoticons (up)",
     "wxbot.core.config -> wxbot.transport.base (lazy)", "wxbot.core.config -> wxbot.transport.base (up)",
     "wxbot.transport.agent_wechat.cli -> wxbot.core.config (lazy)",
     "wxbot.transport.agent_wechat.stickers -> wxbot.core.config (lazy)",
-    "wxbot.transport.agent_wechat.media -> wxbot.channels (lazy)",
     # step 5 (slices): a reader asks the settings registry whether it is on, not the 系统插件 table
     "wxbot.bili -> wxbot.sources (lazy)", "wxbot.bili -> wxbot.sources (up)",
     "wxbot.sources -> wxbot.maps (lazy)",

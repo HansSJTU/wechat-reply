@@ -4,8 +4,8 @@ import time
 import uuid
 from urllib.parse import quote
 
-from ... import emoji as emoji_mod
 from ...core.log import log
+from ...media import emoticons
 from .client import JOB_OK, STICKER_JOB_WAIT_SECONDS, call_with_auth, wait_media_job
 
 STICKER_REMOTE_SYNC_INTERVAL = 1800  # periodic remote reconcile (local daemon snapshots checked every 60s)
@@ -47,7 +47,7 @@ def _pick_pack_caption(item: dict) -> str:
     cmap = {str(pair[0] or "default").lower(): str(pair[1]).strip()
             for pair in (item.get("captions") or ())
             if isinstance(pair, (list, tuple)) and len(pair) == 2 and pair[1]}
-    return emoji_mod.pick_caption(cmap) or (item.get("caption") or "").strip()
+    return emoticons.pick_caption(cmap) or (item.get("caption") or "").strip()
 
 
 def _import_saved(client, account: str, store, on_auth_error) -> tuple[dict, bool, list[dict], int]:
@@ -61,11 +61,11 @@ def _import_saved(client, account: str, store, on_auth_error) -> tuple[dict, boo
     imported = 0
     for item in saved.get("items") or ():
         md5 = (item.get("id") or "").strip().lower()
-        if not emoji_mod.is_real_md5(md5):
+        if not emoticons.is_real_md5(md5):
             continue
         info = {"md5": md5, "official_desc": (item.get("caption") or "").strip()}
         st = store.upsert_sticker(**info, source="wechat_fav")
-        if not (emoji_mod._described(st) and st["file_len"]):
+        if not (emoticons._described(st) and st["file_len"]):
             to_tag.append(info)
         imported += 1
     return saved, ok, to_tag, imported
@@ -119,18 +119,18 @@ def _import_packs(client, account: str, store, max_bytes: int, download_packs: i
                 readiness[pid] = "available" if avail == len(items) else ("partial" if avail > 0 else "pending")
             for it in items:
                 md5 = (it.get("id") or "").strip().lower()
-                if not emoji_mod.is_real_md5(md5):
+                if not emoticons.is_real_md5(md5):
                     continue
-                desc = emoji_mod.format_pack_desc(pname, _pick_pack_caption(it))
+                desc = emoticons.format_pack_desc(pname, _pick_pack_caption(it))
                 orig = it.get("original") or {}
                 byte_len = int(orig.get("byteLength") or orig.get("advertisedByteLength") or 0)
-                media_path = emoji_mod.cached_media_path(md5, media_dir) or ""
+                media_path = emoticons.cached_media_path(md5, media_dir) or ""
                 etype = 2 if media_path.endswith(".gif") else (1 if media_path else 0)
                 if not media_path and orig.get("state") == "available" and orig.get("contentUrl"):
                     try:
                         raw = call_with_auth(lambda url=orig["contentUrl"]: client.get_bytes(url, max_bytes),
                                              on_auth_error)
-                        saved_p, saved_len, saved_type = emoji_mod.save_sticker_media(md5, raw, media_dir)
+                        saved_p, saved_len, saved_type = emoticons.save_sticker_media(md5, raw, media_dir)
                         if saved_p:
                             media_path, etype = saved_p, saved_type
                             byte_len = byte_len or saved_len
@@ -163,7 +163,7 @@ def _tag_saved(client, account: str, store, cfg, llm_cfg: dict | None, to_tag: l
             break
         attempts += 1
         md5 = info["md5"]
-        cached = emoji_mod.cached_media_path(md5, media_dir)
+        cached = emoticons.cached_media_path(md5, media_dir)
         if not cached:
             try:
                 raw = _fetch_saved_sticker_bytes(client, account, md5, max_bytes, on_auth_error=on_auth_error)
@@ -171,7 +171,7 @@ def _tag_saved(client, account: str, store, cfg, llm_cfg: dict | None, to_tag: l
                 log(f"emoji: agent-wechat saved {md5[:8]} fetch failed: {type(e).__name__}: {e}")
                 raw = None
             if raw:
-                cached, raw_len, etype = emoji_mod.save_sticker_media(md5, raw, media_dir)
+                cached, raw_len, etype = emoticons.save_sticker_media(md5, raw, media_dir)
                 if cached:
                     store.upsert_sticker(md5=md5, source="wechat_fav", file_len=raw_len, emoji_type=etype,
                                          media_path=cached)
@@ -188,8 +188,8 @@ def _tag_saved(client, account: str, store, cfg, llm_cfg: dict | None, to_tag: l
             continue
         if llm_cfg:
             with usage.scope(feature="emoji", action="sync_tag"):
-                st = emoji_mod._ensure_described(info, store, llm_cfg, cfg, source="wechat_fav", media_dir=media_dir)
-                if emoji_mod._described(st):
+                st = emoticons._ensure_described(info, store, llm_cfg, cfg, source="wechat_fav", media_dir=media_dir)
+                if emoticons._described(st):
                     tagged += 1
                     done += 1
                 else:
@@ -199,7 +199,7 @@ def _tag_saved(client, account: str, store, cfg, llm_cfg: dict | None, to_tag: l
     untagged = sum(
         1 for info in to_tag
         if info["md5"] not in skipped and not (
-            (row := store.get_sticker(info["md5"])) and emoji_mod._described(row) and row.get("file_len")
+            (row := store.get_sticker(info["md5"])) and emoticons._described(row) and row.get("file_len")
         )
     )
     return tagged, untagged
@@ -212,8 +212,8 @@ def sync_stickers(client, account: str, store, cfg=None, llm_cfg: dict | None = 
     """Import the bot account's Saved custom stickers and added official packs from agent-wechat into `store`.
     With `llm_cfg`, also downloads & vision-tags up to `tag_limit` untagged Saved favorites.
     `max_attempts=0` scans the entire Saved list without stopping early on unavailable items (CLI mode)."""
-    media_dir = media_dir or emoji_mod.MEDIA_DIR
-    max_bytes = int(emoji_mod.settings(cfg)["max_bytes"])
+    media_dir = media_dir or emoticons.MEDIA_DIR
+    max_bytes = int(emoticons.settings(cfg)["max_bytes"])
 
     if remote_sync:
         try:
@@ -252,7 +252,7 @@ def sync_loop(client, account: str, store, closed, get_cfg, *, is_ready, on_auth
     while not closed.is_set():
         try:
             cfg = get_cfg()
-            ecfg = emoji_mod.settings(cfg)
+            ecfg = emoticons.settings(cfg)
             if ecfg["enabled"] and ecfg["sync_emoticon_db"] and is_ready():
                 now = time.monotonic()
                 remote_due = (now - last_remote) >= STICKER_REMOTE_SYNC_INTERVAL

@@ -12,6 +12,7 @@ from panel import agent_panel
 from wxbot import bili, links, sources, zhihu
 from wxbot.core.paths import ROOT
 from wxbot.infra import net, runtime
+from wxbot.media import videos
 
 ZC0 = '2|1:0|10:1700000000|4:z_c0|92:Mi4xQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=|abcdef0123'  # base64 with `=`
 
@@ -200,13 +201,13 @@ class TestSources(unittest.TestCase):
         self.assertEqual(sources.reader_for_host("t.cn").id, "weibo")
 
     def test_finder_switch_leaves_other_videos_alone(self):
-        from wxbot import channels
+        from wxbot.readers import channels
         finder = {"object_id": "1", "nonce_id": "2"}
         self.assertIsNone(channels.describe(object(), "c", 1, finder, {"channels": {"finder_enabled": False}}, None))
-        with patch.object(channels, "_in_background", return_value="started"):
+        with patch.object(videos, "_in_background", return_value="started"):
             self.assertEqual(channels.describe(object(), "c", 1, finder, {}, None), "started")
             video = {"cdn_url": "https://cdn.example/v", "aes_key": "k"}  # chat videos don't ask the 视频号 switch
-            self.assertEqual(channels.describe_video(object(), "c", 1, video, {"channels": {"finder_enabled": False}}, None),
+            self.assertEqual(videos.describe_video(object(), "c", 1, video, {"channels": {"finder_enabled": False}}, None),
                              "started")
 
     def test_sources_view_renders(self):

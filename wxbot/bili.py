@@ -11,7 +11,7 @@ Videos:
     when subtitles exist, summarize the subtitles; when no subtitles exist, do nothing (no download, no 简介).
   - Short videos (`0 < duration <= [channels] max_duration_seconds`) without subtitles optionally download
     the compact HTML5 progressive MP4 (`playurl` `fnval=1&platform=html5`, SSRF-checked) and summarize it
-    with the [channels] video model via `channels.summarize_video()`.
+    with the [channels] video model via `videos.summarize_video()`.
 
 Columns (`/read/cv...`) & Opus (`/opus/...`, `t.bilibili.com/...`):
   - Resolve `/read/cv{id}` -> `/opus/{opus_id}` when redirected, read structured paragraphs from
@@ -30,10 +30,11 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from ai import keys, usage
 
-from . import channels, sites
+from . import sites
 from .core.log import log
 from .infra import llm, markup, net, runtime, textutil
 from .infra.net import UA_DESKTOP, UA_IOS, https
+from .media import videos
 
 BILI_COOKIE_HOSTS = ("bilibili.com",)
 BILI_SHORT_HOSTS = ("b23.tv", "bili2233.cn", "acg.tv")
@@ -1022,7 +1023,7 @@ def summarize_video_subtitles(llm_cfg: dict, res: dict, cfg=None) -> str:
 # ---- Short-video-only fallback (NEVER called for long videos!) ---------------
 def short_video_max_seconds(cfg=None) -> int:
     """Hard duration cap for Bilibili short-video fallback (even if [channels] max_duration_seconds is 0)."""
-    ch_max = int(channels.settings(cfg)["max_duration_seconds"])
+    ch_max = int(videos.settings(cfg)["max_duration_seconds"])
     bili_max = int(sites.settings(cfg)["bili_short_video_max_seconds"])
     if ch_max > 0 and bili_max > 0:
         return min(ch_max, bili_max)
@@ -1035,7 +1036,7 @@ def is_short_video_eligible(res: dict, cfg=None) -> bool:
     bi = res.get("bili")
     if not bi or bi.get("kind") != "video" or res.get("error") or bi.get("has_subtitles"):
         return False
-    if not (sites.settings(cfg)["bili_short_video"] and channels.settings(cfg)["enabled"]):
+    if not (sites.settings(cfg)["bili_short_video"] and videos.settings(cfg)["enabled"]):
         return False
     return 0 < int(bi.get("duration") or 0) <= short_video_max_seconds(cfg) and bool(bi.get("bvid") and bi.get("cid"))
 
@@ -1047,7 +1048,7 @@ def media_key(bvid: str, part: int = 1) -> str:
 
 def download_short_video(bi: dict, out_path: str, cfg=None) -> dict:
     """Download the compact progressive HTML5 MP4 for a short Bilibili video (SSRF-checked)."""
-    ch = channels.settings(cfg)
+    ch = videos.settings(cfg)
     max_dur = short_video_max_seconds(cfg)
     max_bytes = int(ch["max_bytes"])
     timeout = float(ch["download_timeout_seconds"])

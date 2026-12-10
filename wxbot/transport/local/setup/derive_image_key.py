@@ -18,10 +18,10 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", "..", "..", ".."))  # the repository
 sys.path.insert(0, ROOT)
-from wxbot.images import image_kind  # noqa: E402
-from wxbot.transport.local.wxcrypto import V2_MAGIC, aes_ecb_decrypt, decrypt_image, parse_v2  # noqa: E402
-
 from private_io import write_private_json  # noqa: E402  (the script's own directory)
+
+from wxbot.media.images import image_kind  # noqa: E402
+from wxbot.transport.local.wxcrypto import V2_MAGIC, aes_ecb_decrypt, decrypt_image, parse_v2  # noqa: E402
 
 DOCS = os.path.expanduser("~/Library/Containers/com.tencent.xinWeChat/Data/Documents")
 KEYS = os.path.join(ROOT, "secrets", "wechat_keys.json")

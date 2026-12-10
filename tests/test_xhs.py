@@ -11,8 +11,9 @@ from fake_http import StreamResponse
 from fake_transport import fake_transport
 from helpers import JPEG_BYTES, MP4_BYTES, temp_store
 
-from wxbot import channels, links, sites, xhs
+from wxbot import links, sites, xhs
 from wxbot.infra import net, runtime
+from wxbot.media import videos
 from wxbot.pipeline import Pipeline
 from wxbot.understand import understand
 
@@ -267,8 +268,8 @@ class TestXhsSummariesAndDescribe(unittest.TestCase):
             out_mp4 = os.path.join(d, "1_xhs.mp4")
             with patch.object(runtime, "media_path", return_value=out_mp4), \
                  patch.object(net, "get_bytes", side_effect=fake_get_bytes), \
-                 patch.object(channels.keys, "get", return_value="ark-key"), \
-                 patch.object(channels, "summarize_video", return_value="主持人搞笑展示今年攒钱不易。") as sv:
+                 patch.object(videos.keys, "get", return_value="ark-key"), \
+                 patch.object(videos, "summarize_video", return_value="主持人搞笑展示今年攒钱不易。") as sv:
                 s1, p1 = xhs.summarize_video_note("wxid_u", 1, res, {})
                 res2 = {**res, "url": res["url"] + "?share_id=2"}
                 s2, p2 = xhs.summarize_video_note("wxid_u", 2, res2, {})
@@ -298,8 +299,8 @@ class TestXhsSummariesAndDescribe(unittest.TestCase):
             with patch.object(links, "_get", return_value=(vurl.replace("xiaohongshu", "rednote"), "text/html", VIDEO_NOTE_HTML)), \
                  patch.object(runtime, "media_path", return_value=mp4), \
                  patch.object(net, "get_bytes", return_value=(MP4_BYTES, "video/mp4")), \
-                 patch.object(channels.keys, "get", return_value="ark-key"), \
-                 patch.object(channels, "summarize_video", return_value="短视频调侃打工赚钱难。"):
+                 patch.object(videos.keys, "get", return_value="ark-key"), \
+                 patch.object(videos, "summarize_video", return_value="短视频调侃打工赚钱难。"):
                 done = links.describe(
                     [vurl], {}, {},
                     lambda u, text, video_path=None: got.append((u, text, video_path)),
@@ -616,8 +617,8 @@ class TestXhsReviewFixes(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, \
              patch.object(runtime, "DATA", d), \
              patch.object(net, "get_bytes", return_value=(MP4_BYTES, "video/mp4")) as gb, \
-             patch.object(channels.keys, "get", return_value="ark-key"), \
-             patch.object(channels, "summarize_video", return_value="视频简介") as sv:
+             patch.object(videos.keys, "get", return_value="ark-key"), \
+             patch.object(videos, "summarize_video", return_value="视频简介") as sv:
             s1, p1 = xhs.summarize_video_note("wxid_a", 1, res, {})
             s2, p2 = xhs.summarize_video_note("wxid_b", 7, res, {})
             self.assertEqual((s1, s2), ("视频简介", "视频简介"))
@@ -642,7 +643,7 @@ class TestOversizedVideo(unittest.TestCase):
         cfg = {"channels": {"max_bytes": 50_000_000}}
         got, saved = [], []
         with patch.object(links, "fetch", return_value=res), \
-             patch.object(channels.keys, "get", return_value="ark-key"), \
+             patch.object(videos.keys, "get", return_value="ark-key"), \
              patch.object(net, "get_bytes", side_effect=AssertionError("downloaded")), \
              patch.object(links, "summarize", return_value="主持人吐槽今年攒钱难。"):
             done = links.describe([url], {}, cfg,

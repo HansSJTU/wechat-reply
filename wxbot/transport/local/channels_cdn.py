@@ -9,7 +9,7 @@ embedded media URL lacks CDN auth tokens (HTTP 400 directly). Just like macOS We
   3. Download the smallest H.264 stream (e.g. `xWT113` 576p, ~2-4 MB) via HTTP, Isaac64-decrypt its first
      131,072 bytes when `decode_key` is set, and save the playable MP4 under `data/media/`.
 A video sent in a chat is read from WeChat's own copy when it has one, else fetched with StartDownloadMedia.
-The summary is `wxbot/channels.py`'s.
+The summary is `wxbot/media/videos.py`'s.
 """
 import json
 import os
@@ -17,11 +17,11 @@ import struct
 import threading
 import time
 
-from ...channels import settings
 from ...core.pb import field as _field
 from ...core.pb import parse as _parse_pb
 from ...core.pb import signed32 as _signed32
 from ...infra import net, runtime
+from ...media.videos import settings
 from ..base import Refused
 from .sender import _base_request
 

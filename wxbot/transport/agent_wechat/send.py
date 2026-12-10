@@ -9,7 +9,8 @@ from urllib.parse import quote
 import httpx
 
 from ...core.log import log
-from ...images import normalize_image
+from ...media import emoticons
+from ...media.images import normalize_image
 from ..base import NotReady, Unsupported
 from .client import (JOB_OK, JOB_PENDING, JOB_TERMINAL_BAD, STICKER_JOB_WAIT_SECONDS, ApiError, TerminalSendError,
                      call_with_auth, is_not_ready, map_daemon_errors, poll_get, unwrap, wait_media_job)
@@ -116,12 +117,10 @@ def send_text(client, account: str, chat: str, text: str, *, on_auth_error=None,
 
 def _load_local_sticker(st: dict) -> tuple[str, str, bytes] | None:
     """Read local cached sticker bytes for upload/preparation -> `(filename, mime, bytes)` or None."""
-    from ... import emoji as emoji_mod
-
     md5 = (st.get("md5") or "").strip().lower()
     path = (st.get("media_path") or "").strip()
     if not (path and os.path.isfile(path)):
-        path = emoji_mod.cached_media_path(md5) or ""
+        path = emoticons.cached_media_path(md5) or ""
     if not path:
         return None
     try:

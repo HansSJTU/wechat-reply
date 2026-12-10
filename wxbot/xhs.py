@@ -8,15 +8,17 @@ returns SSR HTML containing `window.__INITIAL_STATE__`:
     `xhs_max_images` note images (SSRF-checked) through the vision LLM (`xhs_image_text_threshold` > 0
     limits that to short captions, excluding #hashtags; the rest get the standard text 简介).
   - Video notes: downloads the compact H.264 MP4 (SSRF-checked) into `data/media/` and summarizes
-    it with the [channels] video model via `channels.summarize_video()`.
+    it with the [channels] video model via `videos.summarize_video()`.
 """
 import re
 from urllib.parse import urlsplit
 
-from . import channels, sites
+from . import sites
 from .infra import markup, net, runtime, textutil
 from .infra.markup import meta
 from .infra.net import UA_IOS, https
+from .media import images
+from .media import videos
 
 XHS_HOSTS = ("xiaohongshu.com", "rednote.com", "xhslink.com")
 _NOTE_ID_RE = re.compile(r"/(?:discovery/item|explore)/([0-9a-zA-Z]+)")
@@ -179,13 +181,13 @@ def summarize_images(llm_cfg: dict, res: dict, cfg=None) -> str:
     head = [f"{k}：{res[k]}" for k in ("title", "source", "date") if res.get(k)]
     if res.get("text"):
         head.append(f"配文：{res['text']}")
-    return sites.summarize_images(llm_cfg, cfg, site="xhs", key=f"xhs_img:{_ident(res)}", urls=urls, head=head,
-                                  post="原笔记", prompt=IMAGE_SUMMARY_PROMPT, ua=UA_IOS)
+    return images.summarize_images(llm_cfg, sites.settings(cfg), site="xhs", key=f"xhs_img:{_ident(res)}", urls=urls, head=head,
+                                   post="原笔记", prompt=IMAGE_SUMMARY_PROMPT, ua=UA_IOS)
 
 
 def download_video(xhs: dict, out_path: str, cfg=None) -> dict:
     """Download the compact H.264 MP4 of a Xiaohongshu video note (SSRF-checked) and save atomically."""
-    ch = channels.settings(cfg)
+    ch = videos.settings(cfg)
     max_dur = int(ch["max_duration_seconds"])
     dur = int(xhs.get("video_duration") or 0)
     if max_dur > 0 and dur > max_dur:
@@ -205,7 +207,7 @@ def summarize_video_note(chat: str, local_id, res: dict, cfg=None, steps=runtime
     x = res["xhs"]
     if x.get("note_type") != "video" or not x.get("video_urls"):
         return "", None
-    if not (sites.settings(cfg)["xhs_video"] and channels.settings(cfg)["enabled"]):
+    if not (sites.settings(cfg)["xhs_video"] and videos.settings(cfg)["enabled"]):
         return "", None
     desc = " ".join((res.get("text") or "").split())
     return sites.summarize_video(

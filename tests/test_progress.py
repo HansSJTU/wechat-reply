@@ -12,8 +12,9 @@ from fake_http import json_response
 from helpers import MP4_BYTES, run_ui_js, temp_store
 
 import ai
-from wxbot import bili, channels, links, sources
+from wxbot import bili, links, sources
 from wxbot.infra import net, runtime
+from wxbot.media import videos
 from wxbot.pipeline import Pipeline
 
 URL = "https://www.bilibili.com/video/BV12g14zJE4e"
@@ -141,9 +142,9 @@ class TestDescribeSteps(unittest.TestCase):
         res = {"url": XHS, "title": "t", "text": "短", "xhs": {"note_type": "video", "note_id": "6b05", "image_urls": [],
                                                               "video_urls": ["https://v.xhscdn.com/a.mp4"], "video_duration": 30}}
         # OpenRouter gets the downloaded copy inline (no CDN link); a small video has no 压缩视频 step
-        with patch.object(channels.keys, "get", return_value="or-key"), \
+        with patch.object(videos.keys, "get", return_value="or-key"), \
              patch.object(net, "get_bytes", return_value=(MP4_BYTES, "video/mp4")), \
-             patch.object(channels.ai, "generate", return_value=SimpleNamespace(text="视频简介")) as ors, \
+             patch.object(videos.ai, "generate", return_value=SimpleNamespace(text="视频简介")) as ors, \
              tempfile.TemporaryDirectory() as d, patch.object(runtime, "DATA", d):
             got, pic = run_describe(res, {"models": {"video": {"use": "openrouter/bytedance-seed/seed-2.0-lite"}}})
         self.assertEqual(got, ["视频简介"])
@@ -156,10 +157,10 @@ class TestDescribeSteps(unittest.TestCase):
         # Ark: the CDN link goes first; when Ark can't pull it, ✗ on that step and the local copy goes up
         runtime.MEDIA.clear()
         links._pages.clear()
-        with patch.object(channels.keys, "get", return_value="ark-key"), \
+        with patch.object(videos.keys, "get", return_value="ark-key"), \
              patch.object(net, "get_bytes", return_value=(MP4_BYTES, "video/mp4")), \
-             patch.object(channels.ai, "generate", side_effect=[RuntimeError("火山方舟 HTTP 400: no fetch"),
-                                                                SimpleNamespace(text="视频简介")]), \
+             patch.object(videos.ai, "generate", side_effect=[RuntimeError("火山方舟 HTTP 400: no fetch"),
+                                                              SimpleNamespace(text="视频简介")]), \
              tempfile.TemporaryDirectory() as d, patch.object(runtime, "DATA", d):
             got, pic = run_describe(res, {"models": {"video": {"use": "ark/doubao-seed-2-1-lite-260915"}}})
         self.assertEqual(chain(pic), [("读取链接", "ok"), ("下载视频", "ok"), ("视频理解（直链）", "bad"),
@@ -171,7 +172,7 @@ class TestDescribeSteps(unittest.TestCase):
                                                                "video_urls": ["https://v.xhscdn.com/a.mp4"], "video_duration": 30}}
         bres = {"url": URL, "title": "t", "text": "", "bili": {"kind": "video", "duration": 60, "has_subtitles": False,
                                                               "bvid": "BV1", "cid": 2}}
-        with patch.object(channels.keys, "get", return_value=""):
+        with patch.object(videos.keys, "get", return_value=""):
             _, xpic = run_describe(xres)
             _, bpic = run_describe(bres)
         for pic in (xpic, bpic):  # not "配文太短" nor "视频没能总结出内容"
@@ -190,14 +191,14 @@ class TestDescribeSteps(unittest.TestCase):
 class TestVideoSteps(unittest.TestCase):
     def setUp(self):
         runtime.MEDIA.clear()
-        keyed = patch.object(channels, "missing_key", return_value=False)  # not the real secrets file
+        keyed = patch.object(videos, "missing_key", return_value=False)  # not the real secrets file
         keyed.start()
         self.addCleanup(keyed.stop)
 
     def run_work(self, work, key):
         saved = []
-        done = channels._in_background("videos", key, channels.settings({}), lambda s, p: None, work,
-                                       runtime.Steps(saved.append))
+        done = videos._in_background("videos", key, videos.settings({}), lambda s, p: None, work,
+                                     runtime.Steps(saved.append))
         self.assertTrue(done.wait(5))
         return saved[-1]
 
@@ -210,7 +211,7 @@ class TestVideoSteps(unittest.TestCase):
 
     def test_no_key_skips_before_the_download(self):
         work = MagicMock()
-        with patch.object(channels, "missing_key", return_value=True):
+        with patch.object(videos, "missing_key", return_value=True):
             pic = self.run_work(work, "vid:k3")
         work.assert_not_called()  # nothing downloaded
         self.assertEqual(chain(pic), [("视频理解", "skip")])

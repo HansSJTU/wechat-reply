@@ -14,6 +14,8 @@ import httpx
 
 from ...core.log import log
 from ...infra import runtime
+from ...media import emoticons
+from ...media.videos import settings as video_settings
 from ..base import ensure_media_dir, save_chat_image, silk_to_wav, voice_wav_path
 from .client import ApiError
 
@@ -196,10 +198,8 @@ def fetch_voice(download, ev: dict) -> dict:
 
 def fetch_incoming_sticker(download, ev: dict, cfg: dict, *, fresh_on: bool) -> dict:
     """Cache an incoming sticker as `data/media/emoji_<md5>.<ext>` for 开启 chats."""
-    from ... import emoji as emoji_mod
-
     empty = {"md5": "", "file_len": 0}
-    ecfg = emoji_mod.settings(cfg)
+    ecfg = emoticons.settings(cfg)
     if not (fresh_on and ecfg["enabled"]):
         return empty
     try:
@@ -210,7 +210,7 @@ def fetch_incoming_sticker(download, ev: dict, cfg: dict, *, fresh_on: bool) -> 
     if not data:
         return empty
     md5 = hashlib.md5(data).hexdigest()
-    path, raw_len, _ = emoji_mod.save_sticker_media(md5, data, overwrite=False)
+    path, raw_len, _ = emoticons.save_sticker_media(md5, data, overwrite=False)
     return {"md5": md5, "file_len": raw_len if path else 0}
 
 
@@ -258,7 +258,6 @@ def fetch_file(download, file_info: dict, max_bytes: int, timeout: float) -> str
 
 def make_video_downloader(download, quality: str):
     def fetch(item, out_path, cfg):
-        from ...channels import settings as video_settings
 
         s = video_settings(cfg)
         dur_f, max_dur = float(item.get("duration") or 0), int(s["max_duration_seconds"])

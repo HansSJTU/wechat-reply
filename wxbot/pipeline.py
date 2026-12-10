@@ -22,7 +22,9 @@ import time
 
 from ai import usage
 
-from . import channels, emoji, files, links, maps, prompts, skills, stt
+from .readers import channels
+from . import emoji, files, links, maps, prompts, skills
+from .media import stt
 from .core.config import (chat_emoji_cfg, chat_group_cfg, chat_llm_cfg, chat_members, chat_models_cfg, chat_stt_terms,
                           chat_summary_cfg, chat_timezone, resolve_chat_profiles, switch_words)
 from .core.log import log
@@ -31,6 +33,8 @@ from .core.paths import DATA, ROOT
 from .infra import llm, net, reply_steps, runtime
 from .transport import NotReady, Unsupported
 from .understand import card_url, command, format_file, spot_offline, understand, voice_waiting
+from .media import emoticons
+from .media import videos
 
 # what the reply model is told about why it is speaking up unasked (the Decisions API gives no reason text)
 AUTO_HINT = {"bot": "有人没 @ 你但在跟你说话，回应他。",
@@ -169,9 +173,9 @@ class Pipeline:
             else:
                 self.store.append_text(row_id, f"\n简介：{s}", video_path=path)
 
-        return channels.describe_video(self.transport.video_downloader(video), chat, ev.get("local_id"), video,
-                                       chat_models_cfg(self.cfg, chat, resolved=self.profiles), on_done,
-                                       steps=self._steps(row_id))
+        return videos.describe_video(self.transport.video_downloader(video), chat, ev.get("local_id"), video,
+                                     chat_models_cfg(self.cfg, chat, resolved=self.profiles), on_done,
+                                     steps=self._steps(row_id))
 
     def _describe_emoji(self, chat, row_id, ev, prefix: str = ""):
         """WeChat sticker (base == 47) in a 开启 message: download, vision-tag (cached by MD5),
@@ -184,11 +188,11 @@ class Pipeline:
         lcfg = chat_llm_cfg(self.cfg, chat, resolved=self.profiles)
 
         def on_done(st):
-            ev["_text"] = disp = emoji.display_text(st)
+            ev["_text"] = disp = emoticons.display_text(st)
             ev["_emoji_ok"] = ecfg["auto_judge"] and disp != "[表情]"
             self.store.replace_text(row_id, prefix + disp, emoji_md5=st["md5"], emoji_path=st["media_path"] or None)
 
-        return emoji.describe_incoming(ev, self.store, lcfg, {**self.cfg, "emoji": ecfg}, on_done)
+        return emoticons.describe_incoming(ev, self.store, lcfg, {**self.cfg, "emoji": ecfg}, on_done)
 
     def _describe_file(self, chat, row_id, ev, prefix: str = ""):
         """File attachment (base == 49, app_type == 6) in a 开启 message: locate WeChat's local copy,
@@ -403,7 +407,7 @@ class Pipeline:
             only_file = all(ev.get("file") for ev in live if ev.get("_media_done"))
             wait_s = (float(chat_emoji_cfg(self.cfg, chat, resolved=profiles).get("wait_seconds", 12)) if only_emoji
                       else float(files.settings(self.cfg).get("reply_wait_seconds", 20)) if only_file
-                      else float(channels.settings(self.cfg).get("wait_seconds", 30)))
+                      else float(videos.settings(self.cfg).get("wait_seconds", 30)))
             deadline = time.monotonic() + wait_s
             for done in waits:
                 rem = deadline - time.monotonic()
@@ -757,7 +761,7 @@ class Pipeline:
         """Send stickers (type 47, seedless CGI 175); each is kept in the history as "[表情包] …". `progress`
         (the reply's chain, wxbot/reply_steps.py) goes on the first one sent."""
         for st in stickers:
-            desc = emoji.display_text(st)
+            desc = emoticons.display_text(st)
             if self.dry_run:
                 log(f"[{chat}] (dry run) would send sticker {st['md5'][:8]} ({desc})")
                 continue

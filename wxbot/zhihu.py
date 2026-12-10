@@ -27,6 +27,7 @@ from .core.log import log
 from .infra import markup, net, runtime, textutil, weblogin
 from .infra.markup import meta
 from .infra.net import UA_DESKTOP
+from .media import images
 
 ZHIHU_HOSTS = ("zhihu.com",)
 ZHIHU_COOKIE_HOSTS = ("zhihu.com",)
@@ -290,9 +291,9 @@ def summarize_images(llm_cfg: dict, res: dict, cfg=None) -> str:
     head = [f"{k}：{res[k]}" for k in ("title", "source", "date") if res.get(k)]
     if res.get("text"):
         head.append(f"正文：{res['text']}")
-    return sites.summarize_images(llm_cfg, cfg, site="zhihu", key=f"zh_img:{_ident(res)}", urls=urls, head=head,
-                                  post="原文", prompt=IMAGE_SUMMARY_PROMPT, ua=UA_DESKTOP,
-                                  headers={"Referer": "https://www.zhihu.com/"})
+    return images.summarize_images(llm_cfg, sites.settings(cfg), site="zhihu", key=f"zh_img:{_ident(res)}", urls=urls, head=head,
+                                   post="原文", prompt=IMAGE_SUMMARY_PROMPT, ua=UA_DESKTOP,
+                                   headers={"Referer": "https://www.zhihu.com/"})
 
 
 def _parse_initial_data(page: str) -> dict | None:

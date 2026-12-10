@@ -1,4 +1,4 @@
-// 系统设定 → 表情包库: the sticker catalog in bot.db (wxbot/emoji.py) that the reply LLM picks from.
+// 系统设定 → 表情包库: the sticker catalog in bot.db (wxbot/media/emoticons.py; sending: wxbot/emoji.py) that the reply LLM picks from.
 // Behavior switches ([emoji]) live in 系统设定 → 媒体与内容 → 图片与表情包.
 const STK_SOURCES = { wechat_fav: ["收藏", "on"], wechat_store: ["商店", "info"], received: ["收到", "off"] };
 const STK_FILTERS = [["all", "全部"], ["sendable", "可发送"], ["off", "已停用"], ["nodesc", "缺描述"], ["nofile", "缺原图"],

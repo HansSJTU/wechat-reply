@@ -7,6 +7,7 @@ import time
 from ...core.config import chat_llm_cfg
 from ...core.log import log
 from ...core.notify import notice
+from ...media import emoticons
 from ..base import NotReady, chat_modes
 from . import channels_cdn, emoticon, source
 from .sender import NativeSender
@@ -111,8 +112,7 @@ class LocalTransport:
                 "detail": f"task {r.get('taskId')}, result {r.get('result')}"}
 
     def send_emoji(self, chat, st) -> dict:
-        from ... import emoji
-        r = self.sender.send_emoji(chat, st["md5"], st["file_len"], st["emoji_type"], data=emoji.raw_bytes(st))
+        r = self.sender.send_emoji(chat, st["md5"], st["file_len"], st["emoji_type"], data=emoticons.raw_bytes(st))
         return {"client_msg_id": r["clientMessageId"], "new_msg_id": r["newMsgId"]}
 
     # ---- media ------------------------------------------------------------------
@@ -138,7 +138,6 @@ def _sync_stickers(get_cfg, store, source, is_chat_on):
     stickers received in 开启 chats."""
     import os
 
-    from ... import emoji as emoji_mod
 
     def sig(p):
         try:
@@ -151,7 +150,7 @@ def _sync_stickers(get_cfg, store, source, is_chat_on):
     last_sig, backfilled = None, False
     while True:
         cfg = get_cfg()
-        ecfg, lcfg = emoji_mod.settings(cfg), chat_llm_cfg(cfg, "")
+        ecfg, lcfg = emoticons.settings(cfg), chat_llm_cfg(cfg, "")
         try:
             cur = (sig(em_db), sig(em_db + "-wal"))
             if ecfg["enabled"] and ecfg["sync_emoticon_db"] and cur != last_sig:
@@ -219,9 +218,8 @@ class LocalCli:
             s.close()
 
     def send_emoji(self, to, st):
-        from ... import emoji as emoji_mod
         want = self.account_username()
-        data = emoji_mod.raw_bytes(st)
+        data = emoticons.raw_bytes(st)
         s = NativeSender()
         s.ensure()
         try:

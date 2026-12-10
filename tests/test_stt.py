@@ -1,4 +1,4 @@
-"""Unit tests for wxbot/stt.py (gpt-transcribe, external HTTP STT, fallback, offline mode and its localhost
+"""Unit tests for wxbot/media/stt.py (gpt-transcribe, external HTTP STT, fallback, offline mode and its localhost
 rule) and panel/chat_view.py + chatlog.js voice rendering."""
 import json
 import os
@@ -13,7 +13,7 @@ from helpers import run_ui_js
 import ai
 from ai import usage
 from panel import chat_view, server
-from wxbot import stt
+from wxbot.media import stt
 from wxbot.core import config
 
 

@@ -210,7 +210,7 @@ def chat_summary_cfg(cfg, chat: str, resolved=None) -> dict:
 def chat_emoji_cfg(cfg, chat: str, resolved=None) -> dict:
     """Effective [emoji] config for `chat`: global [emoji] (with defaults) overridden by
     [chat_profiles.<chat>.emoji] (bool toggles `send_enabled`; dict overrides keys)."""
-    from ..emoji import DEFAULTS as EMOJI_DEFAULTS
+    from ..media.emoticons import DEFAULTS as EMOJI_DEFAULTS
     out = {**copy.deepcopy(EMOJI_DEFAULTS), **copy.deepcopy(cfg.get("emoji") or {})}
     prof = chat_profile(cfg, chat, resolved=resolved)
     val = prof.get("emoji")

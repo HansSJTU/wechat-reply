@@ -25,8 +25,8 @@ from urllib.parse import urlsplit
 from ..core.config import is_group_chat
 from ..core.log import log
 from ..core.paths import DATA
-from ..images import image_kind, normalize_image
 from ..infra.runtime import atomic_write
+from ..media.images import image_kind, normalize_image
 
 KINDS = ("agent-wechat", "local")
 DEFAULT_KIND = "agent-wechat"
@@ -88,6 +88,22 @@ class Transport(Protocol):
 
     def start_background(self, get_cfg, is_chat_on) -> None:
         """Work alongside run() (local: the sticker catalog)."""
+
+
+_weapp_resolver = None  # set once by wxbot.bootstrap.load_all(): the site readers' Mini Program table
+
+
+def set_weapp_resolver(resolve) -> None:
+    """`resolve(appid, username, source_name_lower, pagepath_lower, query) -> web URL or ""`."""
+    global _weapp_resolver
+    _weapp_resolver = resolve
+
+
+def weapp_url(appid: str, uname: str, src_low: str, path_low: str, qs: dict) -> str:
+    """The web page a supported Mini Program card (<weappinfo>) stands for, else ""."""
+    if _weapp_resolver is None:
+        raise RuntimeError("registries not loaded: call wxbot.bootstrap.load_all()")
+    return _weapp_resolver(appid, uname, src_low, path_low, qs)
 
 
 def is_loopback_url(url: str) -> bool:

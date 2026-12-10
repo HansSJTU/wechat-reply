@@ -38,7 +38,8 @@ def chat_directory(cfg) -> list[dict]:
     if kind(cfg) == "local":
         from .local.source import chat_directory as local_directory
         return local_directory()
-    from .agent_wechat.client import Client, chat_directory as aw_directory, load_token, pick_account, settings
+    from .agent_wechat.client import Client, load_token, pick_account, settings
+    from .agent_wechat.client import chat_directory as aw_directory
     s = settings(cfg)
     acc = pick_account(client := Client(s["url"], load_token(s["url"])), s["account"])
     if not acc.get("authenticated"):

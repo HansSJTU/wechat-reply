@@ -16,8 +16,8 @@ import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 
-from .core.log import log
-from .infra.textutil import format_size  # noqa: F401  (docs.format_size: callers and tests)
+from ..core.log import log
+from ..infra.textutil import format_size  # noqa: F401  (docs.format_size: callers and tests)
 
 SUPPORTED_KINDS = ("pdf", "docx", "pptx", "xlsx", "doc", "rtf", "txt", "md", "csv")
 UNSUPPORTED_LEGACY = {

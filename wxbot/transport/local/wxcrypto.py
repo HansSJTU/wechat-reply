@@ -3,7 +3,7 @@
 - SQLCipher 4 databases (AES-256-CBC, HMAC-SHA512, 4096-byte pages, 80 reserved),
   including pages still sitting in the -wal file.
 - V2 image .dat files (AES-128-ECB head + plain middle + XOR tail). The HEVC "wxgf" pictures inside
-  them are converted by `wxbot/images.py`.
+  them are converted by `wxbot/media/images.py`.
 """
 import os
 import struct
@@ -18,7 +18,8 @@ V2_MAGIC = b"\x07\x08V2\x08\x07"
 
 def page1_ok(enc_key: bytes, page1: bytes) -> bool:
     """True if enc_key authenticates page 1 (HMAC-SHA512 over ciphertext+IV+pgno)."""
-    import hashlib, hmac
+    import hashlib
+    import hmac
     mac_salt = bytes(b ^ 0x3A for b in page1[:16])
     mac_key = hashlib.pbkdf2_hmac("sha512", enc_key, mac_salt, 2, 32)
     h = hmac.new(mac_key, page1[16 : PAGE - RESERVE + 16], hashlib.sha512)

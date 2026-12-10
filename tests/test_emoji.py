@@ -29,6 +29,7 @@ from wxbot.transport.local import emoticon
 from wxbot.transport.local.sender import NativeSender
 from wxbot.transport.local.source import Source
 from wxbot.understand import understand
+from wxbot.media import emoticons
 
 PNG_1X1 = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
@@ -60,18 +61,18 @@ def _sendemoji_resp(ret=0, start_pos=0, total_len=0, new_msg_id=0) -> bytes:
 
 class TestParsing(unittest.TestCase):
     def test_parse_xml_and_desc(self):
-        info = emoji.parse_emoji_xml(STORE_EMOJI_XML)
+        info = emoticons.parse_emoji_xml(STORE_EMOJI_XML)
         self.assertEqual((info["md5"], info["file_len"], info["emoji_type"]), (MD5_PNG, len(PNG_1X1), 1))
         self.assertEqual((info["official_desc"], info["attached_text"]), ("哈哈哈", "笑死"))
         self.assertIn("&hy=SH", info["cdn_url"])
-        self.assertEqual(emoji.parse_emoji_xml(f'<msg><emoji md5="{MD5_GIF}"/></msg>')["emoji_type"], 0)
-        self.assertEqual(emoji.decode_desc("ChEKB2RlZmF1bHQSBuaNguiEuA=="), "捂脸")  # default when zh_cn absent
-        self.assertEqual(emoji.decode_desc("", "Cgnlk4jlk4jlk4gQ7t2z/AU="), "哈哈哈")  # emojiattr fallback
-        self.assertFalse(emoji.is_real_md5("dice_emoticon_md5"))
+        self.assertEqual(emoticons.parse_emoji_xml(f'<msg><emoji md5="{MD5_GIF}"/></msg>')["emoji_type"], 0)
+        self.assertEqual(emoticons.decode_desc("ChEKB2RlZmF1bHQSBuaNguiEuA=="), "捂脸")  # default when zh_cn absent
+        self.assertEqual(emoticons.decode_desc("", "Cgnlk4jlk4jlk4gQ7t2z/AU="), "哈哈哈")  # emojiattr fallback
+        self.assertFalse(emoticons.is_real_md5("dice_emoticon_md5"))
 
     def test_display_and_reply_text(self):
         self.assertEqual(Source.quoted("47", STORE_EMOJI_XML), "[表情：哈哈哈]")
-        self.assertEqual(understand({"type": "emoji", "emoji": emoji.parse_emoji_xml(STORE_EMOJI_XML)}, None),
+        self.assertEqual(understand({"type": "emoji", "emoji": emoticons.parse_emoji_xml(STORE_EMOJI_XML)}, None),
                          ("[表情包] 哈哈哈（笑死）", None))
         self.assertEqual(understand({"type": "emoji", "emoji": {"md5": MD5_GIF}}, None), ("[表情]", None))
         # the marker and an echo of the bot's own "[表情包] …" history rows never go out as text
@@ -85,10 +86,10 @@ class TestDownload(unittest.TestCase):
               "aes_key": AES_HEX}
         with tempfile.TemporaryDirectory() as d, \
                 patch("wxbot.infra.net.get_bytes", return_value=(_encrypt(GIF_1X1), "")) as gb:
-            r = emoji.download_sticker(st, media_dir=d)
+            r = emoticons.download_sticker(st, media_dir=d)
             self.assertEqual((r["format"], r["raw_len"]), ("gif", len(GIF_1X1)))
             self.assertEqual(gb.call_args.args[0], st["encrypt_url"])
-            self.assertEqual(emoji.download_sticker(st, media_dir=d), r)  # from the cache
+            self.assertEqual(emoticons.download_sticker(st, media_dir=d), r)  # from the cache
             self.assertEqual(gb.call_count, 1)
 
     def test_thumbnail_never_stands_in_for_the_full_file(self):
@@ -99,11 +100,11 @@ class TestDownload(unittest.TestCase):
 
         st = {"md5": MD5_GIF, "cdn_url": "http://x/cdn", "thumb_url": "http://x/thumb"}
         with tempfile.TemporaryDirectory() as d, patch("wxbot.infra.net.get_bytes", side_effect=fake_get):
-            r = emoji.download_sticker(st, media_dir=d)
+            r = emoticons.download_sticker(st, media_dir=d)
             self.assertTrue(r["path"].endswith(f"emoji_{MD5_GIF}_thumb.png"))
             self.assertEqual(r["raw_len"], 0)
-            self.assertIsNone(emoji.cached_media_path(MD5_GIF, d))
-            self.assertFalse(emoji._described({"summary": "x", "media_path": r["path"]}))  # full file tried again
+            self.assertIsNone(emoticons.cached_media_path(MD5_GIF, d))
+            self.assertFalse(emoticons._described({"summary": "x", "media_path": r["path"]}))  # full file tried again
 
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "ffmpeg/ffprobe required")
     def test_animated_gif_becomes_a_frame_grid(self):
@@ -112,7 +113,7 @@ class TestDownload(unittest.TestCase):
             subprocess.run(["ffmpeg", "-y", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i",
                             "color=c=black:s=120x120:d=0.5:r=10,drawbox=x=10:y=10:w=50:h=50:color=red:t=fill",
                             anim], check=True)
-            mime, data, is_grid = emoji.prepare_vision_image(anim)
+            mime, data, is_grid = emoticons.prepare_vision_image(anim)
             self.assertEqual((mime, is_grid), ("image/jpeg", True))
             self.assertTrue(data.startswith(b"\xff\xd8"))
 
@@ -166,7 +167,7 @@ class TestCatalog(unittest.TestCase):
         st.upsert_sticker(MD5_PNG, file_len=120, summary="熊猫头捂脸无奈", tags="捂脸 无奈")
         st.upsert_sticker(MD5_GIF, file_len=500, source="wechat_fav", summary="小猫狂笑拍桌", tags="大笑 开心")
         self.assertEqual([h["md5"] for h in st.search_stickers("拍桌 开心")], [MD5_GIF])
-        ecfg = {**emoji.DEFAULTS, "max_per_hour": 2, "inline_catalog_limit": 1}
+        ecfg = {**emoticons.DEFAULTS, "max_per_hour": 2, "inline_catalog_limit": 1}
         now = 10000.0
         tools, handlers, _, ctx, planned = emoji.build_tools("c1", st, ecfg, live_batch=[], now=now)
         self.assertEqual({t["name"] for t in tools}, {"send_sticker", "search_stickers"})
@@ -212,7 +213,7 @@ class TestCatalog(unittest.TestCase):
         st.upsert_sticker(tagged, source="wechat_fav", summary="已识别", media_path=done)
         fake_db = lambda path, key: SimpleNamespace(refresh=lambda: None, connect=lambda: sqlite3.connect(path))
         with patch("wxbot.transport.local.emoticon.LiveDB", fake_db), patch("wxbot.transport.local.emoticon.key_for_db"), \
-                patch.object(emoji, "_ensure_described", return_value={"summary": "新", "media_path": done}) as ens:
+                patch.object(emoticons, "_ensure_described", return_value={"summary": "新", "media_path": done}) as ens:
             stats = emoticon.sync_emoticon_db(st, d, {}, llm_cfg={"model": "m"})
         self.assertEqual(stats, {"fav_imported": 2, "store_imported": 1, "tagged": 1, "untagged": 0})
         self.assertIsNone(st.get_sticker(cached))  # cached by WeChat, not a favorite
@@ -237,8 +238,8 @@ class TestPipelineEmojiFlow(unittest.TestCase):
     def test_off_chat_stays_offline(self):
         _, st = temp_store(self)
         pipe = Pipeline(self._cfg(), st, fake_transport())
-        ev = self._ev("wxid_off", type="emoji", reply="never", emoji=emoji.parse_emoji_xml(STORE_EMOJI_XML))
-        with patch("wxbot.emoji.download_sticker") as dl, patch("wxbot.emoji.tag_sticker_image") as tag:
+        ev = self._ev("wxid_off", type="emoji", reply="never", emoji=emoticons.parse_emoji_xml(STORE_EMOJI_XML))
+        with patch("wxbot.media.emoticons.download_sticker") as dl, patch("wxbot.media.emoticons.tag_sticker_image") as tag:
             pipe._ingest("wxid_off", ev)
             pipe._respond("wxid_off", [ev])
         dl.assert_not_called()
@@ -269,8 +270,8 @@ class TestPipelineEmojiFlow(unittest.TestCase):
         # an incoming sticker without a type is recognized before the reply; sticker-only answer
         ev = self._ev("wxid_on", type="emoji", reply="always", local_id=10,
                       emoji={"md5": MD5_PNG, "file_len": len(PNG_1X1), "cdn_url": "http://x"})
-        with patch("wxbot.emoji.download_sticker", return_value={"path": png, "format": "png", "raw_len": 0}), \
-                patch("wxbot.emoji.tag_sticker_image", return_value={"summary": "熊猫头拍手叫好", "tags": "鼓掌"}):
+        with patch("wxbot.media.emoticons.download_sticker", return_value={"path": png, "format": "png", "raw_len": 0}), \
+                patch("wxbot.media.emoticons.tag_sticker_image", return_value={"summary": "熊猫头拍手叫好", "tags": "鼓掌"}):
             run(ev, lambda history: self.assertIn("熊猫头拍手叫好", history[-1]["text"]) or emoji.EMOJI_ONLY)
         send_text.assert_not_called()
         self.assertEqual(send_emoji.call_args.args[1]["md5"], MD5_GIF)

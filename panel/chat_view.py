@@ -209,7 +209,7 @@ def _step(name, secs, state="ok", note=""):
 def stt_chain(r) -> dict | None:
     """How the bot transcribed a voice, from its voice_stt.jsonl record: the steps it went through with their times,
     in the same shape as a link's `progress` (the chat view draws both the same way): the record's `steps`
-    (wxbot/stt.py), or one 转写 step for a record without them."""
+    (wxbot/media/stt.py), or one 转写 step for a record without them."""
     if not r:
         return None
     steps = ([_step(s["name"], s["seconds"], s["state"], s.get("note", "")) for s in r["steps"]] if r.get("steps")
@@ -221,7 +221,7 @@ def stt_chain(r) -> dict | None:
 def live_chain(e) -> dict:
     """A voice still on its way (a VOICE_LIVE entry) as a running chain: the steps so far, or one 排队等转写 step
     while it waits for its turn. `at` (its last change) tells the chat view a chain the bot left behind. The steps
-    are wxbot/stt.py's progress, mended there."""
+    are wxbot/media/stt.py's progress, mended there."""
     steps = [{"name": s["name"], "state": "run", "start": s.get("start", 0), "note": s["note"]} if s["state"] == "run"
              else _step(s["name"], s["seconds"], s["state"], s["note"]) for s in e.get("steps") or ()]
     return {"state": "running", "at": e.get("at") or 0,

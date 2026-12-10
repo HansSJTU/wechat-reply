@@ -1,4 +1,4 @@
-"""Read received WeChat files (base == 49, app_type == 6): locate the file, extract text via `wxbot/docs.py`,
+"""Read received WeChat files (base == 49, app_type == 6): locate the file, extract text via `wxbot/media/docs.py`,
 summarize in the background with `[models.link_summary]`, and expose the `read_file` tool.
 
 Local transport: WeChat 4.x for macOS stores received files unencrypted under
@@ -16,7 +16,7 @@ import unicodedata
 
 from ai import usage
 
-from . import docs
+from .media import docs
 from .core.log import log
 from .infra import llm, reply_steps, runtime, textutil
 

@@ -29,6 +29,8 @@ from wxbot.transport.agent_wechat import messages as aw_messages
 from wxbot.transport.agent_wechat import send as aw_send
 from wxbot.transport.agent_wechat import transport as aw_transport
 from wxbot.transport.base import KINDS
+from wxbot.media import emoticons
+from wxbot.media import videos
 
 A = "acc1"
 ME = "wxid_bot"
@@ -476,7 +478,7 @@ class TestBuild(Base):
         self.assertEqual(ev["voice_ms"], 500)
         self.assertTrue(ev["voice_path"].endswith("_voice.wav"))
         self.store.set_enabled("wxid_mom", True, 0)
-        with patch("wxbot.emoji.MEDIA_DIR", self.tmp.name):
+        with patch("wxbot.media.emoticons.MEDIA_DIR", self.tmp.name):
             ev = t.build({**common, "id": "s1", "type": 47, "createdAt": None})
             import hashlib
             md5 = hashlib.md5(gif).hexdigest()
@@ -1272,7 +1274,7 @@ class TestParityAndStickers(Base):
         self.assertEqual((ev2["image_format"], ev2["image_is_thumbnail"]), ("jpg", False))
 
     def test_chat_video_duration_writeback_and_content_hash_cache(self):
-        from wxbot import channels
+        from wxbot.readers import channels
         from wxbot.pipeline import Pipeline
 
         runtime.MEDIA.clear()
@@ -1298,8 +1300,8 @@ class TestParityAndStickers(Base):
                "is_group": True, "sender": "wxid_aunt", "sender_name": "小姨", "reply": "mention", "is_self": False}
         ev2 = {**ev1, "local_id": "v_b", "time": now + 1, "video": {"message_id": "v_b"}}
         with patch.object(aw_media, "_probe_duration", return_value=14.6), \
-             patch.object(channels, "missing_key", return_value=False), \
-             patch.object(channels, "summarize_video", return_value="一只橘猫在跳箱子。") as sv:
+             patch.object(videos, "missing_key", return_value=False), \
+             patch.object(videos, "summarize_video", return_value="一只橘猫在跳箱子。") as sv:
             for ev in (ev1, ev2):
                 p._ingest("fam@chatroom", ev)
                 for d in ev.get("_media_done") or ():
@@ -1315,7 +1317,7 @@ class TestParityAndStickers(Base):
         f1 = {"message_id": "v_a", "nickname": "某号", "desc": "猫视频", "duration": 15, "media_type": 4}
         f2 = {**f1, "message_id": "v_b"}
         with patch.object(aw_media, "_probe_duration", return_value=15.0), \
-             patch.object(channels, "missing_key", return_value=False), \
+             patch.object(videos, "missing_key", return_value=False), \
              patch.object(channels, "summarize", return_value="视频号橘猫简介。") as sm:
             self.assertTrue(channels.describe(t.finder_downloader(f1), "fam@chatroom", "c1", f1, {}, lambda s, _: got_ch.append(s)).wait(5))
             self.assertTrue(channels.describe(t.finder_downloader(f2), "fam@chatroom", "c2", f2, {}, lambda s, _: got_ch.append(s)).wait(5))
@@ -1331,16 +1333,17 @@ class TestParityAndStickers(Base):
             {"channels": {"summary_prompt": "提示B", "max_duration_seconds": 10}},  # 15s > 10s -> skipped
         ]
         with patch.object(aw_media, "_probe_duration", return_value=15.0), \
-             patch.object(channels, "missing_key", return_value=False), \
-             patch.object(channels, "summarize_video", side_effect=["s1", "s2", "s3"]) as svk:
+             patch.object(videos, "missing_key", return_value=False), \
+             patch.object(videos, "summarize_video", side_effect=["s1", "s2", "s3"]) as svk:
             for i, c_ov in enumerate(cfgs):
-                self.assertTrue(channels.describe_video(
+                self.assertTrue(videos.describe_video(
                     t.video_downloader({"message_id": "v_a"}), f"c{i}", f"m{i}",
                     {"message_id": "v_a"}, c_ov, lambda s, _: got_v.append(s)).wait(5))
         self.assertEqual((svk.call_count, got_v), (3, ["s1", "s2", "s3"]))
 
     def test_file_content_hash_cache_dedup(self):
-        from wxbot import docs, files
+        from wxbot.media import docs
+        from wxbot import files
 
         files._files.clear()
         payload = "合同内容：2026年交付。".encode("utf-8")
@@ -1641,7 +1644,6 @@ class TestParityAndStickers(Base):
     def test_sync_stickers_saved_packs_and_cli(self):
         import hashlib
 
-        from wxbot import emoji as emoji_mod
 
         gif_fav = b"GIF89a\x01\x00\x01\x00\x00\x00\x00;"
         md5_fav = hashlib.md5(gif_fav).hexdigest()
@@ -1679,7 +1681,7 @@ class TestParityAndStickers(Base):
         }))
 
         imported_sig: list = []
-        with patch.object(emoji_mod, "tag_sticker_image", return_value={"summary": "小狗挥手", "tags": "打招呼 开心"}):
+        with patch.object(emoticons, "tag_sticker_image", return_value={"summary": "小狗挥手", "tags": "打招呼 开心"}):
             st = aw.sync_stickers(t.client, A, self.store, cfg(), llm_cfg={"api_key": "k"}, media_dir=self.tmp.name,
                                   out_sig=imported_sig)
         self.assertEqual(st, {"fav_imported": 1, "store_imported": 1, "tagged": 1, "untagged": 0, "packs_downloaded": 1})
@@ -1799,7 +1801,7 @@ class TestParityAndStickers(Base):
         t_starve = self.make(base_routes(starve_routes))
         skips: set[str] = set()
         sig2: list = []
-        with patch.object(emoji_mod, "tag_sticker_image", return_value={"summary": "后面的好表情", "tags": "开心"}):
+        with patch.object(emoticons, "tag_sticker_image", return_value={"summary": "后面的好表情", "tags": "开心"}):
             st2 = aw.sync_stickers(t_starve.client, A, self.store, cfg(), llm_cfg={"api_key": "k"}, tag_limit=1,
                                    remote_sync=False, media_dir=self.tmp.name, skip_ids=skips,
                                    max_attempts=0, out_sig=sig2)
