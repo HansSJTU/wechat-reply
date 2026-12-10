@@ -402,7 +402,7 @@ macOS 官方微信不提供机器人 API，`local` 通道从桌面客户端两�
 
 [GitHub Releases](https://github.com/HansSJTU/wechat-reply/releases) 提供各版本的中文更新说明和源码下载。运行 `uv run monitor.py --version` 可查看本地 wechat-reply 的版本。上面安装的 `@agent-wechat/cli` 有独立的版本号。
 
-维护者发布新版时，更新 [`wxbot/__init__.py`](wxbot/__init__.py) 中的 `__version__`，在 `docs/releases/v主版本.次版本.修订号.md` 写好更新说明，并提交两处改动。推送对应的 Git 标签（如 `v0.1.0`）后，GitHub Actions 会核对版本号并用该说明创建 Release。
+维护者发布新版时，把 [`wxbot/__init__.py`](wxbot/__init__.py) 的 `__version__` 和 `pyproject.toml` 的 `version` 改成新版本号，运行 `uv lock` 让 `uv.lock` 跟上，在 `docs/releases/v主版本.次版本.修订号.md` 写好更新说明，再一起提交。推送对应的 Git 标签（如 `v0.1.0`）后，GitHub Actions 会核对这三处版本号并用该说明创建 Release。
 
 ## 开源协议
 

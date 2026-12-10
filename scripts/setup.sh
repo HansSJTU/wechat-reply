@@ -72,6 +72,8 @@ fi
 
 say "准备 Python 环境（首次运行需下载依赖）"
 uv run -q panel/server.py --help >/dev/null
+# a config.local.toml from an older version: move its settings to where this version reads them (idempotent)
+uv run -q scripts/convert_config_tables.py config.local.toml
 TRANSPORT="$(uv run -q monitor.py transport)"
 KIND="${TRANSPORT%% *}"
 URL="${TRANSPORT#* }"

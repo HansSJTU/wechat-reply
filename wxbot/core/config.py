@@ -299,7 +299,11 @@ MOVED = {("llm", "model"): "models.reply.use", ("llm", "reasoning_effort"): "mod
          ("proactive", "model"): "models.proactive.use", ("proactive", "effort"): "models.proactive.effort",
          ("channels", "provider"): "models.video.use", ("channels", "openrouter_model"): "models.video.use",
          ("channels", "model"): "models.video.use", ("channels", "thinking"): "models.video.thinking",
-         ("channels", "base_url"): "providers.ark.base_url"}
+         ("channels", "base_url"): "providers.ark.base_url",
+         # [channels] became [video] (step 4b): the same keys there say the same
+         ("video", "provider"): "models.video.use", ("video", "openrouter_model"): "models.video.use",
+         ("video", "model"): "models.video.use", ("video", "thinking"): "models.video.thinking",
+         ("video", "base_url"): "providers.ark.base_url"}
 
 
 def _check_moved(tbl: dict, pfx: str):

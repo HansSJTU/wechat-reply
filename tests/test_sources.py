@@ -33,7 +33,7 @@ class TestSources(unittest.TestCase):
         runtime.set_store(self.st)
         self.addCleanup(runtime.set_store, None)
         with open(os.path.join(self.root, "config.toml"), "w", encoding="utf-8") as f:
-            f.write("[links]\nzhihu_enabled = true\n")
+            f.write("[links.zhihu]\nenabled = true\n")
 
     def save(self, **body):
         with patch("panel.api.shared.chat_name_map", return_value={}), \

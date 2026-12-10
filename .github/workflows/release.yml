@@ -24,6 +24,17 @@ jobs:
             echo "::error::Tag $GITHUB_REF_NAME must match the project version v$version (vMAJOR.MINOR.PATCH)"
             exit 1
           fi
+          python3 - "$version" <<'PY'
+          import sys, tomllib
+          v = sys.argv[1]
+          with open("pyproject.toml", "rb") as f:
+              p = tomllib.load(f)["project"]["version"]
+          with open("uv.lock", "rb") as f:
+              lock = next(x["version"] for x in tomllib.load(f)["package"] if x["name"] == "wechat-reply")
+          if not p == lock == v:
+              sys.exit(f"::error::pyproject.toml ({p}) and uv.lock ({lock}) must say {v}: "
+                       "set it in pyproject.toml, then run uv lock")
+          PY
           test -s "docs/releases/$GITHUB_REF_NAME.md"
       - name: Publish GitHub Release
         env:

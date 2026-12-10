@@ -8,10 +8,11 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# L0 core · L1 infra · L2 media · L3 readers · L4 features · L5 app · L6 panel. Modules not yet moved into
-# their package are placed by where they are going.
+# ai (model calls, keys, usage) · L0 core · L1 infra · L2 media · L3 readers · L4 features · L5 app · L6 panel.
+# Modules not yet moved into their package are placed by where they are going. A package's entry covers the
+# modules in it, but "wxbot" is only wxbot/__init__.py: a new top-level module must say where it belongs.
 LAYERS = {
-    "wxbot": 0, "wxbot.core": 0, "wxbot.infra": 1, "wxbot.media": 2, "wxbot.readers": 3, "wxbot.features": 4,
+    "ai": -1, "wxbot": 0, "wxbot.core": 0, "wxbot.infra": 1, "wxbot.media": 2, "wxbot.readers": 3, "wxbot.features": 4,
     "wxbot.sources": 4,
     "wxbot.main": 5, "wxbot.pipeline": 5, "wxbot.scheduler": 5, "wxbot.understand": 5, "wxbot.prompts": 5,
     "wxbot.housekeeping": 5, "wxbot.bootstrap": 5,
@@ -54,13 +55,14 @@ def _modules():
 def layer(mod: str):
     best = None
     for prefix, lay in LAYERS.items():
-        if (mod == prefix or mod.startswith(prefix + ".")) and (best is None or len(prefix) > len(best[0])):
+        covers = mod == prefix or (prefix != "wxbot" and mod.startswith(prefix + "."))
+        if covers and (best is None or len(prefix) > len(best[0])):
             best = (prefix, lay)
     return best[1] if best else None
 
 
 def _edges():
-    """(importer, imported module, lazy) for every import of a wxbot module by wxbot, panel or ai."""
+    """(importer, imported module, lazy) for every import of a wxbot, panel or ai module by wxbot, panel or ai."""
     mods = _modules()
     for mod, rel in mods.items():
         pkg = mod if rel.endswith("__init__.py") else mod.rsplit(".", 1)[0]
@@ -79,28 +81,30 @@ def _edges():
             else:
                 continue
             for t in targets:
-                if t.startswith("wxbot") and t in mods and t != mod:
+                if t in mods and t != mod:
                     yield mod, t, id(n) not in top
 
 
 class TestLayers(unittest.TestCase):
     def test_every_module_has_a_layer(self):
-        missing = sorted(m for m in _modules() if m.startswith(("wxbot", "panel")) and layer(m) is None)
+        missing = sorted(m for m in _modules() if layer(m) is None)
         self.assertEqual(missing, [], "add these to LAYERS")
 
     def test_imports_go_down_and_at_the_top(self):
         found, bad = set(), []
         for src, dst, lazy in _edges():
-            if src.startswith("ai"):
-                bad.append(f"{src} -> {dst}: ai/ is the bottom layer and never imports wxbot")
+            if src.startswith("ai") and not dst.startswith("ai"):
+                bad.append(f"{src} -> {dst}: ai/ is the bottom layer and imports only itself")
                 continue
-            if src.startswith("panel") and dst.startswith("wxbot.transport.local"):
-                bad.append(f"{src} -> {dst}: the panel runs without the local transport's sender")
+            if dst.startswith("wxbot.transport.local") and not src.startswith(("wxbot.transport.local",)) \
+                    and src != "wxbot.transport":
+                bad.append(f"{src} -> {dst}: only the transport's dispatcher loads the local transport (frida), "
+                           "at run time")
                 continue
             if lazy:
                 found.add(f"{src} -> {dst} (lazy)")
             ls, ld = layer(src), layer(dst)
-            if ld is not None and ls is not None and ld > ls and not (ld == 2.5 and ls >= 3):
+            if ld is not None and ls is not None and ld > ls:
                 found.add(f"{src} -> {dst} (up)")
         if src_wx := [e for e in found if " -> panel" in e]:
             bad += src_wx

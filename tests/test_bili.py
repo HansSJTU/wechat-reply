@@ -213,7 +213,7 @@ class TestBiliParsingAndSubtitles(unittest.TestCase):
 
         url = "https://www.bilibili.com/video/BV1TestLong01"
         got = []
-        # Even if [channels] max_duration_seconds is 0 (unlimited), Bilibili long videos must NEVER download
+        # Even if [video] max_duration_seconds is 0 (unlimited), Bilibili long videos must NEVER download
         cfg = {"video": {"enabled": True, "max_duration_seconds": 0}, "links": {"bili": {"short_video": True}}}
         with patch.object(net, "request_json", side_effect=fake_json), \
              patch.object(bili.keys, "get", side_effect=lambda k: "video-key" if k in ("ark_api_key", "openrouter_api_key") else ""), \

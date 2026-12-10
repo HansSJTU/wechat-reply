@@ -266,7 +266,7 @@ class TestWeiboReviewFixes(unittest.TestCase):
              patch.object(videos.keys, "get", return_value="ark-key"), \
              patch.object(net, "get_bytes") as gb:
             self.assertEqual(weibo.summarize_video_post("c", 1, res, {}), ("", None))
-            res["weibo"]["video_duration"] = 1800  # [channels] max_duration_seconds = 0 still caps at 300 s
+            res["weibo"]["video_duration"] = 1800  # [video] max_duration_seconds = 0 still caps at 300 s
             saved = []
             with self.assertRaises(runtime.TooLong):  # a skipped 下载视频 step in the chat view
                 weibo.summarize_video_post("c", 1, res, {"video": {"max_duration_seconds": 0}},

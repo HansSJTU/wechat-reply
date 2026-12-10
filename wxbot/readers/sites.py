@@ -56,9 +56,14 @@ schema.register(schema.Section("links", (
     *(schema.Field(k, "num", lo=lo) for k, lo in (("max_chars", 100), ("timeout_seconds", 1), ("max_bytes", 1000),
                                                   ("cache_minutes", 0), ("max_per_message", 1)))),
     defaults=DEFAULTS, check=_flat_keys_left))
+# a site's numbers: what the code can work with (0 only where it means none: no threshold, no limit)
+SITE_BOUNDS = {"image_text_threshold": (0, None), "max_images": (1, None), "image_max_bytes": (100_000, None),
+               "max_summary_chars": (0, None), "short_video_max_seconds": (1, None),
+               "subtitle_max_chars": (100, None), "question_answers": (1, 20), "topic_replies": (0, 20)}
 for _site, _d in SITE_DEFAULTS.items():
     schema.register(schema.Section(f"links.{_site}", tuple(
-        schema.Field(k, "bool" if isinstance(v, bool) else "num", lo=0) for k, v in _d.items()), defaults=_d))
+        schema.Field(k, "bool") if isinstance(v, bool) else schema.Field(k, "num", *SITE_BOUNDS[k])
+        for k, v in _d.items()), defaults=_d))
 
 
 def summarize_video(cfg, *, site, key, path, download, context=(), steps=runtime.NO_STEPS) -> tuple[str, str | None]:

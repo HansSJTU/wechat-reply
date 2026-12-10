@@ -53,9 +53,10 @@ for (const f of process.argv.slice(1)) vm.runInContext(fs.readFileSync(f, "utf8"
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_imports_without_the_bots_sender(self):
-        """The panel runs in its own env (panel/server.py's script deps), without frida: nothing it imports may load
-        the local transport's sender."""
-        code = "import sys; sys.modules['frida'] = None; import panel.server, panel.api"
+        """The panel never loads the local transport's sender (frida): not through anything it imports, nor through
+        the modules bootstrap.load_all() registers when it serves."""
+        code = ("import sys; sys.modules['frida'] = None; import panel.server, panel.api; "
+                "from wxbot import bootstrap; bootstrap.load_all()")
         r = subprocess.run([sys.executable, "-c", code], cwd=os.path.dirname(os.path.dirname(server.UI)),
                            capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr[-1500:])
@@ -378,7 +379,7 @@ class SourceQrEndpointsTest(unittest.TestCase):
         self.root, self.keys_file = isolate_keys(self, *auth_envs, "OPENAI_API_KEY",
                                                  initial='# test keys\nopenai_api_key = "sk-test"\n')
         with open(os.path.join(self.root, "config.toml"), "w", encoding="utf-8") as f:
-            f.write("[links]\nbili_enabled = true\nweibo_enabled = true\nzhihu_enabled = true\n")
+            f.write("".join(f"[links.{s}]\nenabled = true\n" for s in ("bili", "weibo", "zhihu")))
         _, self.st = temp_store(self)
         for p in (patch.object(credentials, "ROOT", self.root),
                   patch.object(shared, "get_store", return_value=self.st),

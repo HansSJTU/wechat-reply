@@ -506,7 +506,7 @@ wxbot/
 **结果**
 
 - 依赖图里没有环了（第 1 步前是一个 20 个模块的大环）。
-- 函数内 import 只剩 `main.py` 按命令组装各部分（10 处），这正是 2.10 节说的「启动组装集中一处」。分层测试的白名单只剩 `main` 和 transport 按模式选实现这两类。
+- 函数内 import 只剩 `main.py` 按命令组装各部分（10 处），这正是 2.10 节说的「启动组装集中一处」。分层测试的白名单只剩 `main` 和 transport 按模式选实现这两类。（更正：当时的统计和分层测试都只看 import wxbot 模块的边，漏了 4 处函数内的 `from ai import …`，见下文「评审修复」。）
 - 568 个测试全过。面板实测：提醒与插件页的 4 个推送插件、2 个地图、技能都在各自分组；插件描述和 main 上正在跑的旧版面板逐字段对比，只有 `secrets_ready` 不同（worktree 里没有 `secrets/`），临时复制进来的技能描述完全一致。
 
 ### 第 6 步：面板按资源拆分
@@ -586,3 +586,33 @@ wxbot/
 2. 合并分支；
 3. 运行 `uv run scripts/convert_config_tables.py`：本机 `config.local.toml` 里有 3 个键要搬到新的表里；
 4. 启动 bot 和面板。第一次启动时，uv 会在项目目录建 `.venv` 并下载依赖（包括 frida），需要联网，也会慢一些。`.venv/` 已经在 `.gitignore` 里。
+
+### 评审修复（Gemini 4 Carbon High 评审后）
+
+用 `agy`（`gemini-4-carbon-high`，只读）评审了整个分支，9 条发现逐条对照代码核实，全部成立；其中「数值下限是 0」不是回归（这些表原来完全没有校验），严重程度被高估了。都已修掉：
+
+- **旧配置升级后不再静默失效。**
+  - bot 启动时从不校验配置（main 上也一样，只有热加载时才校验）。配置格式改了以后，没转换的旧配置会被悄悄忽略，`[links] xhs_enabled = false` 这类关闭开关全部变回默认开启。
+  - 现在 `ConfigReloader.record_start` 在启动时校验：出错就记日志，并把错误报给面板顶栏和概览页（和热加载失败走同一个通道）。bot 仍然启动，改好配置文件后错误自动消失。
+  - `scripts/setup.sh`（安装和 `update` 都会跑）在准备好 Python 环境后自动运行一次转换脚本，它是幂等的。
+- **数值范围按字段的实际含义收紧。** `[video]` 和各站点表原来统一是 `lo=0`，现在只在 0 表示「不限 / 不压缩 / 不等」的字段上允许 0；其余按代码能处理的范围给下限，比如 `max_bytes` ≥ 1 MB、`fps` ≥ 0.2、超时 ≥ 1 秒、`compress_crf` 在 18～40、`question_answers` 在 1～20。新测试检查每个默认值都在自己的范围内。
+- **转换脚本：**
+  - 被搬动的键带着行尾注释一起走；
+  - 空的 `[channels]` 表头也会被删掉并写盘，原来会提示「nothing to convert」，校验却照样报错；
+  - `[channels]` 里已经迁到 `[models.video]` 的旧键（`provider`、`model` 等）不再搬进 `[video]` 变成死键，而是留在原处并提示手动迁移；`config.MOVED` 也补上了它们在 `[video]` 下的写法；
+  - 不再凭空建空的 `[video]` 表。
+  - 新增 `tests/test_convert_config.py`（5 个测试），原来这个脚本没有测试。
+- **分层测试：**
+  - `"wxbot": 0` 只算 `wxbot/__init__.py`，不再兜住所有没登记的 `wxbot.*` 模块；新增 `"ai": -1`；
+  - 边的检查扩到 wxbot、panel、ai 三个包，查出 4 处函数内的 `from ai import …`（`main.py` 两处，`agent_wechat/client.py`、`agent_wechat/stickers.py` 各一处），都已提到文件顶部；
+  - 除了 transport 的分派入口，任何模块都不得 import `wxbot.transport.local`（原来只拦面板）；
+  - 面板「不装 frida 也能启动」的测试现在会调用 `bootstrap.load_all()`。
+- **版本号三处一致。** `tests/test_packaging.py` 同时检查 `uv.lock` 里的版本；发版工作流 `release.yml` 也核对 `pyproject.toml` 和 `uv.lock`（本地按 Actions 的 `bash -eo pipefail` 跑过：版本一致时通过，改错一处时拦下）；README 的发版步骤改成「两处改版本号，运行 `uv lock`，一起提交」。
+- **打包测试的豁免范围收窄**：只算能按裸名 import 的模块（仓库根目录、`tests/`、`scripts/`、本地 transport 的 `setup/` 目录），包里的 `maps/google.py` 不再掩盖一个叫 `google` 的第三方包。
+- **面板写配置**：只有 `[links.<site>]` 子表时，不再多写一行空的 `[links]`；之后加上普通键会正确补出表头。
+- 两处测试夹具改成新格式，两处测试注释和 `ai/registry.py` 的一处注释里的 `[channels]` 改成 `[video]`。
+
+顺带修了那个偶发失败的 `test_follow_up_to_the_bot_skips_the_group_wait`：测试里用户「回答」的时间取的是测试开始时的整秒，而 bot 的回复由后台线程稍后记录，跨过整秒时回答就显得早于回复，不算跟进。改成取回复发出之后的时间，代码本身没问题。
+
+581 个测试全过（新增 9 个）。上线步骤不变；`uv run scripts/convert_config_tables.py` 这一步现在由 `setup.sh` 自动做，手动运行也没问题。
+

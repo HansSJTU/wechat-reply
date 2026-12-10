@@ -4,6 +4,8 @@ import time
 import uuid
 from urllib.parse import quote
 
+from ai import usage
+
 from ...core.config import chat_llm_cfg
 from ...core.log import log
 from ...media import emoticons
@@ -155,7 +157,6 @@ def _import_packs(client, account: str, store, max_bytes: int, download_packs: i
 def _tag_saved(client, account: str, store, cfg, llm_cfg: dict | None, to_tag: list[dict], max_bytes: int,
                tag_limit: int, media_dir: str, skipped: set[str], max_attempts: int | None,
                on_auth_error) -> tuple[int, int]:
-    from ai import usage
 
     attempt_cap = max(tag_limit * 3, 50) if max_attempts is None else int(max_attempts)
     tagged = done = attempts = 0

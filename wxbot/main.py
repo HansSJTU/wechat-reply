@@ -8,6 +8,8 @@ import sys
 import threading
 import time
 
+from ai import usage
+
 from . import __version__, bootstrap
 from .core.config import load_config, local_config_path, validate_config
 from .core.log import log
@@ -101,6 +103,19 @@ class ConfigReloader:
             "applied_at": time.time(), "local_mtime": _file_mtime(self.local_path),
             "base_mtime": _file_mtime(self.base_path), "pid": os.getpid(), "ok": ok, "error": error})
 
+    def record_start(self, cfg: dict) -> bool:
+        """The config the bot starts with, checked as every later edit is: a setting it rejects (e.g. a
+        config.local.toml still in the old table layout, whose keys the bot no longer reads) shows in the log and
+        the panel's header instead of passing silently. The bot still starts; fixing the file clears it."""
+        try:
+            validate_config(cfg)
+        except Exception as e:
+            log(f"config has errors, running with it as read: {type(e).__name__}: {e}")
+            self.record_status(ok=False, error=f"{type(e).__name__}: {e}")
+            return False
+        self.record_status(ok=True)
+        return True
+
     def check_once(self) -> bool:
         """Reload if either file changed since the last look. True when a new config was applied."""
         fp = self._fingerprint()
@@ -175,8 +190,6 @@ class ConfigReloader:
 
 
 def run(cfg, dry_run, config_path: str = os.path.join(ROOT, "config.toml")):
-    from ai import usage
-
     from . import housekeeping
     from . import transport as transport_mod
     from .core.config import resolve_chat_profiles
@@ -199,7 +212,7 @@ def run(cfg, dry_run, config_path: str = os.path.join(ROOT, "config.toml")):
     kind = transport_mod.kind(cfg)
     # the panel tells a running bot by this pid: record it before the transport, which may wait for a login
     reloader = ConfigReloader(config_path, store, lambda new_cfg: _apply_reload(new_cfg))
-    reloader.record_status(ok=True)
+    reloader.record_start(cfg)
     pipeline = memory = scheduler = None
     reload_lock = threading.Lock()
     wechat = transport_mod.create(
@@ -342,8 +355,6 @@ def send_emoji_cmd(cfg, to, md5):
 
 
 def sync_emoji_cmd(cfg, tag_limit, no_vision):
-    from ai import usage
-
     from . import transport
     from .core.store import Store
 

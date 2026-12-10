@@ -32,7 +32,7 @@ from typing import NamedTuple
 #              Chat Completions: OpenRouter) or "gemini" (Gemini's native generateContent, ai/gemini.py: its
 #              OpenAI-compatible endpoint takes no video); unset: it can't be the 视频理解 model
 #   files      it has a Files API for videos too big to send inline (Ark's /files, Gemini's resumable upload)
-#   inline_max_mb  the largest video it takes inline (raw MB; [channels] inline_max_mb caps it further)
+#   inline_max_mb  the largest video it takes inline (raw MB; [video] inline_max_mb caps it further)
 #   pull_urls  it fetches a video URL itself (a domestic CDN link, instead of uploading the file)
 #   decisions  its Decisions API dialect at decisions_url: "openai" (text and images) or "gemini" (text,
 #              images and audio). A provider without one still serves a role that needs text decisions: ai.decide

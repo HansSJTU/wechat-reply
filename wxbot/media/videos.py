@@ -360,10 +360,13 @@ def _channels_left(cfg: dict):
 
 schema.register(schema.Section("video", (
     *(schema.Field(k, "bool") for k in ("enabled", "chat_videos")), schema.Field("summary_prompt", "str"),
-    *(schema.Field(k, "num", lo=0) for k in (
-        "fps", "max_frames", "max_duration_seconds", "max_bytes", "compress_above_mb", "compress_max_side",
-        "compress_fps", "compress_crf", "inline_max_mb", "timeout_seconds", "url_timeout_seconds",
-        "download_timeout_seconds", "wait_seconds", "cache_minutes", "max_summary_chars"))),
+    # each bound is what the code can work with: 0 only where it means none (no limit, no compression, no wait)
+    *(schema.Field(k, "num", lo=lo, hi=hi) for k, lo, hi in (
+        ("fps", 0.2, None), ("max_frames", 1, None), ("max_duration_seconds", 0, None),
+        ("max_bytes", 1_000_000, None), ("compress_above_mb", 0, None), ("compress_max_side", 240, None),
+        ("compress_fps", 0.2, None), ("compress_crf", 18, 40), ("inline_max_mb", 0.1, None),
+        ("timeout_seconds", 1, None), ("url_timeout_seconds", 1, None), ("download_timeout_seconds", 1, None),
+        ("wait_seconds", 0, None), ("cache_minutes", 0, None), ("max_summary_chars", 0, None)))),
     defaults=DEFAULTS))
 schema.register_check(_channels_left)
 

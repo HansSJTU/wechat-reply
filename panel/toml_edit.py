@@ -26,8 +26,10 @@ def _toml_item(key: str, val, path: tuple[str, ...], comments: dict):
             or (len(path) == 3 and path[0] == "chat_profiles" and path[2] == "plugins")
             or (not val and path)
         )
-        # tables of tables: no bare [chat_profiles] / [plugins] / [models] / [providers] header above sub-tables
+        # tables of tables: no bare [chat_profiles] / [plugins] / [models] / [providers] header above sub-tables,
+        # nor [links] above [links.<site>] while it holds no setting of its own
         super_tbl = (key == "chat_profiles"
+                     or (key == "links" and not path and bool(val) and all(isinstance(v, dict) for v in val.values()))
                      or (key in ("plugins", "models", "providers") and not path)
                      or (key == "models" and len(path) == 2 and path[0] == "chat_profiles"))
         tbl = tomlkit.inline_table() if inline else tomlkit.table(is_super_table=super_tbl)

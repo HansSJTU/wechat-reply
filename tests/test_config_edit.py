@@ -70,6 +70,17 @@ quiet_hours = ["00:00", "00:00"]   # 免打扰关闭
 class TestTomlMaterialization(unittest.TestCase):
     """Comment-preserving TOML patching, serialization edge cases, and atomic writes."""
 
+    def test_site_tables_need_no_bare_links_header(self):
+        """[links.<site>] alone: no empty [links] above it; once [links] holds a setting, its header comes back."""
+        only_site = toml_edit.patch_toml_text("", {"links": {"xhs": {"images": False}}})
+        self.assertEqual(only_site.split("\n")[0], "[links.xhs]")
+        both = toml_edit.patch_toml_text(only_site, {"links": {"max_chars": 4000, "xhs": {"images": False}}})
+        self.assertEqual(tomllib.loads(both), {"links": {"max_chars": 4000, "xhs": {"images": False}}})
+        kept = toml_edit.patch_toml_text("# mine\n[links]\nmax_chars = 4000\n",
+                                         {"links": {"max_chars": 4000, "bili": {"enabled": False}}})
+        self.assertTrue(kept.startswith("# mine\n[links]\nmax_chars = 4000\n"))
+        self.assertEqual(tomllib.loads(kept)["links"]["bili"], {"enabled": False})
+
     def test_patch_preserves_comments_and_untouched_sections(self):
         old_data = tomllib.loads(SAMPLE_LOCAL_TOML)
         new_data = json.loads(json.dumps(old_data))
@@ -288,6 +299,25 @@ class TestLiveHotReload(unittest.TestCase):
         src._scan_db(db_file, con, is_init=False)
         # Only msg #2 (arrived after hot-add) should be emitted, never msg #1!
         self.assertEqual([item[3][0] for item in seen], [2])
+
+
+class TestStartupConfig(unittest.TestCase):
+    def test_a_config_rejected_at_start_shows_in_the_log_and_the_panel(self):
+        """The bot starts with whatever it reads, but a setting validate_config rejects (a config.local.toml still
+        in the old layout, whose keys nothing reads any more) is reported as a failed reload would be."""
+        _, st = temp_store(self)
+        with tempfile.TemporaryDirectory() as d:
+            base_p = os.path.join(d, "config.toml")
+            open(base_p, "w").close()
+            r = ConfigReloader(base_p, st, lambda new_cfg: None)
+            with patch("wxbot.main.log") as log:
+                self.assertFalse(r.record_start({"links": {"xhs_images": False}}))
+            applied = st.get_state(CONFIG_APPLIED_KEY)
+            self.assertFalse(applied["ok"])
+            self.assertIn("links.xhs.images", applied["error"])
+            self.assertIn("links.xhs.images", log.call_args[0][0])
+            self.assertTrue(r.record_start({}))
+            self.assertEqual(st.get_state(CONFIG_APPLIED_KEY)["error"], "")
 
 
 class TestWebConfigEditing(unittest.TestCase):

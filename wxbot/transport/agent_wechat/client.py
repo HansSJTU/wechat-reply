@@ -9,6 +9,8 @@ from urllib.parse import quote
 
 import httpx
 
+from ai import keys
+
 from ...core.log import log, log_throttled
 from ...infra import runtime
 from ..base import DEFAULT_AGENT_WECHAT_URL as DEFAULT_URL
@@ -43,7 +45,6 @@ def token_file() -> str:
 
 def load_token(url: str = DEFAULT_URL) -> str:
     """Explicit agent_wechat_token (secrets/keys.toml or env), else the local daemon's token file on loopback only."""
-    from ai import keys
     if (t := keys.get("agent_wechat_token")):
         return t
     if not is_loopback_url(url):  # never send the local daemon's owner token to a remote host

@@ -28,6 +28,28 @@ class TestSchema(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"^\[reply\] 必须是表"):
             config.validate_config({"reply": 3})
 
+    def test_every_default_is_in_its_own_range(self):
+        for path, sec in schema.sections().items():
+            d = sec.defaults or {}
+            for f in sec.fields:
+                if f.kind == "num" and f.key in d:
+                    self.assertTrue((f.lo is None or d[f.key] >= f.lo) and (f.hi is None or d[f.key] <= f.hi),
+                                    f"{path}.{f.key} = {d[f.key]} outside [{f.lo}, {f.hi}]")
+
+    def test_a_number_that_breaks_its_feature_is_refused(self):
+        """0 is allowed only where it means none; a 0 that would make every download or request fail is not."""
+        config.validate_config({"video": {"max_duration_seconds": 0, "compress_above_mb": 0, "wait_seconds": 0},
+                                "links": {"xhs": {"image_text_threshold": 0, "max_summary_chars": 0}}})
+        for cfg, msg in (({"video": {"max_bytes": 0}}, "video.max_bytes 不能小于"),
+                         ({"video": {"fps": 0}}, "video.fps 不能小于"),
+                         ({"video": {"timeout_seconds": 0}}, "video.timeout_seconds 不能小于"),
+                         ({"video": {"compress_crf": 51}}, "video.compress_crf 不能大于 40"),
+                         ({"links": {"weibo": {"image_max_bytes": 0}}}, "links.weibo.image_max_bytes 不能小于"),
+                         ({"links": {"zhihu": {"question_answers": 50}}}, "question_answers 不能大于 20"),
+                         ({"links": {"bili": {"short_video_max_seconds": 0}}}, "max_seconds 不能小于 1")):
+            with self.assertRaisesRegex(ValueError, msg):
+                config.validate_config(cfg)
+
     def test_a_chat_may_switch_a_table_with_a_bool(self):
         config.validate_config({"chat_profiles": {"c": {"emoji": False}}})
         config.validate_config({"chat_profiles": {"c": {"emoji": {"max_per_turn": 2}}}})
