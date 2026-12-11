@@ -40,6 +40,7 @@
   --chip-ink: #0066D6;
   --bubble: #FFFFFF;
   --mine: #95EC69;
+  --mine-link: #0050A8;
   --u-in: #2F7D6A; --u-out: #D97736; --u-plug: #007AFF; --u-built: #8A6CC4;
   --u-bar-bg: #E5E5EA; --u-other: #A0A098; --built-soft: #F1ECFA;
   --s1: #2F7D6A; --s2: #007AFF; --s3: #FF9500; --s4: #AF52DE; --s5: #FF3B30; --s6: #32ADE6; --s7: #B88A1E;
@@ -88,6 +89,7 @@
     --chip-ink: #64B5FF;
     --bubble: #2C2C2E;
     --mine: #3EB575;
+    --mine-link: #002B7F;
     --u-in: #5CC2A6; --u-out: #F09A56; --u-plug: #5AC8FA; --u-built: #B49AE6;
     --u-bar-bg: #38383A; --u-other: #7E7E78; --built-soft: #2A2438;
     --s1: #5CC2A6; --s2: #5AC8FA; --s3: #FF9F0A; --s4: #BF5AF2; --s5: #FF453A; --s6: #4DC3D6; --s7: #D9B04C;
@@ -642,11 +644,14 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: va
 .bub.vcard .vt { margin-top: 6px; font-size: 13px; line-height: 1.45; }
 .bub.vcard .vs { color: var(--muted); font-size: 11px; margin-top: 5px; display: flex; justify-content: space-between; gap: 8px; }
 .m.right .bub.vcard .vs { color: rgba(0, 0, 0, .55); }
-.bub a { color: var(--chip-ink); }
+.bub a { color: var(--chip-ink); text-underline-offset: 2px; }
+.m.right .bub a { color: var(--mine-link); }
 .bub.link { display: block; width: min(320px, 100%); box-sizing: border-box; text-decoration: none; color: inherit; white-space: normal; }
+.m.right .bub.link { color: #111; }
 .bub.link .lt { font-weight: 600; line-height: 1.4; }
 .bub.link .ld { color: var(--muted); font-size: 12px; margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .bub.link .ls { color: var(--muted); font-size: 11px; margin-top: 6px; padding-top: 5px; border-top: 0.5px solid var(--line); }
+.m.right .bub.link :is(.ld, .ls) { color: rgba(0, 0, 0, .58); border-top-color: rgba(0, 0, 0, .14); }
 .brief { margin-top: 4px; max-width: 460px; font-size: 12px; line-height: 1.5; color: var(--ink); background: var(--card);
   border: 0.5px solid var(--line); border-left: 3px solid var(--accent); border-radius: 6px; padding: 5px 8px; }
 .brief b { color: var(--accent); font-weight: 600; margin-right: 4px; }

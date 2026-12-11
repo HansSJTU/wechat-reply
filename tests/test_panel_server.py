@@ -2,6 +2,7 @@
 import datetime
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -32,6 +33,30 @@ class PanelPageTest(unittest.TestCase):
         self.assertNotIn("<script>", html)  # no inline code left behind
         for name in server.STATIC:
             self.assertTrue(os.path.isfile(os.path.join(server.UI, name)), name)
+
+    def test_bubble_links_have_readable_contrast_in_light_and_dark_mode(self):
+        with open(os.path.join(server.UI, "style.css"), encoding="utf-8") as f:
+            css = f.read()
+        light_block = re.search(r":root\s*\{([^}]*)\}", css).group(1)
+        dark_block = re.search(r"@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}", css).group(1)
+        def tokens(blk):
+            return dict(re.findall(r"(--[\w-]+):\s*(#[0-9a-fA-F]{6})\b", blk))
+
+        light, dark = tokens(light_block), tokens(dark_block)
+
+        def lum(hex_c):
+            ch = [int(hex_c[i:i + 2], 16) / 255.0 for i in (1, 3, 5)]
+            lin = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in ch]
+            return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+        def contrast(a, b):
+            la, lb = sorted((lum(a), lum(b)))
+            return (lb + 0.05) / (la + 0.05)
+
+        self.assertRegex(css, r"\.m\.right\s+\.bub\s+a\s*\{[^}]*color:\s*var\(--mine-link\)")
+        for mode, t in (("light", light), ("dark", dark)):
+            self.assertGreaterEqual(contrast(t["--bubble"], t["--chip-ink"]), 4.5, f"{mode} left bubble link")
+            self.assertGreaterEqual(contrast(t["--mine"], t["--mine-link"]), 4.5, f"{mode} right bubble link")
 
     def test_scripts_load_one_by_one_in_page_order(self):
         """Each <script> runs on its own, as in the browser: a top-level line that uses a function from a later file
