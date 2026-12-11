@@ -75,6 +75,7 @@ class _Coalescer:
 class AgentWeChat(Watch):
     kind = "agent-wechat"
     can_send_stickers = True
+    can_send_images = True
     supports_idempotency_key = True
     held_notice = "微信机器人有待发的回复：agent-wechat 没连上或没登录（uv run monitor.py login）"
     _retry_base = 2.0
@@ -606,10 +607,11 @@ class AgentWeChat(Watch):
 
     def _is_echo(self, msg, *, origin=None) -> bool:
         """An outgoing message the bot sent itself. Matches exact IDs first; waits briefly for matching
-        in-flight sends before falling back (body for text, MediaAsset.jobId for stickers)."""
+        in-flight sends before falling back (body for text, MediaAsset.jobId for images and stickers)."""
         ids = {str(i) for i in (msg.get("id"), msg.get("serverId")) if i}
         chat, body, now = msg.get("threadId"), msg.get("body") or "", time.time()
         mtype = int(msg.get("type") or 0)
+        media_kind = {3: "image", 47: "sticker"}.get(mtype)
 
         def _pop_id() -> bool:
             hit = next((e for e in self._sent if e["ids"] and (e["ids"] & ids)), None)
@@ -623,12 +625,12 @@ class AgentWeChat(Watch):
                 return False
             if mtype == 1:
                 return e.get("kind", "text") == "text" and e["text"] == body
-            return e.get("kind") == "sticker"
+            return media_kind is not None and e.get("kind") == media_kind
 
         with self._sent_lock:
             if _pop_id():
                 return True
-            if (mtype == 1 and origin in (None, "local_send")) or (mtype == 47 and origin == "local_send"):
+            if (mtype == 1 and origin in (None, "local_send")) or (media_kind and origin == "local_send"):
                 pending = [e["done"] for e in self._sent if _matches_pending(e) and not e["done"].is_set()]
             else:
                 return False
@@ -663,7 +665,7 @@ class AgentWeChat(Watch):
                     if _pop_id():
                         return True
                     if asset_jobs:
-                        hit = next((e for e in self._sent if e.get("kind") == "sticker"
+                        hit = next((e for e in self._sent if e.get("kind") == media_kind
                                     and e.get("job_id") in asset_jobs), None)
                         if hit is not None:
                             self._sent.remove(hit)
@@ -680,6 +682,16 @@ class AgentWeChat(Watch):
             return send.send_sticker(self.client, self.account, chat, st, prep_cache=self._prep_cache,
                                      prep_lock=self._prep_lock, on_auth_error=self._reload_token,
                                      track_send=self._track_sent)
+        except NotReady:
+            self._watch_ready()
+            raise
+
+    def send_image(self, chat, data: bytes, *, mime: str = "image/png", filename: str = "image.png") -> dict:
+        if self._identity_mismatch:
+            raise NotReady("agent-wechat account identity mismatch")
+        try:
+            return send.send_image(self.client, self.account, chat, data, mime=mime, filename=filename,
+                                   on_auth_error=self._reload_token, track_send=self._track_sent)
         except NotReady:
             self._watch_ready()
             raise

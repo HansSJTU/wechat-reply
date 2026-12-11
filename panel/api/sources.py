@@ -14,7 +14,7 @@ from wxbot.infra import runtime
 
 CHECK_KEY = "source_check:"     # + id: the last login check from the panel {ok, detail, at}
 # the panel's order; one not listed comes after these
-ORDER = ("web", "files", "amap", "google_maps", "mp", "xhs", "douyin", "bili", "weibo", "zhihu", "douban", "toutiao",
+ORDER = ("web", "files", "amap", "google_maps", "svg", "mp", "xhs", "douyin", "bili", "weibo", "zhihu", "douban", "toutiao",
          "tencent", "finder", "video")
 
 

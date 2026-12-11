@@ -181,7 +181,7 @@ const SYS_PAGES = {
     ],
   },
   proactive: {
-    title: "提醒与插件", sub: "定时提醒、主动消息、推送插件、回复工具（地图）和技能的全局设置",
+    title: "提醒与插件", sub: "定时提醒、主动消息、推送插件、回复工具和技能的全局设置",
     sections: [
       { title: "主动消息与提醒", fields: [
         f("proactive.dry_run", "主动消息试运行", { help: "只记录到「推送日志」不真发到微信（不影响正常对话回复）" }),

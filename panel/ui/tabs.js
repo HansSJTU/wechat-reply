@@ -272,17 +272,22 @@ function fmtWeekdays(arr) {
 const watchOps = x => `<td class="ops">${switchHtml(x.enabled, `onchange="toggleWatch(${x.id}, this)"`)}
   <button class="btn danger" onclick="delWatch(${x.id})">删</button></td>`;
 
+const isMapId = id => id === "amap" || id === "google_maps";
+
 function renderPluginBody(d, pid, p) {
   if (isSkillId(pid)) return skillPluginBody(d, pid, p);
-  if (p.reply_tool) {  // 高德地图 / Google 地图: what it does, and the chat's 常用地点 (one list for both)
+  if (isMapId(pid)) {  // 高德地图 / Google 地图: what it does, and the chat's 常用地点 (one list for both)
     const places = d.profile?.places || "";
     // the other map counts only when this chat could really use it: not paused here, on in 系统设定, has a Key
     const usable = (id, x) => x.raw_enabled && state.config?.sources?.find(s => s.id === id)?.enabled !== false
       && state.config?.available_plugins?.find(a => a.id === id)?.secrets_ready !== false;
-    const both = Object.entries(d.plugins || {}).some(([id, x]) => id !== pid && x.reply_tool && usable(id, x));
+    const both = Object.entries(d.plugins || {}).some(([id, x]) => id !== pid && isMapId(id) && usable(id, x));
     return `<div class="muted">${esc(p.description || "")}${both ? "。两个地图都加了：国内的地点查高德，国外的查 Google" : ""}</div>
       <div class="set-list">${settingRow("chat", "places", { value: places, source: places ? "chat" : "none" },
         CHAT_SCHEMA.places)}</div>`;
+  }
+  if (p.reply_tool) {
+    return `<div class="muted">${esc(p.description || "")}</div>`;
   }
   if (pid === "weather") {
     const ws = p.snapshot;
@@ -502,7 +507,7 @@ function viewPluginCatalog(d) {
   const groups = [
     ["推送插件", avail.filter(p => !p.reply_tool), `全局默认参数和凭据在 ${sysLink("系统设定 → 提醒与插件")}`],
     ["回复工具", avail.filter(p => p.reply_tool && !isSkillId(p.id)),
-      `地图的 Key 在 ${sysLink("系统设定 → 提醒与插件")} 的「回复工具」里，地图不用开主动消息`],
+      `全局设置与地图 Key 在 ${sysLink("系统设定 → 提醒与插件")} 的「回复工具」里，回复工具不用开主动消息`],
     ["技能", avail.filter(p => isSkillId(p.id)),
       `技能不用开主动消息，也不会让机器人更爱说话：只在它决定回复之后，影响怎么回答。新建和编辑技能在 ${sysLink("系统设定 → 提醒与插件 → 技能")}`],
   ].filter(g => g[1].length);
@@ -545,7 +550,7 @@ function viewPluginPage(d, pid) {
       ${skill ? skillTestHtml(pid) : ""}
       ${advParams ? moreHtml(`${state.sel}|plugins|${pid}`, "高级设置", advParams, `${p.name || pid} · 高级设置`) : ''}
     </div>
-    <div class="ios-sec-ft plug-ft">${skill ? "正文和附带文件在" : push ? "没单独改过的参数跟着全局默认；全局默认和凭据在" : "Key、结果条数和搜索半径这些通用设置在"}
+    <div class="ios-sec-ft plug-ft">${skill ? "正文和附带文件在" : push ? "没单独改过的参数跟着全局默认；全局默认和凭据在" : isMapId(pid) ? "Key、结果条数和搜索半径这些通用设置在" : "全局开关和默认参数在"}
       ${plugHomeLink(p, `${plugHomeName(p)} → ${esc(p.name || pid)}`)}${skill ? " 编辑，改了所有用它的会话都跟着变" : ""}</div>`;
 }
 

@@ -264,7 +264,7 @@ scripts/install.sh panel          # 管理面板后台服务（日志：data/pan
   - **股市异动（`market`）**：A 股 / 港股 / 美股实时行情（腾讯财经为主、Yahoo 兜底，免 API Key），仅交易时段轮询，支持涨跌幅阶梯与目标价。
   - **重要资讯（`news`）**：华尔街见闻快讯、财联社加红电报及自定义 RSS/关键词，经 Decisions API 高阈值筛选，仅推送重磅突发。
   - **PATH 通勤监控（`path`）**：接入官方 PANYNJ 警报（免 API Key），仅在工作日定向通勤时段轮询（自动跳过美国联邦假日），仅严重延误/停运时通知并在恢复后补发解除播报。
-  - 另有两款**回复工具插件**：**高德地图（`amap`）** 与 **Google 地图（`google_maps`）**，不推送、不用开主动消息，加上后回复时能查地点和路线（见上文「地图」）；`data/skills/` 里的每个**技能**也是一个回复工具插件（见上文「技能」）。
+  - 另有三款**回复工具插件**，不推送、不用开主动消息：**高德地图（`amap`）** 与 **Google 地图（`google_maps`）**，加上后回复时能查地点和路线（见上文「地图」）；**SVG 画图（`svg`）**，回复时能画示意图、流程图，渲染成图片发出（需 `agent-wechat` 通道）；`data/skills/` 里的每个**技能**也是一个回复工具插件（见上文「技能」）。
 - **防打扰与并发**：提醒检查（每 30 秒）与插件/记忆维护（每 60 秒）独立线程运行，互不阻塞；遵循会话本地免打扰时段（默认 `23:00–06:00`，仅显式夜间提醒与当夜生效的橙/红预警可突破）、每日上限与最小间隔，每次决策均留痕于推送日志。
 
 </details>
@@ -391,7 +391,7 @@ macOS 官方微信不提供机器人 API，`local` 通道从桌面客户端两�
 | `monitor.py` · `wxbot/app/` | 机器人入口与核心管线：收消息 → 多模态理解 → 门控与回复 → 记忆与主动服务；`bootstrap.py` 统一加载内置的读取器和功能 |
 | `wxbot/core/` · `infra/` · `media/` · `readers/` | 下面几层：配置、存储、日程计算；联网、通用模型调用、运行状态；语音、图片、视频、文档的理解；各站点的链接读取。上层可以 import 下层，反过来不行（`tests/test_layers.py` 检查） |
 | `wxbot/transport/` | 微信传输层：`agent_wechat/`（默认守护进程）与 `local/`（原生解密、Frida 发送与 `setup/` 工具） |
-| `wxbot/features/` | 按会话挂载的功能：读链接、文件、表情、记忆，主动推送插件（天气、行情、资讯、PATH 通勤）、回复工具（高德地图、Google 地图）和技能（`data/skills/` 里每个技能一个）；分层见 [`docs/architecture-refactor.md`](docs/architecture-refactor.md) |
+| `wxbot/features/` | 按会话挂载的功能：读链接、文件、表情、记忆，主动推送插件（天气、行情、资讯、PATH 通勤）、回复工具（高德地图、Google 地图、SVG 画图）和技能（`data/skills/` 里每个技能一个）；分层见 [`docs/architecture-refactor.md`](docs/architecture-refactor.md) |
 | `ai/` | 模型调度层（`responses` / `chat` / `decisions` / `audio` / `gemini`）、密钥读取与用量统计 |
 | `panel/` | `/agent` 免构建原生管理面板（聊天、记忆、提醒、插件、系统设定、表情包、用量），详见 [`panel/README.md`](panel/README.md) |
 | `install.sh` · `scripts/` | 一键安装入口与 `setup.sh`、macOS LaunchAgent 安装脚本（机器人、面板、`agent-wechat`）与原生启动器 |

@@ -16,6 +16,7 @@ dependencies = [
     "pilk",               # WeChat voice (SILK) decoding
     "PyJWT",              # QWeather auth
     "pypdf",              # PDF text extraction (wxbot/media/docs.py)
+    "resvg-py",           # SVG -> PNG rendering for the SVG reply tool (wxbot/media/svg.py)
     "segno",              # QR codes in the panel's site logins
     "tomlkit",            # editing config.local.toml and secrets/keys.toml in place
     "trafilatura",        # article text of shared links (wxbot/readers/web.py)

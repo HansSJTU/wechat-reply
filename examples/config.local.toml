@@ -43,3 +43,4 @@ names = []                  # what people call the bot besides its WeChat nickna
 # path = true                             # NYC/NJ PATH commute alerts (Mon-Fri 07:00-10:30 to_ny, 17:00-18:30 to_nj; skips US holidays)
 # amap = true                             # 高德地图 in replies (China; needs amap_key, not proactive)
 # google_maps = true                      # Google 地图 in replies (abroad; needs google_maps_key, not proactive)
+# svg = true                              # SVG 画图: drawings sent as images (agent-wechat only, not proactive)

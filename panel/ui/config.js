@@ -602,7 +602,7 @@ function viewSystemProactive(c) {
     + renderSchemaSections("proactive", [mainSection])
     + (avail.length ? secHtml("推送插件", plugRows, "这里是全局默认参数与凭据；要给某个群添加插件，请在该会话的「插件」页操作。") : "")
     + (tools.length ? secHtml("回复工具", toolRows,
-        "回复时按需查询，不用开主动消息。国内用高德，国外用 Google。") : "")
+        "回复时按需查询，不用开主动消息。") : "")
     + skillsSection(c)
     + renderSchemaSections("proactive", [advSection]);
 }

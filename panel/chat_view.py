@@ -304,8 +304,9 @@ def chat(chat_id: str) -> dict:
             for md5, summary, odesc, mpath in con.execute("select md5, summary, official_desc, media_path from stickers"):
                 stickers[md5] = {"summary": summary or "", "official_desc": odesc or "", "media_path": mpath or ""}
             # manual sends from the bot account (meta.manual) are in messages.jsonl already, as is_self
-            bot_msgs = con.execute("select time, role, text, meta from messages where chat = ? and role = 'assistant' "
-                                   "and json_extract(meta, '$.manual') is null", (chat_id,)).fetchall()
+            bot_msgs = con.execute("select time, role, text, image_path, meta from messages where chat = ? "
+                                   "and role = 'assistant' and json_extract(meta, '$.manual') is null",
+                                   (chat_id,)).fetchall()
             switch_row = _switch_row(con, chat_id)
             bot_names = _state(con, "chat_names", {}) or {}
             bot_ids = _state(con, PROFILE_IDS_KEY, {}) or {}
@@ -409,16 +410,19 @@ def chat(chat_id: str) -> dict:
             live_on = cmd == "on"
             switches.append({"kind": "switch", "time": m["time"], "on": live_on,
                              "by": m.get("sender_name") or m.get("sender")})
-    for t, role, text, meta in bot_msgs:
+    for t, role, text, img_path, meta in bot_msgs:
         mm = json.loads(meta or "{}") if meta else {}
         uncertain = bool(mm.get("uncertain"))
-        bi = {"kind": "msg", "time": t, "type": "emoji" if mm.get("type") == "emoji" else "text", "sender": bot_sender,
+        mtype = mm.get("type") if mm.get("type") in ("emoji", "image") else "text"
+        bi = {"kind": "msg", "time": t, "type": mtype, "sender": bot_sender,
               "bot": True, "text": f"[发送状态未确认] {text}" if uncertain else text}
         if uncertain:
             bi["uncertain"] = True
         if mm.get("progress"):  # the reply's tool steps (wxbot/reply_steps.py)
             bi["progress"] = mm["progress"]
-        if bi["type"] == "emoji":
+        if mtype == "image" and img_path and os.path.isfile(img_path):
+            bi["image"] = os.path.basename(img_path)
+        if mtype == "emoji":
             st_row = stickers.get((mm.get("emoji_md5") or "").lower()) or {}
             epath = mm.get("emoji_path") or st_row.get("media_path") or ""
             desc = st_row.get("summary") or st_row.get("official_desc") or re.sub(r"^\[表情包\]\s*", "", text or "")

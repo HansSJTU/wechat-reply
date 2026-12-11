@@ -42,6 +42,7 @@ class Transport(Protocol):
     """What the pipeline, memory and scheduler use of a transport."""
     kind: str                         # "local" | "agent-wechat"
     can_send_stickers: bool
+    can_send_images: bool
     supports_idempotency_key: bool    # send_text takes idempotency_key=
     held_notice: str                  # the macOS notification while replies wait for NotReady to clear
 
@@ -73,6 +74,10 @@ class Transport(Protocol):
 
     def send_emoji(self, chat: str, sticker) -> dict:
         """{"client_msg_id", "new_msg_id"}; raises Unsupported where it can't."""
+
+    def send_image(self, chat: str, data: bytes, *, mime: str = "image/png", filename: str = "image.png") -> dict:
+        """{"client_msg_id", "new_msg_id", "detail"?}; raises NotReady when nothing was submitted, Unsupported where
+        it can't."""
 
     def video_downloader(self, video):
         """A chat video's download(video, out_path, cfg) -> {"path", "size", "duration", "origin"}, or None

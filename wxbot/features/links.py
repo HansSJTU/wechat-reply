@@ -21,6 +21,12 @@ from ..readers import sites, web
 # URLs in a text message or a history line; stops at CJK, quotes, brackets and the full-width punctuation
 # that usually follows a pasted link
 URL_RE = re.compile(r"https?://[^\s　-〿一-鿿＀-￯<>\"'()（）【】\[\]]+")
+_XML_NS_URLS = frozenset({
+    "http://www.w3.org/2000/svg", "https://www.w3.org/2000/svg",
+    "http://www.w3.org/1999/xlink", "https://www.w3.org/1999/xlink",
+    "http://www.w3.org/1999/xhtml", "https://www.w3.org/1999/xhtml",
+    "http://www.w3.org/2000/xmlns", "https://www.w3.org/2000/xmlns",
+})
 
 _pages = runtime.Cache()  # url -> fetch() result; not errors, so the next read (read_link) tries again
 
@@ -30,6 +36,8 @@ def find_urls(text) -> list[str]:
     out = []
     for m in URL_RE.finditer(text or ""):
         u = m.group(0).rstrip(".,;:!?")
+        if u.rstrip("/") in _XML_NS_URLS:
+            continue
         if u not in out:
             out.append(u)
     return out

@@ -17,6 +17,7 @@ BUILTIN = (
     "wxbot.features.files",     # 文件; [files]
     *(f"wxbot.features.{m}" for m in ("weather", "market", "news", "path")),  # the pushers, in the 插件 page's order
     "wxbot.features.maps",      # 高德 / Google 地图: Configurables, chat attachables, their tools; [amap], [google_maps]
+    "wxbot.features.svg",       # SVG 画图: Configurable, chat attachable, send_svg tool; [svg]
     "wxbot.features.skills",    # each skill in data/skills as a chat attachable, and their tools
     *(f"wxbot.readers.{m}" for m in ("xhs", "douyin", "bili", "weibo", "zhihu", "douban", "toutiao",
                                      "tencent_news", "channels")),  # the sites and 视频号, each with its reader

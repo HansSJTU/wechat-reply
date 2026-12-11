@@ -13,9 +13,10 @@ class _EveryChat(dict):
 
 
 def fake_transport(**kw):
-    t = dict(kind="test", can_send_stickers=True, supports_idempotency_key=False, held_notice="held", mode=_EveryChat(), settle_ready=lambda timeout: None,
+    t = dict(kind="test", can_send_stickers=True, can_send_images=True, supports_idempotency_key=False, held_notice="held", mode=_EveryChat(), settle_ready=lambda timeout: None,
              send_text=lambda chat, text: {"client_msg_id": 1, "task_id": 1, "detail": "ok"},
              send_emoji=lambda chat, st: {"client_msg_id": "em", "new_msg_id": 1},
+             send_image=lambda chat, data, **ikw: {"client_msg_id": "img", "new_msg_id": 1, "detail": "ok"},
              video_downloader=lambda video: None, finder_downloader=lambda finder: None,
              fetch_file=lambda file_info, max_bytes, timeout: None)
     t.update(kw)

@@ -312,6 +312,8 @@ class Store:
             if isinstance(mm, dict) and isinstance(mm.get("file"), dict):
                 f = mm["file"]
                 row["file"] = {**f, "time": f.get("time") or t}
+            if isinstance(mm, dict) and isinstance(mm.get("svg"), str) and mm["svg"]:
+                row["svg"] = mm["svg"]
             out.append(row)
         return out
 
@@ -358,7 +360,8 @@ class Store:
     def replies_since(self, chat, since):
         with self.lock:
             return self.db.execute("select count(*) from messages where chat = ? and role = 'assistant' "
-                                   "and time >= ? and json_extract(meta, '$.type') is not 'emoji'",
+                                   "and time >= ? and json_extract(meta, '$.type') is not 'emoji' "
+                                   "and json_extract(meta, '$.paired') is null",
                                    (chat, since)).fetchone()[0]
 
     def voices(self, chat, since):

@@ -8,7 +8,7 @@ from ...core.config import chat_llm_cfg
 from ...core.log import log
 from ...core.notify import notice
 from ...media import emoticons
-from ..base import NotReady, chat_modes
+from ..base import NotReady, Unsupported, chat_modes
 from . import channels_cdn, emoticon, source
 from .sender import NativeSender
 from .source import Source, list_chats
@@ -17,6 +17,7 @@ from .source import Source, list_chats
 class LocalTransport:
     kind = "local"
     can_send_stickers = True
+    can_send_images = False
     supports_idempotency_key = False  # send_text(chat, text) only
     held_notice = "微信机器人有待发的回复：请在调试版微信里手动发一条文字"
 
@@ -114,6 +115,9 @@ class LocalTransport:
     def send_emoji(self, chat, st) -> dict:
         r = self.sender.send_emoji(chat, st["md5"], st["file_len"], st["emoji_type"], data=emoticons.raw_bytes(st))
         return {"client_msg_id": r["clientMessageId"], "new_msg_id": r["newMsgId"]}
+
+    def send_image(self, chat, data: bytes, *, mime: str = "image/png", filename: str = "image.png") -> dict:
+        raise Unsupported("local transport cannot send images")
 
     # ---- media ------------------------------------------------------------------
     def video_downloader(self, video):

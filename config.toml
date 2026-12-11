@@ -227,6 +227,14 @@ language = "zh-CN"          # names and addresses in Chinese where Google has th
 details = false             # rating, phone, open now in searches: billed as Text Search Enterprise (1,000 free a
                             # month) instead of Pro (5,000)
 
+[svg]                       # SVG 画图 (wxbot/features/svg.py): when a chat adds the SVG 画图 plugin
+                            # ([chat_profiles.<chat>.plugins] svg = true, agent-wechat transport), the reply model gets
+                            # send_svg and any <svg> in its output is rasterized to a 2x PNG image instead of raw code
+enabled = true              # /agent 提醒与插件 → 回复工具 → SVG 画图; off: no chat gets it
+max_per_turn = 2            # max rendered SVG images sent per reply (1–5)
+scale = 2                   # DPI multiplier over the SVG's base width/height (1–4)
+max_side = 2400             # rendered PNG long-edge cap in px (400–4096)
+
 [video]                     # video summaries (wxbot/media/videos.py): 视频号, chat videos, and the 小红书 / 微博 /
                             # 哔哩哔哩 videos of [links]. /agent 媒体与内容 shows it as 视频理解 and 视频号; the model
                             # is [models.video]

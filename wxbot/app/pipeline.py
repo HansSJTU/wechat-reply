@@ -28,9 +28,10 @@ from ..core.config import (chat_emoji_cfg, chat_group_cfg, chat_llm_cfg, chat_me
 from ..core.log import log
 from ..core.notify import notice
 from ..core.paths import DATA, ROOT
-from ..features import emoji, files, links
+from ..features import emoji, files, links, svg
 from ..infra import llm, net, reply_steps, runtime
 from ..media import emoticons, stt, videos
+from ..media import svg as svg_media
 from ..readers import channels
 from ..transport import NotReady, Unsupported
 from . import prompts
@@ -468,10 +469,16 @@ class Pipeline:
             offer(t_specs, t_handlers, t_guide)
             if t_specs and tp.tool_rounds:  # opening a skill takes a tool round of its own
                 reply_kw["max_tool_rounds"] = max(reply_kw.get("max_tool_rounds", 0), tp.tool_rounds)
+        svg_on = svg.enabled(self.cfg, chat, resolved=profiles, can_send=self.transport.can_send_images)
+        s_tools, s_handlers, s_guide, s_ctx, planned_svgs = svg.build_tools(
+            self.cfg, chat, resolved=profiles, can_send=self.transport.can_send_images, history=history)
+        if s_tools:
+            offer(s_tools, s_handlers, s_guide)
+            reply_kw["silent"] = prompts.SILENT  # an empty answer may still be a drawing; [不回] is not
         e_tools, e_handlers, e_guide, e_ctx, planned = emoji.build_tools(
             chat, self.store, self._emoji_cfg(chat, profiles), live_batch=live, now=now)
         offer(e_tools, e_handlers, e_guide, shown=False)
-        reply_kw["context"] = "\n\n".join(p for p in (reply_kw.get("context"), e_ctx) if p) or None
+        reply_kw["context"] = "\n\n".join(p for p in (reply_kw.get("context"), s_ctx, e_ctx) if p) or None
         extra = "\n\n".join(g for g in guides if g) or None
         try:
             if tools:
@@ -480,14 +487,24 @@ class Pipeline:
             reply_action = "auto" if auto else ("mention" if group else "direct")
             with usage.scope(feature="reply", action=reply_action, chat=chat):
                 text = prompts.reply(lcfg, history, group=group, extra=extra, trace=steps, **reply_kw)
-            stickers = planned if text else []  # [不回] cancels the planned stickers too
+            if declined := text == prompts.SILENT:
+                text = ""
+            stickers = planned if text else []  # [不回] cancels the planned stickers and drawings too
+            if svg_on and (text or (planned_svgs and not auto and not declined)):
+                text, images = svg.finish_reply(text or svg.IMAGE_ONLY, planned_svgs, cfg=self.cfg, chat=chat,
+                                                history=history, unprompted=bool(auto))
+            else:
+                images = []
             log(f"[{chat}] llm {time.monotonic() - t:.1f}s -> {text[:80]!r}"
+                + (f" +{len(images)} image(s)" if images else "")
                 + (f" +{len(stickers)} sticker(s)" if stickers else "") + (f" (unprompted, {auto})" if auto else ""))
             text = emoji.clean_reply(text)
             # whom a group reply answers (one sender's batch): their next message is a follow-up (_follows_bot)
             to = senders.pop() if group and len(senders := {ev.get("sender") for ev in live}) == 1 else None
             if text:
-                self._deliver(chat, text, auto=auto, stickers=stickers, to=to, progress=steps.progress())
+                self._deliver(chat, text, auto=auto, images=images, stickers=stickers, to=to, progress=steps.progress())
+            elif images:
+                self._deliver_images(chat, images, auto=auto, stickers=stickers, to=to, progress=steps.progress())
             elif stickers:
                 self._deliver_stickers(chat, stickers, auto=auto, to=to, progress=steps.progress())
             elif auto:
@@ -726,12 +743,21 @@ class Pipeline:
         return "发「开启」（文字或语音）再打开。" if spoken else "发「开启」再打开。"
 
     # ---- sending -----------------------------------------------------------
-    def _deliver(self, chat, text, auto=None, at=None, memorize=True, stickers=None,
+    def _deliver(self, chat, text, auto=None, at=None, memorize=True, stickers=None, images=None,
                  held_at=None, allow_off=False, **meta):
         """memorize=False: a reply sent while the chat is 关闭 (the off confirmation, "现在是关闭状态…"),
         kept in the history but out of long-term memory, like everything else said while off."""
+        if not text:
+            if images:
+                self._deliver_images(chat, images, auto=auto, memorize=memorize, stickers=stickers,
+                                     held_at=held_at, allow_off=allow_off, **meta)
+            elif stickers:
+                self._deliver_stickers(chat, stickers, auto=auto, memorize=memorize, to=meta.get("to"),
+                                       progress=meta.get("progress"))
+            return
         if self.dry_run:
             log(f"[{chat}] (dry run) would send {text!r}")
+            self._deliver_images(chat, images or (), auto=auto, memorize=memorize, to=meta.get("to"), paired=True)
             self._deliver_stickers(chat, stickers or (), auto=auto, memorize=memorize, to=meta.get("to"))
             return
         try:
@@ -743,7 +769,7 @@ class Pipeline:
                 if cur is None or created >= cur[0]:
                     self.pending[chat] = (created, text,
                                           {"auto": auto, "at": at, "memorize": memorize, "stickers": stickers,
-                                           "allow_off": allow_off, **meta})
+                                           "images": images, "allow_off": allow_off, **meta})
             log(f"[{chat}] held: {e}")
             notice(self.transport.held_notice)
             return
@@ -754,8 +780,77 @@ class Pipeline:
         self._record_sent(chat, text, r, at, memorize=memorize and not uncertain, auto=auto or None,
                           **({"uncertain": True} if uncertain else {}), **meta)
         log(f"[{chat}] -> {'uncertain' if uncertain else 'sent'} ({r.get('detail')})")
+        if images:  # with the text uncertain too: a picture is no duplicate, and the reply is little without it
+            self._deliver_images(chat, images, auto=auto, memorize=memorize, to=meta.get("to"), paired=True,
+                                 held_at=held_at, allow_off=allow_off)
         if stickers and not uncertain:
             self._deliver_stickers(chat, stickers, auto=auto, memorize=memorize, to=meta.get("to"))
+
+    def _deliver_images(self, chat, images, auto=None, memorize=True, stickers=None, to=None, progress=None,
+                        paired=False, held_at=None, allow_off=False, **_extra):
+        """Send rendered SVG images; each is saved under data/media/ and recorded in bot.db as '[图片] …'. When the
+        transport can't send now, this image and the rest are held. paired: their text was sent already."""
+        for idx, img in enumerate(images):
+            desc = svg.image_desc(img.title)
+            if self.dry_run:
+                log(f"[{chat}] (dry run) would send svg image {img.width}x{img.height} ({desc})")
+                continue
+            try:
+                path = svg_media.save_svg_png(img.png)
+            except OSError as e:
+                log(f"[{chat}] save svg image failed: {type(e).__name__}: {e}")
+                continue
+            try:
+                r = self.transport.send_image(chat, img.png, mime="image/png", filename=os.path.basename(path))
+            except NotReady as e:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+                created = held_at if held_at is not None else time.time()
+                with self.lock:
+                    cur = self.pending.get(chat)
+                    if cur is None or created >= cur[0]:
+                        self.pending[chat] = (created, "",
+                                              {"auto": auto, "memorize": memorize, "images": list(images[idx:]),
+                                               "stickers": stickers, "allow_off": allow_off, "to": to,
+                                               "progress": progress, "paired": paired or idx > 0})
+                log(f"[{chat}] held svg image: {e}")
+                notice(self.transport.held_notice)
+                return
+            except Unsupported as e:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+                log(f"[{chat}] svg image not sent: {e}")
+                return
+            except Exception as e:  # never retried, like a failed text
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+                log(f"[{chat}] send svg image failed: {type(e).__name__}: {e}")
+                continue
+            at = time.time()
+            uncertain = bool(r.get("uncertain"))
+            row_id = self.store.add(
+                chat, "assistant", desc, path, at=at, type="image",
+                client_msg_id=r["client_msg_id"], new_msg_id=r.get("new_msg_id"),
+                width=img.width, height=img.height,
+                **({"svg": img.svg} if img.svg and len(img.svg) <= 32000 else {}),
+                **({"paired": True} if (paired or idx > 0) else {}),
+                **({"auto": auto} if auto else {}),
+                **({"to": to} if to else {}),
+                **({"progress": progress} if progress else {}),
+                **({"uncertain": True} if uncertain else {}),
+            )
+            progress = None
+            self._memorize(chat, row_id, at, "assistant", desc, is_on=memorize and not uncertain)
+            log(f"[{chat}] -> svg image {img.width}x{img.height} {'uncertain' if uncertain else 'sent'} "
+                f"({r.get('detail') or r.get('new_msg_id') or r['client_msg_id']})")
+        if stickers:
+            self._deliver_stickers(chat, stickers, auto=auto, memorize=memorize, to=to, progress=progress)
 
     def _deliver_stickers(self, chat, stickers, auto=None, memorize=True, to=None, progress=None):
         """Send stickers (type 47, seedless CGI 175); each is kept in the history as "[表情包] …". `progress`

@@ -9,9 +9,14 @@ import ai
 LINK = re.compile(r"\s*\(\[([^\]]*)\]\([^)]*\)\)|\[([^\]]*)\]\(https?://[^)]*\)")
 
 
-def _clean(text):
+def _unmark(text):
+    """_clean for a piece of a text: its outer line breaks stay."""
     text = LINK.sub(lambda m: m.group(2) or "", text)  # drop "([site](url))", keep the text of "[text](url)"
-    return text.replace("**", "").strip()
+    return text.replace("**", "")
+
+
+def _clean(text):
+    return _unmark(text).strip()
 
 
 def complete(cfg, role, instructions, user_text, timeout=None):

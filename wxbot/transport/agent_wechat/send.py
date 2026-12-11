@@ -17,7 +17,9 @@ from .client import (JOB_OK, JOB_PENDING, JOB_TERMINAL_BAD, STICKER_JOB_WAIT_SEC
 
 SEND_WAIT_SECONDS = 20
 STICKER_SEND_WAIT_SECONDS = 30
+IMAGE_SEND_WAIT_SECONDS = 30
 _STICKER_MIME = {"gif": "image/gif", "png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}
+_IMAGE_MIME = {"image/png", "image/jpeg", "image/gif", "image/webp"}
 
 # Upstream errors (found in v3.7.0, all still in v4.2.0) emitted before network submission when a Saved / Pack sticker cannot be sent directly:
 # - sticker_source_not_allowed: Saved item has empty/disallowed CDN URL (sticker_send.rs:62, lib.rs:246)
@@ -189,17 +191,17 @@ class _NullTracker:
         pass
 
 
-def _submit_sticker_send(client, account: str, chat: str, source: dict, *, on_auth_error=None, idempotency_key=None,
-                         track_send=None) -> dict:
-    """POST /sends (kind='sticker') once and wait for the MediaJob; never resends or cancels after admission."""
+def _submit_media_send(client, account: str, chat: str, kind_label: str, payload: dict, *, wait_seconds: float,
+                       on_auth_error=None, idempotency_key=None, track_send=None) -> dict:
+    """POST /sends once for a media job (`sticker` / `image`) and wait for completion; never resends or cancels
+    after admission."""
     key = idempotency_key or uuid.uuid4().hex
-    payload = {"kind": "sticker", "threadId": chat, "source": source}
-    cm = track_send("sticker", chat) if track_send is not None else contextlib.nullcontext(_NullTracker())
+    cm = track_send(kind_label, chat) if track_send is not None else contextlib.nullcontext(_NullTracker())
     with cm as tracker:
         job = unwrap(_post_send_admitted(client, account, payload, key, on_auth_error=on_auth_error), "job")
         jid, state = job.get("id"), job.get("state")
         tracker.admitted(jid)
-        deadline = time.monotonic() + STICKER_SEND_WAIT_SECONDS
+        deadline = time.monotonic() + wait_seconds
         last_poll_failed = False
         job_path = f"/accounts/{account}/jobs/{quote(str(jid), safe='')}" if jid else ""
         while state in JOB_PENDING and jid and (rem := deadline - time.monotonic()) > 0:
@@ -212,7 +214,7 @@ def _submit_sticker_send(client, account: str, chat: str, source: dict, *, on_au
                 state = job.get("state")
                 last_poll_failed = False
             except Exception as e:
-                log(f"agent-wechat: sticker send {jid}: poll failed ({type(e).__name__}: {e}); retrying until deadline")
+                log(f"agent-wechat: {kind_label} send {jid}: poll failed ({type(e).__name__}: {e}); retrying until deadline")
                 last_poll_failed = True
                 if (rem := deadline - time.monotonic()) <= 0:
                     break
@@ -220,22 +222,66 @@ def _submit_sticker_send(client, account: str, chat: str, source: dict, *, on_au
         if last_poll_failed and state in JOB_PENDING:
             state = "unknown"
         # Unlike text SendIntent, upstream cancel_media_job sets cancel_requested=1 even on running jobs
-        # (wechat-store/src/media.rs:682), so an admitted sticker job is never cancelled on timeout: it stays uncertain.
+        # (wechat-store/src/media.rs:682), so an admitted media job is never cancelled on timeout: it stays uncertain.
         res = job.get("result") if isinstance(job.get("result"), dict) else {}
         code = job.get("reason") or ""
         server_acc = res.get("serverAcceptance") or ""
         server_id = job.get("serverMessageId") or res.get("serverMessageId")
         local_mid = res.get("messageId")
         if state in JOB_TERMINAL_BAD and server_acc not in ("accepted", "uncertain") and not server_id:
-            raise TerminalSendError(f"agent-wechat sticker send {jid} {state}" + (f" ({code})" if code else ""), code=code)
+            raise TerminalSendError(f"agent-wechat {kind_label} send {jid} {state}"
+                                    + (f" ({code})" if code else ""), code=code)
         accepted = state in JOB_OK or server_acc == "accepted"
         if not accepted:
-            log(f"agent-wechat: sticker send {jid} to {chat} is {state}" + (f" ({code})" if code else "")
+            log(f"agent-wechat: {kind_label} send {jid} to {chat} is {state}" + (f" ({code})" if code else "")
                 + ": status uncertain; check the chat")
         out = {"client_msg_id": jid, "new_msg_id": server_id, "local_message_id": local_mid, "server_id": server_id,
-               "uncertain": not accepted, "detail": f"sticker {jid} {state}" + (f" {code}" if code else "")}
+               "uncertain": not accepted, "detail": f"{kind_label} {jid} {state}" + (f" {code}" if code else "")}
         tracker.finish(out)
         return out
+
+
+def _submit_sticker_send(client, account: str, chat: str, source: dict, *, on_auth_error=None, idempotency_key=None,
+                         track_send=None) -> dict:
+    """POST /sends (kind='sticker') once and wait for the MediaJob; never resends or cancels after admission."""
+    return _submit_media_send(client, account, chat, "sticker",
+                              {"kind": "sticker", "threadId": chat, "source": source},
+                              wait_seconds=STICKER_SEND_WAIT_SECONDS, on_auth_error=on_auth_error,
+                              idempotency_key=idempotency_key, track_send=track_send)
+
+
+def send_image(client, account: str, chat: str, data: bytes, *, mime: str = "image/png", filename: str = "image.png",
+               quality: str = "standard", on_auth_error=None, idempotency_key=None, track_send=None) -> dict:
+    """Upload `data` and POST /sends (`kind='image'`) once; cleans up the upload once the MediaJob is terminal."""
+    if not data:
+        raise ValueError("image bytes required")
+    if mime not in _IMAGE_MIME:
+        raise ValueError(f"unsupported image mime {mime!r}")
+    if quality not in ("standard", "original"):
+        raise ValueError(f"unsupported image quality {quality!r}")
+    with map_daemon_errors():
+        up = call_with_auth(lambda: client.post_file(f"/accounts/{account}/uploads", filename or "image.png", data, mime),
+                            on_auth_error)
+    source_id = up.get("id")
+    if not source_id:
+        raise TerminalSendError("agent-wechat upload returned no source id")
+    keep_upload = True
+    try:
+        out = _submit_media_send(
+            client, account, chat, "image",
+            {"kind": "image", "threadId": chat, "sourceId": source_id, "imageQuality": quality},
+            wait_seconds=IMAGE_SEND_WAIT_SECONDS, on_auth_error=on_auth_error,
+            idempotency_key=idempotency_key, track_send=track_send,
+        )
+        keep_upload = bool(out.get("uncertain"))  # still in flight on timeout: let the worker finish reading it
+        return out
+    except (NotReady, TerminalSendError, Unsupported, ApiError):
+        keep_upload = False
+        raise
+    finally:
+        if not keep_upload:
+            with contextlib.suppress(Exception):
+                client.delete(f"/accounts/{account}/uploads/{quote(str(source_id), safe='')}")
 
 
 def _try_pack_send(client, account: str, chat: str, pid: str, md5: str, *, local, on_auth_error=None,

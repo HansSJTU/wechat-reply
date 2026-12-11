@@ -186,7 +186,7 @@ function msgHtml(i, c) {
     inner = `<div class="bub voice" data-key="${esc(i.key)}" style="width:${w}px"><span class="ic">▶</span>${i.seconds || ""}″</div>`
       + chainHtml(i.stt_chain) + sttCard(i, c);
   } else if (i.type === "image" && i.image) {
-    inner = `<div class="bub"><img loading="lazy" src="/media/${encodeURIComponent(i.image)}" alt="图片"></div>`;
+    inner = `<div class="bub"><img loading="lazy" src="/media/${encodeURIComponent(i.image)}" alt="${esc(i.text || "图片")}"></div>`;
   } else if (i.type === "emoji" && i.emoji_img) {
     inner = `<div class="bub"><img loading="lazy" src="/media/${encodeURIComponent(i.emoji_img)}" alt="表情包" style="max-width:140px;max-height:140px;border-radius:6px"></div>`
       + (i.emoji_desc ? `<div class="brief"><b>表情</b>${esc(i.emoji_desc)}</div>` : "");
@@ -226,6 +226,7 @@ async function loadChatLog(scroll) {
   const sig = JSON.stringify([chat, c.on, c.items.length, c.items.filter(i => i.mandarin).length,
     c.items.filter(i => i.decision).length, c.items.filter(i => i.decision?.skipped).length,
     c.items.filter(i => i.briefs).length, c.items.filter(i => i.video).length,
+    c.items.filter(i => i.image).length,
     c.items.filter(i => i.emoji_img || i.emoji_desc).length,
     c.items.map(i => chainSig(i.progress)), c.items.map(i => chainSig(i.stt_chain))]);
   // while a message is still being read, refresh every 2 s instead of the 10 s poll

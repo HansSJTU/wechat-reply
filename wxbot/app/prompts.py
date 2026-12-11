@@ -12,6 +12,7 @@ import ai
 from ..core import lunar
 from ..core.log import log
 from ..infra import llm
+from ..media import svg as svg_media
 
 IMAGE_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp"}
 
@@ -71,7 +72,9 @@ def build_input(history, max_images, tz=None):
     """history: [{role, text, image_path, time}] oldest first. Only the newest `max_images` are attached.
     Each message starts with its send time in `tz` (the chat's timezone), so the model can tell how long ago
     something was said; the bot's own lines too, and `finish` strips the stamp if the model copies it."""
-    with_image = [i for i, h in enumerate(history) if h.get("image_path")][-max_images:] if max_images else []
+    # the bot's own images (SVG 画图) go in as text only: they must not use up the user's photos' places
+    with_image = [i for i, h in enumerate(history)
+                  if h.get("image_path") and h["role"] != "assistant"][-max_images:] if max_images else []
     out = []
     for i, h in enumerate(history):
         text = _stamp(h.get("time"), tz) + h["text"]
@@ -108,11 +111,15 @@ def _log_searches(out):
         log(f"llm cited {len(pages)} page(s): " + " ".join(p["url"] for p in pages)[:200])
 
 
+def _clean_prose(cfg, s: str) -> str:
+    s = llm._unmark(s)  # not stripped: the line breaks around an SVG keep its neighbours apart
+    return wechat_emoji(s) if cfg.get("wechat_emoji", True) else s
+
+
 def finish(cfg, text):
     """Model text as a WeChat message: no markdown links or bold, WeChat 表情 codes; '' for [不回]."""
-    text = STAMP.sub("", llm._clean(text))
-    if cfg.get("wechat_emoji", True):
-        text = wechat_emoji(text)
+    cleaned = svg_media.map_non_svg(text or "", lambda s: _clean_prose(cfg, s))
+    text = STAMP.sub("", cleaned).strip()
     return "" if SILENT in text else text
 
 
@@ -131,11 +138,12 @@ def _now(tz=None, now=None):
 
 
 def reply(cfg, history, group=False, extra=None, tools=None, tool_handlers=None, max_tool_rounds=3, tz=None,
-          context=None, trace=None):
+          context=None, trace=None, silent=""):
     """cfg: the [llm] table; extra: more instructions for this one reply; context: chat-derived
     reference data (facts, episodes, upcoming reminders) sent as a data item in `input`, not `instructions`.
     Optional `tools` + `tool_handlers` enable Responses API function calling alongside web_search; `trace`
-    (wxbot/reply_steps.py) is told of each model round. Returns the reply text ('' means stay silent)."""
+    (wxbot/reply_steps.py) is told of each model round. Returns the reply text ('' means stay silent; `silent` is
+    returned instead when the model said [不回], for a caller that must tell it from an empty answer)."""
     system = cfg["system_prompt"] + ("\n" + cfg["group_prompt"] if group and cfg.get("group_prompt") else "")
     system += ("\n" + cfg["style_prompt"] if cfg.get("style_prompt") else "")
     system += ("\n" + EMOJI_HINT if cfg.get("wechat_emoji", True) else "") + ("\n" + extra if extra else "")
@@ -149,7 +157,8 @@ def reply(cfg, history, group=False, extra=None, tools=None, tool_handlers=None,
                       web_search=_web_search(cfg) if cfg.get("web_search", True) else None,
                       max_tool_rounds=max_tool_rounds, trace=trace)
     _log_searches(res.items)
-    return finish(cfg, res.text)
+    text = finish(cfg, res.text)
+    return silent if not text and SILENT in (res.text or "") else text
 
 
 def generate(cfg, instructions, user_text, web_search=False, role="proactive", timeout=None):
