@@ -82,6 +82,55 @@ class TestConvertConfig(unittest.TestCase):
             self.assertEqual(os.stat(p).st_mode & 0o777, 0o600)
             self.assertIn("nothing to convert", out.call_args[0][0])
 
+    def test_inline_dotted_and_scattered_tables_convert_too(self):
+        rest = '[llm]  # 模型\nmax_images = 2\n'
+        for name, text in {
+            "dotted": "links.xhs_images = false\nlinks.max_chars = 900\nchannels.fps = 2\n" + rest,
+            "inline": "links = {xhs_images = false, max_chars = 900}\nchannels = {fps = 2}\n" + rest,
+            "scattered": "[links]\nxhs_images = false\n" + rest + "[links.bili]\nenabled = true\n"
+                         "[channels]\nfps = 2\n[links.zhihu]\nenabled = true\n",
+        }.items():
+            with self.subTest(name):
+                out, moved, left, _ = conv.convert_text(text)
+                self.assertIn("links.xhs_images -> links.xhs.images", moved)
+                self.assertIn("channels.fps -> video.fps", moved)
+                cfg = tomllib.loads(out)
+                self.assertEqual(cfg["links"]["xhs"], {"images": False})
+                self.assertEqual((cfg["video"], cfg["llm"]), ({"fps": 2}, {"max_images": 2}))
+                self.assertNotIn("channels", cfg)
+                self.assertIn("# 模型", out)
+                config.validate_config(cfg)
+                self.assertEqual(conv.convert_text(out), (out, [], [], True))
+
+    def test_a_key_written_both_ways_keeps_its_new_value(self):
+        out, moved, *_ = conv.convert_text("[links]\nxhs_images = false\n[links.xhs]\nimages = true\n"
+                                           "[channels]\nfps = 2\n[video]\nfps = 3\n")
+        self.assertEqual(tomllib.loads(out), {"links": {"xhs": {"images": True}}, "video": {"fps": 3}})
+        self.assertEqual(moved, ["links.xhs_images dropped (links.xhs.images is set already)",
+                                 "channels.fps dropped (video.fps is set already)"])
+
+    def test_the_old_file_is_kept_and_never_overwritten(self):
+        with tempfile.TemporaryDirectory() as d, patch("builtins.print"):
+            p = os.path.join(d, "config.local.toml")
+            for text in (OLD, "[channels]\nfps = 2\n"):
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write(text)
+                os.chmod(p, 0o600)
+                with patch.object(sys, "argv", ["convert", p]):
+                    conv.main()
+            self.assertEqual(sorted(os.listdir(d)), ["config.local.toml", "config.local.toml.bak", "config.local.toml.bak2"])
+            self.assertEqual(open(p + ".bak", encoding="utf-8").read(), OLD)
+            self.assertEqual(os.stat(p + ".bak").st_mode & 0o777, 0o600)
+
+    def test_a_broken_file_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "config.local.toml")
+            with open(p, "w", encoding="utf-8") as f:
+                f.write("[links\n")
+            with patch.object(sys, "argv", ["convert", p]), self.assertRaisesRegex(SystemExit, "not converted"):
+                conv.main()
+            self.assertEqual(os.listdir(d), ["config.local.toml"])
+
 
 if __name__ == "__main__":
     unittest.main()

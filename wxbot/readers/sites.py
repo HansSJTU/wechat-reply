@@ -1,6 +1,6 @@
 """What the site readers (xhs.py, douyin.py, bili.py, weibo.py, zhihu.py, douban.py, toutiao.py, tencent_news.py)
-share above wxbot/infra and wxbot/media: their [links] settings, a post's video 简介, and the Reader / Post
-descriptors panel/api/sources.py lists. Becomes readers/__init__.py (docs/architecture-refactor.md, step 3)."""
+share above wxbot/infra and wxbot/media: their [links] settings, a post's 简介 from its video or images, the
+Reader / Post descriptors each one declares, and which of them (and which 系统插件) a link belongs to."""
 import sys
 import time
 from collections.abc import Callable
@@ -265,7 +265,8 @@ class Reader(NamedTuple):
     fetcher: str = ""                                 # (url, cfg) -> result: the site reads its links itself
     parser: str = ""                                  # (url, page) -> result for a page the generic reader got
     media_summary: Callable | None = None             # (url, res, Describe) -> like Post.media_summary
-    after_fetch: Callable[[dict], str] | None = None  # res -> an error to record for the source ("" none)
+    read_error: Callable[[dict], str] | None = None   # res -> an error to record for the source ("" none)
+    on_read_error: Callable[[], object] | None = None  # what to do about it, once it is recorded
     summary_prompt: Callable[[dict], tuple[str, int] | None] | None = None  # res -> (prompt, max chars)
     read_link: Callable[[dict, dict, object], None] | None = None  # (answer, res[id], cfg): fill read_link's answer
 

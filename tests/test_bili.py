@@ -725,12 +725,13 @@ class TestBiliQrLoginAndRefresh(unittest.TestCase):
         self.assertFalse(bili._refresh_force.is_set())
 
         # Hooked (live bot): cookie_error wakes housekeeping and bypasses the 24h gate on the next tick
-        wake = MagicMock()
-        bili.set_refresh_hook(self.st, wake)
+        seen = MagicMock()
+        bili.set_refresh_hook(self.st, seen.wake)
         links._pages.clear()
-        with patch.object(links, "_platform_fetch", return_value=dead_res):
+        with patch.object(links, "_platform_fetch", return_value=dead_res), patch.object(runtime, "record", seen.record):
             links.fetch("https://www.bilibili.com/video/BV1Dead01", {})
-        wake.assert_called_once()
+        # recorded first: a refresh that works is then the newest word on the source
+        self.assertEqual([c[0] for c in seen.mock_calls], ["record", "wake"])
         self.assertTrue(bili._refresh_force.is_set())
 
         seen = []

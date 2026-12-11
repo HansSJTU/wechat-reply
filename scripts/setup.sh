@@ -72,8 +72,6 @@ fi
 
 say "准备 Python 环境（首次运行需下载依赖）"
 uv run -q panel/server.py --help >/dev/null
-# a config.local.toml from an older version: move its settings to where this version reads them (idempotent)
-uv run -q scripts/convert_config_tables.py config.local.toml
 TRANSPORT="$(uv run -q monitor.py transport)"
 KIND="${TRANSPORT%% *}"
 URL="${TRANSPORT#* }"
@@ -108,10 +106,18 @@ else
 fi
 
 say "安装后台服务"
-scripts/install.sh panel
+# A config.local.toml from an older version: move its settings to where this version reads them (idempotent).
+# The older bot reloads the file when it changes and would not find them, so it is stopped first; its new
+# version starts right after.
+if [ "$bot" = yes ]; then
+  launchctl bootout "gui/$(id -u)/com.local.wechat-monitor" 2>/dev/null || true
+fi
+uv run -q scripts/convert_config_tables.py config.local.toml \
+  || echo "config.local.toml 没能自动转换，请按上面的提示修改（管理面板顶部也会显示）。"
 if [ "$bot" = yes ]; then
   scripts/install.sh
 fi
+scripts/install.sh panel
 
 ready() { curl -s -o /dev/null -m 2 "$PANEL_URL"; }
 for _ in $(seq 30); do

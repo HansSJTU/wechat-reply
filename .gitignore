@@ -7,3 +7,4 @@ __pycache__/
 .DS_Store
 # personal chats, location and prompts (overrides config.toml)
 /config.local.toml
+/config.local.toml.*

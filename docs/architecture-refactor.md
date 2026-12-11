@@ -638,3 +638,18 @@ wxbot/
 - 依赖图没有环；函数内 import 仍只有 `app/main.py` 按命令组装和 transport 按模式选实现，分层测试的白名单只是改了模块名。
 - 581 个测试全过。`monitor.py --version`、`monitor.py transport`、`panel/server.py --help` 都正常。
 - 上线步骤和第 7 步相同，这一步不改配置、不改数据。
+
+### 整体评审修复（第 8 步之后）
+
+拿 main 和整个分支逐个比对改动过的函数、常量和默认值，又用 143 种错误配置对照两边的校验，没有发现会挡住上线的问题。修了 6 处：
+
+- **转换脚本**（`scripts/convert_config_tables.py`）：
+  - `links.xhs_images = false`、`links = {…}` 这类写法原来会让 tomlkit 报错，现在把涉及的表重新写出来（这几张表里的注释只留在备份里）。转换结果必须和「直接转换解析后的值」一致才会写盘。
+  - 改写之前把原文件留成 `config.local.toml.bak`（重名就用 `.bak2`），退回旧版时用得上；`.gitignore` 加了 `/config.local.toml.*`。
+  - 同一设置新旧写法都有时，保留新值（原来旧值会覆盖新值）。
+  - 文件不是合法的 TOML 时，给一句说明就退出，不动文件。
+- **`setup.sh`**：转换挪到安装后台服务之前，先停掉旧 bot 再转换，转完马上启动新版。原来转换后还要装 agent-wechat、等扫码，这期间旧 bot 会热加载它不认识的新格式。转换失败不再中断安装。
+- **B站 cookie 失效**：先记录错误，再触发刷新（和第 3 步之前一样）。`Reader.after_fetch` 拆成 `read_error` 和 `on_read_error`。
+- `readers/sites.py` 开头过时的说明改了。
+
+585 个测试全过（新增 4 个）。`setup.sh` 用替身命令跑过，转换成功和失败两种情况的步骤顺序都对。

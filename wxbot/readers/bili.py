@@ -1144,13 +1144,6 @@ def media_summary(u: str, res: dict, job: sites.Describe):
     return "", None
 
 
-def after_fetch(res: dict) -> str:
-    """A read that shows the cookie has expired: say so in the source's health, and refresh it now."""
-    if err := cookie_error(res):
-        on_cookie_error()
-    return err
-
-
 def read_link(res: dict, bi: dict, cfg) -> None:
     """read_link's answer for a video: its length and description, the subtitle language, or the downloaded
     short video's 简介 (or why there is none: the model must not guess from the title)."""
@@ -1180,7 +1173,8 @@ def read_link(res: dict, bi: dict, cfg) -> None:
 READER = sites.Reader(
     "bili", __name__, BILI_HOSTS, UA_DESKTOP, fetcher="fetch", short_hosts=BILI_SHORT_HOSTS, requests=6,
     has_media=lambda d: d.get("kind") == "video",
-    media_summary=media_summary, after_fetch=after_fetch, read_link=read_link,
+    media_summary=media_summary, read_link=read_link,
+    read_error=cookie_error, on_read_error=lambda: on_cookie_error(),  # an expired cookie: refresh it now
     weapp=sites.WeApp(_weapp_url, appids=("wx7564fd5313d24844",), usernames=("gh_cb5dcf221303@app",),
                       names=("哔哩哔哩", "bilibili")),
 )

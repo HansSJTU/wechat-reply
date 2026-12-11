@@ -111,9 +111,11 @@ def fetch(url, cfg=None, *, max_wait=None) -> dict:
         res = {"url": url, "error": f"{type(e).__name__}: {e}"[:200]}
         log(f"links: {url[:80]} failed: {res['error']}")
     _pages.finish(url, mine, None if res.get("error") else res)
-    site_err = next((e for r in sites.readers() if r.after_fetch and res.get(r.id) is not None
-                     and (e := r.after_fetch(res))), "")  # e.g. a 哔哩哔哩 cookie that stopped working
+    site, site_err = next(((r, e) for r in sites.readers() if r.read_error and res.get(r.id) is not None
+                           and (e := r.read_error(res))), (None, ""))  # e.g. a 哔哩哔哩 cookie that stopped working
     runtime.record((sites.for_url(landed) or schema.configurable("web")).id, res.get("error") or site_err, landed)
+    if site and site.on_read_error:
+        site.on_read_error()
     return _clip(res, s)
 
 
