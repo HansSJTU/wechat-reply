@@ -413,7 +413,7 @@ class TestPipeline(unittest.TestCase):
 
                 # the asker answers right after the reply: stamped now, not at the test's start (the reply, sent by
                 # the chat's worker, may already be in the next second, and an answer before it isn't a follow-up)
-                answer = ev("u1", "青林湾", t=int(time.time()))
+                answer = ev("u1", "城东", t=int(time.time()))
                 self.assertEqual(wait(answer), 0)
                 self.assertEqual(wait(ev("u1", "开车")), 0.15)  # the reply is no longer the message before
                 last = max(r["id"] for r in st.history(chat, 0))

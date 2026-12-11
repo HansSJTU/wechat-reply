@@ -162,6 +162,8 @@ curl -fsSL https://raw.githubusercontent.com/HansSJTU/wechat-reply/main/install.
 ~/wechat-reply/scripts/setup.sh update   # 更新到最新发行版并重启服务
 ```
 
+从 v0.1.x 升级也是这一条，旧配置会自动转换；手动升级、退回旧版等见 [v0.2.0 更新说明](docs/releases/v0.2.0.md)。
+
 卸载后台服务：依次运行 `scripts/install.sh uninstall`、`scripts/install.sh panel uninstall`、`scripts/install.sh wx uninstall`。配置、聊天记录与助手号登录状态都会保留。
 
 <details>
