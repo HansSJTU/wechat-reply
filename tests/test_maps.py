@@ -487,6 +487,9 @@ const media = viewSystemMedia(state.config);
 must(!media.includes("高德地图") && !media.includes("Google 地图") && !media.includes("回复工具"), "no maps in 媒体与内容");
 let pro = viewSystemProactive(state.config);
 must(pro.includes("回复工具") && pro.includes("Google 地图") && pro.includes("高德地图"), "both under 提醒与插件 → 回复工具");
+must(pro.includes("#0085FE") && pro.includes("#EA4335") && pro.includes("sq md light off"), "both wear their own brand icons");
+must(SOURCE_STYLE.amap === BRAND.amap && PLUGIN_STYLE.amap === BRAND.amap
+  && SOURCE_STYLE.google_maps === BRAND.google_maps && PLUGIN_STYLE.google_maps === BRAND.google_maps, "same brand icon in settings and chat plugins");
 must(pro.includes('data-sub="source:amap"') && pro.includes("已关闭") && !pro.includes("未填 Key"), "a row per map, off by default");
 state.config.sources.find(s => s.id === "google_maps").enabled = true;
 must(viewSystemProactive(state.config).includes("未填 Key"), "Google on without a key says so");

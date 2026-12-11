@@ -61,6 +61,24 @@ const BRAND = {
   tencent: [_mk('<path d="M5.5 3.6h9.6l3.6 3.6v12a1.6 1.6 0 0 1-1.6 1.6H5.5a1.6 1.6 0 0 1-1.6-1.6V5.2a1.6 1.6 0 0 1 1.6-1.6z"/>'
       + '<path d="M7.6 10.6h8.8M7.6 14h8.8M7.6 17.4h5.4" stroke="#1E6FF0" stroke-width="1.7" stroke-linecap="round"/>'),
     _grad("#3D95FF", "#1E6FF0")],
+
+  // ---- Map providers ----
+  // 高德地图: its map-grid app tile and 3-tone blue paper plane; Google 地图: the 2020 5-colour pin (Wikimedia Commons,
+  // public domain) on a white tile, matching the app icon.
+  amap: [_mk('<path fill="#C3F99D" d="M6 0h3.06v14.78H0V6a6 6 0 0 1 6-6z"/>'
+      + '<path fill="#EBF2F2" d="M11.86 0H18a6 6 0 0 1 6 6v8.79H11.86zM0 16.99h9.06V24H6a6 6 0 0 1-6-6z"/>'
+      + '<path fill="#82E6FF" d="M11.86 16.99H24V18a6 6 0 0 1-6 6h-6.14z"/>'
+      + '<path fill="#0085FE" d="M20.82 2.97 7.71 15.84 1.74 12.56zm0 0-3.79 18.44-7.39-4.42z"/>'
+      + '<path fill="#0055F0" d="M20.82 2.97 9.06 20.06l-1.35-4.22z"/>'
+      + '<path fill="#0A24BD" d="M17.44 9.31 9.06 20.06l.58-3.07z"/>'
+      + '<rect x=".25" y=".25" width="23.5" height="23.5" rx="5.75" fill="none" stroke="#000" stroke-opacity=".12" stroke-width=".5"/>',
+    "", 26), "#fff", true],
+  google_maps: [_mk('<path fill="#34A853" d="M8.24 17.78C8.94 18.67 9.57 19.6 10.14 20.57 10.62 21.49 10.82 22.11 11.17 23.21 11.39 23.82 11.58 24 12 24c.46 0 .67-.31.83-.79.33-1.04.59-1.83 1.01-2.58.81-1.45 1.81-2.74 2.8-3.98.27-.35 2-2.39 2.78-4 0 0 .95-1.77.95-4.23 0-2.32-.94-3.92-.94-3.92l-2.72.73-1.65 4.35-.41.6-.08.1-.11.14-.19.22-.27.27-1.47 1.2-3.67 2.12-.62 3.55z"/>'
+      + '<path fill="#FBBC04" d="M4.45 12.36c.9 2.04 2.63 3.84 3.8 5.42l6.21-7.36s-.87 1.15-2.46 1.15c-1.77 0-3.2-1.41-3.2-3.2 0-1.22.74-2.06.74-2.06L5.32 7.44l-.87 4.92z"/>'
+      + '<path fill="#4285F4" d="M14.53.38c2.07.66 3.83 2.06 4.9 4.12l-4.97 5.92s.74-.85.74-2.07c0-1.82-1.54-3.18-3.19-3.18-1.57 0-2.47 1.14-2.47 1.14V2.58L14.53.38z"/>'
+      + '<path fill="#1A73E8" d="M5.59 2.99C6.82 1.52 8.99 0 11.98 0c1.45 0 2.55.38 2.55.38l-5 5.93H6L5.59 2.99z"/>'
+      + '<path fill="#EA4335" d="M4.45 12.36S3.63 10.74 3.63 8.4c0-2.21.86-4.15 1.96-5.41l3.95 3.32-5.09 6.05z"/>',
+    "", 18), "#fff", true],
 };
 const _GEN = (ic, a, b) => [ic.replace('width="14" height="14"', 'width="16" height="16"'), _grad(a, b)];
 const PROVIDER_STYLE = BRAND;
@@ -68,8 +86,6 @@ const SOURCE_STYLE = {
   web: _GEN(UI_ICONS.link, "#3D9BFF", "#0A6CFF"),
   files: _GEN(UI_ICONS.article, "#7A78F0", "#5352CF"),
   video: _GEN(UI_ICONS.film, "#C77DFF", "#9B44D6"),
-  amap: _GEN(UI_ICONS.compass, "#34C759", "#1F9D45"),
-  google_maps: _GEN(UI_ICONS.globe, "#4285F4", "#1A73E8"),
   svg: _GEN(UI_ICONS.draw, "#FF9F0A", "#E86A17"),
   ...BRAND,
 };
@@ -78,8 +94,8 @@ const PLUGIN_STYLE = {
   market: [UI_ICONS.trend, "#FF3B30"],
   news: [UI_ICONS.news, "#FF9500"],
   path: [UI_ICONS.train, "#5856D6"],
-  amap: [UI_ICONS.compass, "#34C759"],
-  google_maps: [UI_ICONS.globe, "#4285F4"],
+  amap: BRAND.amap,
+  google_maps: BRAND.google_maps,
   svg: [UI_ICONS.draw, "#F57C1F"],
 };
 const iconBadge = (map, id, fallbackIcon, fallbackBg, off = false) => {
