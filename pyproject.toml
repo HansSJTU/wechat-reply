@@ -3,7 +3,7 @@
 # `uv lock` and commit uv.lock with it.
 [project]
 name = "wechat-reply"
-version = "0.2.0"  # the same as wxbot.__version__ (`monitor.py --version`); tests/test_packaging.py checks they agree
+version = "0.3.0"  # the same as wxbot.__version__ (`monitor.py --version`); tests/test_packaging.py checks they agree
 requires-python = ">=3.11"
 dependencies = [
     "cronsim",            # cron reminders
