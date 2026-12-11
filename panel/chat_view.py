@@ -4,10 +4,10 @@ Merges, per watched chat:
   data/messages.jsonl         every recorded message (the source logs all watched chats)
   data/bot.db                 the bot's replies (native sends never reach WeChat's DB) and the 开启/关闭 state
   data/voice_stt.jsonl        the bot's transcription of each voice while the chat was 开启 (text, steps, optional candidates/meta)
-  data/voice_stt_live.json    voices still waiting for or going through that (wxbot/understand.py VOICE_LIVE)
+  data/voice_stt_live.json    voices still waiting for or going through that (wxbot/app/understand.py VOICE_LIVE)
   data/reply_live.json        a reply being written: its tool steps so far (wxbot/reply_steps.py REPLY_LIVE)
   data/group_decisions.jsonl  the judge's verdict on each burst nobody @-ed the bot in (Decisions API probabilities)
-开启 / 关闭 markers are read back from the command messages, parsed as wxbot/pipeline.py does.
+开启 / 关闭 markers are read back from the command messages, parsed as wxbot/app/pipeline.py does.
 Stdlib only (config via wxbot/core/config.py); everything stays on this machine.
 """
 import json
@@ -18,12 +18,12 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 
+from wxbot.app.understand import card_url, command, format_file
 from wxbot.core.config import chat_group_cfg, is_group_chat, load_config, merge_profiles, switch_words
 from wxbot.core.paths import DATA
 from wxbot.core.store import PROFILE_IDS_KEY
 from wxbot.infra.reply_steps import LIVE_KEEP, REPLY_LIVE
 from wxbot.infra.runtime import media_name, read_live
-from wxbot.understand import card_url, command, format_file
 
 VOICE_STT = os.path.join(DATA, "voice_stt.jsonl")
 VOICE_LIVE = os.path.join(DATA, "voice_stt_live.json")
@@ -74,7 +74,7 @@ def _db():
 
 
 def _default_on(cfg, chat, name):
-    """State before the first 开启/关闭, as wxbot/pipeline.py: `chats`/`mention` on, `listen` off."""
+    """State before the first 开启/关闭, as wxbot/app/pipeline.py: `chats`/`mention` on, `listen` off."""
     for key, on in (("chats", True), ("mention", True), ("listen", False)):
         if chat in (cfg.get(key) or []) or name in (cfg.get(key) or []):
             return on
@@ -254,7 +254,7 @@ def stamp() -> str:
 
 def _decisions(chat_id, msgs):
     """The judge's verdicts for this chat, keyed by the local_id of the burst's last message. The `responses`
-    judge gives no facts, need or conf (wxbot/prompts.py judge)."""
+    judge gives no facts, need or conf (wxbot/app/prompts.py judge)."""
     out = {}
     for r in _jsonl(os.path.join(DATA, "group_decisions.jsonl")):
         if r.get("chat") != chat_id or not r.get("ids"):
@@ -338,7 +338,7 @@ def chat(chat_id: str) -> dict:
                       stt_error=r.get("error"), stt_meta=r.get("meta"), candidates=r.get("candidates") or {},
                       stt_chain=stt_chain(r) or (live_chain(live[key]) if key in live else None))
             heard = mandarin if live_on else None
-            # a group voice that says the bot's name counts as an @ (wxbot/pipeline.py): answered directly, no judge
+            # a group voice that says the bot's name counts as an @ (wxbot/app/pipeline.py): answered directly, no judge
             if is_group and live_on and mandarin and any(n in mandarin for n in names):
                 it["named"] = True
         if m["type"] == "image" and m.get("image_path") and os.path.exists(m["image_path"]):  # may have expired

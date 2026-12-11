@@ -557,7 +557,7 @@ READER = sites.Reader(
 )
 
 
-# what the 系统设定 pages show of it: its settings, switch and login (wxbot/sources.py lists them)
+# what the 系统设定 pages show of it: its settings, switch and login (panel/api/sources.py lists them)
 CONFIG = schema.register_configurable(schema.Configurable(
     "douban", "豆瓣", "读电影、读书、音乐条目，以及影评、书评、日记和小组帖子",
     reader=READER,

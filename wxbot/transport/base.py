@@ -91,7 +91,7 @@ class Transport(Protocol):
         """Work alongside run() (local: the sticker catalog)."""
 
 
-_weapp_resolver = None  # set once by wxbot.bootstrap.load_all(): the site readers' Mini Program table
+_weapp_resolver = None  # set once by wxbot.app.bootstrap.load_all(): the site readers' Mini Program table
 
 
 def set_weapp_resolver(resolve) -> None:
@@ -103,7 +103,7 @@ def set_weapp_resolver(resolve) -> None:
 def weapp_url(appid: str, uname: str, src_low: str, path_low: str, qs: dict) -> str:
     """The web page a supported Mini Program card (<weappinfo>) stands for, else ""."""
     if _weapp_resolver is None:
-        raise RuntimeError("registries not loaded: call wxbot.bootstrap.load_all()")
+        raise RuntimeError("registries not loaded: call wxbot.app.bootstrap.load_all()")
     return _weapp_resolver(appid, uname, src_low, path_low, qs)
 
 

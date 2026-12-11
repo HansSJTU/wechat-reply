@@ -332,7 +332,7 @@ class TestBuild(Base):
                       "summary": {"kind": "mini_program", "appName": "哔哩哔哩", "title": "视频标题",
                                   "description": "简介", "isProfileCard": False}})
         self.assertEqual((mp["title"], mp["description"], mp["source_name"]), ("视频标题", "简介", "哔哩哔哩"))
-        from wxbot.understand import understand
+        from wxbot.app.understand import understand
         self.assertEqual(understand(mp, None)[0], "[链接/文件] 视频标题 — 简介（哔哩哔哩）")
         note = t.build({**common, "id": "n1", "appMessageType": 24, "body": "[Note]\n清单\n护照",
                         "summary": {"kind": "note", "title": "清单", "excerpt": "护照"}})
@@ -1024,7 +1024,7 @@ class TestFiles(unittest.TestCase):
 
 class TestCrossCutting(unittest.TestCase):
     def test_uncertain_send_pipeline_history_and_flush_guards(self):
-        from wxbot.pipeline import Pipeline
+        from wxbot.app.pipeline import Pipeline
         with tempfile.TemporaryDirectory() as d:
             st = Store(os.path.join(d, "bot.db"))
             try:
@@ -1098,14 +1098,14 @@ class TestCrossCutting(unittest.TestCase):
                             p.pending[chat] = (t_old + 5, "new reply", meta)
                     raise NotReady("still down")
                 tr.send_text = _race_send
-                with patch("wxbot.pipeline.notice"):
+                with patch("wxbot.app.pipeline.notice"):
                     p._flush_pending()
                 self.assertEqual(p.pending["wxid_mom"][1], "new reply")
             finally:
                 st.db.close()
 
     def test_proactive_scheduler_reuses_inflight_idempotency_key_after_crash(self):
-        from wxbot.scheduler import ProactiveScheduler
+        from wxbot.app.scheduler import ProactiveScheduler
         with tempfile.TemporaryDirectory() as d:
             st = Store(os.path.join(d, "bot.db"))
             try:
@@ -1139,7 +1139,7 @@ class TestCrossCutting(unittest.TestCase):
                 st.db.close()
 
     def test_bind_bot_account_guards_populated_db(self):
-        from wxbot import main as wxmain
+        from wxbot.app import main as wxmain
         with tempfile.TemporaryDirectory() as d:
             st = Store(os.path.join(d, "bot.db"))
             try:
@@ -1273,7 +1273,7 @@ class TestParityAndStickers(Base):
         self.assertEqual((ev2["image_format"], ev2["image_is_thumbnail"]), ("jpg", False))
 
     def test_chat_video_duration_writeback_and_content_hash_cache(self):
-        from wxbot.pipeline import Pipeline
+        from wxbot.app.pipeline import Pipeline
         from wxbot.readers import channels
 
         runtime.MEDIA.clear()
@@ -1555,7 +1555,7 @@ class TestParityAndStickers(Base):
         self.assertEqual(len(self.fake.posted(f"/accounts/{A}/uploads")), 2)
 
     def test_send_emoji_pack_download_retry_uncertain_cancel_and_timeout_recovery(self):
-        from wxbot.pipeline import Pipeline
+        from wxbot.app.pipeline import Pipeline
         from wxbot.transport import Unsupported
 
         md5_pack = "a" * 32
@@ -1812,7 +1812,7 @@ class TestParityAndStickers(Base):
 
         # Sticker CLI enforces bot.db account binding before reading/writing catalog
         from ai import usage
-        from wxbot import main as wxmain
+        from wxbot.app import main as wxmain
         self.store.set_state("bot_account", "wxid_other_bot")
         with usage.use_sink(None), patch.object(wxmain, "DATA", self.tmp.name), \
              patch("wxbot.transport.for_cli", return_value=cli):

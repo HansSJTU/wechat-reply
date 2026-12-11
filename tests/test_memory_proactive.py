@@ -22,13 +22,13 @@ from panel.api import config as config_api
 from panel.api import memory as memory_api
 from panel.api import reminders as reminders_api
 from panel.api import shared
-from wxbot import prompts
+from wxbot.app import prompts
+from wxbot.app.pipeline import Pipeline
+from wxbot.app.scheduler import ProactiveScheduler
 from wxbot.core import config, lunar
 from wxbot.core import log as wxlog
 from wxbot.features import market, news, weather
 from wxbot.features.memory import MemoryManager
-from wxbot.pipeline import Pipeline
-from wxbot.scheduler import ProactiveScheduler
 from wxbot.transport import NotReady
 
 TZ_SH = ZoneInfo("Asia/Shanghai")
@@ -458,7 +458,7 @@ class TestMemoryManager(unittest.TestCase):
         resp = json_response({"output": [{"type": "message", "content": [{"type": "output_text", "text": "你好"}]}]})
         with patch("ai.keys.get", return_value="k"), \
              patch("httpx.post", return_value=resp) as post, \
-             patch("wxbot.pipeline.time.time", return_value=now):
+             patch("wxbot.app.pipeline.time.time", return_value=now):
             pipe._respond(chat, [ev])
         body = post.call_args.kwargs["json"]
         for tok in ("FACT_SECRET_TOKEN", "EP_SECRET_TITLE", "EP_SECRET_BODY", "REM_SECRET_TITLE"):
@@ -490,8 +490,8 @@ class TestMemoryManager(unittest.TestCase):
             seen["tool_res"] = res
             return "好的，明早八点提醒你"
 
-        with patch("wxbot.pipeline.prompts.reply", side_effect=fake_reply), \
-             patch("wxbot.pipeline.time.time", return_value=now):
+        with patch("wxbot.app.pipeline.prompts.reply", side_effect=fake_reply), \
+             patch("wxbot.app.pipeline.time.time", return_value=now):
             pipe._respond(chat, [ev])
         self.assertEqual([t["name"] for t in seen["tools"]], ["manage_reminder"])
         self.assertTrue(seen["tool_res"]["ok"])
@@ -594,7 +594,7 @@ class TestReminderTool(unittest.TestCase):
         # Firing the now-one-shot reminder ends it instead of rescheduling daily
         fire_t = datetime.datetime(2026, 11, 26, 9, 1, tzinfo=TZ_SH).timestamp()
         sched = ProactiveScheduler(cfg, st, None, lambda *a, **kw: "sent", is_chat_on=lambda c: True)
-        with patch("wxbot.scheduler.llm.structured",
+        with patch("wxbot.app.scheduler.llm.structured",
                    return_value={"action": "send", "new_trigger_local_iso": None, "reason": "", "message": "记得吃药"}):
             sched._process_reminder(st.get_reminder(rid), fire_t)
         self.assertEqual(st.get_reminder(rid)["status"], "sent")
@@ -656,7 +656,7 @@ class TestReminderTool(unittest.TestCase):
 
 
 class TestLLM(unittest.TestCase):
-    """The reply model's tool loop (wxbot/prompts.py)."""
+    """The reply model's tool loop (wxbot/app/prompts.py)."""
 
     def test_responses_tool_loop_echoes_reasoning_and_forces_final_synthesis(self):
         reasoning = {"type": "reasoning", "id": "rs_1", "summary": []}
@@ -700,7 +700,7 @@ class TestPipelineMemory(unittest.TestCase):
         ev_self = {"chat": chat, "local_id": 100, "time": now, "type": "text", "text": "我手动回一句",
                    "is_group": True, "sender": "bot_wxid", "sender_name": "小助",
                    "reply": "mention", "is_self": True}
-        with patch("wxbot.pipeline.prompts.reply") as mock_reply:
+        with patch("wxbot.app.pipeline.prompts.reply") as mock_reply:
             pipe.on_message(ev_self)
             end = time.time() + 2.0
             while not st.unextracted_raw(chat) and time.time() < end:
@@ -774,7 +774,7 @@ class TestPipelineMemory(unittest.TestCase):
             return orig(*a, **kw)
 
         with patch.object(mem, "on_message", side_effect=flaky), \
-             patch("wxbot.pipeline.prompts.reply", side_effect=["回1", "回2"]):
+             patch("wxbot.app.pipeline.prompts.reply", side_effect=["回1", "回2"]):
             pipe.on_message({"chat": chat, "local_id": 1, "time": now, "type": "text", "text": "第一句",
                              "is_group": False, "sender": chat, "sender_name": "友", "reply": "always", "is_self": False})
             end = time.time() + 2.0
@@ -790,7 +790,7 @@ class TestPipelineMemory(unittest.TestCase):
         self.assertEqual(sent, ["回1", "回2"])
 
     def test_unwatched_chat_with_old_switch_does_not_fire_reminders(self):
-        from wxbot.main import _is_chat_on
+        from wxbot.app.main import _is_chat_on
         d, st = temp_store(self)
         chat = "g_old@chatroom"
         now = datetime.datetime(2026, 11, 24, 9, 0, tzinfo=TZ_SH).timestamp()
@@ -801,7 +801,7 @@ class TestPipelineMemory(unittest.TestCase):
         sched = ProactiveScheduler(_base_cfg(chat, stop_file=os.path.join(d, "STOP")), st, None,
                                    lambda c, t, **kw: (sent.append(t), "sent")[1],
                                    is_chat_on=lambda c: _is_chat_on(st, src, c))
-        with patch("wxbot.scheduler.prompts.generate", return_value="提醒"):
+        with patch("wxbot.app.scheduler.prompts.generate", return_value="提醒"):
             sched.tick_reminders(now)
         self.assertEqual(sent, [])
         self.assertEqual(st.list_reminders(chat)[0]["status"], "pending")
@@ -906,7 +906,7 @@ class TestPipelineMemory(unittest.TestCase):
 
 
 class TestScheduler(unittest.TestCase):
-    """Reminder firing, the proactive gate, dry runs (wxbot/scheduler.py)."""
+    """Reminder firing, the proactive gate, dry runs (wxbot/app/scheduler.py)."""
 
     def test_scheduler_quiet_hours_precheck_no_seed_and_daily_caps(self):
         d, st = temp_store(self)
@@ -927,7 +927,7 @@ class TestScheduler(unittest.TestCase):
         t_night = datetime.datetime(2026, 11, 24, 2, 0, tzinfo=TZ_SH).timestamp()
         r_norm = st.add_reminder(chat, "implicit", "带雨伞", t_night - 60, allow_quiet_hours=False)
         r_exp = st.add_reminder(chat, "explicit", "凌晨看球", t_night - 60, pre_check=False, allow_quiet_hours=True)
-        with patch("wxbot.scheduler.prompts.generate", return_value="比赛要开始啦") as gen:
+        with patch("wxbot.app.scheduler.prompts.generate", return_value="比赛要开始啦") as gen:
             sched._process_reminder(st.get_reminder(r_norm), t_night)
             sched._process_reminder(st.get_reminder(r_exp), t_night)
         self.assertNotIn("正日", gen.call_args.args[2])  # plain reminder uses its own prompt, not anniversary
@@ -939,7 +939,7 @@ class TestScheduler(unittest.TestCase):
         # 2) Pre-check cancels reminder when recent chat says it's done
         t_day = datetime.datetime(2026, 11, 24, 9, 0, tzinfo=TZ_SH).timestamp()
         r_done = st.add_reminder(chat, "implicit", "交电费", t_day - 60, pre_check=True)
-        with patch("wxbot.scheduler.llm.structured",
+        with patch("wxbot.app.scheduler.llm.structured",
                    return_value={"action": "cancel", "new_trigger_local_iso": None, "reason": "已交", "message": ""}):
             sched._process_reminder(st.get_reminder(r_done), t_day)
         self.assertEqual(st.get_reminder(r_done)["status"], "cancelled_by_check")
@@ -947,7 +947,7 @@ class TestScheduler(unittest.TestCase):
         # 3) No-seed skips one-shot without retrying later
         deliver_mode["status"] = "skipped_no_seed"
         r_ns = st.add_reminder(chat, "explicit", "取快递", t_day - 60, pre_check=False)
-        with patch("wxbot.scheduler.prompts.generate", return_value="别忘取快递"):
+        with patch("wxbot.app.scheduler.prompts.generate", return_value="别忘取快递"):
             sched._process_reminder(st.get_reminder(r_ns), t_day)
         self.assertEqual(st.get_reminder(r_ns)["status"], "skipped_no_seed")
 
@@ -955,7 +955,7 @@ class TestScheduler(unittest.TestCase):
         deliver_mode["status"] = "sent"
         ev_rain = {"chat": chat, "source": "weather", "dedup_key": "rain:night", "kind": "minutely_rain",
                    "transient": True, "location": "杭州", "payload": {"summary": "半小时后下雨"}}
-        with patch("wxbot.scheduler.prompts.generate", return_value="半小时后下雨"):
+        with patch("wxbot.app.scheduler.prompts.generate", return_value="半小时后下雨"):
             sched._process_watcher_event(ev_rain, t_night)
         self.assertEqual(len(sent), 1)
         self.assertTrue(any(l["dedup_key"] == "rain:night" and l["status"] == "skipped_quiet"
@@ -965,7 +965,7 @@ class TestScheduler(unittest.TestCase):
         for i in range(3):
             ev_n = {"chat": chat, "source": "news", "dedup_key": f"news:h{i}",
                     "payload": {"title": f"重大新闻{i}", "body": "内容"}}
-            with patch("wxbot.scheduler.prompts.generate", return_value=f"要闻{i}"):
+            with patch("wxbot.app.scheduler.prompts.generate", return_value=f"要闻{i}"):
                 sched._process_watcher_event(ev_n, t_day + i * 2400)
         sent_news = [x for x in sent if x[1] == "news"]
         self.assertEqual(len(sent_news), 2)
@@ -981,7 +981,7 @@ class TestScheduler(unittest.TestCase):
         ev = {"chat": chat, "source": "weather", "dedup_key": "rain", "dedup_window_hours": 4,
               "transient": True, "kind": "minutely_rain", "location": "杭州", "payload": {"summary": "暴雨"}}
         t = datetime.datetime(2026, 11, 23, 14, 0, tzinfo=TZ_SH).timestamp()
-        with patch("wxbot.scheduler.prompts.generate", return_value="注意暴雨"):
+        with patch("wxbot.app.scheduler.prompts.generate", return_value="注意暴雨"):
             sched._process_watcher_event(ev, t)          # no seed -> dropped
             sched._process_watcher_event(ev, t + 1200)   # still active 20 min later -> NOT re-sent
         self.assertEqual(len(calls), 1)
@@ -1003,7 +1003,7 @@ class TestScheduler(unittest.TestCase):
                                    is_chat_on=lambda c: True)
         ev = {"chat": chat, "source": "market", "dedup_key": "market:usNVDA:2026-11-24:up:1",
               "dedup_window_hours": 20, "payload": {"symbol": "usNVDA"}}
-        with patch("wxbot.scheduler.prompts.generate", return_value="英伟达大涨"):
+        with patch("wxbot.app.scheduler.prompts.generate", return_value="英伟达大涨"):
             sched._process_watcher_event(ev, now)
             sched._process_watcher_event(ev, now + 300)
         self.assertEqual(len(sent), 1)
@@ -1013,7 +1013,7 @@ class TestScheduler(unittest.TestCase):
         rem_sent = []
         sched2 = ProactiveScheduler(cfg, st, None, lambda c, t, **kw: (rem_sent.append(t), "sent")[1],
                                     is_chat_on=lambda c: True)
-        with patch("wxbot.scheduler.llm.structured", side_effect=RuntimeError("timeout")):
+        with patch("wxbot.app.scheduler.llm.structured", side_effect=RuntimeError("timeout")):
             sched2.tick_reminders(now)
         self.assertEqual(len(rem_sent), 1)
         self.assertIn("带身份证", rem_sent[0])
@@ -1025,7 +1025,7 @@ class TestScheduler(unittest.TestCase):
         def draft_then_disable(*a, **kw):
             st.update_reminder(rid2, status="disabled")
             return "记得取快递"
-        with patch("wxbot.scheduler.prompts.generate", side_effect=draft_then_disable):
+        with patch("wxbot.app.scheduler.prompts.generate", side_effect=draft_then_disable):
             sched2.tick_reminders(now)
         self.assertEqual(rem_sent, [])
 
@@ -1045,7 +1045,7 @@ class TestScheduler(unittest.TestCase):
         def draft_and_turn_off(*a, **kw):
             state["on"] = False
             return "记得带伞"
-        with patch("wxbot.scheduler.prompts.generate", side_effect=draft_and_turn_off):
+        with patch("wxbot.app.scheduler.prompts.generate", side_effect=draft_and_turn_off):
             sched.tick_reminders(now)
         self.assertEqual(sent, [])
         self.assertEqual(st.get_reminder(rid)["status"], "pending")
@@ -1056,7 +1056,7 @@ class TestScheduler(unittest.TestCase):
         def draft_and_stop(*a, **kw):
             open(stop_p, "w").close()
             return "重磅新闻"
-        with patch("wxbot.scheduler.prompts.generate", side_effect=draft_and_stop):
+        with patch("wxbot.app.scheduler.prompts.generate", side_effect=draft_and_stop):
             sched._process_watcher_event(ev, now)
         self.assertEqual(sent, [])
         self.assertEqual(st.list_proactive_log(chat), [])
@@ -1071,7 +1071,7 @@ class TestScheduler(unittest.TestCase):
         t = datetime.datetime(2026, 11, 24, 9, 0, tzinfo=TZ_SH).timestamp()
         rid = st.add_reminder(chat, "explicit", "取快递", t - 60, pre_check=False)
         ev = {"chat": chat, "source": "news", "dedup_key": "news:h1", "payload": {"title": "要闻"}}
-        with patch("wxbot.scheduler.prompts.generate", return_value="消息"):
+        with patch("wxbot.app.scheduler.prompts.generate", return_value="消息"):
             for _ in range(2):  # repeated ticks act once per process
                 sched._process_reminder(st.get_reminder(rid), t)
                 sched._process_watcher_event(ev, t)
@@ -1098,7 +1098,7 @@ class TestScheduler(unittest.TestCase):
              patch("wxbot.features.news.fetch_all_news", return_value=cand), \
              patch("wxbot.features.news.llm.decide_predicates",
                    return_value={"major_breaking": 0.96, "not_duplicate": 0.99}), \
-             patch("wxbot.scheduler.prompts.generate", return_value="央行宣布降息"):
+             patch("wxbot.app.scheduler.prompts.generate", return_value="央行宣布降息"):
             dry_sched.tick(now)
         self.assertEqual(dry_sent, ["央行宣布降息"])
         # DB remains untouched so live mode still extracts memory and delivers the breaking news
@@ -1112,7 +1112,7 @@ class TestScheduler(unittest.TestCase):
              patch("wxbot.features.news.fetch_all_news", return_value=cand), \
              patch("wxbot.features.news.llm.decide_predicates",
                    return_value={"major_breaking": 0.96, "not_duplicate": 0.99}), \
-             patch("wxbot.scheduler.prompts.generate", return_value="央行宣布降息"):
+             patch("wxbot.app.scheduler.prompts.generate", return_value="央行宣布降息"):
             live_sched.tick_watchers(now)
         self.assertEqual(live_sent, ["央行宣布降息"])
 
@@ -1310,7 +1310,7 @@ class TestWeather(unittest.TestCase):
         snap = {"warnings": [weather.normalize_alert(raw)]}
         planner = MagicMock(return_value=(None, ny(2026, 11, 25, 20, 30), "可能停电，前一晚准备"))
         chat, st, sched, sent, poll = self._weather_env("America/New_York")
-        with patch("wxbot.scheduler.prompts.generate", return_value="明天上午10点起有大风"):
+        with patch("wxbot.app.scheduler.prompts.generate", return_value="明天上午10点起有大风"):
             t0, t_last = ny(2026, 11, 24, 1, 50), ny(2026, 11, 25, 20, 29)
             for t in [t0 + i * 4 * 3600 for i in range(int((t_last - t0) // (4 * 3600)) + 1)] + [t_last]:
                 self.assertEqual(poll(t, snap, planner), [])  # nothing for the immediate path
@@ -1346,7 +1346,7 @@ class TestWeather(unittest.TestCase):
         poll(sh(2026, 11, 24, 15, 0), snap, planner)
         rows = [r for r in st.list_reminders(chat) if r["kind"] == "weather"]
         self.assertEqual(sorted(r["source_key"].split(":")[0] for r in rows), ["temp_drop", "warning"])
-        with patch("wxbot.scheduler.prompts.generate", return_value="明早降到4度还有霜，多穿点") as gen:
+        with patch("wxbot.app.scheduler.prompts.generate", return_value="明早降到4度还有霜，多穿点") as gen:
             sched.tick_reminders(sh(2026, 11, 25, 6, 30))
         self.assertEqual((sent, gen.call_count), (["明早降到4度还有霜，多穿点"], 1))
         user_text = gen.call_args[0][2]
@@ -1361,7 +1361,7 @@ class TestWeather(unittest.TestCase):
             "description": "预计今天早晨气温下降8℃"})
         planner2 = MagicMock(return_value=(None, sh(2026, 11, 25, 7, 30), "出门前说"))
         poll(sh(2026, 11, 25, 7, 0), {**snap, "warnings": [frost, cold]}, planner2)
-        with patch("wxbot.scheduler.prompts.generate", return_value="") as gen:  # "" = [不回]
+        with patch("wxbot.app.scheduler.prompts.generate", return_value="") as gen:  # "" = [不回]
             sched.tick_reminders(sh(2026, 11, 25, 7, 30))
         self.assertIn("明早降到4度还有霜，多穿点", gen.call_args[0][2])  # what was already said
         self.assertEqual(len(sent), 1)
@@ -1383,7 +1383,7 @@ class TestWeather(unittest.TestCase):
         self.assertIn("明天（12-06 星期日）：10~12°C 多云", weather._describe_event(
             {"kind": "temp_drop", "payload": st.list_reminders(chat)[0]["payload"]["payload"]}, tz_ny,
             ny(2026, 12, 5, 12, 0)))  # the planner, the day before, sees it as 明天
-        with patch("wxbot.scheduler.prompts.generate", return_value="今天最高只有12度") as gen:
+        with patch("wxbot.app.scheduler.prompts.generate", return_value="今天最高只有12度") as gen:
             sched.tick_reminders(ny(2026, 12, 6, 6, 30))
         user_text = gen.call_args[0][2]
         self.assertIn("今天（12-06 星期日）：10~12°C 多云", user_text)
@@ -1437,7 +1437,7 @@ class TestWeather(unittest.TestCase):
         chat, st, sched, sent, poll = self._weather_env(dry_run=True)
         poll(sh(2026, 11, 24, 15, 0), {"warnings": [gale]}, planner)
         self.assertEqual(st.list_reminders(chat), [])  # the real DB is untouched
-        with patch("wxbot.scheduler.prompts.generate", return_value="下午有大风"):
+        with patch("wxbot.app.scheduler.prompts.generate", return_value="下午有大风"):
             sched.tick_reminders(sh(2026, 11, 24, 15, 30))
             sched.tick_reminders(sh(2026, 11, 24, 15, 31))
         self.assertEqual(sent, ["下午有大风"])
@@ -1610,7 +1610,7 @@ class TestMarketAndNews(unittest.TestCase):
 
         with patch("wxbot.features.news.fetch_all_news", return_value=cand), \
              patch("wxbot.features.news.llm.decide_predicates", side_effect=judge), \
-             patch("wxbot.scheduler.prompts.generate", side_effect=lambda cfg_, ins, txt, **kw: txt[:12]):
+             patch("wxbot.app.scheduler.prompts.generate", side_effect=lambda cfg_, ins, txt, **kw: txt[:12]):
             for ev in news.check_news(cfg, st, cfg["chat_profiles"], lambda c: True, now=t0):
                 sched._process_watcher_event(ev, t0)
             self.assertEqual(len(sent), 1)  # the 2nd pick hit the 30 min gap
@@ -1873,7 +1873,7 @@ class TestProactiveShadowMode(unittest.TestCase):
         ev = {"chat": chat, "source": "news", "dedup_key": "news:h1", "dedup_window_hours": 48,
               "payload": {"title": "要闻"}}
         drafts = []
-        with patch("wxbot.scheduler.prompts.generate", side_effect=lambda *a, **kw: drafts.append(1) or "消息"):
+        with patch("wxbot.app.scheduler.prompts.generate", side_effect=lambda *a, **kw: drafts.append(1) or "消息"):
             sched.tick_reminders(t)
             sched._process_watcher_event(ev, t)
             sched._process_watcher_event(ev, t + 3600)  # deduped by the dry_run row: no 2nd draft

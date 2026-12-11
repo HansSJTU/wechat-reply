@@ -8,7 +8,7 @@
 
 A feature registers each slice it has under one id (the weather: attachable and pusher; 高德地图: attachable,
 with the maps' tools and its Configurable in core/schema.py). This module defines the slices and their
-registries and imports no feature: wxbot/bootstrap.py loads them. Who reads a slice reads only that one: the
+registries and imports no feature: wxbot/app/bootstrap.py loads them. Who reads a slice reads only that one: the
 scheduler the pushers, the reply the tool providers, the panel's 插件 page the attachables.
 """
 import copy

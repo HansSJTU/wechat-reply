@@ -297,8 +297,8 @@ class TestWeiboReviewFixes(unittest.TestCase):
                          "https://m.weibo.cn/detail/5369110674541557")
 
     def test_weibo_card_with_inline_tcn_url_describes_only_card_url(self):
-        from wxbot.pipeline import Pipeline
-        from wxbot.understand import understand
+        from wxbot.app.pipeline import Pipeline
+        from wxbot.app.understand import understand
 
         card_ev = {
             "type": "app",

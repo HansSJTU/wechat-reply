@@ -16,15 +16,15 @@ from helpers import isolate_keys, run_ui_js, temp_store
 from ai import keys
 from panel import toml_edit
 from panel.api import config as config_api
-from panel.api import credentials, shared
+from panel.api import credentials, shared, sources
 from panel.api import plugins as plugins_api
-from wxbot import features, sources
+from wxbot import features
+from wxbot.app.pipeline import Pipeline
 from wxbot.core.config import validate_config
 from wxbot.core.paths import ROOT
 from wxbot.features import chat_plugin_cfg, maps
 from wxbot.features.maps import amap, google
 from wxbot.infra import runtime
-from wxbot.pipeline import Pipeline
 
 KEY = "amapSECRETkey0123456789"
 CHAT = "wxid_family"
@@ -417,7 +417,7 @@ class TestBothAndPlaces(unittest.TestCase):
         self.assertEqual(features.attachable("google_maps").descriptor()["settings_page"], "proactive|source:google_maps")
 
     def test_the_scheduler_never_polls_a_map_plugin(self):
-        from wxbot.scheduler import ProactiveScheduler as Scheduler
+        from wxbot.app.scheduler import ProactiveScheduler as Scheduler
         sch = Scheduler.__new__(Scheduler)
         sch.cfg, sch.store, sch.profiles, sch.cap_statuses, sch.is_chat_on = {}, None, {}, ("sent",), lambda c: True
         # a map provider is attachable but no Pusher: the scheduler only ever polls the pushers
@@ -556,7 +556,7 @@ class TestMapsInReplies(unittest.TestCase):
             return "好的"
 
         now = int(time.time())
-        with patch("wxbot.pipeline.prompts.reply", side_effect=fake_reply):
+        with patch("wxbot.app.pipeline.prompts.reply", side_effect=fake_reply):
             for i, chat in enumerate((CHAT, "wxid_other"), 1):
                 pipe.on_message({"chat": chat, "local_id": i, "time": now, "type": "text", "text": f"回外婆家多久 {i}",
                                  "is_group": False, "sender": chat, "sender_name": "甲", "reply": "always", "is_self": False})

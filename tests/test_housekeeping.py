@@ -1,4 +1,4 @@
-"""Unit tests for wxbot/housekeeping.py: launchd log rotation and data/media expiry."""
+"""Unit tests for wxbot/app/housekeeping.py: launchd log rotation and data/media expiry."""
 import os
 import subprocess
 import sys
@@ -7,7 +7,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from wxbot import housekeeping
+from wxbot.app import housekeeping
 from wxbot.core.paths import ROOT
 
 
@@ -19,7 +19,7 @@ class TestRotateLogs(unittest.TestCase):
             for i in (1, 2, 3):  # older generations: .3 must fall off the end
                 with open(f"{p}.{i}", "w") as f:
                     f.write(f"gen{i}\n")
-            code = ("import sys, os; sys.path.insert(0, sys.argv[1]); from wxbot import housekeeping as h\n"
+            code = ("import sys, os; sys.path.insert(0, sys.argv[1]); from wxbot.app import housekeeping as h\n"
                     "print('x' * 2000, flush=True)\n"
                     "assert h.rotate_std_logs(1000, keep=3) == [sys.argv[2]], 'not rotated'\n"
                     "assert h.rotate_std_logs(1000, keep=3) == [], 'rotated twice'\n"

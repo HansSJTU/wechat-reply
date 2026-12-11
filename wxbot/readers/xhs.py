@@ -227,7 +227,7 @@ READER = sites.Reader(
 )
 
 
-# what the 系统设定 pages show of it: its settings, switch and login (wxbot/sources.py lists them)
+# what the 系统设定 pages show of it: its settings, switch and login (panel/api/sources.py lists them)
 CONFIG = schema.register_configurable(schema.Configurable(
     "xhs", "小红书", "读笔记正文；图文笔记连图一起看，视频笔记下载后总结",
     reader=READER,

@@ -21,11 +21,11 @@ from panel.api import plugins as plugins_api
 from panel.api import shared
 from panel.api import skills as skills_api
 from wxbot import features
+from wxbot.app.pipeline import Pipeline
 from wxbot.core import paths
 from wxbot.core.config import validate_config
 from wxbot.core.paths import ROOT
 from wxbot.features import chat_plugin_cfg, skills
-from wxbot.pipeline import Pipeline
 
 CHAT = "wxid_family"
 MD = """---
@@ -549,7 +549,7 @@ class TestSkillsInReplies(SkillCase):
             return "好的"
 
         now = int(time.time())
-        with patch("wxbot.pipeline.prompts.reply", side_effect=fake_reply):
+        with patch("wxbot.app.pipeline.prompts.reply", side_effect=fake_reply):
             for i, chat in enumerate((CHAT, "wxid_other"), 1):
                 pipe.on_message({"chat": chat, "local_id": i, "time": now, "type": "text", "text": f"今晚吃什么 {i}",
                                  "is_group": False, "sender": chat, "sender_name": "甲", "reply": "always", "is_self": False})

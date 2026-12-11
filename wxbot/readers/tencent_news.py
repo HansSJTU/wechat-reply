@@ -200,7 +200,7 @@ READER = sites.Reader(
 )
 
 
-# what the 系统设定 pages show of it: its settings, switch and login (wxbot/sources.py lists them)
+# what the 系统设定 pages show of it: its settings, switch and login (panel/api/sources.py lists them)
 CONFIG = schema.register_configurable(schema.Configurable(
     "tencent", "腾讯新闻", "读腾讯新闻文章、热点专题和视频标题；纯图文章连图一起看，视频不下载",
     reader=READER,

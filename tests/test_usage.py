@@ -15,7 +15,8 @@ from ai import usage
 from panel import server as panel_server
 from panel import usage_stats
 from panel.api import shared
-from wxbot import prompts
+from wxbot.app import prompts
+from wxbot.app.scheduler import ProactiveScheduler
 from wxbot.core.config import chat_llm_cfg
 from wxbot.core.store import Store
 from wxbot.features import links
@@ -23,7 +24,6 @@ from wxbot.features import news as news_plugin
 from wxbot.features import weather as weather_plugin
 from wxbot.features.memory import MemoryManager
 from wxbot.media import videos
-from wxbot.scheduler import ProactiveScheduler
 
 TZ_SH = ZoneInfo("Asia/Shanghai")
 

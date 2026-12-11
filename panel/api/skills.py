@@ -8,7 +8,7 @@ from ai import usage
 from panel import toml_edit
 from panel.api import config as config_api
 from panel.api import shared
-from wxbot import prompts
+from wxbot.app import prompts
 from wxbot.core.config import CONFIG_LOCK, chat_llm_cfg, chat_profile, chat_timezone, is_group_chat, write_local_config
 from wxbot.core.paths import ROOT
 from wxbot.features import skills

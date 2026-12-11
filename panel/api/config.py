@@ -8,8 +8,8 @@ from panel import toml_edit
 from panel.api import chats as chats_api
 from panel.api import models as models_api
 from panel.api import plugins as plugins_api
-from panel.api import shared
-from wxbot import features, sources
+from panel.api import shared, sources
+from wxbot import features
 from wxbot.core import schema
 from wxbot.core.config import CONFIG_LOCK, FLAT_KEYS, _merge, is_group_chat, load_config, write_local_config
 from wxbot.core.paths import ROOT

@@ -263,7 +263,7 @@ def _check_fact_thresholds(val, label):
         schema.check_num(fv, f"{label}.{fk}", lo=0, hi=1)
 
 
-# the tables config itself owns; every other module registers its own (wxbot/bootstrap.py loads them)
+# the tables config itself owns; every other module registers its own (wxbot/app/bootstrap.py loads them)
 F = schema.Field
 schema.register(schema.Section("reply", (
     F("debounce_seconds", "num", lo=0), F("history_hours", "num", lo=0.01), F("max_age_seconds", "num", lo=0),

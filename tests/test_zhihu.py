@@ -8,11 +8,11 @@ from helpers import JPEG_BYTES, isolate_keys
 from test_weblogin import FakeLoginProc, wait_active_done
 
 from ai import keys
+from wxbot.app.understand import understand
 from wxbot.features import links
 from wxbot.infra import net, runtime, weblogin
 from wxbot.readers import web, zhihu
 from wxbot.transport.local.source import Source
-from wxbot.understand import understand
 
 
 def _zhihu_html(entities: dict, title: str = "示例 - 知乎") -> str:

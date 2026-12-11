@@ -7,10 +7,10 @@ import time
 
 from ai import usage
 
-from .core.log import log
-from .core.paths import DATA
-from .infra import net, runtime, textutil
-from .media import emoticons, stt
+from ..core.log import log
+from ..core.paths import DATA
+from ..infra import net, runtime, textutil
+from ..media import emoticons, stt
 
 # Every transcribed voice: final text, steps, optional candidates / meta (shown in the /agent chat view)
 VOICE_STT = os.path.join(DATA, "voice_stt.jsonl")

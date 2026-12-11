@@ -22,17 +22,17 @@ from panel import chat_view
 from panel.api import config as config_api
 from panel.api import shared
 from panel.api import stickers as stickers_api
+from wxbot.app.pipeline import Pipeline
+from wxbot.app.understand import understand
 from wxbot.core import config as wxcfg
 from wxbot.core.paths import ROOT
 from wxbot.core.pb import field, parse
 from wxbot.features import emoji
 from wxbot.media import emoticons
-from wxbot.pipeline import Pipeline
 from wxbot.transport import NotReady
 from wxbot.transport.local import emoticon
 from wxbot.transport.local.sender import NativeSender
 from wxbot.transport.local.source import Source
-from wxbot.understand import understand
 
 PNG_1X1 = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
@@ -266,7 +266,7 @@ class TestPipelineEmojiFlow(unittest.TestCase):
 
             send_text.reset_mock()
             send_emoji.reset_mock()
-            with patch("wxbot.prompts.reply", side_effect=fake_reply):
+            with patch("wxbot.app.prompts.reply", side_effect=fake_reply):
                 pipe._ingest("wxid_on", ev)
                 pipe._respond("wxid_on", [ev])
 
@@ -299,8 +299,8 @@ class TestPipelineEmojiFlow(unittest.TestCase):
         ev = self._ev("g@chatroom", is_group=True, sender="u1", sender_name="小明", type="emoji", reply="mention",
                       emoji={"md5": MD5_PNG, "emoji_type": 1})
         verdict = {"api": "decisions", "to": "group", "kind": "chat", "reply": True, "reason": "life_chat", "p": 0.9, "rule": "chat"}
-        with patch("wxbot.prompts.judge", return_value=verdict) as judge, \
-                patch("wxbot.prompts.reply", return_value="周一综合症犯了"):
+        with patch("wxbot.app.prompts.judge", return_value=verdict) as judge, \
+                patch("wxbot.app.prompts.reply", return_value="周一综合症犯了"):
             pipe._ingest("g@chatroom", ev)
             pipe._respond("g@chatroom", [ev])
         self.assertIn("不想上班", judge.call_args.args[2])
@@ -312,7 +312,7 @@ class TestPipelineEmojiFlow(unittest.TestCase):
         send_text = MagicMock(side_effect=[NotReady("no seed"), {"client_msg_id": 33, "task_id": 3, "detail": "ok"}])
         send_emoji = MagicMock(return_value={"client_msg_id": "em2", "new_msg_id": 888})
         pipe = Pipeline(self._cfg(), st, fake_transport(send_text=send_text, send_emoji=send_emoji))
-        with patch("wxbot.pipeline.notice"):
+        with patch("wxbot.app.pipeline.notice"):
             pipe._deliver("wxid_u", "你好", stickers=[st.get_sticker(MD5_GIF)])
         send_emoji.assert_not_called()
         pipe._flush_pending()

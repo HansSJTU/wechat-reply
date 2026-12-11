@@ -1,5 +1,5 @@
 """L1: one-shot model calls (plain text, a JSON schema, Decisions API predicates) and cleaning their text;
-the chat prompts that build on them are wxbot/prompts.py."""
+the chat prompts that build on them are wxbot/app/prompts.py."""
 import json
 import re
 

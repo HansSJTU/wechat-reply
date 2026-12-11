@@ -14,13 +14,13 @@ from panel import toml_edit
 from panel.api import chats as chats_api
 from panel.api import config as config_api
 from panel.api import shared
+from wxbot.app.main import ConfigReloader
+from wxbot.app.pipeline import Pipeline
+from wxbot.app.scheduler import ProactiveScheduler
 from wxbot.core import config
 from wxbot.core.paths import ROOT
 from wxbot.core.store import CONFIG_APPLIED_KEY, PROFILE_IDS_KEY, Store
 from wxbot.features.memory import MemoryManager
-from wxbot.main import ConfigReloader
-from wxbot.pipeline import Pipeline
-from wxbot.scheduler import ProactiveScheduler
 from wxbot.transport.local.source import Source
 
 with open(os.path.join(ROOT, "config.toml"), encoding="utf-8") as _f:
@@ -310,7 +310,7 @@ class TestStartupConfig(unittest.TestCase):
             base_p = os.path.join(d, "config.toml")
             open(base_p, "w").close()
             r = ConfigReloader(base_p, st, lambda new_cfg: None)
-            with patch("wxbot.main.log") as log:
+            with patch("wxbot.app.main.log") as log:
                 self.assertFalse(r.record_start({"links": {"xhs_images": False}}))
             applied = st.get_state(CONFIG_APPLIED_KEY)
             self.assertFalse(applied["ok"])

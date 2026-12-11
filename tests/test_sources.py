@@ -1,4 +1,4 @@
-"""系统插件 (wxbot/sources.py): per-site switches, cookies in keys.toml, masking, read health, login checks."""
+"""系统插件 (panel/api/sources.py, wxbot/readers/sites.py): per-site switches, cookies in keys.toml, masking, read health, login checks."""
 import json
 import os
 import stat
@@ -9,8 +9,7 @@ from helpers import isolate_keys, run_ui_js, temp_store
 
 from ai import keys
 from panel.api import config as config_api
-from panel.api import credentials, shared
-from wxbot import sources
+from panel.api import credentials, shared, sources
 from wxbot.core.paths import ROOT
 from wxbot.features import links
 from wxbot.infra import net, runtime
@@ -41,13 +40,13 @@ class TestSources(unittest.TestCase):
             return credentials.save_secret(body, root=self.root)
 
     def test_switch_follows_where_a_link_leads(self):
-        self.assertEqual(sources.for_url("https://www.xiaohongshu.com/explore/abc").id, "xhs")
-        self.assertIsNone(sources.for_url("https://t.cn/abc"))  # Sina's general shortener: no source of its own
-        self.assertEqual(sources.for_url("https://b23.tv/abc").id, "bili")  # B站's own
-        self.assertIn("哔哩哔哩", sources.blocked("https://b23.tv/abc", {"links": {"bili": {"enabled": False}}}))
+        self.assertEqual(sites.for_url("https://www.xiaohongshu.com/explore/abc").id, "xhs")
+        self.assertIsNone(sites.for_url("https://t.cn/abc"))  # Sina's general shortener: no source of its own
+        self.assertEqual(sites.for_url("https://b23.tv/abc").id, "bili")  # B站's own
+        self.assertIn("哔哩哔哩", sites.blocked("https://b23.tv/abc", {"links": {"bili": {"enabled": False}}}))
         off = {"links": {"zhihu": {"enabled": False}, "weibo": {"enabled": False}}}
-        self.assertIn("知乎", sources.blocked("https://www.zhihu.com/question/1", off))
-        self.assertEqual(sources.blocked("https://t.cn/abc", off), "")
+        self.assertIn("知乎", sites.blocked("https://www.zhihu.com/question/1", off))
+        self.assertEqual(sites.blocked("https://t.cn/abc", off), "")
         self.assertFalse(sources.get("video").enabled({"video": {"enabled": False}}))
         self.assertFalse(sources.get("finder").enabled({"links": {"finder": {"enabled": False}}}))
         self.assertTrue(sources.get("video").enabled({"links": {"finder": {"enabled": False}}}))
@@ -127,18 +126,18 @@ class TestSources(unittest.TestCase):
     def test_attention_goes_by_the_newest_signal(self):
         zh = sources.get("zhihu")
         att = lambda: sources.descriptor(zh, {}, self.st)["attention"]  # noqa: E731
-        with patch("wxbot.sources.time.time", return_value=100):
+        with patch("panel.api.sources.time.time", return_value=100):
             runtime.record(zh.id, "知乎触发访问限制")
         self.assertTrue(att())                                   # needs a cookie, latest read failed
-        with patch("wxbot.sources.time.time", return_value=200), \
+        with patch("panel.api.sources.time.time", return_value=200), \
              patch.object(zh.auth, "check", return_value={"ok": True, "detail": "已登录"}):
             sources.check(zh, self.st)
         self.assertFalse(att())                                  # a new cookie that logs in clears it
-        with patch("wxbot.sources.time.time", return_value=300), \
+        with patch("panel.api.sources.time.time", return_value=300), \
              patch.object(zh.auth, "check", side_effect=TimeoutError("slow")):
             self.assertIn("TimeoutError", sources.check(zh, self.st)["detail"])
         self.assertTrue(att())
-        with patch("wxbot.sources.time.time", return_value=400):
+        with patch("panel.api.sources.time.time", return_value=400):
             runtime.record(zh.id)
         self.assertFalse(att())                                  # ... and so does a later good read
         self.assertFalse(sources.descriptor(zh, {"links": {"zhihu": {"enabled": False}}}, self.st)["attention"])
@@ -206,7 +205,7 @@ class TestSources(unittest.TestCase):
             self.assertTrue(r.hosts and r.ua)
             self.assertTrue(hasattr(r.mod, "fetch") or hasattr(r.mod, "extract"), r.id)
             for h in (*r.hosts, *r.short_hosts):
-                self.assertIs(sources.reader_for_host(h), r, h)
+                self.assertIs(sites.reader_for_host(h), r, h)
             if r.post:
                 self.assertTrue(r.waits, r.id)
                 for attr in ("needs_image_summary", "summarize_images", "body_length", "SHORT_CAPTION", "media_keys"):
@@ -216,7 +215,7 @@ class TestSources(unittest.TestCase):
                     self.assertNotIn(aid, seen_appids)
                     seen_appids.add(aid)
         # general shortener t.cn routes to weibo's reader (UA, short-link resolve) without belonging to 微博 in for_url
-        self.assertEqual(sources.reader_for_host("t.cn").id, "weibo")
+        self.assertEqual(sites.reader_for_host("t.cn").id, "weibo")
 
     def test_finder_switch_leaves_other_videos_alone(self):
         from wxbot.readers import channels

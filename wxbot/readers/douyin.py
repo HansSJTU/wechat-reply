@@ -224,7 +224,7 @@ READER = sites.Reader(
 )
 
 
-# what the 系统设定 pages show of it: its settings, switch and login (wxbot/sources.py lists them)
+# what the 系统设定 pages show of it: its settings, switch and login (panel/api/sources.py lists them)
 CONFIG = schema.register_configurable(schema.Configurable(
     "douyin", "抖音", "读抖音作品的标题和文案；抖音的反爬常让分享页读不到内容，视频不下载",
     reader=READER))

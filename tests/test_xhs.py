@@ -11,12 +11,12 @@ from fake_http import StreamResponse
 from fake_transport import fake_transport
 from helpers import JPEG_BYTES, MP4_BYTES, temp_store
 
+from wxbot.app.pipeline import Pipeline
+from wxbot.app.understand import understand
 from wxbot.features import links
 from wxbot.infra import net, runtime
 from wxbot.media import videos
-from wxbot.pipeline import Pipeline
 from wxbot.readers import sites, web, xhs
-from wxbot.understand import understand
 
 
 def _xhs_html(state_obj, og_title="示例标题 - rednote", og_desc="", og_video="", og_type="article"):
@@ -422,7 +422,7 @@ class TestXhsPipelineAndChatView(unittest.TestCase):
             "title": "赚钱有多难", "description": "@小陈", "url": vurl,
             "is_group": False, "sender": "wxid_off", "sender_name": "关", "reply": "never", "is_self": False,
         }
-        with patch("wxbot.pipeline.links.describe") as ld:
+        with patch("wxbot.app.pipeline.links.describe") as ld:
             pipe._ingest("wxid_off", ev_off)
             ld.assert_not_called()
 
@@ -448,9 +448,9 @@ class TestXhsPipelineAndChatView(unittest.TestCase):
             "title": "赚钱有多难", "description": "@小陈", "url": vurl,
             "is_group": False, "sender": "wxid_u", "sender_name": "友", "reply": "always", "is_self": False,
         }
-        with patch("wxbot.pipeline.links.describe", side_effect=fake_desc), \
+        with patch("wxbot.app.pipeline.links.describe", side_effect=fake_desc), \
              patch.object(Pipeline, "_describe_channel", fake_channel), \
-             patch("wxbot.pipeline.prompts.reply", side_effect=lambda c, h, **kw: (seen_hist.append(h) or "太真实了")):
+             patch("wxbot.app.pipeline.prompts.reply", side_effect=lambda c, h, **kw: (seen_hist.append(h) or "太真实了")):
             pipe.on_message(ev_on)
             end = time.time() + 3.0
             while not sent and time.time() < end:

@@ -56,7 +56,7 @@ for (const f of process.argv.slice(1)) vm.runInContext(fs.readFileSync(f, "utf8"
         """The panel never loads the local transport's sender (frida): not through anything it imports, nor through
         the modules bootstrap.load_all() registers when it serves."""
         code = ("import sys; sys.modules['frida'] = None; import panel.server, panel.api; "
-                "from wxbot import bootstrap; bootstrap.load_all()")
+                "from wxbot.app import bootstrap; bootstrap.load_all()")
         r = subprocess.run([sys.executable, "-c", code], cwd=os.path.dirname(os.path.dirname(server.UI)),
                            capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr[-1500:])
@@ -363,7 +363,7 @@ class ServeTest(unittest.TestCase):
             sink = MagicMock()
             with patch.object(shared, "DATA", os.path.join(d, "data")), \
                  patch.object(shared, "_STORE", None), patch.object(server.usage, "set_sink", sink), \
-                 patch("wxbot.housekeeping.start"), patch.object(server, "ThreadingHTTPServer") as srv:
+                 patch("wxbot.app.housekeeping.start"), patch.object(server, "ThreadingHTTPServer") as srv:
                 server.serve(0)
                 self.addCleanup(sink.call_args[0][0].__self__.db.close)
                 self.assertTrue(os.path.isfile(db))
@@ -373,7 +373,7 @@ class ServeTest(unittest.TestCase):
 class SourceQrEndpointsTest(unittest.TestCase):
     def setUp(self):
         from ai import keys
-        from wxbot import sources
+        from panel.api import sources
 
         auth_envs = [keys.NAMES[k] for s in sources.all_sources().values() for k in s.auth.keys]
         self.root, self.keys_file = isolate_keys(self, *auth_envs, "OPENAI_API_KEY",
@@ -414,7 +414,7 @@ class SourceQrEndpointsTest(unittest.TestCase):
 
     def test_secret_and_source_check_http_wiring(self):
         from ai import keys
-        from wxbot import sources
+        from panel.api import sources
 
         # QR-only site refuses manual cookie paste via /api/agent/secret
         self.assertEqual(self._post("/api/agent/secret", {"key": "bilibili_cookie", "value": "SESSDATA=x"})[0], 400)
@@ -447,7 +447,7 @@ class SourceQrEndpointsTest(unittest.TestCase):
         from urllib.parse import unquote
 
         from ai import keys
-        from wxbot import sources
+        from panel.api import sources
         from wxbot.readers import bili, weibo
 
         runtime.set_store(self.st)

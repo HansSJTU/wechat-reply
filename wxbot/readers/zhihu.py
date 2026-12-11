@@ -719,7 +719,7 @@ READER = sites.Reader(
 )
 
 
-# what the 系统设定 pages show of it: its settings, switch and login (wxbot/sources.py lists them)
+# what the 系统设定 pages show of it: its settings, switch and login (panel/api/sources.py lists them)
 CONFIG = schema.register_configurable(schema.Configurable(
     "zhihu", "知乎", "读回答、文章、问题和想法；带图的连图一起看，视频只读标题和简介",
     reader=READER,

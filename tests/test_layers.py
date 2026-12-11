@@ -9,13 +9,11 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # ai (model calls, keys, usage) · L0 core · L1 infra · L2 media · L3 readers · L4 features · L5 app · L6 panel.
-# Modules not yet moved into their package are placed by where they are going. A package's entry covers the
-# modules in it, but "wxbot" is only wxbot/__init__.py: a new top-level module must say where it belongs.
+# A package's entry covers the modules in it, but "wxbot" is only wxbot/__init__.py: a module straight under
+# wxbot/ has no layer and fails test_every_module_has_a_layer.
 LAYERS = {
     "ai": -1, "wxbot": 0, "wxbot.core": 0, "wxbot.infra": 1, "wxbot.media": 2, "wxbot.readers": 3, "wxbot.features": 4,
-    "wxbot.sources": 4,
-    "wxbot.main": 5, "wxbot.pipeline": 5, "wxbot.scheduler": 5, "wxbot.understand": 5, "wxbot.prompts": 5,
-    "wxbot.housekeeping": 5, "wxbot.bootstrap": 5,
+    "wxbot.app": 5,
     "wxbot.transport": 2.5,  # beside the stack: uses L0–L2, used from L3 up
     "panel": 6,
 }
@@ -24,12 +22,12 @@ LAYERS = {
 # step that ends it lands.
 ALLOWED = {
     # app assembly: main loads the transport and the bot's parts only for the command it runs
-    "wxbot.main -> wxbot.readers.bili (lazy)", "wxbot.main -> wxbot.core.config (lazy)",
-    "wxbot.main -> wxbot.core.store (lazy)", "wxbot.main -> wxbot.features.files (lazy)",
-    "wxbot.main -> wxbot.housekeeping (lazy)", "wxbot.main -> wxbot.infra.reply_steps (lazy)",
-    "wxbot.main -> wxbot.features.memory (lazy)", "wxbot.main -> wxbot.pipeline (lazy)",
-    "wxbot.main -> wxbot.scheduler (lazy)", "wxbot.main -> wxbot.transport (lazy)",
-    "wxbot.main -> wxbot.transport.agent_wechat (lazy)",
+    "wxbot.app.main -> wxbot.readers.bili (lazy)", "wxbot.app.main -> wxbot.core.config (lazy)",
+    "wxbot.app.main -> wxbot.core.store (lazy)", "wxbot.app.main -> wxbot.features.files (lazy)",
+    "wxbot.app.main -> wxbot.app.housekeeping (lazy)", "wxbot.app.main -> wxbot.infra.reply_steps (lazy)",
+    "wxbot.app.main -> wxbot.features.memory (lazy)", "wxbot.app.main -> wxbot.app.pipeline (lazy)",
+    "wxbot.app.main -> wxbot.app.scheduler (lazy)", "wxbot.app.main -> wxbot.transport (lazy)",
+    "wxbot.app.main -> wxbot.transport.agent_wechat (lazy)",
     # the transport is picked at run time: only the local one loads frida
     "wxbot.transport -> wxbot.transport.agent_wechat.cli (lazy)",
     "wxbot.transport -> wxbot.transport.agent_wechat.client (lazy)",

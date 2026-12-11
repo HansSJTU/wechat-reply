@@ -234,7 +234,7 @@ def check() -> dict:
     return {"ok": True, "detail": "Key 可用"}
 
 
-# what the 系统设定 pages show of it: its settings, switch and login (wxbot/sources.py lists them)
+# what the 系统设定 pages show of it: its settings, switch and login (panel/api/sources.py lists them)
 CONFIG = schema.register_configurable(schema.Configurable(
     "amap", "高德地图", "回复时查国内的地点、周边和路线（开车、公交地铁、步行）；只覆盖中国。",
     section="amap",

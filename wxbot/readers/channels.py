@@ -63,7 +63,7 @@ def describe(download, chat: str, local_id, finder: dict, cfg, on_summary, steps
     return videos._in_background("channels", f"{key}:{prompt_sig}", cfg, on_summary, work, steps)
 
 
-# what the 系统设定 pages show of it: its settings, switch and login (wxbot/sources.py lists them)
+# what the 系统设定 pages show of it: its settings, switch and login (panel/api/sources.py lists them)
 CONFIG = schema.register_configurable(schema.Configurable(
     "finder", "视频号", "聊天里分享的视频号视频：下载后交给「视频理解」总结",
     section="links.finder"))

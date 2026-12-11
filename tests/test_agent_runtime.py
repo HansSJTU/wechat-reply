@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from ai import keys
-from wxbot.main import ConfigReloader
+from wxbot.app.main import ConfigReloader
 from wxbot.transport.agent_wechat.client import token_file
 
 

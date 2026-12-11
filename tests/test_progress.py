@@ -12,11 +12,11 @@ from fake_http import json_response
 from helpers import MP4_BYTES, run_ui_js, temp_store
 
 import ai
-from wxbot import sources
+from panel.api import sources
+from wxbot.app.pipeline import Pipeline
 from wxbot.features import links
 from wxbot.infra import net, runtime
 from wxbot.media import videos
-from wxbot.pipeline import Pipeline
 from wxbot.readers import bili
 
 URL = "https://www.bilibili.com/video/BV12g14zJE4e"

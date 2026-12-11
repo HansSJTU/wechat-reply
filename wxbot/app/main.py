@@ -10,11 +10,12 @@ import time
 
 from ai import usage
 
-from . import __version__, bootstrap
-from .core.config import load_config, local_config_path, validate_config
-from .core.log import log
-from .core.paths import DATA, ROOT
-from .infra import runtime
+from .. import __version__
+from ..core.config import load_config, local_config_path, validate_config
+from ..core.log import log
+from ..core.paths import DATA, ROOT
+from ..infra import runtime
+from . import bootstrap
 
 
 def _last_self_sender() -> str:
@@ -98,7 +99,7 @@ class ConfigReloader:
 
     def record_status(self, *, ok: bool, error: str = ""):
         """For the /agent page: which config the bot runs (by the files' mtimes) and whether the last load worked."""
-        from .core.store import CONFIG_APPLIED_KEY
+        from ..core.store import CONFIG_APPLIED_KEY
         self.store.set_state(CONFIG_APPLIED_KEY, {
             "applied_at": time.time(), "local_mtime": _file_mtime(self.local_path),
             "base_mtime": _file_mtime(self.base_path), "pid": os.getpid(), "ok": ok, "error": error})
@@ -190,14 +191,14 @@ class ConfigReloader:
 
 
 def run(cfg, dry_run, config_path: str = os.path.join(ROOT, "config.toml")):
+    from .. import transport as transport_mod
+    from ..core.config import resolve_chat_profiles
+    from ..core.store import PROFILE_IDS_KEY, SENDER_STATUS_KEY, Store
+    from ..features import files
+    from ..features.memory import MemoryManager
+    from ..readers import bili
     from . import housekeeping
-    from . import transport as transport_mod
-    from .core.config import resolve_chat_profiles
-    from .core.store import PROFILE_IDS_KEY, SENDER_STATUS_KEY, Store
-    from .features import files
-    from .features.memory import MemoryManager
     from .pipeline import Pipeline
-    from .readers import bili
     from .scheduler import ProactiveScheduler
 
     os.makedirs(DATA, mode=0o700, exist_ok=True)
@@ -286,7 +287,7 @@ def run(cfg, dry_run, config_path: str = os.path.join(ROOT, "config.toml")):
     signal.signal(signal.SIGTERM, stop)
     if profiles:
         scheduler.start()
-    from .infra.reply_steps import clear
+    from ..infra.reply_steps import clear
     clear()  # no reply in flight yet: a 正在回复 left by a bot killed mid-reply goes
     if hasattr(wechat, "start_background"):
         wechat.start_background(lambda: live_cfg[0], is_chat_on)
@@ -312,22 +313,22 @@ def run(cfg, dry_run, config_path: str = os.path.join(ROOT, "config.toml")):
 
 
 def send(cfg, to, text, wait):
-    from . import transport
+    from .. import transport
     transport.for_cli(cfg).send_text(to, text, wait)
 
 
 def login(cfg, force_qr):
-    from . import transport
+    from .. import transport
     transport.for_cli(cfg).login(force_qr=force_qr)
 
 
 def transport_cmd(cfg):
     """Print the configured transport, and for agent-wechat its daemon URL (scripts/setup.sh reads this)."""
-    from . import transport
+    from .. import transport
     kind = transport.kind(cfg)
     if kind != "agent-wechat":
         return print(kind)
-    from .transport.agent_wechat import settings
+    from ..transport.agent_wechat import settings
     print(kind, settings(cfg)["url"])
 
 
@@ -339,8 +340,8 @@ def _bind_cli_account(store, cli, kind: str):
 
 
 def send_emoji_cmd(cfg, to, md5):
-    from . import transport
-    from .core.store import Store
+    from .. import transport
+    from ..core.store import Store
 
     cli = transport.for_cli(cfg)
     store = Store(os.path.join(DATA, "bot.db"))
@@ -355,8 +356,8 @@ def send_emoji_cmd(cfg, to, md5):
 
 
 def sync_emoji_cmd(cfg, tag_limit, no_vision):
-    from . import transport
-    from .core.store import Store
+    from .. import transport
+    from ..core.store import Store
 
     os.makedirs(DATA, mode=0o700, exist_ok=True)
     cli = transport.for_cli(cfg)
@@ -400,7 +401,7 @@ def main():
     bootstrap.load_all()
     cfg = load_config(a.config)
     if a.cmd == "chats":
-        from . import transport
+        from .. import transport
         return transport.for_cli(cfg).list_chats(a.query)
     if a.cmd == "login":
         return login(cfg, a.qr)

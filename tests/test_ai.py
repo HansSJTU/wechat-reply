@@ -14,7 +14,7 @@ from ai import registry
 from panel.api import config as config_api
 from panel.api import credentials, shared
 from panel.api import models as models_api
-from wxbot import prompts
+from wxbot.app import prompts
 from wxbot.core.config import chat_llm_cfg, validate_config
 from wxbot.core.paths import ROOT
 from wxbot.infra import llm

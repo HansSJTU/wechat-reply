@@ -257,7 +257,7 @@ scripts/install.sh panel          # 管理面板后台服务（日志：data/pan
 
 - **分层长期记忆（`wxbot/features/memory.py`）**：开启状态的消息实时进入子串检索索引（精准命中 1–2 字中文短词）；空闲或累计到阈值后自动提取情景摘要、更新核心事实、捕捉隐式待办，每日凌晨归档过期事实并按日合并情景日志。
 - **多形态智能提醒（`wxbot/core/lunar.py` · `wxbot/core/cron.py`）**：支持显式设定、聊天隐式捕捉、**公历 / 农历**年度纪念日（内置 1900–2100 历表与提前提醒）、日/周/月重复及 5 位 Cron（按会话时区触发）。触发前自动核对近期聊天记录，办完自动取消、改期自动顺延。
-- **可插拔主动插件（`wxbot/features/`）**：新插件是 `features/` 下的一个模块，继承 `ChatAttachable` 与 `Pusher`（`features/__init__.py`），在模块末尾登记这两个切片，再把模块名加进 `wxbot/bootstrap.py` 的 `BUILTIN`，调度线程与 `/agent` 面板就都能看到它。内置 4 款插件：
+- **可插拔主动插件（`wxbot/features/`）**：新插件是 `features/` 下的一个模块，继承 `ChatAttachable` 与 `Pusher`（`features/__init__.py`），在模块末尾登记这两个切片，再把模块名加进 `wxbot/app/bootstrap.py` 的 `BUILTIN`，调度线程与 `/agent` 面板就都能看到它。内置 4 款插件：
   - **和风天气（`weather`）**：官方气象预警、分钟级临近降雨与次日大幅降温/大风监测；内置**智能择时秘书**，结合群作息时间安排最佳发送时刻（解除自动撤回，临近 90 分钟内的提醒自动合并）。
   - **股市异动（`market`）**：A 股 / 港股 / 美股实时行情（腾讯财经为主、Yahoo 兜底，免 API Key），仅交易时段轮询，支持涨跌幅阶梯与目标价。
   - **重要资讯（`news`）**：华尔街见闻快讯、财联社加红电报及自定义 RSS/关键词，经 Decisions API 高阈值筛选，仅推送重磅突发。
@@ -386,7 +386,8 @@ macOS 官方微信不提供机器人 API，`local` 通道从桌面客户端两�
 
 | 目录 / 文件 | 职责 |
 | :--- | :--- |
-| `monitor.py` · `wxbot/` | 机器人入口与核心管线：收消息 → 多模态理解 → 门控与回复 → 记忆与主动服务 |
+| `monitor.py` · `wxbot/app/` | 机器人入口与核心管线：收消息 → 多模态理解 → 门控与回复 → 记忆与主动服务；`bootstrap.py` 统一加载内置的读取器和功能 |
+| `wxbot/core/` · `infra/` · `media/` · `readers/` | 下面几层：配置、存储、日程计算；联网、通用模型调用、运行状态；语音、图片、视频、文档的理解；各站点的链接读取。上层可以 import 下层，反过来不行（`tests/test_layers.py` 检查） |
 | `wxbot/transport/` | 微信传输层：`agent_wechat/`（默认守护进程）与 `local/`（原生解密、Frida 发送与 `setup/` 工具） |
 | `wxbot/features/` | 按会话挂载的功能：读链接、文件、表情、记忆，主动推送插件（天气、行情、资讯、PATH 通勤）、回复工具（高德地图、Google 地图）和技能（`data/skills/` 里每个技能一个）；分层见 [`docs/architecture-refactor.md`](docs/architecture-refactor.md) |
 | `ai/` | 模型调度层（`responses` / `chat` / `decisions` / `audio` / `gemini`）、密钥读取与用量统计 |

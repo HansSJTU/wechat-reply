@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 from ai import usage
 
-from .. import sources
+from ..core import schema
 from ..core.log import log
 from ..infra import llm, net, reply_steps, runtime
 from ..readers import sites, web
@@ -37,14 +37,14 @@ def find_urls(text) -> list[str]:
 
 def _platform_fetch(url, cfg):
     """A site reader's result for a URL it recognizes, else None (the generic web reader goes on)."""
-    if (r := sources.reader_for_host(urlsplit(url).hostname)) and r.fetcher and r.recognizes(url):
+    if (r := sites.reader_for_host(urlsplit(url).hostname)) and r.fetcher and r.recognizes(url):
         return r.fn("fetcher")(url, cfg)
     return None
 
 
 def extract(url, page) -> dict:
     """A fetched page read by its site's `parser`, else as an ordinary web page."""
-    if (r := sources.reader_for_host(urlsplit(url).hostname)) and r.parser and r.recognizes(url):
+    if (r := sites.reader_for_host(urlsplit(url).hostname)) and r.parser and r.recognizes(url):
         return r.fn("parser")(url, page)
     return web.extract(url, page)
 
@@ -52,7 +52,7 @@ def extract(url, page) -> dict:
 def _wait_seconds(url, s) -> float:
     """How long to wait for someone else's fetch of `url` before fetching it again. Platform readers that
     make several requests in a row (each up to timeout_seconds) get a longer wait."""
-    r = sources.reader_for_host(urlsplit(url).hostname)
+    r = sites.reader_for_host(urlsplit(url).hostname)
     return (r.requests if r else 1) * float(s["timeout_seconds"]) + 5
 
 
@@ -62,20 +62,20 @@ def fetch(url, cfg=None, *, max_wait=None) -> dict:
     s = sites.settings(cfg)
     if not net.readable(url):
         return {"url": url, "error": "不是可以打开的网页链接"}
-    if off := sources.blocked(url, cfg):
+    if off := sites.blocked(url, cfg):
         return {"url": url, "error": off}
     wait = _wait_seconds(url, s)  # someone else is fetching it (a prefetch): use their result, else fetch it again
     mine, hit = _pages.claim(url, float(s["cache_minutes"]) * 60, wait if max_wait is None else min(wait, max_wait),
                              take_over=True)
     if hit is not None:  # read before its site was switched off (a short link: where it landed)
-        off = sources.blocked(hit.get("url") or url, cfg)
+        off = sites.blocked(hit.get("url") or url, cfg)
         return {"url": url, "error": off} if off else _clip(hit, s)
     t = time.monotonic()
     landed = url  # where the link leads: 系统插件 switches and bookkeeping go by it, not by a short link
     try:
-        if (r := sources.reader_for_host(urlsplit(url).hostname)) and r.is_short(url):
+        if (r := sites.reader_for_host(urlsplit(url).hostname)) and r.is_short(url):
             landed = net.resolve_url(url, timeout=float(s["timeout_seconds"]))
-            sources.check_enabled(landed, cfg)
+            sites.check_enabled(landed, cfg)
         target_url = landed
         res = _platform_fetch(target_url, cfg)
         if res is None:
@@ -83,7 +83,7 @@ def fetch(url, cfg=None, *, max_wait=None) -> dict:
             # another redirector (a short link we don't know) may land on a supported platform
             if final != target_url:
                 landed = final
-                sources.check_enabled(final, cfg)
+                sites.check_enabled(final, cfg)
                 res = _platform_fetch(final, cfg)
             if res is None and ctype == "text/plain":
                 res = {"url": final, "title": "", "source": "", "date": "", "description": "", "text": page.strip()}
@@ -104,7 +104,7 @@ def fetch(url, cfg=None, *, max_wait=None) -> dict:
                                                      if res["description"] else ""))
         log(f"links: read {url[:80]} -> {len(res['text'])} chars, {res['title'][:30]!r} "
             f"({time.monotonic() - t:.1f}s)")
-    except sources.Off as e:
+    except sites.Off as e:
         _pages.finish(url, mine)  # not cached: switching the source back on works at once
         return {"url": url, "error": str(e)}
     except Exception as e:
@@ -113,7 +113,7 @@ def fetch(url, cfg=None, *, max_wait=None) -> dict:
     _pages.finish(url, mine, None if res.get("error") else res)
     site_err = next((e for r in sites.readers() if r.after_fetch and res.get(r.id) is not None
                      and (e := r.after_fetch(res))), "")  # e.g. a 哔哩哔哩 cookie that stopped working
-    runtime.record((sources.for_url(landed) or sources.get("web")).id, res.get("error") or site_err, landed)
+    runtime.record((sites.for_url(landed) or schema.configurable("web")).id, res.get("error") or site_err, landed)
     return _clip(res, s)
 
 
@@ -150,11 +150,11 @@ def describe(urls, llm_cfg, cfg, on_summary, *, chat="", local_id=None, allow_vi
     Returns a completion Event when any URL is a media-capable platform share (小红书 / 哔哩哔哩 / 微博 / 知乎 / 今日头条 / 腾讯新闻)
     so the pipeline can wait briefly before replying, else None."""
     s = sites.settings(cfg)
-    urls = [u for u in urls if net.readable(u) and not sources.blocked(u, cfg)][:int(s["max_per_message"])]
+    urls = [u for u in urls if net.readable(u) and not sites.blocked(u, cfg)][:int(s["max_per_message"])]
     if not (s["enabled"] and urls and (s["prefetch"] or s["summary"])):
         return None
     # general shorteners (t.cn) have no source in for_url, so we don't wait on them
-    needs_wait = any((src := sources.for_url(u)) and src.reader and src.reader.waits for u in urls)
+    needs_wait = any((src := sites.for_url(u)) and src.reader and src.reader.waits for u in urls)
     done = threading.Event() if needs_wait else None
     job = sites.Describe(llm_cfg, cfg, chat=chat, local_id=local_id, allow_video=allow_video, steps=steps)
     produced = []  # links that got a 简介

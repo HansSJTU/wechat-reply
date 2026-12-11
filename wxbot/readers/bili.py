@@ -1186,7 +1186,7 @@ READER = sites.Reader(
 )
 
 
-# what the 系统设定 pages show of it: its settings, switch and login (wxbot/sources.py lists them)
+# what the 系统设定 pages show of it: its settings, switch and login (panel/api/sources.py lists them)
 CONFIG = schema.register_configurable(schema.Configurable(
     "bili", "哔哩哔哩", "读视频信息和字幕；没有字幕的短视频下载后总结，长视频从不下载",
     reader=READER,

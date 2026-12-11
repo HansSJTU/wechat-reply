@@ -1,6 +1,6 @@
 """What the site readers (xhs.py, douyin.py, bili.py, weibo.py, zhihu.py, douban.py, toutiao.py, tencent_news.py)
 share above wxbot/infra and wxbot/media: their [links] settings, a post's video 简介, and the Reader / Post
-descriptors sources.py collects. Becomes readers/__init__.py (docs/architecture-refactor.md, step 3)."""
+descriptors panel/api/sources.py lists. Becomes readers/__init__.py (docs/architecture-refactor.md, step 3)."""
 import sys
 import time
 from collections.abc import Callable
@@ -246,13 +246,13 @@ def readers() -> tuple["Reader", ...]:
 
 
 class Reader(NamedTuple):
-    """Self-description of a site reader module, attached to its Source in sources.all_sources(). The module's
+    """Self-description of a site reader module, attached to its Configurable. The module's
     functions are named here and looked up when called (via `mod`, so tests can patch them): `parse_url`
     (optional: which links it reads), `fetcher` (reads a link itself), `parser` (parses a page the generic
     reader fetched)."""
     id: str
     module: str
-    hosts: tuple[str, ...]                            # domains owned by this source (used by sources.for_url)
+    hosts: tuple[str, ...]                            # domains owned by this source (used by for_url)
     ua: str                                           # User-Agent for hosts / short_hosts
     short_hosts: tuple[str, ...] = ()                 # shortener hosts to resolve_url (may be outside `hosts`, e.g. t.cn)
     is_short_url: Callable[[str], bool] | None = None # path-based short-link predicate
@@ -328,3 +328,31 @@ def image_labels(site: str, what: str) -> dict:
             "max_images": {"label": "识图数量上限", "unit": "张", "advanced": True, **on},
             "image_max_bytes": {"label": "单张图片大小上限", "unit": "MB", "scale": 1_000_000, "advanced": True, **on},
             "max_summary_chars": {"label": "识图摘要长度上限", "unit": "字", "advanced": True, "help": schema.ZERO_OFF, **on}}
+
+
+# which reader and which 系统插件 a link belongs to, and whether that one is switched on
+def reader_for_host(host: str | None) -> Reader | None:
+    """The site reader whose `hosts` or `short_hosts` contain `host`, else None."""
+    return next((r for r in readers() if r.matches_host(host)), None)
+
+
+def for_url(url: str) -> schema.Configurable | None:
+    """The source a link belongs to (a general shortener like t.cn is not in any source's `hosts`;
+    features/links.fetch checks again where it leads)."""
+    host = urlsplit(url).hostname
+    return next((s for s in schema.configurables().values() if s.hosts and net.host_in(host, s.hosts)), None)
+
+
+class Off(Exception):
+    """A link whose source is switched off in 系统插件."""
+
+
+def blocked(url: str, cfg) -> str:
+    """The error for a link whose source is switched off, else ""."""
+    s = for_url(url)
+    return f"「{s.name}」链接读取已在「媒体与内容」里关闭" if s and not s.enabled(cfg) else ""
+
+
+def check_enabled(url: str, cfg) -> None:
+    if off := blocked(url, cfg):
+        raise Off(off)

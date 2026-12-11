@@ -6,8 +6,8 @@ from urllib.parse import quote
 import ai
 from ai import keys as ai_keys
 from panel.api import config as config_api
-from panel.api import shared
-from wxbot import features, sources
+from panel.api import shared, sources
+from wxbot import features
 from wxbot.core.config import CONFIG_LOCK, load_config
 from wxbot.core.paths import ROOT
 from wxbot.infra import runtime

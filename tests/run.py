@@ -14,7 +14,7 @@ _DATA = tempfile.TemporaryDirectory(prefix="wxbot-test-data-")
 from wxbot.core import paths  # noqa: E402
 
 paths.DATA = _DATA.name
-from wxbot import bootstrap  # noqa: E402
+from wxbot.app import bootstrap  # noqa: E402
 
 bootstrap.load_all()  # as monitor.py and the panel do: the readers' User-Agents etc.
 

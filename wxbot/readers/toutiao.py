@@ -380,7 +380,7 @@ READER = sites.Reader(
 )
 
 
-# what the 系统设定 pages show of it: its settings, switch and login (wxbot/sources.py lists them)
+# what the 系统设定 pages show of it: its settings, switch and login (panel/api/sources.py lists them)
 CONFIG = schema.register_configurable(schema.Configurable(
     "toutiao", "今日头条", "读头条文章、微头条和视频标题；以图为主的帖子连图一起看，视频不下载",
     reader=READER,

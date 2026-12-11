@@ -22,15 +22,15 @@ from helpers import close_panel_store
 
 from panel.api import config as config_api
 from panel.api import shared
+from wxbot.app.pipeline import Pipeline
+from wxbot.app.understand import format_file, understand
 from wxbot.core import config as cfg_mod
 from wxbot.core.paths import ROOT
 from wxbot.core.store import Store
 from wxbot.features import files
 from wxbot.infra import llm, runtime
 from wxbot.media import docs
-from wxbot.pipeline import Pipeline
 from wxbot.transport.local.source import Source
-from wxbot.understand import format_file, understand
 
 # ---- Minimal in-code document fixture builders (100% offline) ---------------
 
@@ -826,7 +826,7 @@ class TestWeChatFiles(unittest.TestCase):
                  "title": "contract.pdf", "file": dict(finfo), "is_group": False,
                  "sender": chat_on, "sender_name": "甲", "reply": "always", "is_self": False}
         with patch.object(files, "summarize", return_value="服务合同，总价 5 万元，2026 年底交付。"), \
-             patch("wxbot.pipeline.prompts.reply", side_effect=fake_reply):
+             patch("wxbot.app.pipeline.prompts.reply", side_effect=fake_reply):
             pipe.on_message(ev_on)
             end = time.time() + 5.0
             while not sent and time.time() < end:
@@ -875,7 +875,7 @@ class TestWeChatFiles(unittest.TestCase):
         ev_spoof = {"chat": chat_spoof, "local_id": 3, "time": now, "type": "text",
                     "text": "[文件] contract.pdf", "is_group": False,
                     "sender": chat_spoof, "sender_name": "丙", "reply": "always", "is_self": False}
-        with patch("wxbot.pipeline.prompts.reply", side_effect=lambda c, h, **kw: (spoof_tools.append(kw.get("tools")) or "ok")):
+        with patch("wxbot.app.pipeline.prompts.reply", side_effect=lambda c, h, **kw: (spoof_tools.append(kw.get("tools")) or "ok")):
             pipe.on_message(ev_spoof)
             end = time.time() + 3.0
             while not spoof_tools and time.time() < end:

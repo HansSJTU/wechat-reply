@@ -4,7 +4,7 @@ A module states its config table once (`register(Section(...))` at import): the 
 defaults, a `check` for what a type cannot say (a URL that must be local, a rule across two keys), and the
 table a chat may override in its [chat_profiles.<chat>] (`per_chat`). Checks over the whole config (the
 plugins, which validate their own tables) register with `register_check`. Nothing here imports upward:
-wxbot.bootstrap imports the owners, and `validate` refuses to run before it has (a check that quietly
+wxbot.app.bootstrap imports the owners, and `validate` refuses to run before it has (a check that quietly
 skipped half the config would be worse than none).
 """
 import math
@@ -103,7 +103,7 @@ def register_configurable(c: Configurable) -> Configurable:
 
 
 def configurables() -> dict[str, Configurable]:
-    """Every registered Configurable by id, in registration order (wxbot/sources.py orders them for the panel)."""
+    """Every registered Configurable by id, in registration order (panel/api/sources.py orders them for the panel)."""
     require_loaded()
     return dict(_CONFIGURABLES)
 
@@ -129,14 +129,14 @@ def register_check(check: Callable[[dict], None]) -> None:
 
 
 def mark_loaded() -> None:
-    """Every owner has registered (wxbot.bootstrap.load_all)."""
+    """Every owner has registered (wxbot.app.bootstrap.load_all)."""
     global _loaded
     _loaded = True
 
 
 def require_loaded() -> None:
     if not _loaded:
-        raise RuntimeError("registries not loaded: call wxbot.bootstrap.load_all()")
+        raise RuntimeError("registries not loaded: call wxbot.app.bootstrap.load_all()")
 
 
 def defaults(path: str) -> dict:

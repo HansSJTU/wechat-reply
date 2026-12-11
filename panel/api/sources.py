@@ -1,20 +1,16 @@
-"""System plugins (系统插件) as the /agent panel and link reading see them: every Configurable the modules declared
-(core/schema.py) — the content sources shared links and videos are read from (公众号, 小红书, 抖音, 哔哩哔哩, 微博,
-知乎, 豆瓣, 今日头条, 腾讯新闻, 视频号), what they share (视频理解, 链接解析), files and the map providers — in the
-panel's order, with their health, login checks and credentials. Each module declares its own: this one only
-lists them, so it imports none of them (wxbot/bootstrap.py does). Login sessions live in `secrets/keys.toml`,
-which the bot re-reads when it changes.
+"""The 系统插件 as the /agent panel shows them: every Configurable the modules declared (wxbot/core/schema.py) —
+the content sources shared links and videos are read from (公众号, 小红书, 抖音, 哔哩哔哩, 微博, 知乎, 豆瓣, 今日头条,
+腾讯新闻, 视频号), what they share (视频理解, 链接解析), files and the map providers — in the panel's order, with
+their health, login checks and credentials. Each module declares its own: this one only lists them. Which
+source a link belongs to and whether it is switched on is the bot's business (wxbot/readers/sites.py).
 """
 import re
 import time
-from urllib.parse import urlsplit
 
 from ai import keys
-
-from .core import schema
-from .core.schema import Configurable
-from .infra import net, runtime
-from .readers import sites
+from wxbot.core import schema
+from wxbot.core.schema import Configurable
+from wxbot.infra import runtime
 
 CHECK_KEY = "source_check:"     # + id: the last login check from the panel {ok, detail, at}
 # the panel's order; one not listed comes after these
@@ -38,33 +34,6 @@ def setting_keys(src: Configurable, cfg) -> list[str]:
     tbl = src.table(cfg)
     own = [k for k in src.keys if k in tbl] if src.keys else [k for k, v in tbl.items() if not isinstance(v, dict)]
     return [src.switch, *(k for k in own if k != src.switch)]
-
-
-def reader_for_host(host: str | None) -> sites.Reader | None:
-    """The site reader whose `hosts` or `short_hosts` contain `host`, else None."""
-    return next((r for r in sites.readers() if r.matches_host(host)), None)
-
-
-def for_url(url: str) -> Configurable | None:
-    """The source a link belongs to (a general shortener like t.cn is not in any source's `hosts`;
-    links.fetch checks again where it leads)."""
-    host = urlsplit(url).hostname
-    return next((s for s in all_sources().values() if s.hosts and net.host_in(host, s.hosts)), None)
-
-
-class Off(Exception):
-    """A link whose source is switched off in 系统插件."""
-
-
-def blocked(url: str, cfg) -> str:
-    """The error for a link whose source is switched off, else ""."""
-    s = for_url(url)
-    return f"「{s.name}」链接读取已在「媒体与内容」里关闭" if s and not s.enabled(cfg) else ""
-
-
-def check_enabled(url: str, cfg) -> None:
-    if off := blocked(url, cfg):
-        raise Off(off)
 
 
 def check(src: Configurable, store) -> dict:

@@ -6,10 +6,10 @@ from unittest.mock import patch
 from fake_http import StreamResponse
 from helpers import temp_store
 
+from wxbot.app.understand import understand
 from wxbot.features import links
 from wxbot.infra import markup, net
 from wxbot.readers import sites, web, zhihu
-from wxbot.understand import understand
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 

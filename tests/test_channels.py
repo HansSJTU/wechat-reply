@@ -16,16 +16,16 @@ from fake_transport import fake_transport
 from helpers import MP4_BYTES, temp_store
 
 from ai.registry import ROLES
+from wxbot.app.pipeline import Pipeline
+from wxbot.app.understand import understand
 from wxbot.core.store import Store
 from wxbot.infra import runtime
 from wxbot.media import videos
-from wxbot.pipeline import Pipeline
 from wxbot.readers import channels
 from wxbot.transport import NotReady, Refused
 from wxbot.transport.local import channels_cdn
 from wxbot.transport.local.sender import NativeSender
 from wxbot.transport.local.source import Source
-from wxbot.understand import understand
 
 VIDEO_XML = """<?xml version="1.0"?>
 <msg>
@@ -605,7 +605,7 @@ class TestPipelineChannels(unittest.TestCase):
                 ev_off = {"chat": "wxid_off", "local_id": 1, "time": now, "type": "app", "app_type": 51,
                           "finder": finder, "is_group": False, "sender": "wxid_off", "sender_name": "关",
                           "reply": "never", "is_self": False}
-                with patch("wxbot.pipeline.channels.describe") as desc_mock:
+                with patch("wxbot.app.pipeline.channels.describe") as desc_mock:
                     pipe._ingest("wxid_off", ev_off)
                     desc_mock.assert_not_called()
 
@@ -613,7 +613,7 @@ class TestPipelineChannels(unittest.TestCase):
                 ev_grp = {"chat": "g@chatroom", "local_id": 2, "time": now, "type": "app", "app_type": 51,
                           "finder": finder, "is_group": True, "sender": "u1", "sender_name": "甲",
                           "reply": "mention", "is_self": False}
-                with patch("wxbot.pipeline.channels.describe", return_value=threading.Event()):
+                with patch("wxbot.app.pipeline.channels.describe", return_value=threading.Event()):
                     pipe._ingest("g@chatroom", ev_grp)
                 self.assertFalse(pipe._eligible(ev_grp))
 
@@ -631,8 +631,8 @@ class TestPipelineChannels(unittest.TestCase):
                 ev_on = {"chat": "wxid_on", "local_id": 3, "time": now, "type": "app", "app_type": 51,
                          "finder": finder, "is_group": False, "sender": "wxid_on", "sender_name": "友",
                          "reply": "always", "is_self": False}
-                with patch("wxbot.pipeline.channels.describe", side_effect=fake_describe), \
-                     patch("wxbot.pipeline.prompts.reply", side_effect=lambda c, h, **kw: (seen_hist.append(h) or "收到，确实别用了")):
+                with patch("wxbot.app.pipeline.channels.describe", side_effect=fake_describe), \
+                     patch("wxbot.app.pipeline.prompts.reply", side_effect=lambda c, h, **kw: (seen_hist.append(h) or "收到，确实别用了")):
                     pipe.on_message(ev_on)
                     end = time.time() + 3.0
                     while not sent and time.time() < end:
@@ -837,7 +837,7 @@ class TestUserChatVideos(unittest.TestCase):
                 # 关闭 chat: never triggers describe_video
                 ev_off = {"chat": "wxid_off", "local_id": 1, "time": now, "type": "video", "video": video,
                           "is_group": False, "sender": "wxid_off", "sender_name": "关", "reply": "never", "is_self": False}
-                with patch("wxbot.pipeline.videos.describe_video") as dv:
+                with patch("wxbot.app.pipeline.videos.describe_video") as dv:
                     pipe._ingest("wxid_off", ev_off)
                     dv.assert_not_called()
 
@@ -854,8 +854,8 @@ class TestUserChatVideos(unittest.TestCase):
                 seen_hist = []
                 ev_on = {"chat": "wxid_u", "local_id": 2, "time": now, "type": "video", "video": video,
                          "is_group": False, "sender": "wxid_u", "sender_name": "友", "reply": "always", "is_self": False}
-                with patch("wxbot.pipeline.videos.describe_video", side_effect=fake_dv), \
-                     patch("wxbot.pipeline.prompts.reply", side_effect=lambda c, h, **kw: (seen_hist.append(h) or "好可爱的小猫")):
+                with patch("wxbot.app.pipeline.videos.describe_video", side_effect=fake_dv), \
+                     patch("wxbot.app.pipeline.prompts.reply", side_effect=lambda c, h, **kw: (seen_hist.append(h) or "好可爱的小猫")):
                     pipe.on_message(ev_on)
                     end = time.time() + 3.0
                     while not sent and time.time() < end:
@@ -868,10 +868,10 @@ class TestUserChatVideos(unittest.TestCase):
                 ev_grp = {"chat": "g@chatroom", "local_id": 3, "time": now, "type": "video", "video": video,
                           "is_group": True, "sender": "u1", "sender_name": "张三", "reply": "mention", "is_self": False}
                 verdict = {"api": "decisions", "to": "group", "kind": "share", "rule": "share", "reply": True, "reason": "share"}
-                with patch("wxbot.pipeline.videos.describe_video", side_effect=fake_dv), \
-                     patch("wxbot.pipeline.prompts.judge", side_effect=lambda l, g, tr, *a, **kw: (judged.append(tr) or verdict)), \
+                with patch("wxbot.app.pipeline.videos.describe_video", side_effect=fake_dv), \
+                     patch("wxbot.app.pipeline.prompts.judge", side_effect=lambda l, g, tr, *a, **kw: (judged.append(tr) or verdict)), \
                      patch.object(pipe, "_record"), \
-                     patch("wxbot.pipeline.prompts.reply", return_value="小猫睡得真香"):
+                     patch("wxbot.app.pipeline.prompts.reply", return_value="小猫睡得真香"):
                     pipe.on_message(ev_grp)
                     end = time.time() + 3.0
                     while len(sent) < 2 and time.time() < end:
@@ -888,8 +888,8 @@ class TestUserChatVideos(unittest.TestCase):
 
                 ev_fail = {"chat": "g2@chatroom", "local_id": 4, "time": now, "type": "video", "video": video,
                            "is_group": True, "sender": "u1", "sender_name": "甲", "reply": "mention", "is_self": False}
-                with patch("wxbot.pipeline.videos.describe_video", side_effect=fake_fail), \
-                     patch("wxbot.pipeline.prompts.judge") as jm:
+                with patch("wxbot.app.pipeline.videos.describe_video", side_effect=fake_fail), \
+                     patch("wxbot.app.pipeline.prompts.judge") as jm:
                     pipe._ingest("g2@chatroom", ev_fail)
                     pipe._respond("g2@chatroom", [ev_fail])
                     jm.assert_not_called()

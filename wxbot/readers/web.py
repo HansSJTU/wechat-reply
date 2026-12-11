@@ -124,7 +124,7 @@ def extract(url, page) -> dict:
     return res
 
 
-# what the 系统设定 pages show of it: its settings, switch and login (wxbot/sources.py lists them)
+# what the 系统设定 pages show of it: its settings, switch and login (panel/api/sources.py lists them)
 WEB_CONFIG = schema.register_configurable(schema.Configurable(
     "web", "链接解析", "聊天里分享的所有链接都经过这里；关掉就一个都不读",
     section="links",

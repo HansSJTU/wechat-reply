@@ -371,7 +371,7 @@ schema.register(schema.Section("video", (
 schema.register_check(_channels_left)
 
 
-# what the 系统设定 pages show of it: its settings, switch and login (wxbot/sources.py lists them)
+# what the 系统设定 pages show of it: its settings, switch and login (panel/api/sources.py lists them)
 CONFIG = schema.register_configurable(schema.Configurable(
     "video", "视频理解", "所有视频总结都在这里：视频号、聊天视频、小红书 / 微博 / B站视频；关掉就都不总结。"
                        "用哪个模型在「模型与密钥」里选",

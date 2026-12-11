@@ -1,5 +1,5 @@
 """What the map providers (amap.py: 高德, google.py: Google 地图) share: the error the model sees, coordinates,
-units. A provider module has ID (its system plugin in wxbot/sources.py), LABEL, KEY (secrets/keys.toml), SECTION
+units. A provider module has ID (its 系统插件 in panel/api/sources.py), LABEL, KEY (secrets/keys.toml), SECTION
 (its config table), available(cfg), search(), route() and check()."""
 import math
 import re

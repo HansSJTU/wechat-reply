@@ -159,7 +159,7 @@ def _public(host) -> bool:
     return bool(infos)
 
 
-_ua_lookup: Callable[[str | None], str | None] | None = None  # set once by wxbot.bootstrap.load_all()
+_ua_lookup: Callable[[str | None], str | None] | None = None  # set once by wxbot.app.bootstrap.load_all()
 
 
 def set_ua_lookup(lookup: Callable[[str | None], str | None]) -> None:
@@ -173,7 +173,7 @@ def _ua_for_host(host: str | None) -> str:
     WeChat's own for everything else. The readers' table must be loaded: a request made before
     bootstrap.load_all() would quietly go out with the wrong UA."""
     if _ua_lookup is None:
-        raise RuntimeError("registries not loaded: call wxbot.bootstrap.load_all()")
+        raise RuntimeError("registries not loaded: call wxbot.app.bootstrap.load_all()")
     return _ua_lookup(host) or UA
 
 

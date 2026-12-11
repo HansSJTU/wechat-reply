@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from ai import usage  # noqa: E402
 from panel import api, chat_view  # noqa: E402
 from panel.api import shared  # noqa: E402
-from wxbot import bootstrap, housekeeping  # noqa: E402
+from wxbot.app import bootstrap, housekeeping  # noqa: E402
 from wxbot.core.config import load_config  # noqa: E402
 from wxbot.core.paths import DATA  # noqa: E402
 

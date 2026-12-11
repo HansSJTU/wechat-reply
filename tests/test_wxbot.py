@@ -16,10 +16,10 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from fake_http import json_response
 from fake_transport import fake_transport
 
-from wxbot import prompts
+from wxbot.app import prompts
+from wxbot.app.pipeline import Pipeline
 from wxbot.core.store import Store
 from wxbot.infra import llm
-from wxbot.pipeline import Pipeline
 from wxbot.transport.local import wxcrypto
 from wxbot.transport.local.sender import NativeSender, _image_complete
 from wxbot.transport.local.source import Source
@@ -249,7 +249,7 @@ class TestLLM(unittest.TestCase):
             seen.update(instructions=instructions, hot=questions["hot_topic"]["instructions"])
             return {"to": {"choice": "group"}, "kind": {"choice": "chat"}, **{k: {"p": 0.0} for k in prompts.FACTS}}
         gcfg = {"judge_prompt": "聊{topics}时插话", "names": ["助手"], "topics": "足球、篮球"}
-        with patch("wxbot.prompts.ai.decide", side_effect=decide):
+        with patch("wxbot.app.prompts.ai.decide", side_effect=decide):
             prompts.judge({}, gcfg, "transcript")
             self.assertIn("聊足球、篮球时插话", seen["instructions"])
             self.assertIn("足球、篮球", seen["hot"])
@@ -303,7 +303,7 @@ class TestPipeline(unittest.TestCase):
                 st.add(chat, "user", "甲：包了饺子", at=t0, local_id=1, type="text")
                 st.add(chat, "user", "乙：点赞", at=t0 + 60, local_id=2, type="text")
                 seen = []
-                with patch("wxbot.pipeline.prompts.summarize", side_effect=lambda l, s, tr, m, tz: seen.append(tr) or "1. 饺子"):
+                with patch("wxbot.app.pipeline.prompts.summarize", side_effect=lambda l, s, tr, m, tz: seen.append(tr) or "1. 饺子"):
                     pipe._summarize(chat, t0 + 120)
                 self.assertTrue(sent[-1][1].startswith("【聊天总结】00:39–00:40，"), sent[-1][1])
                 self.assertIn("[00:39] 甲：包了饺子", seen[0])
@@ -341,7 +341,7 @@ class TestPipeline(unittest.TestCase):
                 ev_q = {"chat": chat2, "local_id": 11, "time": now, "type": "text", "text": "今天天气",
                         "is_group": False, "sender": chat2, "sender_name": "友", "reply": "never", "is_self": False}
                 seen_hist = []
-                with patch("wxbot.pipeline.prompts.reply", side_effect=lambda c, h, **kw: (seen_hist.append(h) or "晴")):
+                with patch("wxbot.app.pipeline.prompts.reply", side_effect=lambda c, h, **kw: (seen_hist.append(h) or "晴")):
                     pipe.on_message(ev_on)
                     pipe.on_message(ev_q)
                     end = time.time() + 3.0
@@ -369,7 +369,7 @@ class TestPipeline(unittest.TestCase):
                       "is_group": True, "sender": "wxid_aunt", "sender_name": "王芳（小姨）", "reply": "mention",
                       "is_self": False, "mentions_me": True, "at_others": False}
                 seen = []
-                with patch("wxbot.pipeline.prompts.reply", side_effect=lambda c, h, **kw: (seen.append((h, kw)) or "不下")):
+                with patch("wxbot.app.pipeline.prompts.reply", side_effect=lambda c, h, **kw: (seen.append((h, kw)) or "不下")):
                     pipe.on_message(ev)
                     end = time.time() + 3.0
                     while not sent and time.time() < end:
@@ -399,7 +399,7 @@ class TestPipeline(unittest.TestCase):
                             "is_self": False, **kw}
 
                 ask = ev("u1", "@小助 去外婆家多久", t=now - 20, mentions_me=True, at_others=False)
-                with patch("wxbot.pipeline.prompts.reply", return_value="你从哪儿出发？"):
+                with patch("wxbot.app.pipeline.prompts.reply", return_value="你从哪儿出发？"):
                     pipe.on_message(ask)
                     end = time.time() + 3.0
                     while not sent and time.time() < end:
@@ -438,8 +438,8 @@ class TestPipeline(unittest.TestCase):
 
     def test_off_voice_spots_command_only_with_stt_offline(self):
         """关闭: no STT by default; with [stt] offline (and the HTTP service) the local service hears it, to catch 开启."""
+        from wxbot.app.understand import spot_offline
         from wxbot.media import stt
-        from wxbot.understand import spot_offline
         with tempfile.TemporaryDirectory() as d:
             st = Store(os.path.join(d, "bot.db"))
             try:
@@ -479,7 +479,7 @@ class TestPipeline(unittest.TestCase):
     def test_understand_records_voice_stt_and_passes_terms(self):
         import json
 
-        from wxbot import understand as und
+        from wxbot.app import understand as und
         from wxbot.media import stt
         with tempfile.TemporaryDirectory() as d:
             stt_p, live_p = os.path.join(d, "voice_stt.jsonl"), os.path.join(d, "voice_stt_live.json")
@@ -538,18 +538,18 @@ class TestPipeline(unittest.TestCase):
                       "_row_id": 99, "is_group": True}
                 # A share triggered by the "topic" rule (e.g. stock screenshot) must NOT be blocked by share_cooldown
                 verdict = {"api": "decisions", "to": "group", "kind": "share", "rule": "topic", "reply": True, "reason": "hot_topic"}
-                with patch("wxbot.pipeline.prompts.judge", return_value=verdict), \
+                with patch("wxbot.app.pipeline.prompts.judge", return_value=verdict), \
                      patch.object(pipe, "_record"):
                     self.assertIsNotNone(pipe._judge(chat, [ev], [], now))
                 # Whereas a share triggered by the "share" rule IS blocked by share_cooldown
                 verdict_share = {"api": "decisions", "to": "group", "kind": "share", "rule": "share", "reply": True, "reason": "share"}
-                with patch("wxbot.pipeline.prompts.judge", return_value=verdict_share), \
+                with patch("wxbot.app.pipeline.prompts.judge", return_value=verdict_share), \
                      patch.object(pipe, "_record"):
                     self.assertIsNone(pipe._judge(chat, [ev], [], now))
                 # The bot way (a message aimed at the bot) skips the cooldowns, whatever the kind
                 verdict_bot = {"api": "decisions", "to": "bot", "kind": "share", "rule": "bot", "reply": True, "reason": "b"}
                 pipe.cfg["group"]["cooldown_minutes"] = 30
-                with patch("wxbot.pipeline.prompts.judge", return_value=verdict_bot), \
+                with patch("wxbot.app.pipeline.prompts.judge", return_value=verdict_bot), \
                      patch.object(pipe, "_record"):
                     self.assertIsNotNone(pipe._judge(chat, [ev], [], now))
             finally:

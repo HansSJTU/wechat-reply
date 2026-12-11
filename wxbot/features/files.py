@@ -650,7 +650,7 @@ schema.register(schema.Section("files", (
     defaults=DEFAULTS))
 
 
-# what the 系统设定 pages show of it: its settings, switch and login (wxbot/sources.py lists them)
+# what the 系统设定 pages show of it: its settings, switch and login (panel/api/sources.py lists them)
 CONFIG = schema.register_configurable(schema.Configurable(
     "files", "文件", "读取聊天里收到的 PDF、Word、PPT、Excel 和纯文本文件，写简介并支持按需查正文",
     section="files",

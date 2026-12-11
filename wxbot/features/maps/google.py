@@ -282,7 +282,7 @@ def check() -> dict:
     return {"ok": True, "detail": "Key 可用（地点和路线两项 API 都通）"}
 
 
-# what the 系统设定 pages show of it: its settings, switch and login (wxbot/sources.py lists them)
+# what the 系统设定 pages show of it: its settings, switch and login (panel/api/sources.py lists them)
 CONFIG = schema.register_configurable(schema.Configurable(
     "google_maps", "Google 地图", "回复时查国外的地点、周边和路线（开车、公共交通、步行）；国内数据差。"
                                   "国内网络连不上 Google，机器人这台电脑要开代理。",

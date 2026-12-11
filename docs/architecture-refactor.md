@@ -616,3 +616,25 @@ wxbot/
 
 581 个测试全过（新增 9 个）。上线步骤不变；`uv run scripts/convert_config_tables.py` 这一步现在由 `setup.sh` 自动做，手动运行也没问题。
 
+
+### 第 8 步：`app/` 收尾，`sources.py` 拆开
+
+**做了什么**
+
+- `git mv`：`bootstrap`、`main`、`pipeline`、`scheduler`、`understand`、`prompts`、`housekeeping` → `wxbot/app/`，新增 `app/__init__.py`，说明这 7 个模块各管什么。`wxbot/` 下面现在只剩 `__init__.py`（版本号）和 7 个子包：`core`、`infra`、`media`、`readers`、`features`、`app`、`transport`。
+- `sources.py` 拆成两半，因为它的两半给不同的人用：
+  - **链接归谁、开没开**（`reader_for_host`、`for_url`、`blocked`、`check_enabled`、`Off`）→ `readers/sites.py`（L3）。这是 bot 读链接时用的，`features/links` 和 `bootstrap` 的 UA 表都调它；放在 L3 正合适，因为它只看 `schema` 里登记的 `Configurable` 和 `sites.readers()`。
+  - **面板怎么展示系统插件**（`ORDER`、`all_sources`、`descriptor`、健康和登录检测、密钥脱敏）→ `panel/api/sources.py`（L6）。它没有路由，跟 `shared.py` 一样不进 `api.MODULES`。
+  - `features/links` 里的 `sources.get("web")` 改成 `schema.configurable("web")`。
+- 分层测试：`LAYERS` 里的 7 条模块级条目合成一条 `"wxbot.app": 5`，`"wxbot.sources": 4` 删掉。`wxbot/` 下再新加平铺的模块，`test_every_module_has_a_layer` 会失败。
+- 各处注释、文档字符串、`config.toml` 注释、README、测试里写在字符串中的 import（子进程代码）都改成新路径。README 的仓库结构表把 `wxbot/` 一行拆成 `wxbot/app/` 和下面几层。
+
+**和设计不一样的地方**
+
+- 设计（2.1、2.3）把 `sources.py` 只看成「给面板用的视图」，实际上 `features/links` 每读一个链接都要用它判断链接归哪个站点、站点开没开，所以拆成两半，而不是整个搬进面板。
+
+**结果**
+
+- 依赖图没有环；函数内 import 仍只有 `app/main.py` 按命令组装和 transport 按模式选实现，分层测试的白名单只是改了模块名。
+- 581 个测试全过。`monitor.py --version`、`monitor.py transport`、`panel/server.py --help` 都正常。
+- 上线步骤和第 7 步相同，这一步不改配置、不改数据。

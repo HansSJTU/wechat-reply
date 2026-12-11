@@ -11,8 +11,7 @@ from ai import decisions as ai_decisions
 from ai import keys as ai_keys
 from ai import registry as ai_registry
 from ai import usage
-from panel.api import shared
-from wxbot import sources
+from panel.api import shared, sources
 from wxbot.core.config import (chat_emoji_cfg, chat_group_cfg, chat_llm_cfg, chat_memory_enabled, chat_models_cfg,
                                chat_proactive_enabled)
 from wxbot.core.paths import DATA
