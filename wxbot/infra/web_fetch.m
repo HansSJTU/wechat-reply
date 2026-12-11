@@ -4,7 +4,8 @@
 // no window, no focus steal, no media autoplay) and captures the matching JSON API response
 // (`--api-match`) issued by the page's own frontend scripts, emitting one JSON line on stdout.
 // An HTTP 2xx response whose body contains `--body-match` (when given) ends the load at once; any other
-// one is held for a few seconds in case the page retries, and emitted if nothing better follows.
+// one (a refusal too: HTTP 4xx / 5xx, JSON or not) is held for a few seconds in case the page retries, and
+// emitted if nothing better follows.
 // With `--render-data` instead of `--api-match`: the page's <script id="RENDER_DATA">, once it is there.
 // Optional session cookies can be passed via the `WEBFETCH_COOKIES` environment variable (scoped to
 // `--cookie-domain`) so credentials never appear in process argv.
@@ -161,10 +162,8 @@ static void emitJSON(NSDictionary *payload) {
         @"(function(){"
         @"  const NEEDLE = %@;"
         @"  function report(u, st, txt) {"
-        @"    if (!txt) return;"
-        @"    const s = String(txt).trimStart();"
-        @"    if (!s.startsWith('{')) return;"
-        @"    try { window.webkit.messageHandlers.captured.postMessage({url: String(u || ''), http_status: Number(st || 0), body: String(txt)}); } catch(e) {}"
+        @"    if (!(st >= 400) && !String(txt || '').trimStart().startsWith('{')) return;"
+        @"    try { window.webkit.messageHandlers.captured.postMessage({url: String(u || ''), http_status: Number(st || 0), body: String(txt || '')}); } catch(e) {}"
         @"  }"
         @"  const origFetch = window.fetch;"
         @"  if (origFetch) {"
@@ -310,7 +309,6 @@ static void emitJSON(NSDictionary *payload) {
     if (![message.body isKindOfClass:[NSDictionary class]]) return;
     NSDictionary *d = message.body;
     NSString *body = [d[@"body"] isKindOfClass:[NSString class]] ? d[@"body"] : @"";
-    if (body.length == 0) return;
     NSString *url = [d[@"url"] isKindOfClass:[NSString class]] ? d[@"url"] : @"";
     NSNumber *st = [d[@"http_status"] isKindOfClass:[NSNumber class]] ? d[@"http_status"] : @0;
     NSDictionary *payload = @{@"status": @"ok", @"url": url, @"http_status": st, @"body": body};

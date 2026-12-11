@@ -612,8 +612,9 @@ class TestWebFetchHelper(unittest.TestCase):
         url = "https://www.iesdouyin.com/share/video/7300000000000000008/"
         wk_ok = {"status": "ok", "http_status": 200, "body": json.dumps(_detail_video_payload("7300000000000000008"))}
         with patch.object(net, "request_text", return_value=(url, 200, "text/html", ARGUS_HTML)), \
-             patch.object(webfetch, "fetch_api_json", side_effect=[{"status": "timeout"}, wk_ok, wk_ok]) as wf:
-            # a guest read first; the login only when that gave nothing
+             patch.object(webfetch, "fetch_api_json", side_effect=[
+                 {"status": "ok", "http_status": 403, "body": "Forbidden"}, wk_ok, wk_ok]) as wf:
+            # a guest read first; the login only when that was refused
             douyin.fetch("https://www.douyin.com/video/7300000000000000008")
             sent = [(c.kwargs["cookie_header"], c.kwargs["cookie_domain"]) for c in wf.call_args_list]
             self.assertEqual(sent, [("", ""), ("sessionid=sid_123; ttwid=tw_456", "douyin.com")])

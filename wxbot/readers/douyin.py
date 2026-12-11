@@ -490,7 +490,8 @@ def _webkit_fetch(info: dict, url: str, timeout: float, cookie: str = "") -> dic
                 return None
         if filter_reason:
             raise runtime.Gone(f"抖音作品不存在或无法查看（{filter_reason}）")
-    log(f"douyin: webkit fallback for {info['id']} returned {status}: {out.get('detail') or ''}")
+    said = f"HTTP {out.get('http_status')}" if status == "ok" else out.get("detail") or ""  # e.g. 403: refused
+    log(f"douyin: webkit {'login' if cookie else 'guest'} read of {info['id']} returned {status}: {said}")
     return None
 
 

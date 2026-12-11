@@ -93,7 +93,7 @@ def fetch_api_json(url: str, *, api_match: str, allow_hosts: tuple[str, ...], ti
                    body_match: str = "", cookie_header: str = "", cookie_domain: str = "") -> dict:
     """Load `url` in an ephemeral offscreen WKWebView and return the helper's status payload for its API answer
     (`{status: 'ok', url, http_status, body}` or `{status: 'timeout' | 'error', ...}`). An HTTP 2xx answer whose
-    body has `body_match` ends the load at once; any other one (an error the page may retry, another post's)
+    body has `body_match` ends the load at once; any other one (a refusal the page may retry, another post's)
     is returned only if no better one follows within a few seconds."""
     args = ["--api-match", api_match, *(["--body-match", body_match] if body_match else [])]
     return _load(url, args, allow_hosts=allow_hosts, timeout=timeout, cookie_header=cookie_header,
