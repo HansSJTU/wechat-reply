@@ -129,8 +129,13 @@ function overviewHtml() {
       `<button type="button" class="ios-btn" onclick="addChatPrompt()">+ 添加</button>`),
   ].join("");
 
+  const logoutCard = wx?.authenticated
+    ? secHtml("", `<div class="set-row center-act danger" role="button" tabindex="0" onclick="logoutWx(this)">退出登录</div>`)
+    : "";
+
   return pageHead("概览", "机器人在不在正常工作，还有什么要处理")
     + secHtml("运行状态", statusRows)
     + secHtml(todo.length ? `待处理（${todo.length}）` : "待处理", todoRows)
-    + secHtml("常用入口", quickRows);
+    + secHtml("常用入口", quickRows)
+    + logoutCard;
 }

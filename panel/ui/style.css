@@ -274,8 +274,10 @@ header .crumb:hover { color: var(--accent); background: var(--hover-pill); }
 .set-row.nav-row { cursor: pointer; }
 .set-row.nav-row:hover { background: var(--card-hover); }
 .set-row.nav-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.set-row.center-act { justify-content: center; cursor: pointer; font-size: 13.5px; }
+.set-row.center-act { justify-content: center; cursor: pointer; font-size: 13.5px; font-weight: 500; user-select: none; }
 .set-row.center-act:hover { background: var(--card-hover); }
+.set-row.center-act:active:not(.off) { background: var(--nav-hover); }
+.set-row.center-act:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .set-row.center-act.tint { color: var(--accent); }
 .set-row.center-act.danger { color: var(--warn); }
 .set-row.center-act.off { opacity: .45; cursor: default; }

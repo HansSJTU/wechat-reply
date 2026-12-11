@@ -7,7 +7,7 @@ const _wxQr = {
   open: false,
   auto: false,
   forceQr: false,
-  state: "loading",   // loading | waiting | scanned | authenticating | expired | error | offline | config_error | wrong_account | ok
+  state: "loading",   // loading | waiting | scanned | approve | authenticating | expired | error | offline | config_error | wrong_account | ok
   token: "",
   image: "",
   detail: "",
@@ -95,6 +95,15 @@ function wxLoginStageInnerHtml() {
         <button type="button" class="ios-btn wxl-ghost-btn" onclick="startWxQr(true)">换号重扫</button>
       </div>
     </div>`;
+  } else if (st === "approve") {
+    ovHtml = `<div class="wxl-ov">
+      <span class="sq wxl-round-ic" style="background:linear-gradient(145deg,#2AD07E,#07C160)">${_WX_PHONE_OK_SVG}</span>
+      <div class="wxl-ov-title">请在手机上确认</div>
+      <div class="wxl-ov-sub">${esc(_wxQr.detail)}</div>
+      <div class="wxl-ov-acts">
+        <button type="button" class="ios-btn wxl-ghost-btn" onclick="startWxQr(true)">改用二维码</button>
+      </div>
+    </div>`;
   } else if (st === "expired" || st === "error") {
     const title = st === "expired" ? "二维码已失效" : "扫码未完成";
     const sub = _wxQr.detail || (st === "expired" ? "超时未确认，点击下方重新获取" : "请刷新二维码后重试");
@@ -159,6 +168,7 @@ function wxLoginStatusHtml() {
       + `<button type="button" class="wxl-mini-refresh" title="刷新二维码" aria-label="刷新二维码" onclick="startWxQr(true)">${_WX_REFRESH_SVG}</button>`;
   }
   if (st === "scanned") return '<span class="dot orange"></span><span>已扫码 · 等待手机端点击确认</span>';
+  if (st === "approve") return '<span class="dot orange"></span><span>等待手机端点击确认</span>';
   if (st === "authenticating") return '<span class="dot orange"></span><span>手机已确认 · 正在登录</span>';
   if (st === "wrong_account") return '<span class="dot red"></span><span>登录的不是面板绑定的助手号</span>';
   if (st === "ok") {
@@ -273,6 +283,7 @@ function _onWxLoginKey(e) {
 function openWxLogin({ forceQr = false, auto = false } = {}) {
   const root = $("#wxLogin");
   if (!root) return;
+  if (_wxLoggingOut) return toast("正在退出登录，请稍候");
   clearTimeout(_wxQr.doneTimer);
   Object.assign(_wxQr, { open: true, auto, forceQr, state: "loading", image: "", detail: "", errs: 0 });
   root.innerHTML = wxLoginHtml();
@@ -399,7 +410,7 @@ function _applyWxQrStep(res, seq) {
   }
 
   // no QR code any more after a scan: the phone approved it and the sign-in is finishing, not starting over
-  const finishing = res.state === "loading" && ["scanned", "authenticating"].includes(_wxQr.state);
+  const finishing = res.state === "loading" && ["scanned", "approve", "authenticating"].includes(_wxQr.state);
   Object.assign(_wxQr, {
     state: finishing ? "authenticating" : res.state || "waiting",
     token: res.token || _wxQr.token,
@@ -412,7 +423,7 @@ function _applyWxQrStep(res, seq) {
   }
   _paintWxQr();
 
-  if (["loading", "waiting", "scanned", "authenticating"].includes(_wxQr.state) && _wxQr.token) {
+  if (["loading", "waiting", "scanned", "approve", "authenticating"].includes(_wxQr.state) && _wxQr.token) {
     _wxQr.timer = setTimeout(() => pollWxQr(seq), WX_QR_POLL_MS);
   }
 }
@@ -478,7 +489,7 @@ let _wxRefreshed = 0;
 async function refreshWxLogin() {
   if (_wxQr.open || transportOf(state.config) !== "agent-wechat") return;
   const snd = senderState(state.config);
-  const behind = ["needs_login", "detached", "unknown"].includes(snd);
+  const behind = ["needs_login", "detached", "unknown"].includes(snd) || (snd === "ready" && !state.wxAuth?.authenticated);
   if (state.wxAuth?.authenticated && !behind && Date.now() - _wxRefreshed < WX_READY_MS) return;
   _wxRefreshed = Date.now();
   await Promise.all([loadWxStatus({ allowAutoOpen: false }), behind && loadConfig().catch(() => {})]);
@@ -515,14 +526,56 @@ function wxStorageAuthCardHtml(c) {
   } else if (snd === "detached") {
     dot = "red"; txt = "没连上守护进程"; cls = "err";
   }
-  const btn = wx?.state === "wrong_account" ? ""  // its way out is the settings below, as the detail says
-    : signedIn
-    ? `<button type="button" class="ios-btn" onclick="openWxLogin({ forceQr: true })">重新扫码</button>`
-    : `<button type="button" class="ios-btn pri" onclick="openWxLogin()">扫码登录</button>`;
+  const btn = wx?.state === "wrong_account" ? ""  // scanning again cannot change the user; the detail above says how
+    : `<button type="button" class="ios-btn${signedIn ? "" : " pri"}" onclick="openWxLogin(${signedIn ? "{ forceQr: true }" : ""})">${signedIn ? "重新扫码" : "扫码登录"}</button>`;
+  const logoutRow = signedIn
+    ? `<div class="set-row center-act danger" role="button" tabindex="0" onclick="logoutWx(this)">退出登录</div>`
+    : "";
   const help = wx?.detail && !signedIn
     ? wx.detail
     : "请使用独立的备用微信号（勿用日常主力大号）在面板内扫码接入";
   return secHtml("助手微信号",
     infoRow("登录状态", `<span class="dot ${dot}"></span><span class="set-val ${cls}">${esc(txt)}</span>`, help)
-    + (btn && infoRow("账号操作", btn)));
+    + (btn && infoRow("账号操作", btn))
+    + logoutRow);
+}
+
+let _wxLoggingOut = false;  // also once the button that started it is redrawn
+async function logoutWx(btn) {
+  if (_wxLoggingOut) return;
+  if (!confirm("退出当前助手微信号登录？退出后机器人将暂停收发消息，之后可随时重新登录。")) return;
+  _wxLoggingOut = true;
+  btn.classList.add("off");
+  btn.textContent = "退出中…";
+  try {
+    const res = await api("/api/agent/wechat/logout", {});
+    _wxLogins++;
+    setWxLoginSkipped(true);  // stay on the page they signed out from until they click 去扫码
+    state.wxAuth = {
+      transport: res.transport || "agent-wechat",
+      state: res.state || "needs_login",
+      authenticated: Boolean(res.authenticated),
+      account: res.account || "",
+      alias: res.alias || "",
+      username: res.username || "",
+      nickname: res.nickname || "",
+      bound_account: res.bound_account || state.wxAuth?.bound_account || "",
+      detail: res.detail || "",
+    };
+    if (res.config) state.config = res.config;
+    if (res.warning) toast(res.warning, { ms: 8000 });
+    else toast("已退出微信登录");
+    renderSidebar();
+    if (state.view === "system") {
+      renderSystemHeader();
+      if (!hasDirtyConfig()) renderSystemTab();
+    }
+  } catch (e) {
+    toast("退出登录失败：" + e.message);
+    loadWxStatus({ allowAutoOpen: false });  // whatever became of it
+  } finally {
+    _wxLoggingOut = false;
+    btn.classList.remove("off");
+    btn.textContent = "退出登录";
+  }
 }

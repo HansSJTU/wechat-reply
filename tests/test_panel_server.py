@@ -647,13 +647,31 @@ class WechatLoginPanelTest(unittest.TestCase):
             code, raw, _ = self._post("/api/agent/wechat/qr/cancel", {"token": "acc1:op1"})
         self.assertEqual((code, canceled), (200, ["acc1:op1"]))
 
-        # When transport = "local", status returns state="local" and qr/start rejects with 400
+        with patch.object(self.wechat_api.aw_auth, "logout",
+                          return_value={"transport": "agent-wechat", "state": "needs_login", "authenticated": False,
+                                        "account": "acc1", "username": "wxid_bound_helper"}):
+            code, raw, _ = self._post("/api/agent/wechat/logout", {})
+        logged_out = json.loads(raw)
+        self.assertEqual((code, logged_out["state"], logged_out["authenticated"]), (200, "needs_login", False))
+        self.assertIn("config", logged_out)
+
+        # signed out, yet still another user's agent-wechat account: scanning can't work, so it isn't just needs_login
+        gone = {"transport": "agent-wechat", "state": "needs_login", "authenticated": False, "username": "wxid_other"}
+        with patch.object(self.wechat_api.aw_auth, "account_status", return_value=gone), \
+             patch.object(self.wechat_api.aw_auth, "logout", return_value=gone), \
+             patch.object(self.wechat_api.aw_auth, "account_of", return_value=""):
+            for _, raw, _ in (request(server.Handler, "GET", "/api/agent/wechat/status"),
+                              self._post("/api/agent/wechat/logout", {})):
+                self.assertEqual(json.loads(raw)["state"], "wrong_account")
+
+        # When transport = "local", status returns state="local" and qr/start + logout reject with 400
         with open(os.path.join(self.root.name, "config.toml"), "w", encoding="utf-8") as f:
             f.write('[wechat]\ntransport = "local"\n')
         code, raw, _ = request(server.Handler, "GET", "/api/agent/wechat/status")
         self.assertEqual((code, json.loads(raw)["state"]), (200, "local"))
         self.assertEqual(self._post("/api/agent/wechat/qr/start", {})[0], 400)
         self.assertEqual(self._post("/api/agent/wechat/qr/poll", {"token": "acc1:op1"})[0], 400)
+        self.assertEqual(self._post("/api/agent/wechat/logout", {})[0], 400)
 
     def test_wechat_login_ui_states_skip_and_precautions(self):
         preamble = r"""
@@ -770,7 +788,7 @@ document.removeEventListener = () => {};
   // ...which isn't scanning again (its agent-wechat account takes no other user) but the settings
   must(!overviewHtml().includes("去扫码"), "overview offers a scan that can't work");
   const wrongCard = wxStorageAuthCardHtml(state.config);
-  must(wrongCard.includes("请换回原来的微信号") && !/扫码登录|重新扫码/.test(wrongCard), "storage card: " + wrongCard);
+  must(wrongCard.includes("请换回原来的微信号") && !/扫码登录|重新扫码|退出登录/.test(wrongCard), "storage card: " + wrongCard);
   Object.assign(_wxQr, { state: "wrong_account", username: "wxid_other", nickname: "大号" });
   must(wxLoginStageInnerHtml().includes("大号（wxid_other）") && wxLoginStageInnerHtml().includes("skipWxLogin(true)")
        && !wxLoginStageInnerHtml().includes("startWxQr"), "wrong account overlay");
@@ -786,6 +804,58 @@ document.removeEventListener = () => {};
   Object.assign(_wxQr, { state: "ok" });
   must(wxLoginStatusHtml().includes("1 个已开启的会话恢复回复"), "status");
   state.chats = [];
+
+  // 7) iOS-style bottom red 退出登录 card in 概览 (and 存储与高级): signs out in place without popping open the QR screen
+  nodes["#toast"] = { textContent: "", style: {}, classList: { remove() {}, add() {} } };
+  global.confirm = () => true;
+  state.view = "system"; state.sysTab = "overview";
+  state.wxAuth = { transport: "agent-wechat", state: "ready", authenticated: true, username: "wxid_helper_01" };
+  const readyOv = overviewHtml();
+  const quickIdx = readyOv.indexOf("常用入口"), logoutIdx = readyOv.indexOf('center-act danger" role="button" tabindex="0" onclick="logoutWx(this)">退出登录</div>');
+  must(quickIdx > 0 && logoutIdx > quickIdx, "overview missing bottom iOS red 退出登录 card");
+  must(wxStorageAuthCardHtml(state.config).includes('center-act danger" role="button" tabindex="0" onclick="logoutWx(this)">退出登录</div>'), "storage missing red 退出登录 row");
+  let duringLogout = 0;
+  api = async url => {
+    if (url === "/api/agent/wechat/logout") {
+      duringLogout++;
+      openWxLogin();  // a sign-in started now would outlive the page the sign-out closes
+      must(!_wxQr.open, "sign-in page opened during the sign-out");
+      await logoutWx(btn);  // nor twice
+      return { ok: true, transport: "agent-wechat", state: "needs_login", authenticated: false, config: state.config };
+    }
+    throw new Error("unexpected " + url);
+  };
+  const btn = { textContent: "退出登录", classList: { add() {}, remove() {} } };
+  await logoutWx(btn);
+  must(duringLogout === 1, "signed out " + duringLogout + " times");
+  must(!state.wxAuth.authenticated && !_wxQr.open && wxLoginSkipped() && !overviewHtml().includes("退出登录"), "logout state");
+  must(btn.textContent === "退出登录" && !_wxLoggingOut, "button restored");
+  const afterOv = overviewHtml();
+  must(afterOv.includes("等你扫码登录") && afterOv.includes("去扫码") && !afterOv.includes("退出登录"), "overview after logout");
+  // it fails: the page asks what became of the account
+  state.wxAuth = { transport: "agent-wechat", state: "ready", authenticated: true, username: "wxid_helper_01" };
+  api = async url => {
+    if (url.endsWith("/logout")) throw new Error("x");
+    return { ok: true, transport: "agent-wechat", state: "needs_login", authenticated: false };
+  };
+  await logoutWx(btn);
+  await new Promise(r => setImmediate(r));
+  must(!state.wxAuth.authenticated && !_wxQr.open, "status after a failed logout");
+  // signed out, the bot's state is still read again until it has caught up
+  for (const was of ["ready", "unknown"]) {
+    state.config = { ...state.config, bot_running: true, config_applied: { pid: 7 },
+                     sender: was === "unknown" ? { pid: 6, status: "ready" } : { pid: 7, status: was } };
+    api = async url => url === "/api/agent/config" ? { ...state.config, sender: { pid: 7, status: "needs_login" } } : { ...state.wxAuth };
+    await refreshWxLogin();
+    must(senderState(state.config) === "needs_login", "bot's state after a logout, from " + was);
+  }
+
+  // 8) A saved device asks the phone: no code, and no scan to claim
+  Object.assign(_wxQr, { open: true, state: "loading", token: "a:1", image: "" });
+  _applyWxQrStep({ state: "approve", token: "a:1", image: "", detail: "请在手机上点「登录」" }, _wxQr.seq);
+  must(wxLoginStageInnerHtml().includes("请在手机上确认") && wxLoginStageInnerHtml().includes("改用二维码")
+       && !wxLoginStageInnerHtml().includes("扫码成功") && _wxQr.timer, "approve on the phone");
+  stopWxQr({ notify: false });
 })().catch(e => { console.error(e); process.exit(1); });
 """
         run_ui_js(self, script, preamble=preamble)

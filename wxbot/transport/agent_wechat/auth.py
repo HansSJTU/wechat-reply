@@ -193,6 +193,12 @@ def _inspect_operation(client: Client, url: str, account: str, op_id: str,
         else:
             detail = f"扫码登录未完成：{raw}" if raw else "扫码登录未完成，请刷新二维码重试"
         return {"state": "error", "token": token, "detail": detail}
+    result = op.get("result") if isinstance(op.get("result"), dict) else {}
+    lan = result.get("lanChallenge") == "waiting_for_phone"
+    if st == "awaiting_approval" and result.get("qrAvailable") is False:  # a saved device: the phone is asked, no scan
+        return {"state": "approve", "token": token, "image": "",
+                "detail": "微信正在做同网校验：手机要能访问运行 agent-wechat 的电脑（连同一个 Wi-Fi），再点「登录」"
+                if lan else "登录请求已发到助手号的手机微信，请在手机上点「登录」"}
     if "authenticating" in _op_states(op):  # approved on the phone: the QR code is gone, the sign-in is finishing
         return {"state": "authenticating", "token": token, "image": "", "detail": "手机已确认，正在登录…"}
 
@@ -204,8 +210,6 @@ def _inspect_operation(client: Client, url: str, account: str, op_id: str,
     except ApiError:
         image = ""
 
-    result = op.get("result")
-    lan = isinstance(result, dict) and result.get("lanChallenge") == "waiting_for_phone"
     if _is_scanned(op):
         detail = ("微信正在做同网校验：手机要能访问运行 agent-wechat 的电脑（连同一个 Wi-Fi），再点「登录」"
                   if lan else "请在手机微信上确认不是大号后，轻点「登录」")
@@ -324,3 +328,73 @@ def account_of(cfg: dict, username: str, *, client: Client | None = None) -> str
             return ""
     return next((str(a.get("alias") or a.get("id") or "") for a in items
                  if isinstance(a, dict) and (a.get("ownUsername") or "").strip() == username), "")
+
+
+_LOGOUT_PENDING = ("queued", "pending", "running", "submitting", "projecting")
+
+
+def _post_logout(client: Client, account: str) -> dict:
+    """Start `/accounts/{a}/logout`, retrying briefly if an earlier operation is still letting go of the account."""
+    key, lost = uuid.uuid4().hex, False
+    path = f"/accounts/{quote(account, safe='')}/logout"
+    for left in range(_BUSY_RETRIES, -1, -1):
+        try:
+            return unwrap(client.post(path, {}, key=key, timeout=10.0), "operation")
+        except (httpx.ReadTimeout, httpx.ReadError, httpx.RemoteProtocolError):
+            if lost or not left:
+                raise
+            lost = True
+        except ApiError as e:
+            if e.status != 409 or e.code != "operation_in_progress" or not left:
+                raise
+            time.sleep(_BUSY_WAIT)
+
+
+def _logout_confirmed(client: Client, account: str, op: dict, timeout: float) -> bool:
+    """Whether WeChat's server took the sign-out, waiting up to `timeout` seconds for its answer."""
+    op_path = f"/accounts/{quote(account, safe='')}/operations/{quote(str(op.get('id') or ''), safe='')}"
+    deadline = time.monotonic() + timeout
+    while (st := str(op.get("state") or "").strip().lower()) in _LOGOUT_PENDING:
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.3)
+        try:
+            op = unwrap(client.get(op_path, timeout=_STATUS_TIMEOUT), "operation")
+        except (ApiError, httpx.HTTPError):
+            return False
+    return st in ("succeeded", "completed")
+
+
+def logout(cfg: dict, *, timeout: float = 15.0, chat_names: dict | None = None,
+           client: Client | None = None) -> dict:
+    """Sign the configured agent-wechat account out of WeChat and keep it from reconnecting by itself, also when it
+    isn't signed in at the moment. The daemon has signed out here by the time it answers: what can still fail is
+    WeChat's server taking note, which `warning` says."""
+    with _use_client(cfg, client) as (s, c):
+        url = s["url"]
+        out = lambda acc: {"transport": "agent-wechat", "state": "needs_login", "authenticated": False, "url": url,
+                           **_account_fields(acc, chat_names)}
+        try:
+            acc = call_with_auth(lambda: _pick_for_panel(c, s["account"]),
+                                 on_auth_error=lambda: _reload_auth(c, url))
+            a = acc["id"]
+            op = call_with_auth(lambda: _post_logout(c, a), on_auth_error=lambda: _reload_auth(c, url))
+        except NoAccountError:
+            return out({"alias": s["account"] or "bot"})
+        except ApiError as e:
+            if e.status == 409 and e.code == "operation_in_progress":
+                raise ValueError("另一个退出正在进行，请稍后再试") from None
+            raise ValueError(_api_error(e, url)["detail"]) from None
+        except httpx.HTTPError:
+            raise ValueError(f"未连上 agent-wechat 守护进程（{url}）") from None
+
+        confirmed = _logout_confirmed(c, a, op, timeout)
+        try:
+            acc = unwrap(c.get(f"/accounts/{quote(a, safe='')}", timeout=_STATUS_TIMEOUT), "account")
+        except (ApiError, httpx.HTTPError):
+            confirmed = False
+        else:
+            if acc.get("authenticated"):
+                raise ValueError("退出后账号又登录了，请刷新状态后再试")
+        return {**out(acc), **({} if confirmed else {
+            "warning": "这台电脑上已退出，但微信没有确认，请在手机微信的登录设备里检查"})}

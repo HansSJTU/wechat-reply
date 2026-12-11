@@ -1044,6 +1044,64 @@ class TestSend(unittest.TestCase):
         c = self.client({("GET", f"/accounts/{A}/operations/op1"): Resp(502, {})})
         self.assertEqual(aw_auth.qr_poll(cfg(), f"{A}:op1", client=c)["state"], "offline")  # the panel retries it
 
+    def test_panel_logout_waits_for_operation_and_clears_auth(self):
+        from wxbot.transport.agent_wechat import auth as aw_auth
+
+        busy = Resp(409, {"error": {"code": "operation_in_progress", "message": "busy"}})
+        c = self.client({
+            ("GET", "/accounts"): Resp(body={"items": [{"id": A, "alias": "bot", "authenticated": True, "ownUsername": ME}]}),
+            ("POST", f"/accounts/{A}/logout"): [busy, Resp(202, {"operation": {"id": "op_out", "state": "pending"}})],
+            ("GET", f"/accounts/{A}/operations/op_out"): [
+                Resp(body={"operation": {"id": "op_out", "state": "running"}}),
+                Resp(body={"operation": {"id": "op_out", "state": "succeeded"}}),
+            ],
+            ("GET", f"/accounts/{A}"): Resp(body={"account": {"id": A, "alias": "bot", "authenticated": False, "ownUsername": ME}}),
+        })
+        with patch.object(aw_auth.time, "sleep"):
+            out = aw_auth.logout(cfg(), chat_names={ME: "小号助手"}, client=c)
+        self.assertEqual((out["state"], out["authenticated"], out["username"], out["nickname"]),
+                         ("needs_login", False, ME, "小号助手"))
+        posted = self.fake.posted(f"/accounts/{A}/logout")
+        self.assertEqual(len(posted), 2)
+        self.assertEqual(posted[0]["headers"]["Idempotency-Key"], posted[1]["headers"]["Idempotency-Key"])
+
+        self.assertNotIn("warning", out)
+
+    def test_panel_logout_says_what_really_happened(self):
+        from wxbot.transport.agent_wechat import auth as aw_auth
+
+        op = lambda st: Resp(202, {"id": "op_out", "state": st})
+        signed_out = Resp(body={"id": A, "authenticated": False, "ownUsername": ME})
+
+        def logout(post, authed=True, acc=signed_out, poll=None):
+            c = self.client({("GET", "/accounts"): Resp(body={"items": [{"id": A, "authenticated": authed, "ownUsername": ME}]}),
+                             ("POST", f"/accounts/{A}/logout"): post, ("GET", f"/accounts/{A}"): acc,
+                             ("GET", f"/accounts/{A}/operations/op_out"): poll or Resp(503, {})})
+            with patch.object(aw_auth.time, "sleep"):
+                return aw_auth.logout(cfg(), client=c)
+
+        # not signed in (reconnecting, say): asked all the same, as that is what stops it from reconnecting
+        self.assertNotIn("warning", logout(op("succeeded"), authed=False))
+        self.assertEqual(len(self.fake.posted(f"/accounts/{A}/logout")), 1)
+        # accepted: signed out here whatever WeChat's server said, or didn't
+        for got in (logout(op("failed")), logout(op("needs_review")), logout(op("queued")),
+                    logout(op("succeeded"), acc=Resp(503, {}))):
+            self.assertEqual((got["state"], got["authenticated"], got["username"]), ("needs_login", False, ME))
+            self.assertIn("微信没有确认", got["warning"])
+        # refused: nothing happened
+        for post, said in ((Resp(409, {"error": {"code": "operation_in_progress"}}), "另一个退出"), (Resp(503, {}), "503")):
+            with self.assertRaisesRegex(ValueError, said):
+                logout(post)
+
+    def test_panel_login_with_a_saved_device_asks_the_phone(self):
+        from wxbot.transport.agent_wechat import auth as aw_auth
+
+        for qr, state in ((False, "approve"), (True, "scanned")):
+            c = self.client({("GET", f"/accounts/{A}/operations/op1"): Resp(body={
+                "id": "op1", "state": "awaiting_approval", "result": {"qrAvailable": qr, "lanChallenge": None}})})
+            got = aw_auth.qr_poll(cfg(), f"{A}:op1", client=c)
+            self.assertEqual((got["state"], got["token"]), (state, f"{A}:op1"))
+
 
 class TestEdges(Base):
     def test_daemon_reset_cursor_ahead_of_newest_and_server_id_change(self):

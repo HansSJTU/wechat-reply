@@ -26,9 +26,9 @@ def _state_meta(db_path: str | None = None) -> tuple[str, dict]:
 def _check_bound(cfg: dict, res: dict, bound: str, names: dict) -> dict:
     """A sign-in as another WeChat account than the one bot.db belongs to is no success: the bot refuses to run
     with it (`_bind_bot_account` in wxbot/app/main.py). Nor does scanning again help: an agent-wechat account takes
-    only the WeChat user it first signed in, so the way back is another agent-wechat account."""
+    only the WeChat user it first signed in, so the way back is another agent-wechat account, signed in or not."""
     user = str(res.get("username") or "").strip()
-    if res.get("state") not in ("ok", "ready") or not bound or not user or user == bound:
+    if res.get("state") not in ("ok", "ready", "needs_login") or not bound or not user or user == bound:
         return res
     want, got = (f"{n}（{u}）" if n and n != u else u
                  for n, u in ((names.get(bound), bound), (res.get("nickname"), user)))
@@ -37,7 +37,7 @@ def _check_bound(cfg: dict, res: dict, bound: str, names: dict) -> dict:
            "重新扫码换不了号：先在运行 agent-wechat 的电脑的终端里运行 wx accounts create --alias assistant，"
            "再把下面的「agent-wechat 账号」改成 assistant，然后扫码")
     return {**res, "state": "wrong_account", "authenticated": False,
-            "detail": f"面板数据属于助手号 {want}，现在登录的是 {got}，机器人不会用它工作。{fix}，最后重启机器人"}
+            "detail": f"面板数据属于助手号 {want}，现在用的 agent-wechat 账号属于 {got}，机器人不会用它工作。{fix}，最后重启机器人"}
 
 
 def wechat_status(q: dict | None = None, *, root: str | None = None, db_path: str | None = None) -> dict:
@@ -90,6 +90,16 @@ def wechat_qr_cancel(body: dict | None = None, *, root: str | None = None) -> di
     return aw_auth.qr_cancel(cfg, token)
 
 
+def wechat_logout(body: dict | None = None, *, root: str | None = None, db_path: str | None = None) -> dict:
+    """Sign the configured agent-wechat account out of WeChat."""
+    r, cfg = _load_cfg(root)
+    if transport_base.kind(cfg) != "agent-wechat":
+        raise ValueError("当前连接方式不是 agent-wechat")
+    bound, names = _state_meta(db_path)
+    res = _check_bound(cfg, aw_auth.logout(cfg, chat_names=names), bound, names)
+    return {"ok": True, **res, "bound_account": bound, "config": config_api.config_view(root=r, db_path=db_path)}
+
+
 GET = {
     "/api/agent/wechat/status": wechat_status,
 }
@@ -97,4 +107,5 @@ POST = {
     "/api/agent/wechat/qr/start": wechat_qr_start,
     "/api/agent/wechat/qr/poll": wechat_qr_poll,
     "/api/agent/wechat/qr/cancel": wechat_qr_cancel,
+    "/api/agent/wechat/logout": wechat_logout,
 }

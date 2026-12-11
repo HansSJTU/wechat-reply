@@ -30,7 +30,7 @@ bot.db: each sticker's description, tags and whether the bot may send it) and �
 | file | what |
 |---|---|
 | `server.py` | the HTTP server (`/agent`, `/static/*`, `/api/agent/*`, `/api/chat(s)`, `/media/*`) |
-| `api/` | data and actions behind the tabs, one module per resource: `config` (系统设定 and a chat's 设置, saved to config.local.toml), `chats`, `memory`, `reminders`, `plugins`, `skills`, `models`, `credentials` (keys, site logins), `wechat` (assistant WeChat account status and inline QR login), `stickers`, `usage`; `shared` holds what they all use. Each declares its `GET` / `POST` routes, `api/__init__.py` gathers them for `server.py` |
+| `api/` | data and actions behind the tabs, one module per resource: `config` (系统设定 and a chat's 设置, saved to config.local.toml), `chats`, `memory`, `reminders`, `plugins`, `skills`, `models`, `credentials` (keys, site logins), `wechat` (assistant WeChat account status, inline QR login and sign-out), `stickers`, `usage`; `shared` holds what they all use. Each declares its `GET` / `POST` routes, `api/__init__.py` gathers them for `server.py` |
 | `toml_edit.py` | editing config.local.toml in place, keeping its comments |
 | `chat_view.py` | data for the 聊天 tab: messages.jsonl + bot.db + transcripts, merged per chat |
 | `usage_stats.py` | the 统计 aggregation over `model_usage` in bot.db |
