@@ -44,22 +44,28 @@ def settings(cfg=None) -> dict:
     return out
 
 
+def flat_keys(tbl: dict) -> list[str]:
+    """The keys of a [links] table still in the old layout (xhs_images, now [links.xhs] images): nothing reads them."""
+    return [k for k in tbl if "_" in k and k.split("_", 1)[0] in SITE_DEFAULTS and not isinstance(tbl[k], dict)]
+
+
 def _flat_keys_left(tbl: dict, label: str):
-    for k in tbl:
-        site = k.split("_", 1)[0]
-        if site in SITE_DEFAULTS and not isinstance(tbl[k], dict) and k != site:
-            raise ValueError(f"{label}.{k} 已移到 {label}.{site}.{k.split('_', 1)[1]}（每个站点一张表）")
+    for k in flat_keys(tbl):
+        site, rest = k.split("_", 1)
+        raise ValueError(f"{label}.{k} 已移到 {label}.{site}.{rest}（每个站点一张表）")
 
 
 schema.register(schema.Section("links", (
     *(schema.Field(k, "bool") for k in ("enabled", "prefetch", "summary")),
     *(schema.Field(k, "num", lo=lo) for k, lo in (("max_chars", 100), ("timeout_seconds", 1), ("max_bytes", 1000),
-                                                  ("cache_minutes", 0), ("max_per_message", 1)))),
+                                                  ("cache_minutes", 0), ("max_per_message", 0)))),
     defaults=DEFAULTS, check=_flat_keys_left))
-# a site's numbers: what the code can work with (0 only where it means none: no threshold, no limit)
-SITE_BOUNDS = {"image_text_threshold": (0, None), "max_images": (1, None), "image_max_bytes": (100_000, None),
-               "max_summary_chars": (0, None), "short_video_max_seconds": (1, None),
-               "subtitle_max_chars": (100, None), "question_answers": (1, 20), "topic_replies": (0, 20)}
+# a site's numbers: refused only where the code can't work with it. A number out of range fails the whole config
+# (nothing can be saved until it is fixed), so one the code clamps (max_images, question_answers, topic_replies) or
+# reads as "no limit" / "the usual" at 0 (subtitle_max_chars, short_video_max_seconds) is let through.
+SITE_BOUNDS = {"image_text_threshold": (0, None), "max_images": (0, None), "image_max_bytes": (1000, None),
+               "max_summary_chars": (0, None), "short_video_max_seconds": (0, None),
+               "subtitle_max_chars": (0, None), "question_answers": (0, None), "topic_replies": (0, None)}
 for _site, _d in SITE_DEFAULTS.items():
     schema.register(schema.Section(f"links.{_site}", tuple(
         schema.Field(k, "bool") if isinstance(v, bool) else schema.Field(k, "num", *SITE_BOUNDS[k])

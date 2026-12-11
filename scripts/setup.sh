@@ -113,7 +113,7 @@ if [ "$bot" = yes ]; then
   launchctl bootout "gui/$(id -u)/com.local.wechat-monitor" 2>/dev/null || true
 fi
 uv run -q scripts/convert_config_tables.py config.local.toml \
-  || echo "config.local.toml 没能自动转换，请按上面的提示修改（管理面板顶部也会显示）。"
+  || echo "config.local.toml 没能自动转换，请按上面的提示修改；改好旧写法之前，机器人会先等着（管理面板也会显示）。"
 if [ "$bot" = yes ]; then
   scripts/install.sh
 fi

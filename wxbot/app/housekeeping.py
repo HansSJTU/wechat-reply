@@ -21,8 +21,9 @@ MEDIA = os.path.join(DATA, "media")
 DAY = 86400.0
 
 schema.register(schema.Section("housekeeping", (
-    schema.Field("log_max_mb", "num", lo=0.1), schema.Field("log_keep", "num", lo=1),
-    *(schema.Field(f"{kind}_days", "num", lo=0) for kind in ("image", "video", "emoji", "voice")))))
+    schema.Field("log_max_mb", "num", lo=0.1),
+    # log_keep is at least 1 whatever it says, and days below 0 keep forever as 0 does: any number will do
+    *(schema.Field(k, "num") for k in ("log_keep", "image_days", "video_days", "emoji_days", "voice_days")))))
 
 
 def _fd_path(fd):

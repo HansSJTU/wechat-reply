@@ -360,11 +360,12 @@ def _channels_left(cfg: dict):
 
 schema.register(schema.Section("video", (
     *(schema.Field(k, "bool") for k in ("enabled", "chat_videos")), schema.Field("summary_prompt", "str"),
-    # each bound is what the code can work with: 0 only where it means none (no limit, no compression, no wait)
+    # refused only where the code can't work with it: 0 is none (no limit, no compression, no wait, nothing sent
+    # inline) where that means something, and the compression numbers are clamped where they are used
     *(schema.Field(k, "num", lo=lo, hi=hi) for k, lo, hi in (
-        ("fps", 0.2, None), ("max_frames", 1, None), ("max_duration_seconds", 0, None),
-        ("max_bytes", 1_000_000, None), ("compress_above_mb", 0, None), ("compress_max_side", 240, None),
-        ("compress_fps", 0.2, None), ("compress_crf", 18, 40), ("inline_max_mb", 0.1, None),
+        ("fps", 0.01, None), ("max_frames", 0, None), ("max_duration_seconds", 0, None),
+        ("max_bytes", 1000, None), ("compress_above_mb", 0, None), ("compress_max_side", None, None),
+        ("compress_fps", None, None), ("compress_crf", None, None), ("inline_max_mb", 0, None),
         ("timeout_seconds", 1, None), ("url_timeout_seconds", 1, None), ("download_timeout_seconds", 1, None),
         ("wait_seconds", 0, None), ("cache_minutes", 0, None), ("max_summary_chars", 0, None)))),
     defaults=DEFAULTS))

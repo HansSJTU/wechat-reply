@@ -2,6 +2,7 @@
 import json
 import os
 import sqlite3
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -10,10 +11,12 @@ from unittest.mock import patch
 
 from helpers import close_panel_store, temp_store
 
+from ai import usage
 from panel import toml_edit
 from panel.api import chats as chats_api
 from panel.api import config as config_api
 from panel.api import shared
+from wxbot.app import main
 from wxbot.app.main import ConfigReloader
 from wxbot.app.pipeline import Pipeline
 from wxbot.app.scheduler import ProactiveScheduler
@@ -22,6 +25,9 @@ from wxbot.core.paths import ROOT
 from wxbot.core.store import CONFIG_APPLIED_KEY, PROFILE_IDS_KEY, Store
 from wxbot.features.memory import MemoryManager
 from wxbot.transport.local.source import Source
+
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+import convert_config_tables  # noqa: E402
 
 with open(os.path.join(ROOT, "config.toml"), encoding="utf-8") as _f:
     BASE_TOML = _f.read()
@@ -319,6 +325,51 @@ class TestStartupConfig(unittest.TestCase):
             self.assertTrue(r.record_start({}))
             self.assertEqual(st.get_state(CONFIG_APPLIED_KEY)["error"], "")
 
+    def test_the_bot_waits_for_an_old_layout_to_be_converted(self):
+        """Started as it is, it would read 小红书 links and videos the owner switched off."""
+        _, st = temp_store(self)
+        with tempfile.TemporaryDirectory() as d:
+            base_p, local_p = os.path.join(d, "config.toml"), os.path.join(d, "config.local.toml")
+            with open(base_p, "w", encoding="utf-8") as f:
+                f.write(BASE_TOML)
+
+            def write(text):
+                with open(local_p + ".new", "w", encoding="utf-8") as f:
+                    f.write(text)
+                os.replace(local_p + ".new", local_p)
+            write("[links]\nxhs_enabled = false\n[channels]\nenabled = false\n")
+            cfg = config.load_config(base_p)
+            r = ConfigReloader(base_p, st, lambda new_cfg: None)
+            edits = ["[links\n", "[channels]\nenabled = false\n[links.xhs]\nenabled = false\n",
+                     "[links.xhs]\nenabled = false\n[video]\nenabled = false\n"]
+
+            def owner_edits(_):
+                self.assertFalse(st.get_state(CONFIG_APPLIED_KEY)["ok"])
+                self.assertIn("convert_config_tables.py", st.get_state(CONFIG_APPLIED_KEY)["error"])
+                write(edits.pop(0))
+            with patch("wxbot.app.main.log"), patch("wxbot.app.main.time.sleep", side_effect=owner_edits):
+                cfg = r.wait_until_converted(cfg)
+            self.assertEqual(edits, [])  # a broken file and a half-converted one both kept it waiting
+            self.assertEqual((cfg["links"]["xhs"]["enabled"], cfg["video"]["enabled"]), (False, False))
+            self.assertTrue(r.record_start(cfg))
+
+    def test_only_an_old_layout_keeps_the_bot_waiting(self):
+        _, st = temp_store(self)
+        with tempfile.TemporaryDirectory() as d, patch("wxbot.app.main.time.sleep", side_effect=AssertionError("waits")):
+            r = ConfigReloader(os.path.join(d, "config.toml"), st, lambda new_cfg: None)
+            # a wrong number, and the old video model keys (the converter leaves them to the owner), only show an error
+            for cfg in ({}, {"video": {"fps": 0}}, {"channels": {"provider": "ark"}}, {"channels": {}}, {"links": 3}):
+                self.assertIs(r.wait_until_converted(cfg), cfg)
+
+    def test_the_wait_comes_before_anything_runs(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(main, "DATA", d), usage.use_sink(None), \
+             patch.object(ConfigReloader, "wait_until_converted", side_effect=InterruptedError), \
+             patch("wxbot.app.housekeeping.start") as housekeeping, patch("wxbot.transport.create") as transport:
+            with self.assertRaises(InterruptedError):
+                main.run({}, dry_run=True, config_path=os.path.join(d, "config.toml"))
+        housekeeping.assert_not_called()
+        transport.assert_not_called()
+
 
 class TestWebConfigEditing(unittest.TestCase):
     """End-to-end tests for /api/agent/config/{system,chat}, /api/agent/chat_switch, and live sync."""
@@ -339,6 +390,21 @@ class TestWebConfigEditing(unittest.TestCase):
         st.set_state("chat_names", {"10001@chatroom": "幸福里1号", "wxid_alice": "Alice", "wxid_bob": "Bob"})
         st.db.close()
         return base_p, local_p, dbp
+
+    def test_a_converted_old_config_can_still_be_saved(self):
+        """A value the older version took (nothing checked it) must not block saving an unrelated setting."""
+        with tempfile.TemporaryDirectory() as d:
+            _, local_p, dbp = self._setup_dir(d)
+            with open(local_p, "w", encoding="utf-8") as f:
+                f.write(convert_config_tables.convert_text(
+                    "[channels]\nmax_frames = 0\ninline_max_mb = 0\ncompress_crf = 45\n"
+                    "[links]\nzhihu_question_answers = 30\nbili_short_video_max_seconds = 0\n"
+                    "[housekeeping]\nimage_days = -1\n")[0])
+            with patch("panel.api.shared.chat_name_map", return_value={}):
+                config_api.save_system_config({"updates": {"reply.max_per_minute": 7}}, root=d, db_path=dbp)
+            with open(local_p, "rb") as f:
+                cfg = tomllib.load(f)
+            self.assertEqual((cfg["reply"]["max_per_minute"], cfg["video"]["max_frames"]), (7, 0))
 
     def test_save_system_config_materializes_resets_and_rejects_profiles(self):
         with tempfile.TemporaryDirectory() as d:

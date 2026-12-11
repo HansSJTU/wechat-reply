@@ -11,10 +11,11 @@ import time
 from ai import usage
 
 from .. import __version__
-from ..core.config import load_config, local_config_path, validate_config
+from ..core.config import MOVED, load_config, local_config_path, validate_config
 from ..core.log import log
 from ..core.paths import DATA, ROOT
 from ..infra import runtime
+from ..readers import sites
 from . import bootstrap
 
 
@@ -81,6 +82,14 @@ def _file_mtime(path: str) -> float | None:
         return None
 
 
+def _unconverted(cfg: dict) -> list[str]:
+    """The settings of `cfg` scripts/convert_config_tables.py has yet to move. Nothing reads them, so what they
+    switched off would come on."""
+    tbl = lambda k: t if isinstance(t := cfg.get(k), dict) else {}
+    return [f"links.{k}" for k in sites.flat_keys(tbl("links"))] + [
+        f"channels.{k}" for k in tbl("channels") if ("channels", k) not in MOVED]
+
+
 class ConfigReloader:
     """Applies edits of config.toml / config.local.toml to the running bot. kqueue watches both files and their
     directory (the /agent page replaces the file atomically), so like the message source nothing polls."""
@@ -104,9 +113,29 @@ class ConfigReloader:
             "applied_at": time.time(), "local_mtime": _file_mtime(self.local_path),
             "base_mtime": _file_mtime(self.base_path), "pid": os.getpid(), "ok": ok, "error": error})
 
+    def wait_until_converted(self, cfg: dict) -> dict:
+        """`cfg`, once it holds no setting in the old layout: the bot starts with what the owner switched off still
+        off, or not at all. Meanwhile the log and the panel say what to run; the process stays up for that (the
+        panel shows no message of a stopped bot's), and goes on by itself when the file is converted."""
+        said = ""
+        while left := _unconverted(cfg):
+            why = (f"这些设置还是旧写法，现在启动会当它们没写（关掉的功能可能又打开）：{'、'.join(left)}。机器人在等你转换："
+                   "在项目目录运行 uv run scripts/convert_config_tables.py，之后它会自己启动")
+            if why != said:
+                log(f"not starting yet: {why}")
+                said = why
+            self.record_status(ok=False, error=why)
+            while (fp := self._fingerprint()) == self._last_fp:
+                time.sleep(1)
+            self._last_fp = fp
+            try:
+                cfg = load_config(self.base_path)
+            except (ValueError, OSError) as e:  # being edited: look again when it changes
+                log(f"config not readable ({type(e).__name__}: {e}); still waiting")
+        return cfg
+
     def record_start(self, cfg: dict) -> bool:
-        """The config the bot starts with, checked as every later edit is: a setting it rejects (e.g. a
-        config.local.toml still in the old table layout, whose keys the bot no longer reads) shows in the log and
+        """The config the bot starts with, checked as every later edit is: a setting it rejects shows in the log and
         the panel's header instead of passing silently. The bot still starts; fixing the file clears it."""
         try:
             validate_config(cfg)
@@ -203,17 +232,18 @@ def run(cfg, dry_run, config_path: str = os.path.join(ROOT, "config.toml")):
 
     os.makedirs(DATA, mode=0o700, exist_ok=True)
     os.chmod(DATA, 0o700)
-    live_cfg = [cfg]
     store = Store(os.path.join(DATA, "bot.db"))
+    reloader = ConfigReloader(config_path, store, lambda new_cfg: _apply_reload(new_cfg))
+    cfg = reloader.wait_until_converted(cfg)
+    # the panel tells a running bot by this pid: record it before the transport, which may wait for a login
+    reloader.record_start(cfg)
+    live_cfg = [cfg]
     usage.set_sink(store.record_usage)  # a dry run still calls the models
     runtime.set_store(store)  # last read per 系统插件, for the /agent panel
     # rotate data/monitor.log, expire old data/media, keep the bot's Bilibili login fresh (a dry run reads links too)
     wake = housekeeping.start(lambda: live_cfg[0], on_tick=lambda: bili.maybe_refresh_cookie(store, live_cfg[0]))
     bili.set_refresh_hook(store, wake)
     kind = transport_mod.kind(cfg)
-    # the panel tells a running bot by this pid: record it before the transport, which may wait for a login
-    reloader = ConfigReloader(config_path, store, lambda new_cfg: _apply_reload(new_cfg))
-    reloader.record_start(cfg)
     pipeline = memory = scheduler = None
     reload_lock = threading.Lock()
     wechat = transport_mod.create(
