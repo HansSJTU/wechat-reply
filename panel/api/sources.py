@@ -76,7 +76,7 @@ def _attention(src: Configurable, health: dict, last_check: dict | None, *, relo
     if relogin:
         return True
     bad, good = [], [health.get("ok_at", 0)]
-    if last_check:
+    if last_check and not last_check.get("unsure"):  # no answer either way
         (good if last_check["ok"] else bad).append(last_check["at"])
     if (src.auth.keys or src.keyed) and _AUTH_ERROR_RE.search(health.get("error", "")):
         bad.append(health.get("error_at", 0))

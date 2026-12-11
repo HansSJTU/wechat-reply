@@ -24,7 +24,7 @@ _IMAGES = {"images": True, "image_text_threshold": 0, "max_images": 6, "image_ma
 SITE_DEFAULTS = {
     "mp": {"enabled": True},
     "xhs": {"enabled": True, "video": True, **_IMAGES},
-    "douyin": {"enabled": True},
+    "douyin": {"enabled": True, "video": True, **_IMAGES},
     "bili": {"enabled": True, "short_video": True, "short_video_max_seconds": 300, "subtitle_max_chars": 24000},
     "weibo": {"enabled": True, "video": True, **_IMAGES},
     "zhihu": {"enabled": True, "question_answers": 3, **_IMAGES},
@@ -327,7 +327,7 @@ VIDEO_HELP = "下载后交给「视频理解」总结"
 
 # How the /agent panel shows a setting: label, help, unit, advanced (folded under 高级设置), scale (stored value =
 # shown value × scale: bytes shown as MB), when (shown only while {"<section>.<key>": value} holds, as in
-# panel/ui/schema.js). 小红书, 微博, 知乎, 今日头条 and 腾讯新闻 summarize posts with images the same way.
+# panel/ui/schema.js). 小红书, 抖音, 微博, 知乎, 今日头条 and 腾讯新闻 summarize posts with images the same way.
 def image_labels(site: str, what: str) -> dict:
     on = {"when": {f"links.{site}.images": True}}
     return {"images": {"label": "图片识别", "help": f"{what}连图片一起总结"},

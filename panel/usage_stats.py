@@ -35,6 +35,7 @@ ACTION_LABELS = {
     "transcribe": "语音转写",
     "article_summary": "文章摘要", "file_summary": "文件简介", "bili_subtitle": "B站字幕摘要", "bili_video": "B站短视频",
     "xhs_images": "小红书图文", "xhs_video": "小红书视频",
+    "douyin_images": "抖音图文", "douyin_video": "抖音视频",
     "weibo_images": "微博图文", "weibo_video": "微博视频", "zhihu_images": "知乎图文", "toutiao_images": "今日头条图文",
     "tencent_images": "腾讯新闻图文",
     "channels": "视频号视频", "chat_video": "聊天视频", "sticker_tag": "收到表情标注", "sync_tag": "表情库同步",

@@ -142,6 +142,12 @@ max_summary_chars = 400     # max characters kept from the multi-image vision su
 
 [links.douyin]              # 抖音
 enabled = true
+video = true                # Douyin short videos (<= [video] max_duration_seconds): download compact MP4 -> [video] model
+images = true               # Douyin 图文 notes: download up to max_images and summarize caption + images with vision LLM
+image_text_threshold = 0    # only notes with fewer clean caption chars (excluding #hashtags) get it; 0 = every image note
+max_images = 6              # max images fetched per Douyin 图文 note
+image_max_bytes = 5_000_000
+max_summary_chars = 400
 
 [links.bili]                # 哔哩哔哩
 enabled = true              # 哔哩哔哩 (log in with 扫码登录 in /agent: the bot keeps that session fresh itself)

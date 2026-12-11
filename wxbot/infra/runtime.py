@@ -192,7 +192,7 @@ class Cache:
         mine.set()
 
 
-# video / image 简介 of 小红书, 微博, 知乎, 今日头条, 腾讯新闻, 哔哩哔哩, 视频号 and chat videos: {kind, summary, path}
+# video / image 简介 of 小红书, 抖音, 微博, 知乎, 今日头条, 腾讯新闻, 哔哩哔哩, 视频号 and chat videos: {kind, summary, path}
 MEDIA = Cache(128)
 
 

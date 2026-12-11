@@ -47,8 +47,9 @@ deepseek_api_key = ""
 # google_maps_key = ""
 
 # Optional: site login sessions for shared link readers (mode 600, never commit).
-# Bilibili, Weibo, and Zhihu are managed by QR-code login in /agent (系统设定 → 媒体与内容); Zhihu also keeps a manual z_c0 paste fallback.
+# Bilibili, Weibo, Douyin, and Zhihu are managed by QR-code login in /agent (系统设定 → 媒体与内容); Zhihu also keeps a manual z_c0 paste fallback.
 # bilibili_cookie = ""        # written by QR login in /agent (哔哩哔哩) and refreshed automatically
 # bilibili_refresh_token = "" # paired with bilibili_cookie from QR login
 # weibo_cookie = ""           # optional; written by QR login in /agent (微博); guest visitor mode works without it
+# douyin_cookie = ""          # optional; written by QR login in /agent (抖音); headless WebKit guest mode works without it
 # zhihu_cookie = ''           # written by QR login in /agent (知乎), or paste z_c0 (fallback) / set here (use single quotes if z_c0 has ")

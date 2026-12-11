@@ -238,7 +238,7 @@ class LinksTest(unittest.TestCase):
         s = sites.settings({})
         t = float(s["timeout_seconds"])
         self.assertEqual(links._wait_seconds("https://example.com/a", s), t + 5)
-        self.assertEqual(links._wait_seconds("https://v.douyin.com/abc", s), t + 5)
+        self.assertEqual(links._wait_seconds("https://v.douyin.com/abc", s), 5 * t + 5)
         self.assertGreater(links._wait_seconds("https://www.zhihu.com/question/1", s), 5 * t)
 
         # Unknown shortener redirecting to a registered reader dispatches to that reader's fetch()

@@ -57,7 +57,8 @@ def _wait_seconds(url, s) -> float:
 
 
 def fetch(url, cfg=None, *, max_wait=None) -> dict:
-    """{url, title, source, date, description, text, truncated} or {url, error}; cached.
+    """{url, title, source, date, description, text, truncated} or {url, error}; cached (not an error, nor a
+    reader's result marked `retry`: less than the post has, for a reason that may pass).
     max_wait caps how long to wait for someone else's fetch of `url` (read_link waits less than a prefetch)."""
     s = sites.settings(cfg)
     if not net.readable(url):
@@ -110,7 +111,8 @@ def fetch(url, cfg=None, *, max_wait=None) -> dict:
     except Exception as e:
         res = {"url": url, "error": f"{type(e).__name__}: {e}"[:200]}
         log(f"links: {url[:80]} failed: {res['error']}")
-    _pages.finish(url, mine, None if res.get("error") else res)
+    again = res.pop("retry", False) or res.get("error")
+    _pages.finish(url, mine, None if again else res)
     site, site_err = next(((r, e) for r in sites.readers() if r.read_error and res.get(r.id) is not None
                            and (e := r.read_error(res))), (None, ""))  # e.g. a 哔哩哔哩 cookie that stopped working
     runtime.record((sites.for_url(landed) or schema.configurable("web")).id, res.get("error") or site_err, landed)
@@ -149,7 +151,7 @@ def describe(urls, llm_cfg, cfg, on_summary, *, chat="", local_id=None, allow_vi
     """In the background: read each URL (this is also the prefetch) and, with [links] summary on, call
     on_summary(url, 简介[, video_path=...]) for every readable page / 小红书 / 抖音 / 哔哩哔哩 / 微博 / 知乎 / 豆瓣 / 今日头条 / 腾讯新闻 share.
     Each step, and why a link got no 简介, goes to `steps` (runtime.Steps) for the /agent chat view.
-    Returns a completion Event when any URL is a media-capable platform share (小红书 / 哔哩哔哩 / 微博 / 知乎 / 今日头条 / 腾讯新闻)
+    Returns a completion Event when any URL is a media-capable platform share (小红书 / 抖音 / 哔哩哔哩 / 微博 / 知乎 / 今日头条 / 腾讯新闻)
     so the pipeline can wait briefly before replying, else None."""
     s = sites.settings(cfg)
     urls = [u for u in urls if net.readable(u) and not sites.blocked(u, cfg)][:int(s["max_per_message"])]

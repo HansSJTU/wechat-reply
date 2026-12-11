@@ -359,6 +359,7 @@ function sourceLoginStatus(src) {
   }
   if (src.relogin) return ["red", "需要重新扫码登录", "err"];
   if (!a?.set) return ["gray", "未登录", ""];
+  if (chk?.unsure) return ["gray", "暂时无法确认", ""];  // the check itself got no answer: not proof the login is gone
   if (chk && !chk.ok) return ["red", src.qr_login ? "需要重新扫码登录" : "登录已失效", "err"];
   if (chk && chk.ok && /^已登录/.test(chk.detail || "")) return ["green", chk.detail, ""];
   return ["green", "已登录", ""];

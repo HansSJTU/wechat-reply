@@ -177,7 +177,7 @@ def _ua_for_host(host: str | None) -> str:
     return _ua_lookup(host) or UA
 
 
-def _hop(url: str) -> str:
+def public_host(url: str) -> str:
     """The host of one request on the way: an http(s) URL whose host resolves only to public addresses."""
     p = urlsplit(url)
     if p.scheme not in ("http", "https") or not p.hostname:
@@ -210,7 +210,7 @@ def _request(url: str, *, method: str = "GET", max_bytes: int = 8_000_000, timeo
     with httpx.Client(timeout=float(timeout), follow_redirects=False, trust_env=True,
                       http2=http2 and importlib.util.find_spec("h2") is not None) as c:
         for _ in range(MAX_REDIRECTS + 1):
-            host = _hop(url)
+            host = public_host(url)
             hop = {"User-Agent": ua or _ua_for_host(host), **base}
             if cookie_header and host_in(host, cookie_hosts):
                 hop["Cookie"] = cookie_header
@@ -265,7 +265,7 @@ def resolve_url(url: str, *, timeout: float = 15.0, ua: str | None = None) -> st
     """Where a short link leads: redirects followed (each hop checked), the final page not read."""
     with httpx.Client(timeout=float(timeout), follow_redirects=False, trust_env=True) as c:
         for _ in range(MAX_REDIRECTS + 1):
-            headers = {"User-Agent": ua or _ua_for_host(_hop(url)), "Accept-Language": "zh-CN,zh;q=0.9"}
+            headers = {"User-Agent": ua or _ua_for_host(public_host(url)), "Accept-Language": "zh-CN,zh;q=0.9"}
             with c.stream("GET", url, headers=headers) as r:
                 if not (r.is_redirect and r.headers.get("location")):
                     return str(r.url)

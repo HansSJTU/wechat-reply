@@ -113,7 +113,7 @@ class Pipeline:
     def _describe_links(self, chat, row_id, text, ev):
         """Links in a 开启 message: read them in the background and append each article's 简介 to the
         message in bot.db (history and memory), so later replies and memory know what it said.
-        Returns a completion Event for media-capable links (小红书, 哔哩哔哩, 微博, 知乎, 今日头条, 腾讯新闻;
+        Returns a completion Event for media-capable links (小红书, 抖音, 哔哩哔哩, 微博, 知乎, 今日头条, 腾讯新闻;
         not t.cn short links) so _respond waits briefly for subtitle / video / image summaries (matching 视频号)."""
         c_url = card_url(ev)
         urls = ([c_url] if net.readable(c_url) else []) if c_url else links.find_urls(text)

@@ -27,11 +27,12 @@ NAMES = {
     # map keys for the map_search / map_route reply tools (wxbot/features/maps): 高德「Web服务」, Google Maps Platform
     "amap_key": "AMAP_KEY",
     "google_maps_key": "GOOGLE_MAPS_API_KEY",
-    # Optional site cookies / tokens for shared link readers (wxbot/readers/: bili, zhihu, weibo)
+    # Optional site cookies / tokens for shared link readers (wxbot/readers/: bili, zhihu, weibo, douyin)
     "bilibili_cookie": "BILIBILI_COOKIE",
     "bilibili_refresh_token": "BILIBILI_REFRESH_TOKEN",
     "zhihu_cookie": "ZHIHU_COOKIE",
     "weibo_cookie": "WEIBO_COOKIE",
+    "douyin_cookie": "DOUYIN_COOKIE",
 }
 
 _file_cache: dict | None = None

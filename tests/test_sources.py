@@ -84,8 +84,8 @@ class TestSources(unittest.TestCase):
         self.assertEqual((keys.get("zhihu_cookie"), keys.get("openai_api_key")), ("", "sk-x"))
 
     def test_panel_save_secret_rejects_qr_sites_and_accepts_zhihu_and_provider_keys(self):
-        # Bilibili & Weibo stay QR-only: save_secret refuses both save and remove
-        for key in ("bilibili_cookie", "bilibili_refresh_token", "weibo_cookie"):
+        # Bilibili, Weibo & Douyin stay QR-only: save_secret refuses both save and remove
+        for key in ("bilibili_cookie", "bilibili_refresh_token", "weibo_cookie", "douyin_cookie"):
             with self.assertRaisesRegex(ValueError, "扫码登录"):
                 self.save(key=key, value="SESSDATA=secret123")
             with self.assertRaisesRegex(ValueError, "扫码登录"):
@@ -171,7 +171,7 @@ class TestSources(unittest.TestCase):
         keys_of = {sid: sources.setting_keys(src, cfg) for sid, src in sources.all_sources().items()}
         self.assertEqual(keys_of["finder"], ["enabled"])  # [links.finder]
         self.assertEqual(keys_of["video"][:2], ["enabled", "chat_videos"])  # a chat's own videos: 视频理解, not 视频号
-        self.assertEqual(keys_of["douyin"], ["enabled"])
+        self.assertEqual(keys_of["douyin"][:3], ["enabled", "video", "images"])
         self.assertCountEqual(keys_of["video"], cfg["video"])
         self.assertCountEqual(keys_of["files"], cfg["files"])
         # [links]' own settings are the 链接解析 card's; each site's table is its own card, all of it
@@ -254,10 +254,10 @@ for (const want of ["links.xhs.video", "links.douban.topic_replies", "links.tout
   must(out.includes(want), "missing " + want);
 must(!/undefined|NaN/.test(out) && !/data-path="links\\.xhs_enabled"/.test(out), "bad render or duplicate switch");
 const dyPage = page("douyin");
-must(dyPage.includes("视频不下载") && !dyPage.includes("读取参数"), "douyin page should be switch-only");
-// Bilibili and Weibo stay QR-only (no paste inputs or secrets); Zhihu offers window QR + manual z_c0 fallback
-const qrPages = ["bili", "weibo"].map(page).join("");
-for (const bad of ['data-key="bilibili_cookie"', 'data-key="weibo_cookie"', 'class="set-row secret"',
+must(dyPage.includes("links.douyin.video") && dyPage.includes("links.douyin.images"), "douyin page missing media switches");
+// Bilibili, Weibo and Douyin stay QR-only (no paste inputs or secrets); Zhihu offers window QR + manual z_c0 fallback
+const qrPages = ["bili", "weibo", "douyin"].map(page).join("");
+for (const bad of ['data-key="bilibili_cookie"', 'data-key="weibo_cookie"', 'data-key="douyin_cookie"', 'class="set-row secret"',
                    "bilibili_refresh_token", "bili_rt_SECRET", "bili_secret"])
   must(!qrPages.includes(bad), "unexpected paste/secret in QR-only pages: " + bad);
 must(!out.includes("Mi4x"), "secret leaked into source pages");
