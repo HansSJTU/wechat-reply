@@ -1,4 +1,4 @@
-"""Shared native macOS WKWebView login window (`wxbot/web_login.m` -> `data/bin/web-login`).
+"""Shared native macOS WKWebView login window (`wxbot/infra/web_login.m` -> `data/bin/web-login`).
 
 One compiled helper serves every window-login source (知乎, 微博, …), and at most one login window
 stays open at a time across the process. Opening a new window closes any previous one, and open
@@ -43,11 +43,11 @@ _active: _Session | None = None
 
 
 def ensure_helper() -> str:
-    """Compile `wxbot/web_login.m` into `data/bin/web-login` on demand (macOS only)."""
+    """Compile `wxbot/infra/web_login.m` into `data/bin/web-login` on demand (macOS only)."""
     if sys.platform != "darwin":
         raise RuntimeError("弹窗扫码登录仅支持 macOS")
     if not os.path.isfile(_HELPER_SRC):
-        raise RuntimeError("缺少登录窗口源码（wxbot/web_login.m）")
+        raise RuntimeError("缺少登录窗口源码（wxbot/infra/web_login.m）")
     with _build_lock:
         dst = os.path.join(paths.DATA, "bin", "web-login")
         with contextlib.suppress(OSError):

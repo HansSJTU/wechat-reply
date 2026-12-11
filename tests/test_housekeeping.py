@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -91,7 +92,6 @@ class TestCleanMedia(unittest.TestCase):
 
 class TestStartHook(unittest.TestCase):
     def test_on_tick_runs_and_wakes_early(self):
-        import threading
 
         ticks = []
         two = threading.Event()
@@ -109,6 +109,15 @@ class TestStartHook(unittest.TestCase):
             self.assertGreaterEqual(len(ticks), 1)
             wake()
             self.assertTrue(two.wait(2.0))
+
+    def test_settings_it_cannot_use_do_not_stop_the_ticks(self):
+        """The B站 cookie refresh runs on them."""
+        for bad in ({"log_max_mb": "x"}, {"log_keep": "x"}, {"image_days": "x"}, 5):
+            ticked = threading.Event()
+            with self.subTest(bad), patch.object(housekeeping, "rotate_std_logs", return_value=[]), \
+                 patch.object(housekeeping, "clean_media", return_value=0), patch.object(housekeeping, "log"):
+                housekeeping.start(lambda bad=bad: {"housekeeping": bad}, interval=60.0, on_tick=ticked.set)
+                self.assertTrue(ticked.wait(2))
 
 
 if __name__ == "__main__":

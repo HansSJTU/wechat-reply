@@ -1,4 +1,4 @@
-"""Unit tests for the shared native macOS WKWebView login helper (`wxbot/weblogin.py` + `wxbot/web_login.m`)."""
+"""Unit tests for the shared native macOS WKWebView login helper (`wxbot/infra/weblogin.py` + `web_login.m`)."""
 import json
 import os
 import stat

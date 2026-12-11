@@ -9,7 +9,7 @@
 
 A role's table is laid over its ROLES default, so `[models.video] thinking = true` keeps the default model;
 a role the code doesn't know follows `reply`. [chat_profiles.<chat>.models.<role>] overrides a role per chat
-(wxbot.config.chat_llm_cfg merges it into the `models` it hands over). Wherever a role is asked for, a
+(wxbot.core.config.chat_llm_cfg merges it into the `models` it hands over). Wherever a role is asked for, a
 "provider/model" spec works too (one-off scripts name models directly).
 """
 from dataclasses import dataclass, field
@@ -243,7 +243,7 @@ def effort_dropped(m: Model) -> bool:
 
 def check(cfg) -> None:
     """Raise ValueError for a [models] / [providers] table that can't resolve, or a role whose provider lacks
-    the API it needs (for wxbot.config.validate_config)."""
+    the API it needs (for wxbot.core.config.validate_config)."""
     models = cfg.get("models") or {}
     if not isinstance(models, dict):
         raise ValueError("[models] 必须是表")

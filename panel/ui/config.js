@@ -220,7 +220,7 @@ function roleDetailPage(scope, r, { own, def }) {
   return warn + emu + secHtml("模型选择", modelRows, esc(r.description || "")) + paramCard + testCard;
 }
 
-// 试一下 on a model page: one real call through the API the role needs (agent_panel.test_model); scope "chat":
+// 试一下 on a model page: one real call through the API the role needs (panel/api/models.py test_model); scope "chat":
 // the model this chat uses for it
 const testKey = (scope, rid) => scope === "chat" ? `${state.detail?.chat}|${rid}` : rid;
 

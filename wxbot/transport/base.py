@@ -401,3 +401,6 @@ def _check_daemon_url(val, label):
 schema.register(schema.Section("wechat", (
     schema.Field("transport", check=_check_transport), schema.Field("agent_wechat_url", check=_check_daemon_url),
     schema.Field("agent_wechat_account", "str"))))
+schema.register(schema.Section("media", (
+    schema.Field("fetch_full", "bool"), schema.Field("fetch_timeout_seconds", "num", lo=1),
+    schema.Field("image_wait_seconds", "num", lo=0))))

@@ -27,7 +27,7 @@ NAMES = {
     # map keys for the map_search / map_route reply tools (wxbot/features/maps): 高德「Web服务」, Google Maps Platform
     "amap_key": "AMAP_KEY",
     "google_maps_key": "GOOGLE_MAPS_API_KEY",
-    # Optional site cookies / tokens for shared link readers (wxbot/bili.py, wxbot/zhihu.py, wxbot/weibo.py)
+    # Optional site cookies / tokens for shared link readers (wxbot/readers/: bili, zhihu, weibo)
     "bilibili_cookie": "BILIBILI_COOKIE",
     "bilibili_refresh_token": "BILIBILI_REFRESH_TOKEN",
     "zhihu_cookie": "ZHIHU_COOKIE",

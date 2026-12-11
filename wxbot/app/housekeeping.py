@@ -13,11 +13,16 @@ import sys
 import threading
 import time
 
+from ..core import schema
 from ..core.log import log
 from ..core.paths import DATA
 
 MEDIA = os.path.join(DATA, "media")
 DAY = 86400.0
+
+schema.register(schema.Section("housekeeping", (
+    schema.Field("log_max_mb", "num", lo=0.1), schema.Field("log_keep", "num", lo=1),
+    *(schema.Field(f"{kind}_days", "num", lo=0) for kind in ("image", "video", "emoji", "voice")))))
 
 
 def _fd_path(fd):
@@ -107,7 +112,8 @@ def clean_media(media_dir=MEDIA, image_days=120, voice_days=30, now=None, video_
 def start(get_cfg, media=True, interval=600.0, on_tick=None):
     """Background thread: check the logs every `interval` seconds; expire media at start and then daily;
     run `on_tick()` each round when given. Returns a `wake()` callable that runs the next round early.
-    get_cfg() gives the current config each round, so [housekeeping] edits apply without a restart."""
+    get_cfg() gives the current config each round, so [housekeeping] edits apply without a restart. A setting it
+    can't use (a bot starts with a config that fails validation) costs that job only: `on_tick` still runs."""
     wake = threading.Event()
 
     def loop():
@@ -118,10 +124,9 @@ def start(get_cfg, media=True, interval=600.0, on_tick=None):
                 h = get_cfg().get("housekeeping") or {}
             except (ValueError, OSError) as e:  # config.local.toml broken or mid-replace: keep the last good settings
                 log(f"housekeeping: config not readable, keeping the previous settings: {e}")
-            max_bytes = int(float(h.get("log_max_mb", 5)) * (1 << 20))
-            keep = int(h.get("log_keep", 3))
             try:
-                for p in rotate_std_logs(max_bytes, keep):
+                max_bytes = int(float(h.get("log_max_mb", 5)) * (1 << 20))
+                for p in rotate_std_logs(max_bytes, int(h.get("log_keep", 3))):
                     log(f"housekeeping: rotated {os.path.basename(p)}")
             except Exception as e:
                 log(f"housekeeping: log rotation failed: {type(e).__name__}: {e}")

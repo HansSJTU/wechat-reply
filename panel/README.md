@@ -23,7 +23,7 @@ bot.db: each sticker's description, tags and whether the bot may send it) and ç”
   refresh tokens, and API keys go to `secrets/keys.toml` and are never shown back. Bilibili, Weibo, and Zhihu use
   the generic QR-code login and logout endpoints (`/api/agent/source/qr/start`, `/api/agent/source/qr/poll`,
   `/api/agent/source/qr/cancel`, `/api/agent/source/logout`); Bilibili renders an inline QR code, while Weibo and
-  Zhihu share an isolated native macOS WKWebView login window (`wxbot/web_login.m`, capturing their allowlisted
+  Zhihu share an isolated native macOS WKWebView login window (`wxbot/infra/web_login.m`, capturing their allowlisted
   session cookies on confirmation). Bilibili and Weibo reject manual cookie paste, while Zhihu keeps a manual
   `z_c0` paste field as a fallback.
 

@@ -5,7 +5,7 @@ shape speaks to the provider.
     ai.decide(cfg, "decide", instructions, content, questions)            # Decisions APIs: probabilities
     ai.transcribe(cfg, "stt", wav, prompt, ["zh"])                        # speech to text
 
-`cfg`: the [llm] dict from wxbot.config.chat_llm_cfg (its `models`, `providers`, `timeout_seconds`), the whole
+`cfg`: the [llm] dict from wxbot.core.config.chat_llm_cfg (its `models`, `providers`, `timeout_seconds`), the whole
 config, or None (whatever `registry.load_config` returns: an outside script or service that calls with None
 sets it to its own loader). A role may also be a "provider/model" spec. This package imports nothing of wxbot, so another project can
 put it on sys.path and reuse it (keys, usage, log included).

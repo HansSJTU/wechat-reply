@@ -5,8 +5,8 @@
 // Once every cookie in `--require` appears under `--domain` in WKHTTPCookieStore, emits one JSON
 // line on stdout with the allowlisted `--cookies` values and exits cleanly.
 //
-// Build (also compiled on demand by wxbot/weblogin.py into data/bin/web-login):
-//   clang -O2 -fobjc-arc -Wall -Wextra -framework Cocoa -framework WebKit -o web-login wxbot/web_login.m
+// Build (also compiled on demand by wxbot/infra/weblogin.py into data/bin/web-login):
+//   clang -O2 -fobjc-arc -Wall -Wextra -framework Cocoa -framework WebKit -o web-login wxbot/infra/web_login.m
 
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>

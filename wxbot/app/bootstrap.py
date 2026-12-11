@@ -25,7 +25,8 @@ BUILTIN = (
     "wxbot.features.memory",    # [memory]
     "wxbot.media.emoticons",    # [emoji]
     "wxbot.media.stt",          # [stt]
-    "wxbot.transport.base",     # [wechat]
+    "wxbot.transport.base",     # [wechat], [media]
+    "wxbot.app.housekeeping",   # [housekeeping]
 )
 _loaded = False
 

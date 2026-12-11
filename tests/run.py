@@ -9,7 +9,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 # Tests never write into the live bot's data/ (decision log, media, voice records): modules take their paths from
-# wxbot.paths.DATA when they are imported, so point it at a throwaway directory before any test module loads.
+# wxbot.core.paths.DATA when they are imported, so point it at a throwaway directory before any test module loads.
 _DATA = tempfile.TemporaryDirectory(prefix="wxbot-test-data-")
 from wxbot.core import paths  # noqa: E402
 

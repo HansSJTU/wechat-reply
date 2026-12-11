@@ -1,5 +1,7 @@
 """The config schema (wxbot/core/schema.py): tables declared by their modules, checked in one place."""
 import json
+import os
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -13,10 +15,11 @@ from wxbot.core.paths import ROOT
 
 class TestSchema(unittest.TestCase):
     def test_every_owner_registered_its_table(self):
-        # the tables config.toml documents are all declared (bootstrap.load_all ran in tests/run.py)
-        for path in ("reply", "llm", "group", "summary", "proactive", "stt", "emoji", "files", "memory",
-                     "amap", "google_maps", "wechat"):
-            self.assertIn(path, schema.sections(), path)
+        # every table config.toml documents is declared (bootstrap.load_all ran in tests/run.py), but for
+        # those checked elsewhere: the models by ai/registry.py, the plugins each by its own validate_config
+        with open(os.path.join(ROOT, "config.toml"), "rb") as f:
+            tables = {k for k, v in tomllib.load(f).items() if isinstance(v, dict)}
+        self.assertEqual(tables - set(schema.sections()) - {"models", "providers", "plugins"}, set())
         self.assertEqual(schema.defaults("emoji")["max_per_turn"], 1)  # the sticker module's own defaults
 
     def test_fields_ranges_and_per_chat_copies(self):
@@ -39,14 +42,18 @@ class TestSchema(unittest.TestCase):
     def test_a_number_that_breaks_its_feature_is_refused(self):
         """0 is allowed only where it means none; a 0 that would make every download or request fail is not."""
         config.validate_config({"video": {"max_duration_seconds": 0, "compress_above_mb": 0, "wait_seconds": 0},
-                                "links": {"xhs": {"image_text_threshold": 0, "max_summary_chars": 0}}})
+                                "links": {"xhs": {"image_text_threshold": 0, "max_summary_chars": 0}},
+                                "housekeeping": {"image_days": 0}, "media": {"image_wait_seconds": 0}})
         for cfg, msg in (({"video": {"max_bytes": 0}}, "video.max_bytes 不能小于"),
                          ({"video": {"fps": 0}}, "video.fps 不能小于"),
                          ({"video": {"timeout_seconds": 0}}, "video.timeout_seconds 不能小于"),
                          ({"video": {"compress_crf": 51}}, "video.compress_crf 不能大于 40"),
                          ({"links": {"weibo": {"image_max_bytes": 0}}}, "links.weibo.image_max_bytes 不能小于"),
                          ({"links": {"zhihu": {"question_answers": 50}}}, "question_answers 不能大于 20"),
-                         ({"links": {"bili": {"short_video_max_seconds": 0}}}, "max_seconds 不能小于 1")):
+                         ({"links": {"bili": {"short_video_max_seconds": 0}}}, "max_seconds 不能小于 1"),
+                         ({"housekeeping": {"log_max_mb": "x"}}, "housekeeping.log_max_mb 必须是有限数字"),
+                         ({"housekeeping": {"image_days": -1}}, "housekeeping.image_days 不能小于 0"),
+                         ({"media": {"fetch_timeout_seconds": 0}}, "media.fetch_timeout_seconds 不能小于 1")):
             with self.assertRaisesRegex(ValueError, msg):
                 config.validate_config(cfg)
 
@@ -101,6 +108,7 @@ const g = fieldMeta("group.reply_threshold", SYS_SCHEMA["group.reply_threshold"]
 must(g.min === 0 && g.max === 1 && g.step === 0.05, JSON.stringify(g));
 const mb = fieldMeta("links.max_bytes");  // stored in bytes, shown in MB: 1000 bytes = 0.001 MB
 must(mb.min === 0.001 && mb.unit === "MB", JSON.stringify(mb));
+must(fieldMeta("housekeeping.image_days", SYS_SCHEMA["housekeeping.image_days"]).min === 0);
 must(fieldMeta("memory.daily_compact_hour", SYS_SCHEMA["memory.daily_compact_hour"]).max === 23);
 """)
 
