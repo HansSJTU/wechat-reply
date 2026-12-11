@@ -207,7 +207,7 @@ const SYS_PAGES = {
         f("wechat.transport", "连接方式", { seg: true, enum: {
           "agent-wechat": "agent-wechat（扫码登录）",
           local: "本机微信（抓密钥）",
-        }, help: "agent-wechat：助手号在 agent-wechat 里扫码登录（uv run monitor.py login）；本机微信：读这台 Mac 上调试版微信的数据库" }),
+        }, help: "agent-wechat：助手号直接在面板扫码登录；本机微信：读这台 Mac 上调试版微信的数据库" }),
         f("wechat.agent_wechat_url", "agent-wechat 地址", { placeholder: "http://127.0.0.1:6174",
           when: { "wechat.transport": "agent-wechat" } }),
         f("wechat.agent_wechat_account", "agent-wechat 账号", { placeholder: "留空：唯一账号（多账号时必填）",

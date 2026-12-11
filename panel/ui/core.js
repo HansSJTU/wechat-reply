@@ -72,6 +72,7 @@ const _savedTab = stored("agentTab");
 let state = {
   view: "chat",          // "system" (概览, 表情包库 and 用量统计 too: state.sysTab) | "chat"
   chats: [],             // /api/agent/chats: whitelisted chats + any with memory rows
+  chatsLoaded: false,    // before the first answer, an empty `chats` doesn't mean there are none
   recent: [],            // /api/chats: every recorded chat, newest message first
   sel: stored("chatsSel"),
   tab: TABS.includes(_savedTab) ? _savedTab : "chat",
@@ -81,6 +82,7 @@ let state = {
   detail: null,
   searchRes: null,
   config: null,
+  wxAuth: null,          // /api/agent/wechat/status
   stats: null,           // /api/agent/usage
   statsQ: { days: 14, day: "", kind: "", feature: "", model: "", chat: "" },
   stickers: null,        // /api/agent/stickers
@@ -157,9 +159,17 @@ async function loadRecent() {
 }
 
 async function loadChats(keepSel = true) {
-  const [chatsRes, cfgRes] = await Promise.allSettled([api("/api/agent/chats"), api("/api/agent/config"), loadRecent()]);
+  loadWxStatus({ allowAutoOpen: !keepSel });  // not waited for: the panel works while agent-wechat doesn't answer
+  const [chatsRes, cfgRes] = await Promise.allSettled([
+    api("/api/agent/chats"),
+    api("/api/agent/config"),
+    loadRecent(),
+  ]);
   if (cfgRes.status === "fulfilled") state.config = cfgRes.value;
-  if (chatsRes.status === "fulfilled") state.chats = chatsRes.value.chats || [];
+  if (chatsRes.status === "fulfilled") {
+    Object.assign(state, { chats: chatsRes.value.chats || [], chatsLoaded: true });
+    _paintWxQr();  // the sign-in screen says what the chats will do
+  }
   renderSidebar();
   if (state.view === "system") {
     renderSystemHeader();

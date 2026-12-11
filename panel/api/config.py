@@ -61,6 +61,7 @@ def config_view(root: str = ROOT, db_path: str | None = None) -> dict:
                                 tests=st.get_state(models_api.MODEL_TESTS_KEY, {}))
     out["plugin_secrets"] = {pl.id: [sources.secret_status(c) for c in pl.secrets] for pl in features.attachables().values() if pl.secrets}
     out["sender"] = st.get_state(SENDER_STATUS_KEY)
+    out["bound_account"] = str(st.get_state("bot_account") or "").strip()
     out["transport"] = (out["shared"].get("wechat") or {}).get("transport") or transport_base.DEFAULT_KIND
     applied = st.get_state(CONFIG_APPLIED_KEY)
     if applied:

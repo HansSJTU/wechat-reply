@@ -43,5 +43,5 @@ def chat_directory(cfg) -> list[dict]:
     s = settings(cfg)
     acc = pick_account(client := Client(s["url"], load_token(s["url"])), s["account"])
     if not acc.get("authenticated"):
-        raise RuntimeError("机器人的微信账号还没登录（uv run monitor.py login）")
+        raise RuntimeError("助手微信号还没登录，请先在面板扫码登录")
     return aw_directory(client, acc["id"], (acc.get("ownUsername") or "").strip())

@@ -866,12 +866,183 @@ class TestSend(unittest.TestCase):
             ("GET", f"/accounts/{A}"): Resp(body={"id": A, "authenticated": True, "ownUsername": ME})})
         cli = aw.AgentWeChatCli(cfg(), client=c)
         with tempfile.TemporaryDirectory() as td, patch.object(aw_cli.base, "DATA", td), \
-             patch.object(aw_cli.time, "sleep"), patch.object(aw_cli.shutil, "which", return_value=None):
+             patch.object(aw_cli.time, "sleep"):
             cli.login(timeout=10, force_qr=True)
             with open(os.path.join(td, "agent-wechat-login-qr.png"), "rb") as f:
                 self.assertEqual(f.read(), png)
+        self.assertFalse(hasattr(aw_cli, "subprocess"))  # never opens Preview.app with a raw PNG
         self.assertEqual(self.fake.posted(f"/accounts/{A}/auth/login")[0]["json"]["strategy"], "qr")
         self.assertFalse([p for _, p, _ in self.fake.calls if "login-attempts" in p])  # gone in agent-wechat 4.0
+
+    def test_panel_auth_status_and_qr_lifecycle(self):
+        from wxbot.transport.agent_wechat import auth as aw_auth
+
+        png = b"\x89PNG\r\n\x1a\n" + b"qrbytes"
+        # 1) Empty daemon -> needs_login on status, auto-creates alias on qr_start
+        c_empty = self.client({
+            ("GET", "/accounts"): [Resp(body={"items": []}),
+                                   Resp(body={"items": []}),
+                                   Resp(body={"items": [{"id": A, "alias": "bot", "authenticated": False}]})],
+            ("POST", "/accounts"): Resp(201, {"account": {"id": A, "alias": "bot"}}),
+            ("POST", f"/accounts/{A}/auth/login"): Resp(202, {"operation": {"id": "op_qr", "state": "pending"}}),
+            ("GET", f"/accounts/{A}/operations/op_qr"): [
+                Resp(body={"operation": {"id": "op_qr", "state": "pending"}}),
+                Resp(body={"operation": {"id": "op_qr", "state": "pending"}}),
+                Resp(body={"operation": {"id": "op_qr", "state": "awaiting_approval",
+                                             "result": {"lanChallenge": "waiting_for_phone"}}}),
+                Resp(body={"operation": {"id": "op_qr", "state": "succeeded"}}),
+            ],
+            ("GET", f"/accounts/{A}/operations/op_qr/qr"): [
+                Resp(404, {"error": {"code": "not_ready", "message": "no qr yet"}}),
+                Resp(content=png),
+                Resp(content=png),
+            ],
+            ("GET", f"/accounts/{A}"): Resp(body={"account": {"id": A, "authenticated": True, "ownUsername": ME}}),
+            ("DELETE", f"/accounts/{A}/operations/op_qr"): Resp(body={"id": "op_qr", "state": "cancelled"}),
+        })
+        st0 = aw_auth.account_status(cfg(), client=c_empty)
+        self.assertEqual((st0["state"], st0["authenticated"]), ("needs_login", False))
+
+        started = aw_auth.qr_start(cfg(), force_qr=True, client=c_empty)
+        self.assertEqual((started["state"], started["token"], started["image"]), ("loading", f"{A}:op_qr", ""))
+        self.assertEqual(self.fake.posted("/accounts")[0]["json"], {"alias": "bot"})
+        self.assertEqual(self.fake.posted(f"/accounts/{A}/auth/login")[0]["json"]["strategy"], "qr")
+
+        waiting = aw_auth.qr_poll(cfg(), started["token"], client=c_empty)
+        self.assertEqual(waiting["state"], "waiting")
+        self.assertTrue(waiting["image"].startswith("data:image/png;base64,"))
+
+        scanned = aw_auth.qr_poll(cfg(), started["token"], client=c_empty)
+        self.assertEqual(scanned["state"], "scanned")
+        self.assertIn("同网校验", scanned["detail"])
+
+        done = aw_auth.qr_poll(cfg(), started["token"], chat_names={ME: "阿呆助手"}, client=c_empty)
+        self.assertEqual((done["state"], done["username"], done["nickname"]), ("ok", ME, "阿呆助手"))
+
+        self.assertEqual(aw_auth.qr_cancel(cfg(), f"{A}:op_qr", client=c_empty), {"ok": True})
+        self.assertEqual(self.fake.calls[-1][:2], ("DELETE", f"/accounts/{A}/operations/op_qr"))
+
+        # 2) Multi-account ambiguity is config_error, which the login screen answers with 去设置
+        two = {("GET", "/accounts"): Resp(body={"items": [{"id": "a1", "authenticated": False},
+                                                          {"id": "a2", "authenticated": True}]})}
+        c_two = self.client(two)
+        st_two = aw_auth.account_status(cfg(), client=c_two)
+        self.assertEqual((st_two["state"], st_two["authenticated"]), ("config_error", False))
+        self.assertEqual(aw_auth.qr_start(cfg(), client=c_two)["state"], "config_error")
+        self.assertEqual(self.fake.calls[-1][2]["timeout"], 5.0)  # the panel doesn't hang with the daemon
+        with self.assertRaises(ValueError):
+            aw_auth.qr_poll(cfg(), "bad token!", client=c_two)
+
+    def test_panel_qr_start_waits_for_a_cancelled_sign_in_and_names_its_errors(self):
+        from wxbot.transport.agent_wechat import auth as aw_auth
+
+        accounts = {("GET", "/accounts"): Resp(body={"items": [{"id": A, "authenticated": False}]})}
+        login, op = ("POST", f"/accounts/{A}/auth/login"), ("GET", f"/accounts/{A}/operations/op1")
+        busy = Resp(409, {"error": {"code": "operation_in_progress", "message": "busy"}})
+        started = Resp(202, {"operation": {"id": "op1", "state": "pending"}})
+        pending = Resp(body={"operation": {"id": "op1", "state": "pending"}})
+        with patch.object(aw_auth.time, "sleep") as sleep:
+            got = aw_auth.qr_start(cfg(), client=self.client({**accounts, login: [busy, busy, started], op: pending}))
+            self.assertEqual((got["state"], got["token"], sleep.call_count), ("loading", f"{A}:op1", 2))
+            # still busy (another tab, the command line): says so, not that the daemon is down
+            got = aw_auth.qr_start(cfg(), client=self.client({**accounts, login: busy}))
+            self.assertEqual(got["state"], "error")
+            self.assertIn("已有一个登录", got["detail"])
+        for status, state in ((400, "error"), (401, "offline"), (503, "offline")):
+            got = aw_auth.qr_start(cfg(), client=self.client({**accounts, login: Resp(status, {"error": {"code": "x"}})}))
+            self.assertEqual(got["state"], state, status)
+        # started, but its first look failed: the token still comes back, so it is polled (or cancelled)
+        got = aw_auth.qr_start(cfg(), client=self.client({**accounts, login: started, op: Resp(503, {})}))
+        self.assertEqual((got["state"], got["token"]), ("loading", f"{A}:op1"))
+
+    def test_panel_qr_cancel_lets_the_next_sign_in_start(self):
+        """The daemon runs one sign-in at a time and answers only its own routes: a cancel it doesn't know leaves the
+        old one running, which holds the account (the bot can't read or send) for up to 5 minutes."""
+        from wxbot.transport.agent_wechat import auth as aw_auth
+
+        running = []
+
+        def login(**kw):
+            if running:
+                return Resp(409, {"error": {"code": "operation_in_progress", "message": "busy"}})
+            running.append("op1")
+            return Resp(202, {"operation": {"id": "op1", "state": "starting"}})
+
+        def cancel(**kw):
+            running.clear()
+            return Resp(body={"id": "op1", "state": "cancelled"})
+
+        c = self.client({("GET", "/accounts"): Resp(body={"items": [{"id": A, "authenticated": False}]}),
+                         ("POST", f"/accounts/{A}/auth/login"): login,
+                         ("GET", f"/accounts/{A}/operations/op1"): Resp(body={"id": "op1", "state": "starting"}),
+                         ("DELETE", f"/accounts/{A}/operations/op1"): cancel})
+        with patch.object(aw_auth.time, "sleep"):
+            first = aw_auth.qr_start(cfg(), client=c)
+            aw_auth.qr_cancel(cfg(), first["token"], client=c)
+            again = aw_auth.qr_start(cfg(), client=c)
+            self.assertEqual((again["state"], again["token"]), ("loading", f"{A}:op1"))
+            # a cancel the daemon refuses is logged, and the panel goes on
+            with patch.object(aw_auth, "log") as log:
+                self.assertEqual(aw_auth.qr_cancel(cfg(), f"{A}:gone", client=c), {"ok": True})
+            self.assertIn("gone", log.call_args[0][0])
+
+    def test_panel_qr_start_finds_the_sign_in_whose_answer_got_lost(self):
+        from wxbot.transport.agent_wechat import auth as aw_auth
+
+        ops, fails = {}, [1]
+
+        def login(**kw):  # the daemon: one operation per key
+            op = ops.setdefault(kw["headers"]["Idempotency-Key"], f"op{len(ops) + 1}")
+            if fails and fails.pop():
+                raise httpx.ReadTimeout("lost")
+            return Resp(202, {"operation": {"id": op, "state": "starting"}})
+
+        routes = {("GET", "/accounts"): Resp(body={"items": [{"id": A, "authenticated": False}]}),
+                  ("POST", f"/accounts/{A}/auth/login"): login,
+                  ("GET", f"/accounts/{A}/operations/op1"): Resp(body={"id": "op1", "state": "starting"})}
+        got = aw_auth.qr_start(cfg(), client=self.client(routes))
+        self.assertEqual((got["state"], got["token"], len(ops)), ("loading", f"{A}:op1", 1))
+        # lost twice: the daemon doesn't answer
+        fails[:] = [1, 1]
+        c = self.client(routes)
+        self.assertEqual(aw_auth.qr_start(cfg(), client=c)["state"], "offline")
+        self.assertEqual(len(self.fake.posted(f"/accounts/{A}/auth/login")), 2)
+
+    def test_panel_qr_poll_explains_the_phone_network_and_the_wrong_user(self):
+        from wxbot.transport.agent_wechat import auth as aw_auth
+
+        def poll(state, result):
+            op = Resp(body={"id": "op1", "state": state, "result": result})
+            return aw_auth.qr_poll(cfg(), f"{A}:op1", client=self.client({
+                ("GET", f"/accounts/{A}/operations/op1"): op,
+                ("GET", f"/accounts/{A}/operations/op1/qr"): Resp(content=b"\x89PNG")}))
+
+        self.assertIn("同网校验", poll("awaiting_scan", {"lanChallenge": "waiting_for_phone"})["detail"])
+        for lan in ("token_sent", "stopped", None):
+            self.assertNotIn("同网", poll("awaiting_approval", {"lanChallenge": lan})["detail"], lan)
+        for code, said in (("account_identity_mismatch", "原来的微信号"), ("login_lan_challenge_failed", "同网校验没有通过")):
+            got = poll("failed", {"code": code, "retryable": False})
+            self.assertEqual(got["state"], "error")
+            self.assertIn(said, got["detail"])
+
+    def test_panel_finds_the_account_of_a_wechat_user(self):
+        from wxbot.transport.agent_wechat import auth as aw_auth
+
+        c = self.client({("GET", "/accounts"): Resp(body={"items": [
+            {"id": "a1", "alias": "bot", "ownUsername": "wxid_other"}, {"id": "a2", "ownUsername": ME}]})})
+        self.assertEqual([aw_auth.account_of(cfg(), u, client=c) for u in ("wxid_other", ME, "wxid_x")], ["bot", "a2", ""])
+        down = self.client({("GET", "/accounts"): Resp(503, {})})
+        self.assertEqual(aw_auth.account_of(cfg(), ME, client=down), "")
+
+    def test_panel_qr_poll_after_the_phone_approved(self):
+        from wxbot.transport.agent_wechat import auth as aw_auth
+
+        for body in ({"id": "op1", "state": "authenticating"},
+                     {"id": "op1", "state": "running", "result": {"state": "authenticating"}}):
+            c = self.client({("GET", f"/accounts/{A}/operations/op1"): Resp(body={"operation": body})})
+            self.assertEqual(aw_auth.qr_poll(cfg(), f"{A}:op1", client=c)["state"], "authenticating")
+        c = self.client({("GET", f"/accounts/{A}/operations/op1"): Resp(502, {})})
+        self.assertEqual(aw_auth.qr_poll(cfg(), f"{A}:op1", client=c)["state"], "offline")  # the panel retries it
 
 
 class TestEdges(Base):

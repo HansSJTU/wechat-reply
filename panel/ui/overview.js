@@ -14,6 +14,9 @@ const transportOf = c => (c?.bot_running && c?.sender && c.sender.pid === c?.con
 // the chats a plugin actually runs in (attached, not paused, 主动消息 on): only these need its credentials
 const pluginUsers = pid => (state.chats || []).filter(x => (x.plugins_active || []).includes(pid));
 
+// The daemon's own word beats the bot's last report, which lags a sign-in by up to 10 s.
+const needsWxLogin = (snd, wx) => !wx?.authenticated && (snd === "needs_login" || wx?.state === "needs_login");
+
 // What is in the way, most basic first: {title, detail, go?: {label, act, arg}}.
 function setupTodo() {
   const c = state.config;
@@ -23,11 +26,20 @@ function setupTodo() {
   if (!c.bot_running) out.push({ title: "机器人没在运行", detail: "打开 WeChat Monitor，或在项目目录运行 uv run monitor.py" });
   else if (c.bot_reload_error) out.push({ title: "机器人没能加载最新的设置", detail: c.bot_reload_error });
   const snd = senderState(c), local = transportOf(c) === "local";
+  const wx = !local && state.wxAuth?.transport === "agent-wechat" ? state.wxAuth : null;
   if (snd === "attached") out.push({ title: "发送功能还没就绪", detail: "在电脑上的微信里随便给谁手动发一条文字消息，机器人就能开始发送了" });
-  else if (snd === "needs_login") out.push({ title: "助手号还没登录", detail: "在项目目录运行 uv run monitor.py login，用助手号的微信扫码" });
-  else if (snd === "detached") out.push({ title: "没连上微信", detail: local
-    ? "需要用 WeChat-debug 打开微信，机器人才能发送消息"
-    : "agent-wechat 没在运行：在项目目录运行 scripts/setup.sh 安装并启动它" });
+  else if (wx?.state === "wrong_account") {
+    out.push({ title: "登录的微信号不对", detail: "它不是面板数据所属的助手号，机器人不会用它工作",
+      go: { label: "去处理", act: "system", arg: "storage" } });
+  } else if (!local && needsWxLogin(snd, wx)) {
+    out.push({ title: "助手微信号还没登录", detail: "准备一个独立的备用微信号（勿用日常主力大号），在面板中扫码接入",
+      go: { label: "去扫码", act: "wx_login", arg: "" } });
+  } else if (snd === "detached" || wx?.state === "offline") {
+    out.push({ title: "没连上微信", detail: local
+      ? "需要用 WeChat-debug 打开微信，机器人才能发送消息"
+      : "agent-wechat 没在运行：在项目目录运行 scripts/setup.sh 安装并启动它",
+      ...(local ? {} : { go: { label: "查看状态", act: "wx_login", arg: "" } }) });
+  }
   const byProvider = new Map();
   for (const r of (c.models?.roles || []).filter(roleInUse)) {
     if (r.error) out.push({ title: `「${r.label}」的模型设置有问题`, detail: r.error, go: { label: "去改", act: "role", arg: r.id } });
@@ -64,6 +76,7 @@ function runOverviewGo(btn) {
   else if (act === "role") goSub("models", `role:${arg}`);
   else if (act === "source") goSub(sourceTab(arg), `source:${arg}`);
   else if (act === "plugin") goSub("proactive", `plugin:${arg}`);
+  else if (act === "wx_login") openWxLogin();
 }
 
 // 系统设定 → 概览 (SYS_VIEWS in core.js); redrawn in place when the config it reads changes
@@ -74,16 +87,24 @@ function renderOverview() {
 function overviewHtml() {
   const c = state.config;
   if (!c || c.fetchError) return configErrorHtml(c);
-  const snd = senderState(c);
+  const snd = senderState(c), local = transportOf(c) === "local";
+  const wx = !local && state.wxAuth?.transport === "agent-wechat" ? state.wxAuth : null;
   const st = (dot, text, cls = "") => `<span class="dot ${dot}"></span><span class="set-val ${cls}">${esc(text)}</span>`;
-  const sndHtml = {
-    ready: st("green", "就绪"),
-    attached: st("orange", "等你在微信里手动发一条", "warn"),
-    needs_login: st("orange", "等你扫码登录", "warn"),
-    detached: st("red", "没连上微信", "err"),
-    stopped: st("gray", "机器人没在运行"),
-    unknown: st("gray", "未知"),
-  }[snd] || st("gray", "未知");
+  const who = wx?.authenticated && typeof wxAccountLabel === "function" ? wxAccountLabel(wx) : "";
+  const wrong = wx?.state === "wrong_account";
+  const sndHtml = wrong
+    ? `${st("red", "登录的微信号不对", "err")}<button type="button" class="ios-btn pri" onclick="selectSystem('storage')">去处理</button>`
+    : needsWxLogin(snd, wx)
+    ? `${st("orange", "等你扫码登录", "warn")}<button type="button" class="ios-btn pri" onclick="openWxLogin()">去扫码</button>`
+    : wx?.state === "offline" ? st("red", "没连上微信", "err")  // the daemon's own word, as above
+    : {
+      ready: st("green", who ? `就绪 · ${who}` : "就绪"),
+      attached: st("orange", "等你在微信里手动发一条", "warn"),
+      detached: st("red", "没连上微信", "err"),
+      needs_login: st("orange", "已登录，等机器人连上", "warn"),
+      stopped: wx?.authenticated ? st("green", who ? `已登录 · ${who}` : "助手号已登录") : st("gray", "机器人没在运行"),
+      unknown: wx?.authenticated ? st("green", who ? `已登录 · ${who}` : "助手号已登录") : st("gray", "未知"),
+    }[snd] || st("gray", "未知");
 
   const statusRows = [
     infoRow("机器人", c.bot_running ? st("green", "运行中") : st("red", "没在运行", "err")),

@@ -332,9 +332,10 @@ def _account_label(a: dict) -> str:
     return " ".join(bits)
 
 
-def pick_account(client, wanted: str) -> dict:
+def pick_account(client, wanted: str, *, timeout=None) -> dict:
     """The configured account (ID or alias), else the sole account. Refuses to guess among multiple accounts."""
-    items = [a for a in client.get("/accounts").get("items") or [] if isinstance(a, dict) and a.get("id")]
+    items = [a for a in client.get("/accounts", timeout=timeout).get("items") or []
+             if isinstance(a, dict) and a.get("id")]
     if not items:
         raise NoAccountError("agent-wechat has no account yet: run `uv run monitor.py login`")
     if wanted:

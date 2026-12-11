@@ -1,8 +1,8 @@
 """/agent API, one module per resource. Each declares its routes: `GET` (path -> handler of the query
 parameters) and `POST` (path -> handler of the JSON body); panel/server.py serves them all."""
-from panel.api import chats, config, credentials, memory, models, plugins, reminders, skills, stickers, usage
+from panel.api import chats, config, credentials, memory, models, plugins, reminders, skills, stickers, usage, wechat
 
-MODULES = (config, chats, memory, reminders, plugins, skills, models, credentials, stickers, usage)
+MODULES = (config, chats, memory, reminders, plugins, skills, models, credentials, stickers, usage, wechat)
 
 
 def _late(mod, fn):

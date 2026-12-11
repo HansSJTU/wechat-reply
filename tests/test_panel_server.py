@@ -576,5 +576,300 @@ class SourceQrEndpointsTest(unittest.TestCase):
         self.assertFalse(next(s for s in json.loads(raw)["config"]["sources"] if s["id"] == "weibo")["auth"]["set"])
 
 
+class WechatLoginPanelTest(unittest.TestCase):
+    def setUp(self):
+        from panel.api import wechat as wechat_api
+
+        self.wechat_api = wechat_api
+        self.root = tempfile.TemporaryDirectory()
+        self.addCleanup(self.root.cleanup)
+        with open(os.path.join(self.root.name, "config.toml"), "w", encoding="utf-8") as f:
+            f.write('[wechat]\ntransport = "agent-wechat"\n')
+        _, self.st = temp_store(self)
+        self.st.set_state("bot_account", "wxid_bound_helper")
+        for p in (patch.object(wechat_api, "ROOT", self.root.name),
+                  patch.object(shared, "get_store", return_value=self.st),
+                  patch.object(shared, "chat_name_map", return_value={})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def _post(self, path: str, payload: dict):
+        return request(server.Handler, "POST", path, body=json.dumps(payload).encode())
+
+    def test_wechat_qr_http_routes_and_local_transport_guard(self):
+        # Host / Content-Type CSRF guards
+        self.assertEqual(request(server.Handler, "GET", "/api/agent/wechat/status", host="evil.example:8766")[0], 403)
+        self.assertEqual(request(server.Handler, "POST", "/api/agent/wechat/qr/start",
+                                 body=b"{}", ctype="text/plain")[0], 403)
+
+        with patch.object(self.wechat_api.aw_auth, "account_status",
+                          return_value={"transport": "agent-wechat", "state": "needs_login", "authenticated": False}):
+            code, raw, _ = request(server.Handler, "GET", "/api/agent/wechat/status")
+        body = json.loads(raw)
+        self.assertEqual((code, body["state"], body["bound_account"]), (200, "needs_login", "wxid_bound_helper"))
+
+        with patch.object(self.wechat_api.aw_auth, "qr_start",
+                          return_value={"state": "waiting", "token": "acc1:op1", "image": "data:image/png;base64,AA=="}):
+            code, raw, _ = self._post("/api/agent/wechat/qr/start", {"force_qr": True})
+        self.assertEqual((code, json.loads(raw)["token"]), (200, "acc1:op1"))
+
+        with patch.object(self.wechat_api.aw_auth, "qr_poll",
+                          return_value={"state": "ok", "token": "acc1:op1", "account": "acc1",
+                                        "username": "wxid_bound_helper", "nickname": "小号助手"}):
+            code, raw, _ = self._post("/api/agent/wechat/qr/poll", {"token": "acc1:op1"})
+        polled = json.loads(raw)
+        self.assertEqual((code, polled["state"], polled["nickname"]), (200, "ok", "小号助手"))
+        self.assertIn("config", polled)
+
+        # another account than the one bot.db belongs to: the bot would refuse it, so it is no success
+        other = {"account": "acc1", "username": "wxid_other", "nickname": "大号"}
+        with patch.object(self.wechat_api.aw_auth, "qr_poll", return_value={"state": "ok", "token": "acc1:op1", **other}), \
+             patch.object(self.wechat_api.aw_auth, "qr_start", return_value={"state": "ok", **other}), \
+             patch.object(self.wechat_api.aw_auth, "account_status",
+                          return_value={"transport": "agent-wechat", "state": "ready", "authenticated": True, **other}), \
+             patch.object(self.wechat_api.aw_auth, "account_of", side_effect=["", "", "bot"]):
+            answers = [self._post("/api/agent/wechat/qr/poll", {"token": "acc1:op1"}),
+                       self._post("/api/agent/wechat/qr/start", {}),
+                       request(server.Handler, "GET", "/api/agent/wechat/status")]
+        for code, raw, _ in answers:
+            got = json.loads(raw)
+            self.assertEqual((code, got["state"], got["authenticated"]), (200, "wrong_account", False))
+            self.assertIn("wxid_bound_helper", got["detail"])
+            self.assertIn("大号（wxid_other）", got["detail"])
+            self.assertNotIn("config", got)
+        # scanning again can't change whose account it is: another agent-wechat account can, to be made or just chosen
+        fixes = [json.loads(raw)["detail"] for _, raw, _ in answers]
+        self.assertEqual(["accounts create" in f for f in fixes], [True, True, False])
+        self.assertIn("改成 bot", fixes[2])
+
+        canceled = []
+        with patch.object(self.wechat_api.aw_auth, "qr_cancel", side_effect=lambda cfg, tok: canceled.append(tok) or {"ok": True}):
+            code, raw, _ = self._post("/api/agent/wechat/qr/cancel", {"token": "acc1:op1"})
+        self.assertEqual((code, canceled), (200, ["acc1:op1"]))
+
+        # When transport = "local", status returns state="local" and qr/start rejects with 400
+        with open(os.path.join(self.root.name, "config.toml"), "w", encoding="utf-8") as f:
+            f.write('[wechat]\ntransport = "local"\n')
+        code, raw, _ = request(server.Handler, "GET", "/api/agent/wechat/status")
+        self.assertEqual((code, json.loads(raw)["state"]), (200, "local"))
+        self.assertEqual(self._post("/api/agent/wechat/qr/start", {})[0], 400)
+        self.assertEqual(self._post("/api/agent/wechat/qr/poll", {"token": "acc1:op1"})[0], 400)
+
+    def test_wechat_login_ui_states_skip_and_precautions(self):
+        preamble = r"""
+const nodes = {
+  "#wxLogin": { hidden: true, innerHTML: "", classList: { remove() {}, add() {}, toggle() {} } },
+  "#sysBar": { innerHTML: "" },
+  "#chatList": { innerHTML: "" },
+  "#body": { innerHTML: "", classList: { toggle() {} } },
+  "#hdr": { innerHTML: "" },
+};
+const storeMap = {};
+global.sessionStorage = {
+  getItem: k => storeMap[k] ?? null,
+  setItem: (k, v) => { storeMap[k] = String(v); },
+  removeItem: k => { delete storeMap[k]; },
+};
+"""
+        script = r"""
+document.querySelector = sel => nodes[sel] || null;
+document.removeEventListener = () => {};
+
+(async () => {
+  state.config = { transport: "agent-wechat", bound_account: "wxid_helper_01", shared: { wechat: { transport: "agent-wechat" } },
+                   shared_local: {}, shared_defaults: {}, local: {}, models: { providers: [], roles: [] }, sources: [], available_plugins: [] };
+
+  state.chatsLoaded = true;
+  const calls = [];
+  api = async (url, body) => {
+    calls.push([url, body]);
+    if (url === "/api/agent/wechat/status") {
+      return { ok: true, transport: "agent-wechat", state: "needs_login", authenticated: false, bound_account: "wxid_helper_01" };
+    }
+    if (url === "/api/agent/wechat/qr/start") {
+      return { ok: true, state: "waiting", token: "acc:op1", image: "data:image/png;base64,iVBORw==", detail: "打开助手号微信扫一扫" };
+    }
+    throw new Error("unexpected " + url);
+  };
+
+  // 1) Auto-opens login overlay with Sequoia Aurora background, skip button, bound account hint, and 3 precautions
+  await loadWxStatus({ allowAutoOpen: true });
+  await new Promise(r => setImmediate(r));  // the QR code it asks for
+  must(!nodes["#wxLogin"].hidden && _wxQr.open, "did not auto-open #wxLogin");
+  const html = nodes["#wxLogin"].innerHTML;
+  for (const needle of [
+    "wxl-aurora",
+    "先进入面板配置",
+    "wxid_helper_01",
+    "请勿使用日常主力大号",
+    "新注册小号先养号，同网络扫码更稳",
+    "登录后默认静默，不会自动回复任何人",
+    "data:image/png;base64,iVBORw==",
+  ]) {
+    must(html.includes(needle), "missing in login view: " + needle);
+  }
+  must(!/undefined|NaN/.test(html), "undefined/NaN in wxLoginHtml");
+
+  // 2) Scanned state renders "换号重扫"
+  Object.assign(_wxQr, { state: "scanned", detail: "请在手机端确认" });
+  const scannedHtml = wxLoginStageInnerHtml();
+  must(scannedHtml.includes("扫码成功") && scannedHtml.includes("换号重扫"), "scanned overlay");
+
+  // 3) Skipping hides overlay, remembers skip across status refreshes, and overview offers "去扫码"
+  skipWxLogin(false);
+  must(!_wxQr.open && wxLoginSkipped(), "skip state not recorded");
+  await loadWxStatus({ allowAutoOpen: true });
+  must(!_wxQr.open, "re-opened after user clicked skip");
+  const todos = setupTodo();
+  must(todos.some(t => t.title.includes("助手微信号还没登录") && t.go?.act === "wx_login"), "overview todo missing 去扫码");
+  const storageHtml = viewSystemStorage(state.config);
+  must(storageHtml.includes("助手微信号") && storageHtml.includes("扫码登录") && !/undefined|NaN/.test(storageHtml), "storage auth card");
+
+  // 4) Signed in, though the bot's last report (up to 10 s old) still says it isn't: no more 还没登录
+  state.config = { ...state.config, bot_running: true, config_applied: { pid: 7 }, sender: { pid: 7, status: "needs_login" } };
+  state.wxAuth = { transport: "agent-wechat", state: "ready", authenticated: true, username: "wxid_helper_01" };
+  must(!setupTodo().some(t => t.title.includes("还没登录")) && !overviewHtml().includes("去扫码"), "stale needs_login");
+  // ...and the 10 s refresh reads the bot's report again until it has caught up
+  let status = "needs_login";
+  const seen = [];
+  api = async url => {
+    seen.push(url);
+    if (url === "/api/agent/config") return { ...state.config, sender: { pid: 7, status } };
+    return { ok: true, ...state.wxAuth };
+  };
+  status = "ready";
+  await refreshWxLogin();
+  must(senderState(state.config) === "ready", "bot's report not read again");
+  seen.length = 0;
+  await refreshWxLogin();
+  must(!seen.length, "asked again at once, though the bot is ready");
+  // ...then once a minute, so a page left open sees the account sign out or the daemon stop
+  state.config.sender.status = "ready";
+  const realNow = Date.now;
+  let skew = 0;
+  Date.now = () => realNow() + skew;
+  for (const [st, word] of [["needs_login", "等你扫码登录"], ["offline", "没连上微信"]]) {
+    const ready = { ...state.wxAuth, state: "ready", authenticated: true };
+    state.wxAuth = ready;
+    must(overviewHtml().includes("就绪"), "not ready before " + st);
+    api = async () => ({ ok: true, ...ready, state: st, authenticated: false });
+    skew += 61000;
+    await refreshWxLogin();
+    must(state.wxAuth.state === st && overviewHtml().includes(word) && !overviewHtml().includes(">就绪"), "ready -> " + st + " not seen");
+    skew += 10000;
+    api = async url => url === "/api/agent/config" ? state.config : { ok: true, ...ready };
+    await refreshWxLogin();
+    must(state.wxAuth.authenticated, st + " -> ready not seen within 10 s");
+  }
+  Date.now = realNow;
+
+  // 5) The wrong account is named, with a way to sign in again
+  state.wxAuth = { transport: "agent-wechat", state: "wrong_account", authenticated: false, detail: "请换回原来的微信号" };
+  must(setupTodo().some(t => t.title === "登录的微信号不对" && t.go?.arg === "storage"), "wrong account todo");
+  must(overviewHtml().includes("登录的微信号不对"), "wrong account status");
+  // ...which isn't scanning again (its agent-wechat account takes no other user) but the settings
+  must(!overviewHtml().includes("去扫码"), "overview offers a scan that can't work");
+  const wrongCard = wxStorageAuthCardHtml(state.config);
+  must(wrongCard.includes("请换回原来的微信号") && !/扫码登录|重新扫码/.test(wrongCard), "storage card: " + wrongCard);
+  Object.assign(_wxQr, { state: "wrong_account", username: "wxid_other", nickname: "大号" });
+  must(wxLoginStageInnerHtml().includes("大号（wxid_other）") && wxLoginStageInnerHtml().includes("skipWxLogin(true)")
+       && !wxLoginStageInnerHtml().includes("startWxQr"), "wrong account overlay");
+
+  // 6) Re-login with chats 开启, or chats not known (yet): no promise of silence
+  Object.assign(state, { chats: [], chatsLoaded: false });
+  Object.assign(_wxQr, { state: "ok" });
+  must(!wxQuietHtml().includes("静默") && !wxLoginStatusHtml().includes("静默"), "silence promised before the chats are read");
+  state.chatsLoaded = true;
+  must(wxQuietHtml().includes("静默") && wxLoginStatusHtml().includes("静默"), "no chat on");
+  state.chats = [{ chat: "g@chatroom", name: "群", on: true }];
+  must(wxQuietHtml().includes("已开启的 1 个会话会恢复回复"), "notice");
+  Object.assign(_wxQr, { state: "ok" });
+  must(wxLoginStatusHtml().includes("1 个已开启的会话恢复回复"), "status");
+  state.chats = [];
+})().catch(e => { console.error(e); process.exit(1); });
+"""
+        run_ui_js(self, script, preamble=preamble)
+
+    def test_wechat_login_ui_polling(self):
+        script = r"""
+const writes = {};
+const el = id => ({ hidden: true, classList: { remove() {}, add() {}, toggle() {} },
+  set innerHTML(v) { writes[id] = (writes[id] || 0) + 1; }, get innerHTML() { return ""; } });
+const nodes = {};
+for (const id of ["#wxLogin", "#wxlQrStage", "#wxlStatus", "#wxlQuiet", "#sysBar", "#chatList"]) nodes[id] = el(id);
+document.querySelector = sel => nodes[sel] || null;
+document.removeEventListener = () => {};
+const timers = [];
+setTimeout = fn => timers.push(fn);
+clearTimeout = () => {};
+const fire = () => timers.pop()();
+
+(async () => {
+  state.config = { transport: "agent-wechat", sources: [], available_plugins: [], models: {} };
+  const log = [];
+  let cancelled;
+  fetch = async url => { log.push(url); await new Promise(r => { cancelled = r; }); log.push("cancelled"); };
+  let polls = [];
+  api = async (url, body) => {
+    log.push(url);
+    if (url.endsWith("/start")) return { state: "waiting", token: "a:1", image: "data:x", detail: "扫" };
+    if (url.endsWith("/status")) return { transport: "agent-wechat", state: "needs_login" };
+    return polls.shift();
+  };
+  const waiting = { state: "waiting", token: "a:1", image: "data:x", detail: "扫" };
+  const offline = { state: "offline", token: "a:1", detail: "超时" };
+
+  _wxQr.open = true;
+  await startWxQr(false);
+  must(_wxQr.state === "waiting" && timers.length === 1, "started");
+
+  // nothing new: nothing redrawn
+  const drawn = writes["#wxlQrStage"];
+  polls = [waiting];
+  await fire();
+  must(writes["#wxlQrStage"] === drawn, "redrawn though nothing changed");
+
+  // one or two failures in a row are retried, the sign-in kept; a good answer starts the count over
+  polls = [offline, offline, waiting, offline, offline, offline];
+  for (let i = 0; i < 5; i++) { await fire(); must(_wxQr.state === "waiting", "gave up after poll " + i); }
+  await fire();
+  must(_wxQr.state === "offline" && _wxQr.token === "a:1" && !timers.length, "third failure in a row shows");
+  // 重新连接 goes on with it
+  polls = [{ state: "scanned", token: "a:1", detail: "已扫码" }];
+  await reconnectWxQr();
+  must(_wxQr.state === "scanned" && !log.some(u => u.includes("cancel")), "reconnect cancelled the sign-in");
+
+  // after a scan, no QR code means the phone approved it
+  polls = [{ state: "loading", token: "a:1", image: "", detail: "正在连接微信获取登录二维码…" }];
+  await fire();
+  must(_wxQr.state === "authenticating" && timers.length === 1, "finishing");
+
+  // a new QR code waits until the old sign-in is cancelled
+  log.length = 0;
+  const again = startWxQr(true);
+  await new Promise(r => setImmediate(r));
+  must(log.length === 1 && log[0].endsWith("/cancel"), "started before the cancel: " + log);
+  cancelled();
+  await again;
+  must(log[1] === "cancelled" && log[2].endsWith("/start"), "order: " + log);
+
+  // the panel's data doesn't wait for a daemon that hangs
+  stopWxQr({ notify: false });
+  api = url => url.endsWith("/status") ? new Promise(() => {}) : Promise.resolve({ chats: [{ chat: "c1", name: "甲", on: true }], sources: [], available_plugins: [], models: {} });
+  state.sel = "c1"; state.view = "chat";
+  await loadChats(true);
+  must(state.chats.length === 1, "loadChats waits for agent-wechat");
+  must(state.chatsLoaded, "chatsLoaded");
+  // chats that can't be read leave it at what is known
+  Object.assign(state, { chats: [], chatsLoaded: false });
+  const ok = api;
+  api = url => url === "/api/agent/chats" ? Promise.reject(new Error("x")) : ok(url);
+  await loadChats(true);
+  must(!state.chatsLoaded, "unread chats taken for none");
+})().catch(e => { console.error(e); process.exit(1); });
+"""
+        run_ui_js(self, script)
+
+
 if __name__ == "__main__":
     unittest.main()

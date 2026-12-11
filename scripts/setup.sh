@@ -1,6 +1,6 @@
 #!/bin/bash
-# Set wechat-reply up on this Mac in one go: tools, the agent-wechat daemon, config files, the bot
-# account's sign-in, and the background services (bot, panel, daemon). Safe to run again at any time.
+# Set wechat-reply up on this Mac in one go: tools, the agent-wechat daemon, config files and the background
+# services (bot, panel, daemon); the bot account then signs in on the panel. Safe to run again at any time.
 #   scripts/setup.sh           set up, or repair / restart what is there
 #   scripts/setup.sh update    move to the newest release (or pull the current branch), then set up
 set -euo pipefail
@@ -95,8 +95,6 @@ if [ "$KIND" = agent-wechat ]; then
       ;;
     *) say "使用 config.local.toml 中设置的 agent-wechat 守护进程：$URL" ;;
   esac
-  say "登录助手微信号（用助手号的手机扫码；已登录则保持不变）"
-  uv run -q monitor.py login
 else
   say "当前通道为 \"$KIND\"，跳过 agent-wechat 相关步骤"
   if [ ! -s secrets/wechat_keys.json ]; then
@@ -134,7 +132,8 @@ VERSION="$(uv run -q monitor.py --version)"
 cat <<EOF
 
 ${VERSION} 已安装，正在后台运行。接下来在管理面板（$PANEL_URL）中：
-  1. 系统设定 › 模型与密钥：至少为一家模型厂商填入 API Key；
-  2. 点「+」添加助手要回复的会话。
+  1. 用独立的备用微信号扫码登录助手号（已登录则自动进入面板）；
+  2. 系统设定 › 模型与密钥：至少为一家模型厂商填入 API Key；
+  3. 点「+」添加助手要回复的会话。
 日志：data/monitor.log（机器人）、data/panel.log（面板）。以后更新：scripts/setup.sh update
 EOF

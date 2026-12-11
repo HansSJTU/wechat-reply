@@ -77,7 +77,7 @@ class AgentWeChat(Watch):
     can_send_stickers = True
     can_send_images = True
     supports_idempotency_key = True
-    held_notice = "微信机器人有待发的回复：agent-wechat 没连上或没登录（uv run monitor.py login）"
+    held_notice = "微信机器人有待发的回复：agent-wechat 没连上或没登录（打开 http://127.0.0.1:8766/agent 扫码登录）"
     _retry_base = 2.0
     _retry_max_age = 300.0
     _contact_reload_cooldown = 15.0
@@ -203,7 +203,7 @@ class AgentWeChat(Watch):
                 log(f"agent-wechat: {why}; waiting")
                 self._set_status(status)
                 if status == "needs_login":
-                    notice("微信机器人需要登录：运行 uv run monitor.py login 后用助手号扫码")
+                    notice("微信机器人需要登录：打开 http://127.0.0.1:8766/agent 用助手号扫码")
                 said = why
             time.sleep(10)
 

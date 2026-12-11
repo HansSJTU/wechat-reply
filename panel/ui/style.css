@@ -921,3 +921,192 @@ tr.day-row.sel { background: var(--soft); }
   .dec .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .lang .facts { grid-template-columns: repeat(2, minmax(0, 118px)); }
 }
+
+/* ---- Sequoia Aurora WeChat QR Login Screen (#wxLogin) ---- */
+.sq.lg { width: 34px; height: 34px; border-radius: 8.5px; }
+
+.wxl-root {
+  --wxl-glass: rgba(255, 255, 255, 0.78);
+  --wxl-inset: rgba(255, 255, 255, 0.72);
+  --wxl-pill: rgba(255, 255, 255, 0.68);
+  --wxl-pill-border: rgba(0, 0, 0, 0.075);
+  --wxl-sheet-shadow: 0 24px 68px rgba(15, 23, 42, 0.11), 0 4px 16px rgba(15, 23, 42, 0.05), 0 0 0 0.5px rgba(0, 0, 0, 0.08), inset 0 0.5px 0 rgba(255, 255, 255, 0.85);
+  --wxl-qr-border: rgba(0, 0, 0, 0.07);
+  --wxl-qr-veil: rgba(255, 255, 255, 0.89);
+  --wxl-badge-warn-fg: #C96A00;
+  position: fixed; inset: 0; z-index: 45;
+  overflow-y: auto; overflow-x: hidden;
+  background: var(--bg); color: var(--ink);
+  animation: wxl-in .24s cubic-bezier(0.32, 0.72, 0, 1);
+}
+.wxl-root.closing { opacity: 0; transform: scale(0.985); transition: opacity .2s ease, transform .22s cubic-bezier(0.32, 0.72, 0, 1); pointer-events: none; }
+@keyframes wxl-in { from { opacity: 0; transform: scale(1.012); } to { opacity: 1; transform: none; } }
+
+@media (prefers-color-scheme: dark) {
+  .wxl-root {
+    --wxl-glass: rgba(36, 36, 40, 0.78);
+    --wxl-inset: rgba(46, 46, 51, 0.68);
+    --wxl-pill: rgba(38, 38, 42, 0.72);
+    --wxl-pill-border: rgba(255, 255, 255, 0.11);
+    --wxl-sheet-shadow: 0 28px 72px rgba(0, 0, 0, 0.52), 0 4px 18px rgba(0, 0, 0, 0.28), 0 0 0 0.5px rgba(255, 255, 255, 0.11), inset 0 0.5px 0 rgba(255, 255, 255, 0.10);
+    --wxl-qr-border: rgba(255, 255, 255, 0.14);
+    --wxl-qr-veil: rgba(255, 255, 255, 0.91);
+    --wxl-badge-warn-fg: #FFB340;
+  }
+}
+
+.wxl-aurora {
+  position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  background:
+    radial-gradient(62% 55% at 16% 18%, rgba(42, 208, 126, 0.18) 0%, rgba(42, 208, 126, 0) 70%),
+    radial-gradient(58% 52% at 86% 20%, rgba(0, 122, 255, 0.15) 0%, rgba(0, 122, 255, 0) 72%),
+    radial-gradient(65% 60% at 72% 88%, rgba(90, 200, 250, 0.14) 0%, rgba(90, 200, 250, 0) 70%),
+    radial-gradient(50% 48% at 24% 84%, rgba(52, 199, 89, 0.10) 0%, rgba(52, 199, 89, 0) 70%),
+    linear-gradient(165deg, #EEF3F6 0%, #F5F5F7 48%, #EDF2F7 100%);
+}
+@media (prefers-color-scheme: dark) {
+  .wxl-aurora {
+    background:
+      radial-gradient(60% 54% at 18% 18%, rgba(7, 193, 96, 0.20) 0%, rgba(7, 193, 96, 0) 70%),
+      radial-gradient(56% 50% at 85% 22%, rgba(10, 132, 255, 0.18) 0%, rgba(10, 132, 255, 0) 72%),
+      radial-gradient(60% 58% at 70% 88%, rgba(94, 92, 230, 0.15) 0%, rgba(94, 92, 230, 0) 70%),
+      linear-gradient(165deg, #111518 0%, #16171B 50%, #12161E 100%);
+  }
+}
+.wxl-aurora::after {
+  content: ""; position: absolute; inset: 0;
+  background-image: radial-gradient(rgba(120, 120, 128, 0.10) 0.75px, transparent 0.75px);
+  background-size: 24px 24px;
+  -webkit-mask-image: radial-gradient(ellipse 75% 65% at 50% 46%, #000 20%, transparent 85%);
+  mask-image: radial-gradient(ellipse 75% 65% at 50% 46%, #000 20%, transparent 85%);
+}
+
+.wxl-stage {
+  position: relative; z-index: 1; min-height: 100%;
+  display: flex; flex-direction: column; justify-content: space-between;
+  padding: 18px 22px 22px; gap: 12px;
+}
+.wxl-top {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  max-width: 980px; width: 100%; margin: 0 auto;
+}
+.wxl-brand { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
+.wxl-brand-title { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; }
+.wxl-local-pill {
+  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 99px;
+  background: var(--wxl-pill); border: 0.5px solid var(--wxl-pill-border);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  font-size: 12px; color: var(--muted); white-space: nowrap;
+}
+.wxl-skip-btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 13px; border-radius: 99px;
+  border: 0.5px solid var(--wxl-pill-border); background: var(--wxl-pill);
+  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  color: var(--ink); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; white-space: nowrap;
+  transition: transform .14s ease, background .14s ease;
+}
+.wxl-skip-btn:hover { transform: translateY(-0.5px); background: var(--card); }
+
+.wxl-sheet {
+  width: 100%; max-width: 448px; margin: 4px auto; border-radius: 22px;
+  background: var(--wxl-glass);
+  backdrop-filter: blur(34px) saturate(185%); -webkit-backdrop-filter: blur(34px) saturate(185%);
+  box-shadow: var(--wxl-sheet-shadow);
+  padding: 26px 22px 20px; display: flex; flex-direction: column; align-items: center;
+}
+.wxl-head { text-align: center; margin-bottom: 16px; width: 100%; }
+.wxl-head h2 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.018em; line-height: 1.25; }
+.wxl-head p { margin: 5px 0 0; font-size: 12.5px; color: var(--muted); }
+.wxl-bound {
+  margin: 10px auto 0; display: inline-block; padding: 5px 10px; border-radius: 8px;
+  background: var(--soft); color: var(--ink); font-size: 12px; line-height: 1.45;
+}
+
+.wxl-qr-stage {
+  position: relative; width: 212px; height: 212px; padding: 12px; border-radius: 18px;
+  background: #FFFFFF; border: 0.5px solid var(--wxl-qr-border);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.06), 0 1px 3px rgba(0, 0, 0, 0.04);
+  display: flex; align-items: center; justify-content: center; overflow: hidden;
+}
+.wxl-qr-img { display: block; width: 100%; height: 100%; object-fit: contain; transition: filter .25s ease, opacity .25s ease, transform .25s ease; }
+.wxl-qr-img.blurred { filter: blur(5px); opacity: 0.24; transform: scale(0.97); }
+.wxl-beam {
+  position: absolute; left: 14px; right: 14px; height: 2px; border-radius: 2px;
+  background: linear-gradient(90deg, transparent 0%, rgba(7, 193, 96, 0.76) 50%, transparent 100%);
+  box-shadow: 0 0 10px rgba(7, 193, 96, 0.45);
+  animation: wxl-beam 3.2s ease-in-out infinite; pointer-events: none;
+}
+@keyframes wxl-beam {
+  0%, 100% { top: 18px; opacity: 0; }
+  15% { opacity: 0.85; }
+  50% { top: 192px; opacity: 0.85; }
+  65% { opacity: 0; }
+}
+
+.wxl-ov {
+  position: absolute; inset: 0; background: var(--wxl-qr-veil);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  text-align: center; padding: 16px; gap: 7px; color: #1D1D1F;
+  animation: saved-in .18s ease-out;
+}
+.wxl-ov.plain { background: #FFFFFF; backdrop-filter: none; -webkit-backdrop-filter: none; gap: 10px; }
+.wxl-spin { width: 20px; height: 20px; border-color: rgba(0, 0, 0, 0.12); border-top-color: #07C160; }
+.wxl-round-ic { width: 44px; height: 44px; border-radius: 50%; }
+.wxl-ov-title { font-size: 14px; font-weight: 600; color: #1D1D1F; }
+.wxl-ov-sub { font-size: 12px; color: #6E6E73; line-height: 1.42; word-break: break-word; }
+.wxl-ov-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 3px; }
+.wxl-ov-btn { display: inline-flex; align-items: center; gap: 5px; margin-top: 4px; }
+.wxl-wx-btn { background: #07C160 !important; color: #FFFFFF !important; }
+.wxl-wx-btn:hover { background: #06AD56 !important; }
+.wxl-ghost-btn { background: rgba(0, 0, 0, 0.065) !important; color: #1D1D1F !important; }
+.wxl-ghost-btn:hover { background: rgba(0, 0, 0, 0.115) !important; }
+.wxl-cmd { font-size: 11.5px; background: rgba(0, 0, 0, 0.06); color: #1D1D1F; padding: 2px 6px; border-radius: 5px; display: inline-block; margin-top: 4px; }
+
+.wxl-ok-ring { width: 46px; height: 46px; overflow: visible; }
+.wxl-ok-ring circle, .wxl-ok-ring path { fill: none; stroke: #07C160; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.wxl-ok-ring circle { stroke-dasharray: 132; stroke-dashoffset: 132; transform-origin: center; transform: rotate(-90deg); animation: saved-draw .48s cubic-bezier(0.65, 0, 0.35, 1) forwards; }
+.wxl-ok-ring path { stroke-dasharray: 36; stroke-dashoffset: 36; animation: saved-draw .32s cubic-bezier(0.33, 0, 0.2, 1) .34s forwards; }
+
+.wxl-status {
+  margin-top: 13px; display: inline-flex; align-items: center; gap: 7px;
+  min-height: 28px; padding: 3px 12px; border-radius: 99px;
+  background: var(--btn-bg); font-size: 12.5px; font-weight: 500; color: var(--ink);
+  max-width: 100%; text-align: center;
+}
+.wxl-status .dot.green { box-shadow: 0 0 0 3px rgba(52, 199, 89, 0.18); }
+.wxl-status .dot.orange { box-shadow: 0 0 0 3px rgba(255, 149, 0, 0.18); }
+.wxl-mini-refresh {
+  border: 0; background: transparent; color: var(--muted); cursor: pointer;
+  padding: 2px; margin-right: -4px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  transition: color .12s, background .12s;
+}
+.wxl-mini-refresh:hover { color: var(--ink); background: var(--hover-pill); }
+
+.wxl-notices { width: 100%; margin-top: 18px; }
+.wxl-sec-hd { display: flex; align-items: center; justify-content: space-between; padding: 0 12px 6px; }
+.wxl-sec-tag { font-weight: 400; color: var(--muted); }
+.wxl-inset-card { background: var(--wxl-inset); border-radius: 12px; }
+.wxl-nrow { align-items: flex-start; padding: 10px 13px; gap: 11px; }
+.wxl-nrow .sq.md { margin-top: 1px; }
+.wxl-nrow + .wxl-nrow::before { left: 50px !important; right: 13px; }
+.wxl-nrow .set-title { font-size: 13px; font-weight: 600; }
+.wxl-nrow .set-help { font-size: 12px; line-height: 1.48; }
+.wxl-badge-warn {
+  font-size: 11.5px; font-weight: 500; padding: 0 6px; border-radius: 5px; line-height: 18px;
+  background: rgba(255, 149, 0, 0.15); color: var(--wxl-badge-warn-fg);
+}
+.wxl-sec-ft { padding: 8px 12px 0; font-size: 12px; line-height: 1.5; }
+.wxl-inline-link { border: 0; background: none; padding: 0 2px; color: var(--accent); font: inherit; font-weight: 500; cursor: pointer; }
+.wxl-inline-link:hover { text-decoration: underline; }
+.wxl-foot { text-align: center; font-size: 12px; color: var(--muted); opacity: 0.88; }
+
+@media (prefers-reduced-motion: reduce) {
+  .wxl-root, .wxl-beam, .wxl-ok-ring circle, .wxl-ok-ring path { animation: none; }
+  .wxl-ok-ring circle, .wxl-ok-ring path { stroke-dashoffset: 0; }
+}
+@media (max-width: 640px) {
+  .wxl-stage { padding: 14px 12px 18px; }
+  .wxl-sheet { padding: 22px 16px 16px; border-radius: 18px; }
+  .wxl-local-pill { display: none; }
+}

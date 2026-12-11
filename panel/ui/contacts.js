@@ -93,8 +93,12 @@ function renderPickerList() {
   ];
   const body = groups.filter(([, rs]) => rs.length)
     .map(([lbl, rs]) => `<div class="pk-lbl">${lbl}</div>` + rs.map(pickerRowHtml).join("")).join("");
+  const needLogin = picker.error && transportOf(state.config) === "agent-wechat"
+    && (!state.wxAuth?.authenticated || /登录|no account/i.test(picker.error));
   box.innerHTML = body || (picker.error
-    ? `<div class="empty">读不到机器人微信号的会话<br><span class="muted">${esc(picker.error)}</span></div>`
+    ? `<div class="empty">读不到机器人微信号的会话<br><span class="muted">${esc(picker.error)}</span>`
+      + (needLogin ? `<div style="margin-top:12px"><button type="button" class="ios-btn pri" onclick="closeChatPicker();openWxLogin()">去扫码登录</button></div>` : "")
+      + `</div>`
     : `<div class="empty">${q ? "没有找到匹配的会话" : "机器人的微信号还没有任何会话"}</div>`);
 }
 

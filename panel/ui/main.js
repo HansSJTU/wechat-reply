@@ -11,6 +11,7 @@ loadChats(false);
 // as the old /chats page: new messages, 开启/关闭 and transcripts show up within 10 s
 setInterval(async () => {
   await loadRecent();
+  refreshWxLogin();
   renderSidebar();
   loadChatLog(false);
 }, 10000);

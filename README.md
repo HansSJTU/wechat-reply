@@ -142,7 +142,6 @@ curl -fsSL https://raw.githubusercontent.com/HansSJTU/wechat-reply/main/install.
 
 - 用 Homebrew 补装缺少的 `uv`、`ffmpeg`、`node`，并安装经过测试的 `@agent-wechat/cli`；
 - 创建 `secrets/keys.toml` 与 `config.local.toml`（已有则不动）；
-- 弹出二维码，用**助手号**的手机扫码登录（已登录则跳过）；
 - 把 `agent-wechat` 守护进程、机器人和管理面板装成开机自启的后台服务，最后打开管理面板。
 
 中途出错时，按提示处理后在 `~/wechat-reply` 中运行 `scripts/setup.sh` 即可接着装；重复运行不会覆盖已有配置。
@@ -151,8 +150,9 @@ curl -fsSL https://raw.githubusercontent.com/HansSJTU/wechat-reply/main/install.
 
 打开 <http://127.0.0.1:8766/agent>：
 
-1. 在 **系统设定 › 模型与密钥** 中至少为一家模型厂商填入 API Key；
-2. 点 **「+」** 添加助手要回复的会话。
+1. 用**独立的备用微信号**在面板登录页扫码接入（已登录则自动进入面板）；
+2. 在 **系统设定 › 模型与密钥** 中至少为一家模型厂商填入 API Key；
+3. 点 **「+」** 添加助手要回复的会话。
 
 保存后立即生效，无需重启。
 
@@ -174,12 +174,11 @@ brew install uv ffmpeg node
 git clone https://github.com/HansSJTU/wechat-reply.git && cd wechat-reply
 npm install -g @agent-wechat/cli@4.2.0
 scripts/install.sh wx             # agent-wechat 守护进程（127.0.0.1:6174），开机自启
-uv run monitor.py login           # 手机扫码登录助手号
 mkdir -p -m 700 secrets && cp examples/keys.toml secrets/keys.toml && chmod 600 secrets/keys.toml
 cp examples/config.local.toml config.local.toml
+scripts/install.sh panel          # 管理面板后台服务（日志：data/panel.log）；打开 http://127.0.0.1:8766/agent 扫码登录助手号
 uv run monitor.py run --dry-run   # 试运行：只打日志不发送
 scripts/install.sh                # 机器人后台服务（日志：data/monitor.log）
-scripts/install.sh panel          # 管理面板后台服务（日志：data/panel.log）
 ```
 
 也可以不装后台服务，在前台运行 `uv run monitor.py run` 与 `uv run panel/server.py serve`。`agent-wechat` 跨机或 Docker 部署见 [`agent-wechat` 文档](https://thisnick.github.io/agent-wechat/)，并在 `secrets/keys.toml` 填 `agent_wechat_token`、`config.local.toml` 设 `[wechat] agent_wechat_url`；此时 `scripts/setup.sh` 不会在本机安装守护进程。
@@ -192,7 +191,7 @@ scripts/install.sh panel          # 管理面板后台服务（日志：data/pan
 | 命令 | 说明 |
 | :--- | :--- |
 | `uv run monitor.py run [--dry-run]` | 前台运行（`--dry-run` 仅记录日志、不发送） |
-| `uv run monitor.py login [--qr]` | 扫码登录助手号 |
+| `uv run monitor.py login [--qr]` | 在终端登录助手号：扫描它保存的二维码图片（一般直接在面板扫码即可） |
 | `uv run monitor.py chats [关键词]` | 列出或搜索会话 ID |
 | `uv run monitor.py send --to <id> --text '你好'` | 发送测试文本 |
 | `uv run monitor.py sync-emoji` | 同步并标注收藏表情包 |

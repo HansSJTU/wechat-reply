@@ -1,8 +1,6 @@
 """One-shot CLI commands (`monitor.py login / chats / send / send-emoji / sync-emoji`) for agent-wechat."""
 import json
 import os
-import shutil
-import subprocess
 import time
 import uuid
 from urllib.parse import quote
@@ -114,7 +112,5 @@ class AgentWeChatCli:
                 runtime.atomic_write(qr_path, png)
                 shown = png
                 print(f"Scan the QR code with the bot account's WeChat: {qr_path}", flush=True)
-                if shutil.which("open"):  # macOS; elsewhere open the printed file yourself
-                    subprocess.run(["open", qr_path], check=False, capture_output=True)
             time.sleep(2)
         raise SystemExit("sign-in timed out")

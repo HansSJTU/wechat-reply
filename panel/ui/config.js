@@ -611,12 +611,14 @@ function viewSystemProactive(c) {
 function viewSystemStorage(c) {
   const err = configErrorHtml(c);
   if (err) return err;
+  const wxCard = typeof wxStorageAuthCardHtml === "function" ? wxStorageAuthCardHtml(c) : "";
   const devCard = secHtml("开发者与配置",
     infoRow("显示配置项名", switchHtml(state.showKeys, 'onchange="toggleShowKeys(this.checked)"'),
       "在每一行旁边显示 config.toml 键名，方便手动编辑配置文件")
     + infoRow("配置文件状态", liveStatusHtml(c), "config.local.toml · 修改自动保存并热生效"));
   return notice()
     + pageHead(SYS_PAGES.storage.title, SYS_PAGES.storage.sub)
+    + wxCard
     + renderSchemaSections("storage", SYS_PAGES.storage.sections)
     + devCard;
 }
