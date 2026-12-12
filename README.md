@@ -14,12 +14,12 @@
 
 </div>
 
-https://github.com/user-attachments/assets/67f784e7-4f94-47fb-9a02-dcf7010fa45f
+https://github.com/user-attachments/assets/5d2e72a0-f9eb-4f3b-9185-9356d0975a3e
 
 <p align="center">
   <sub>
-    5 分 40 秒 · 中文配音，建议打开声音 · 录自真实运行的 <code>/agent</code> 管理面板，群聊与数据均为虚构<br/>
-    看高清版：<a href="https://www.bilibili.com/video/BV1CQk4z6ErK"><b>B站</b></a> · <a href="https://youtu.be/HGClRG46-UY"><b>YouTube</b></a>
+    4 分 31 秒 · 中文配音，建议打开声音 · 录自真实运行的 <code>/agent</code> 管理面板，群聊与数据均为虚构<br/>
+    看高清版：<a href="https://www.bilibili.com/video/BV1CQk4z6ErK"><b>B站</b></a> · <a href="https://youtu.be/GIyX_KjFFAM"><b>YouTube</b></a>
   </sub>
 </p>
 
