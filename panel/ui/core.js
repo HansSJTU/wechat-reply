@@ -27,7 +27,7 @@ const UI_ICONS = {
   stats: _svg('<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>', 13),
   gear: _svg('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>', 13),
   models: _svg('<path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/>', 13),
-  chat: _svg('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>', 13),
+  chat: _svg('<path d="M22 11c0 4.7-4.5 8.5-10 8.5-1.1 0-2.1-.1-3.1-.4L4 21l1.1-3.8C3.2 15.7 2 13.5 2 11 2 6.3 6.5 2.5 12 2.5S22 6.3 22 11z"/>', 13),
   group: _svg('<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/>', 13),
   media: _svg('<circle cx="12" cy="12" r="9.5"/><line x1="2.5" y1="12" x2="21.5" y2="12"/><path d="M12 2.5a14.5 14.5 0 0 1 4 9.5 14.5 14.5 0 0 1-4 9.5 14.5 14.5 0 0 1-4-9.5 14.5 14.5 0 0 1 4-9.5z"/>', 13),
   memory: _svg('<path d="M21 8v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8"/><rect x="1.5" y="3" width="21" height="5" rx="1.5"/><line x1="10" y1="12" x2="14" y2="12"/>', 13),
@@ -90,20 +90,26 @@ let state = {
   statsUI: { metric: "tokens", stack: "io", sort: "tokens", featScope: "all", detailTab: "daily", zeroDays: false },
 };
 
-// 系统设定's 6 first-principles categories (single-level Apple System Settings sidebar)
-// group: the nav draws a divider between groups (概览 · the settings · 表情包库 and 用量统计)
-const SYS_CATS = [
-  { id: "overview", label: "概览", group: 0, grad: "linear-gradient(145deg,#34C759,#28A745)", icon: UI_ICONS.overview },
-  { id: "models", label: "模型与密钥", group: 1, grad: "linear-gradient(145deg,#A45CF5,#5E5CE6)", icon: UI_ICONS.models },
-  { id: "chat", label: "对话与人设", group: 1, grad: "linear-gradient(145deg,#34C759,#28A745)", icon: UI_ICONS.chat },
-  { id: "group", label: "群聊与语音", group: 1, grad: "linear-gradient(145deg,#0A84FF,#32ADE6)", icon: UI_ICONS.group },
-  { id: "media", label: "媒体与内容", group: 1, grad: "linear-gradient(145deg,#FF9F0A,#FF6B35)", icon: UI_ICONS.media },
-  { id: "memory", label: "记忆", group: 1, grad: "linear-gradient(145deg,#BF5AF2,#8944AB)", icon: UI_ICONS.memory },
-  { id: "proactive", label: "提醒与插件", group: 1, grad: "linear-gradient(145deg,#FF375F,#FF453A)", icon: UI_ICONS.proactive },
-  { id: "storage", label: "存储与高级", group: 1, grad: "linear-gradient(145deg,#8E8E93,#636366)", icon: UI_ICONS.storage },
-  { id: "stickers", label: "表情包库", group: 2, grad: "linear-gradient(145deg,#FFCC00,#FF9500)", icon: UI_ICONS.stickers },
-  { id: "stats", label: "用量统计", group: 2, grad: "linear-gradient(145deg,#5AC8FA,#007AFF)", icon: UI_ICONS.stats },
+// iOS Settings groups. Category IDs also select the corresponding UI_ICONS symbol.
+const SYS_GROUPS = [
+  [{ id: "overview", label: "概览", tint: "#087DFF" }],
+  [
+    { id: "models", label: "模型与密钥", tint: "#8354EC" },
+    { id: "chat", label: "对话与人设", tint: "#23C856" },
+    { id: "group", label: "群聊与语音", tint: "#0A87FC" },
+    { id: "media", label: "媒体与内容", tint: "#FF891B" },
+  ],
+  [
+    { id: "memory", label: "记忆", tint: "#5A59E7" },
+    { id: "proactive", label: "提醒与插件", tint: "#FF3559" },
+    { id: "storage", label: "存储与高级", tint: "#80828D" },
+  ],
+  [
+    { id: "stickers", label: "表情包库", tint: "#FFAB00" },
+    { id: "stats", label: "用量统计", tint: "#17ABB0" },
+  ],
 ];
+const SYS_CATS = SYS_GROUPS.flat();
 const _savedSys = stored("agentSysTab");
 if (SYS_CATS.some(c => c.id === _savedSys)) state.sysTab = _savedSys;
 
@@ -180,7 +186,7 @@ async function loadChats(keepSel = true) {
   if (!keepSel || !state.sel) {
     const pick = all.find(c => c.chat === state.sel);
     if (pick) selectChat(pick.chat);
-    else selectOverview();
+    else selectSystem("overview", "menu");
   }
 }
 
@@ -195,46 +201,87 @@ function mergedChats() {
 }
 const entry = cid => mergedChats().find(c => c.chat === cid);
 
+// Each key describes one direct child. Keep both ends of a polled list
+// mounted so appends and in-place updates don't disturb the reader.
+const listKeys = new WeakMap();
+function updateRows(list, keys, render = key => key) {
+  const old = listKeys.get(list) || [];
+  let from = 0, end = keys.length, oldEnd = old.length;
+  while (from < end && keys[from] === old[from]) from++;
+  if (from === end && from === oldEnd) return false;
+  while (end > from && oldEnd > from && keys[end - 1] === old[oldEnd - 1]) {
+    end--;
+    oldEnd--;
+  }
+  let html = "";
+  for (let n = from; n < end; n++) html += render(keys[n], n);
+  if (!from && oldEnd === old.length) {
+    list.innerHTML = html;
+  } else {
+    const after = list.children[oldEnd];
+    for (let n = from; n < oldEnd; n++) list.children[from].remove();
+    if (html && after) after.insertAdjacentHTML("beforebegin", html);
+    else if (html) list.insertAdjacentHTML("beforeend", html);
+  }
+  listKeys.set(list, keys);
+  return true;
+}
+
 function renderSidebar() {
   const cfg = state.config;
+  const all = mergedChats();
   // 系统设定 carries 概览's word: the number of things to fix, else whether the settings are live
-  const todoN = cfg && !cfg.fetchError ? setupTodo().length : 0;
+  const todoN = cfg && !cfg.fetchError ? setupTodo(all).length : 0;
   const sysDot = !cfg ? ""
     : cfg.fetchError ? '<span class="sb-st warn"><span class="dot red"></span>读取失败</span>'
     : todoN ? `<span class="sb-badge" title="${todoN} 项待处理">${todoN}</span>`
     : liveStatusHtml(cfg);
-  $("#sysBar").innerHTML = `
-    <button type="button" class="nav-row-btn sysitem ${state.view === 'system' ? 'sel' : ''}" onclick="selectSystem()">
-      ${sqIcon(UI_ICONS.gear, "linear-gradient(145deg,#8E8E93,#636366)")}
+  updateRows($("#sysBar"), [`
+    <button type="button" class="nav-row-btn sysitem ${state.view === 'system' ? 'sel' : ''}" onclick="selectSystem(state.sysTab, 'menu')">
+      ${UI_ICONS.gear}
       <span class="nm">系统设定</span>${sysDot}
-    </button>`;
+    </button>`]);
 
-  const all = mergedChats();
+  const count = $("#chatCount");
+  if (count && count.textContent !== String(all.length)) count.textContent = all.length;
   if (!all.length) {
-    $("#chatList").innerHTML = '<div class="empty">还没有会话<br><span class="muted">点右上角「+」添加一个</span></div>';
+    updateRows($("#chatList"), ['<div class="empty">还没有会话<br><span class="muted">点右上角「+」添加一个</span></div>']);
     return;
   }
-  $("#chatList").innerHTML = `<div class="side-sec-lbl">会话</div>` + all.map(c => {
+  updateRows($("#chatList"), all.map(c => {
     const a = c.agent;
-    return `
-    <div class="citem ${state.view === 'chat' && c.chat === state.sel ? 'sel' : ''}" data-chat="${esc(c.chat)}">
-      <div class="row">
-        <span class="nm">${esc(c.name)}</span>
-        ${c.last_time ? `<span class="tm">${when(c.last_time)}</span>` : ''}
-      </div>
-      <div class="row">
-        <span class="pv">${esc(c.last_preview || (c.is_group ? '群聊' : '单聊'))}</span>
-        <span class="chat-st ${c.on ? 'on' : 'off'}"><span class="dot ${c.on ? 'green' : 'gray'}"></span>${c.on ? '开启' : '关闭'}</span>
-      </div>
-      ${a ? `<div class="meta">
-        插件 ${a.plugins_count ?? 0} · 待办 ${a.reminders_count}
-        ${a.location && a.location.name ? ' · ' + esc(a.location.name) : ''}
-      </div>` : ''}
-    </div>`;
-  }).join("");
-  document.querySelectorAll("#chatList .citem").forEach(el => {
-    el.onclick = () => selectChat(el.dataset.chat);
-  });
+    const selected = state.view === "chat" && c.chat === state.sel;
+    return `<button type="button" class="citem ${selected ? 'sel' : ''}" data-chat="${esc(c.chat)}" aria-current="${selected}"
+            onclick="selectChat(this.dataset.chat)">
+      <span class="chat-summary">
+        <span class="row">
+          <span class="nm truncate">${esc(c.name)}</span>
+          ${c.last_time ? `<span class="tm">${when(c.last_time)}</span>` : ''}
+        </span>
+        <span class="row">
+          <span class="pv truncate">${esc(c.last_preview || (c.is_group ? '群聊' : '单聊'))}</span>
+          <span class="chat-st ${c.on ? 'on' : 'off'}"><span class="dot ${c.on ? 'green' : 'gray'}"></span>${c.on ? '开启' : '关闭'}</span>
+        </span>
+        ${a ? `<span class="meta truncate">
+          插件 ${a.plugins_count ?? 0} · 待办 ${a.reminders_count ?? 0}
+          ${a.location?.name ? ' · ' + esc(a.location.name) : ''}
+        </span>` : ''}
+      </span>
+    </button>`;
+  }));
+}
+
+// On phones the menu is a separate screen and retains the reader's scroll position.
+function showSelectedNav(selector) {
+  if (phoneMode.matches) return;
+  const item = $(selector);
+  const nav = item?.closest?.(".sys-nav, .tabs");
+  if (!nav) return;
+  if (nav.scrollWidth > nav.clientWidth) {
+    nav.scrollLeft = item.offsetLeft - (nav.clientWidth - item.offsetWidth) / 2;
+  } else if (item.offsetTop + item.offsetHeight > nav.clientHeight) {
+    nav.scrollTop = item.offsetTop - (nav.clientHeight - item.offsetHeight) / 2;
+  }
 }
 
 function confirmLeaveDirty() {
@@ -248,11 +295,12 @@ const selectStats = () => selectSystem("stats");
 
 // 系统设定: one left-hand list of categories (SYS_CATS); the config is read for every one of them, since the nav's
 // badges and 概览 come from it. 表情包库 reads the sticker catalog and 用量统计 the usage alongside.
-async function selectSystem(tab = state.sysTab) {
+async function selectSystem(tab = state.sysTab, layer = "page") {
   if (!SYS_CATS.some(c => c.id === tab)) tab = "overview";
   const switching = state.view !== "system" || state.sysTab !== tab;
   if (switching && !confirmLeaveDirty()) return false;
   if (switching) stopSourceQr();
+  showPhoneLayer(layer);
   Object.assign(state, { view: "system", shown: null, sysTab: tab, ...(switching && { sub: null, fold: null, subParent: null }) });
   store("agentSysTab", tab);
   renderSidebar();
@@ -287,6 +335,7 @@ function renderSystemHeader() {
     : `<button type="button" class="crumb" onclick="${go}" title="返回${esc(label)}">${esc(label)}</button>`).join('<span class="hdr-sep">›</span>');
   $("#hdr").innerHTML = `
     <div class="hrow">
+      ${PHONE_BACK}
       <span class="title">系统设定</span>
       <span class="hdr-sep">›</span>
       ${crumbs}
@@ -302,6 +351,7 @@ function sysSubTitle() {
   const i = s.indexOf(":");
   const [kind, id] = [s.slice(0, i), s.slice(i + 1)];
   const find = list => (list || []).find(x => x.id === id);
+  if (kind === "prompt") return SYS_PAGES[state.sysTab]?.sections.flatMap(sec => sec.fields).find(f => f.path === id)?.label || id;
   if (kind === "provider") return find(c.models?.providers)?.label || id;
   if (kind === "role") return find(c.models?.roles)?.label || id;
   if (kind === "source") return find(c.sources)?.name || id;
@@ -361,16 +411,24 @@ const SYS_VIEWS = {
 };
 const WIDE_CATS = new Set(["stickers", "stats"]);
 
+function systemNavHtml(badges) {
+  const row = ({ id, label, tint }) => {
+    const selected = state.sysTab === id;
+    return `<button type="button" class="sys-nav-item${selected ? " on" : ""}" aria-current="${selected ? "page" : "false"}"
+                    onclick="sysNavClick('${id}')">
+      <span class="sq symbol-${id}" style="--tint:${tint}" aria-hidden="true">${UI_ICONS[id]}</span>
+      <span class="truncate">${esc(label)}</span>
+      ${badges[id] ? `<span class="sb-badge">${badges[id]}</span>` : ""}
+      ${CHEV_SVG}
+    </button>`;
+  };
+  return SYS_GROUPS.map(group => `<div class="sys-group">${group.map(row).join("")}</div>`).join("");
+}
+
 function renderSystemTab() {
   const b = bodyEl("sysmode");
-  const badges = sysCategoryBadges(state.config);
-  const nav = SYS_CATS.map((cat, i) => `
-    ${i && cat.group !== SYS_CATS[i - 1].group ? '<div class="sys-nav-sep" role="separator"></div>' : ""}
-    <button type="button" class="sys-nav-item ${state.sysTab === cat.id ? "on" : ""}" onclick="sysNavClick('${cat.id}')">
-      ${sqIcon(cat.icon, cat.grad)}
-      <span class="truncate">${esc(cat.label)}</span>
-      ${badges[cat.id] ? `<span class="sb-badge">${badges[cat.id]}</span>` : ""}
-    </button>`).join("");
+  const menuTop = $(".sys-categories")?.scrollTop;
+  const nav = systemNavHtml(sysCategoryBadges(state.config));
   const cat = SYS_CATS.find(x => x.id === state.sysTab) || SYS_CATS[0];
   _folds.clear();
   const pane = foldPane((SYS_VIEWS[state.sysTab] || SYS_VIEWS.overview)(state.config),
@@ -379,19 +437,24 @@ function renderSystemTab() {
   const page = `${state.sysTab}|${state.sub || ""}|${state.fold || ""}`;
   const prev = $("#sysScroll");
   const top = prev && prev.dataset.page === page ? prev.scrollTop : 0;
+  // A status refresh must not interrupt an animation or reset its final frame.
+  const mascot = state.sysTab === "overview" && prev?.querySelector(".mascot");
   b.innerHTML = `<div class="sys-shell">
-    <nav class="sys-nav" aria-label="系统设定分类">${nav}</nav>
+    <nav class="sys-nav sys-categories" aria-label="系统设定分类">${nav}</nav>
     <div class="sys-scroll" id="sysScroll" data-page="${esc(page)}">
       <div class="ios-wrap${WIDE_CATS.has(state.sysTab) ? " wide" : ""}">${pane}</div></div>
   </div>`;
+  if (mascot) $("#sysScroll .mascot")?.replaceWith(mascot);
+  showSelectedNav(".sys-nav-item.on");
+  if (phoneMode.matches && menuTop) $(".sys-categories").scrollTop = menuTop;
   if (state.sysTab === "stickers") applyStickerView();
   if (state.sysTab === "stats") renderStatsView();
   if (top) $("#sysScroll").scrollTop = top;
   renderSystemHeader();  // after the page: drawing it may have closed a 高级设置 group that no longer exists
-  // another category: its page fades in (as the iPad Settings detail pane); the nav on the left stays still
+  // Only the new detail content moves. Keep the glass and the category list still.
   const prevTab = prev?.dataset.page.split("|")[0];
   if (prev && prevTab !== state.sysTab && !reduceMotion()) {
-    $("#sysScroll .ios-wrap")?.animate?.([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }],
+    $("#sysScroll .ios-wrap")?.animate?.([{ transform: "translateY(6px)" }, { transform: "none" }],
                                          { duration: 220, easing: "cubic-bezier(0.25, 0.1, 0.25, 1)" });
   }
 }

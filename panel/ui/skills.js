@@ -192,7 +192,7 @@ async function goChatPlugin(chat, pid) {
   state.tab = "plugins";
   store("agentTab", "plugins");
   state.plugSel = { chat, id: pid };
-  await selectChat(chat);
+  await selectChat(chat, "page");
 }
 
 // ---- 新建或导入技能 ----

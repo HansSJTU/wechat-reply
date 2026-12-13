@@ -1,27 +1,66 @@
-// The 聊天 tab (panel/chat_view.py via /api/chat).
 // ---- 聊天 tab (panel/chat_view.py via /api/chat) ----
-const COLORS = ["#5b8def", "#e8833a", "#3fb27f", "#c35bd1", "#d65a5a", "#2aa3b8", "#8a7a3e", "#6a6fd8"];
-const color = s => COLORS[[...String(s)].reduce((a, c) => a + c.charCodeAt(0), 0) % COLORS.length];
-const initial = s => [...String(s || "?").replace(/[（(].*/, "")].slice(-1)[0] || "?";
 const f2 = x => x == null ? "–" : Number(x).toFixed(2);
 // follow the newest message only while the view is at the bottom. Images load lazily: when scrolling up
 // brings an older one in, its load must not pull the view back down
 // seq: loads started; shown: the newest one drawn (an older answer arriving late is not drawn over it)
-const cv = { last: "", stick: true, lastTop: 0, seq: 0, shown: 0 };
+const cv = { last: "", stick: true, lastTop: 0, seq: 0, shown: 0, status: null, scrollingUntil: 0 };
 
 function renderChatTab() {
   const b = bodyEl("chatmode");
-  b.innerHTML = '<div class="cvhead" id="cvHead"><span class="sub">加载中…</span></div><div id="log"></div>';
-  cv.last = ""; cv.stick = true; cv.lastTop = 0;
+  b.innerHTML = `<section popover="auto" id="cvHead" class="cvhead" aria-labelledby="cvTitle">
+    <div class="cv-title"><h2 id="cvTitle">运行记录</h2>
+      <button type="button" class="cv-close" popovertarget="cvHead" popovertargetaction="hide" aria-label="关闭运行记录">${X_TINY_SVG}</button>
+    </div>
+    <div id="cvInfo"></div>
+  </section><div id="log"></div>`;
+  clearTimeout(cv.deferred);
+  clearTimeout(cv.fast);
+  cv.last = ""; cv.stick = true; cv.lastTop = 0; cv.scrollingUntil = 0;
+  // Dismiss only when the reader returns to the conversation. Automatic
+  // scrolling for new messages must leave the open history alone.
+  const history = $("#cvHead");
+  const log = $("#log");
+  const dismiss = () => { if (history.hidePopover && history.matches(":popover-open")) history.hidePopover(); };
+  log.addEventListener("wheel", dismiss, { passive: true });
+  log.addEventListener("touchstart", dismiss, { passive: true });
+  // Listen once, including for media added by later polls. Coalesce loads
+  // so a batch of thumbnails only needs one layout read per frame.
+  log.addEventListener("click", e => {
+    const voice = e.target.closest(".voice");
+    if (voice) play(voice);
+  });
+  let pending = false;
+  function followMedia() {
+    if (pending || !cv.stick) return;
+    pending = true;
+    requestAnimationFrame(() => {
+      pending = false;
+      if (cv.stick && log.isConnected) log.scrollTop = log.scrollHeight;
+    });
+  }
+  log.addEventListener("load", followMedia, true);
+  log.addEventListener("loadedmetadata", followMedia, true);
   // Only the reader unsticks it, by scrolling up: scrollTop drops. Content growing below never lowers it.
-  $("#log").addEventListener("scroll", e => {
-    const log = e.currentTarget;
+  log.addEventListener("scroll", () => {
+    cv.scrollingUntil = performance.now() + 120;
     if (log.scrollHeight - log.scrollTop - log.clientHeight < 80) cv.stick = true;
     else if (log.scrollTop < cv.lastTop) cv.stick = false;
     cv.lastTop = log.scrollTop;
   });
   loadChatLog(true);
 }
+
+// The API returns the full timeline. Coalesce background polls during a
+// fling so parsing it doesn't compete with scrolling. Opening a chat is immediate.
+function pollChatLog() {
+  clearTimeout(cv.deferred);
+  const wait = cv.scrollingUntil - performance.now();
+  if (wait > 0) cv.deferred = setTimeout(pollChatLog, wait);
+  else loadChatLog(false);
+}
+
+// who turned the bot on or off: the member who sent the command, or the panel's switch (by "", chat_view.py)
+const switchText = s => `${s.by ? `${s.by} ` : "在面板中"}${s.on ? "开启" : "关闭"}`;
 
 function strip(c) {
   const t0 = c.periods[0]?.from, t1 = Math.max(Date.now() / 1000, ...c.items.map(i => i.time));
@@ -30,8 +69,45 @@ function strip(c) {
   const bars = c.periods.map(p => `<div class="bar" style="left:${x(p.from)};width:calc(${x(p.to ?? t1)} - ${x(p.from)});
       background:var(--${p.on ? "on" : "off"})" title="${p.on ? "开启" : "关闭"}：${day(p.from)} ${hm(p.from)} → ${p.to ? day(p.to) + " " + hm(p.to) : "现在"}"></div>`).join("");
   const ticks = c.items.filter(i => i.kind === "switch").map(s =>
-    `<div class="tick" style="left:${x(s.time)}" title="${esc(s.by)} ${s.on ? "开启" : "关闭"} · ${day(s.time)} ${hm(s.time)}"></div>`).join("");
+    `<div class="tick" style="left:${x(s.time)}" title="${esc(switchText(s))} · ${day(s.time)} ${hm(s.time)}"></div>`).join("");
   return `<div class="strip">${bars}${ticks}<div class="ends"><span>${day(t0)} ${hm(t0)}</span><span>现在</span></div></div>`;
+}
+
+// The header and the log load independently. Keep the switch value tied to
+// its chat so a late header refresh cannot lose it or show the previous one.
+function syncChatStatus() {
+  const btn = $("#cvStatus");
+  if (!btn || cv.status?.chat !== state.sel) return;
+  const on = cv.status.on;
+  btn.hidden = false;
+  btn.classList.toggle("enabled", on);
+  btn.querySelector(".cv-label").textContent = on ? "机器人已开启" : "机器人已关闭";
+}
+
+function chatStatusHtml(c) {
+  const bot = esc(c.bot_name || "机器人");
+  const last = [...c.items].reverse().find(i => i.kind === "switch");
+  const rule = c.is_group ? (c.group_auto ? `@${bot} 必回，也可主动发言` : `仅在 @${bot} 时回复`) : "回复每条消息";
+  const prefix = c.is_group ? `@${bot} ` : "";
+  return `<div class="cv-rule">${c.on ? rule : "仅记录消息，不自动回复"}</div>
+    <div class="cv-info">
+      <div class="cv-history">
+        ${last ? `<div class="cv-last"><strong>${esc(switchText(last))}了机器人</strong>
+          <span>${day(last.time)} ${hm(last.time)}</span></div>` : ""}
+        ${strip(c)}
+        <div class="cv-key">
+          <span><i class="dot green"></i>转写语音并回复</span>
+          <span><i class="dot gray"></i>仅记录</span>
+          ${last ? '<span><i class="cv-mark"></i>切换时间</span>' : ""}
+        </div>
+      </div>
+      <div class="cv-guide">
+        <div class="cv-command">${c.is_group ? "群聊" : "私聊"}指令 <code>${prefix}开启</code> <code>${prefix}关闭</code></div>
+        ${c.is_group ? `<div class="cv-key">发言判断
+          <span><i class="dot green"></i>达标</span><span><i class="dot red"></i>未达标</span>
+          <span><i class="dot gray"></i>跳过</span></div>` : ""}
+      </div>
+    </div>`;
 }
 
 function onAt(c, t) {
@@ -156,8 +232,6 @@ function fmtDur(s) {
 }
 // a running step's clock: filled in now and kept counting by the 1 s ticker
 const tick = t0 => `<span class="ptick" data-t0="${t0}">${fmtDur(Date.now() / 1000 - t0)}</span>`;
-// what a chain looks like now, for the reload check: a quick step can go run → ok within one `at`
-const chainSig = p => p && [p.state, p.at, progressRunning(p), (p.steps || []).map(s => s.name + s.state).join()];
 // the processing chain under the bubble: each step with its time, the running one counting up
 function chainHtml(p) {
   if (!p?.steps?.length) return "";
@@ -174,9 +248,35 @@ function chainHtml(p) {
   }).join(`<span class="arr">›</span>`)}</div>`;
 }
 
-function msgHtml(i, c) {
+// Contacts-style monograms. Skip account handles and parenthesized notes.
+function chatInitials(name) {
+  const display = String(name || "").trim().split(/[（(]/, 1)[0];
+  if (/^wxid_|@(?:chatroom|im\.wechat|im\.bot)$/i.test(display)) return "";
+  const words = display.normalize().match(/\p{L}+/gu);
+  if (!words) return "";
+  const first = [...words[0]][0], last = [...words.at(-1)][0];
+  const pair = words.length > 1 && /^\p{Script=Latin}{2}$/u.test(first + last);
+  return (pair ? first + last : first).toUpperCase();
+}
+
+const CONTACT_SILHOUETTE = _svg('<circle cx="12" cy="8" r="4.5"/><path d="M3.5 19.5c1.4-3.2 4.4-5 8.5-5s7.1 1.8 8.5 5a11.4 11.4 0 0 1-17 0Z"/>', 24);
+function chatAvatar(i, c) {
+  if (i.bot) return `<span class="chat-avatar bot" aria-hidden="true">${UI_ICONS.spark}</span>`;
+  const initials = i.self ? "我" : chatInitials(i.sender) || (c.is_group ? "" : chatInitials(c.name));
+  const style = [...initials].length > 1 ? " pair" : "";
+  return `<span class="chat-avatar${style}" aria-hidden="true">${esc(initials) || CONTACT_SILHOUETTE}</span>`;
+}
+
+function continuesRun(i, previous) {
+  return previous?.kind === "msg" && i.time - previous.time <= 300 && !!i.sender
+    && previous.sender === i.sender && !!previous.bot === !!i.bot && !!previous.self === !!i.self;
+}
+
+function msgHtml(i, c, previous) {
   const right = i.bot || i.self;
   const who = i.bot ? (c.bot_name || "机器人") : i.self ? "本账号（手动）" : i.sender;
+  const continued = continuesRun(i, previous);
+  const label = !continued && (c.is_group || right) && who ? `<div class="who">${esc(who)}</div>` : "";
   let inner;
   if (i.pending) {  // a reply still being written: its steps so far (panel/chat_view.py reply_pending)
     inner = `<div class="bub pend">正在回复…</div>`;
@@ -186,9 +286,9 @@ function msgHtml(i, c) {
     inner = `<div class="bub voice" data-key="${esc(i.key)}" style="width:${w}px"><span class="ic">▶</span>${i.seconds || ""}″</div>`
       + chainHtml(i.stt_chain) + sttCard(i, c);
   } else if (i.type === "image" && i.image) {
-    inner = `<div class="bub"><img loading="lazy" src="/media/${encodeURIComponent(i.image)}" alt="${esc(i.text || "图片")}"></div>`;
+    inner = `<div class="bub"><img loading="lazy" decoding="async" src="/media/${encodeURIComponent(i.image)}" alt="${esc(i.text || "图片")}"></div>`;
   } else if (i.type === "emoji" && i.emoji_img) {
-    inner = `<div class="bub"><img loading="lazy" src="/media/${encodeURIComponent(i.emoji_img)}" alt="表情包" style="max-width:140px;max-height:140px;border-radius:6px"></div>`
+    inner = `<div class="bub"><img loading="lazy" decoding="async" src="/media/${encodeURIComponent(i.emoji_img)}" alt="表情包" style="max-width:140px;max-height:140px;border-radius:6px"></div>`
       + (i.emoji_desc ? `<div class="brief"><b>表情</b>${esc(i.emoji_desc)}</div>` : "");
   } else if (i.finder) {
     inner = finderCard(i);
@@ -209,9 +309,33 @@ function msgHtml(i, c) {
   else if (i.named) inner += `<div class="dec"><div class="hd"><span class="v yes">点名 → 直接回复</span>
     <span class="q">语音里叫了「${esc(c.bot_name || "机器人")}」，算作 @，不经开口判断</span></div></div>`;
   const off = !i.bot && !i.self && !onAt(c, i.time);
-  return `<div class="m ${right ? "right" : ""} ${off ? "offp" : ""}">
-    <div class="av" style="background:${right ? "#888" : color(who)}">${esc(initial(who))}</div>
-    <div class="body">${c.is_group || i.bot || i.self ? `<div class="who">${esc(who)}</div>` : ""}${inner}</div></div>`;
+  return `<div class="m ${right ? "right" : ""} ${off ? "offp" : ""} ${continued ? "continued" : ""}">
+    ${label}${continued ? "" : chatAvatar(i, c)}
+    <div class="body">${inner}</div></div>`;
+}
+
+function updateChatRows(log, c) {
+  const rows = [];
+  for (const i of c.items) {
+    const prev = rows.at(-1);
+    if (!prev || i.time - prev.time > 300) rows.push({ kind: "time", time: i.time });
+    rows.push(i);
+  }
+  if (!rows.length) return updateRows(log, ['<div class="empty">没有消息</div>']);
+  // A message can change without its timestamp or the list length changing
+  // (transcripts, reply steps). Include context that affects its rendering.
+  const keys = rows.map((i, n) => i.kind !== "msg" ? JSON.stringify(i) : JSON.stringify([
+    i, continuesRun(i, rows[n - 1]), onAt(c, i.time), c.is_group, i.bot || i.named ? c.bot_name : null,
+    !c.is_group && !i.bot && !i.self ? c.name : null,
+    progressRunning(i.progress), progressRunning(i.stt_chain),
+    i.decision ? [c.threshold, c.voice_threshold, c.fact_thresholds] : null,
+  ]));
+  return updateRows(log, keys, (_, n) => {
+    const i = rows[n];
+    if (i.kind === "time") return `<div class="tsep">${day(i.time)} ${hm(i.time)}</div>`;
+    if (i.kind === "switch") return `<div class="sw ${i.on ? "on" : "off"}"><span>${esc(switchText(i))}了机器人 · ${hm(i.time)}</span></div>`;
+    return msgHtml(i, c, rows[n - 1]);
+  });
 }
 
 async function loadChatLog(scroll) {
@@ -223,48 +347,22 @@ async function loadChatLog(scroll) {
   try { c = await api("/api/chat?c=" + encodeURIComponent(chat)); } catch (e) { return toast("加载聊天失败: " + e.message); }
   if (!live() || seq < cv.shown) return;  // another chat or tab was picked while loading, or a newer load landed
   cv.shown = seq;
-  const sig = JSON.stringify([chat, c.on, c.items.length, c.items.filter(i => i.mandarin).length,
-    c.items.filter(i => i.decision).length, c.items.filter(i => i.decision?.skipped).length,
-    c.items.filter(i => i.briefs).length, c.items.filter(i => i.video).length,
-    c.items.filter(i => i.image).length,
-    c.items.filter(i => i.emoji_img || i.emoji_desc).length,
-    c.items.map(i => chainSig(i.progress)), c.items.map(i => chainSig(i.stt_chain))]);
   // while a message is still being read, refresh every 2 s instead of the 10 s poll
   clearTimeout(cv.fast);
   if (c.items.some(i => progressRunning(i.progress) || progressRunning(i.stt_chain)))
-    cv.fast = setTimeout(() => loadChatLog(false), 2000);
-  if (sig === cv.last && !scroll) return;
-  const playingVid = [...$("#log").querySelectorAll("video")].some(v => !v.paused && !v.ended);
-  if (playingVid && !scroll) return;  // don't interrupt an actively playing video on 10s poll
-  cv.last = sig;
-  const bot = c.bot_name || "机器人";
-  const lastSw = [...c.items].reverse().find(i => i.kind === "switch");
-  const modeDesc = c.is_group
-    ? (c.group_auto ? `群：@${esc(bot)} 必回，也会酌情主动插话` : `群：@${esc(bot)} 才回复`)
-    : "私聊：每条都回复";
-  $("#cvHead").innerHTML = `<div class="row">
-      <span class="pill ${c.on ? "on" : "off"}">${c.on ? "开启" : "关闭"}</span>
-      <span class="sub">${modeDesc} · 发${c.is_group ? `「@${esc(bot)} 开启/关闭」` : "「开启/关闭」"}切换
-      ${lastSw ? ` · 最近一次切换：${day(lastSw.time)} ${hm(lastSw.time)}，${esc(lastSw.by.replace(/^（(.*)）$/, "$1"))}${lastSw.on ? "开启" : "关闭"}` : ""}</span></div>
-    ${strip(c)}
-    <div class="legend"><span><i style="background:var(--on)"></i>开启：语音转文字、会回复</span><span><i style="background:var(--off)"></i>关闭：只记录</span><span>竖线：切换</span>
-      ${c.is_group ? `<span>判断卡：<i style="background:var(--on)"></i>达标 <i style="background:var(--warn)"></i>没达标 <i style="background:var(--muted);opacity:.5"></i>这类不看</span>` : ""}</div>`;
+    cv.fast = setTimeout(pollChatLog, 2000);
   const log = $("#log");
+  if (!scroll && [...log.querySelectorAll("video")].some(v => !v.paused && !v.ended)) return;
+  const changed = updateChatRows(log, c);
+  const sig = JSON.stringify([chat, c.on, c.group_auto, c.bot_name, c.periods]);
+  if (!changed && sig === cv.last && !scroll) return;
+  cv.last = sig;
+  cv.status = { chat, on: c.on };
+  syncChatStatus();
+  // Keep the popover and its close button mounted while updating the timeline.
+  $("#cvInfo").innerHTML = chatStatusHtml(c);
   if (scroll) cv.stick = true;
-  let html = "", prev = 0;
-  for (const i of c.items) {
-    if (i.time - prev > 300) html += `<div class="tsep">${day(i.time)} ${hm(i.time)}</div>`;
-    prev = i.time;
-    html += i.kind === "switch"
-      ? `<div class="sw ${i.on ? "on" : "off"}"><span>${esc(i.by)} ${i.on ? "开启" : "关闭"}了机器人 · ${hm(i.time)}</span></div>`
-      : msgHtml(i, c);
-  }
-  log.innerHTML = html || '<div class="empty">没有消息</div>';
-  log.querySelectorAll(".voice").forEach(el => el.onclick = () => play(el));
   if (cv.stick) log.scrollTop = log.scrollHeight;
-  // stay at the newest message while images / videos load and grow the list, unless the reader has scrolled up since
-  log.querySelectorAll("img").forEach(img => img.addEventListener("load", () => { if (cv.stick) log.scrollTop = log.scrollHeight; }));
-  log.querySelectorAll("video").forEach(v => v.addEventListener("loadedmetadata", () => { if (cv.stick) log.scrollTop = log.scrollHeight; }));
 }
 
 function play(el) {

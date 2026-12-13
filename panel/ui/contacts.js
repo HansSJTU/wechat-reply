@@ -4,15 +4,6 @@
 // WeChat's own 选择联系人; a typed ID stays as the fallback for a chat the list doesn't show.
 const picker = { rows: [], q: "", picked: new Set(), manual: false, busy: false, error: "" };
 
-const AVATAR_TONES = ["#5B8FF9", "#3BB98A", "#E0A800", "#E8684A", "#3FA7D6", "#9270CA", "#F08A3C", "#269A99"];
-const PEOPLE_SVG = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><path d="M15.5 5.2a3 3 0 0 1 0 5.6M17.5 14.4c1.6.7 2.6 2.3 3 4.6"/></svg>';
-function avatarHtml(r) {
-  let h = 0;
-  for (const ch of r.chat) h = (h * 31 + ch.codePointAt(0)) >>> 0;
-  const glyph = r.is_group ? PEOPLE_SVG : esc([...(r.name || r.chat)][0] || "?");
-  return `<span class="pk-av" style="background:${AVATAR_TONES[h % AVATAR_TONES.length]}">${glyph}</span>`;
-}
-
 async function addChatPrompt() {
   if (!confirmLeaveDirty()) return;
   Object.assign(picker, { rows: [], q: "", picked: new Set(), manual: false, busy: false, error: "", loading: true });
@@ -69,13 +60,12 @@ function pickerSearch(q) {
 
 function pickerRowHtml(r) {
   const on = r.watched || picker.picked.has(r.chat);
-  const sub = r.watched ? "已添加" : (r.is_group ? "群聊" : "单聊");
+  const sub = (r.is_group ? "群聊" : "单聊") + (r.watched ? " · 已添加" : "");
   return `
     <div class="pk-row ${r.watched ? "added" : ""} ${on ? "on" : ""}" role="option" aria-selected="${on}" tabindex="0"
          data-chat="${esc(r.chat)}" onclick="pickerToggle(this.dataset.chat)"
          onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); pickerToggle(this.dataset.chat); }">
       <span class="pk-check" aria-hidden="true"></span>
-      ${avatarHtml(r)}
       <span class="pk-txt"><span class="pk-nm">${esc(r.name)}</span><span class="pk-sub">${sub}</span></span>
       ${r.at ? `<span class="pk-tm">${when(r.at)}</span>` : ""}
     </div>`;
@@ -159,6 +149,7 @@ async function addPickedChats() {
   closeChatPicker();
   const chat = res.detail?.chat || chats[added - 1];
   resetNav();
+  showPhoneLayer("page");
   Object.assign(state, { view: "chat", sel: chat, shown: chat, config: res.config, detail: res.detail, tab: "config" });
   store("chatsSel", chat);
   store("agentTab", "config");

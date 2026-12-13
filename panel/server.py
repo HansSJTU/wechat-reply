@@ -29,7 +29,14 @@ PORT = 8766
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
 # the page's scripts in load order (as index.html lists them); they share globals, and main.js comes last
 SCRIPTS = tuple(re.findall(r'<script src="/static/([^"]+)"></script>', Path(UI, "index.html").read_text("utf-8")))
-STATIC = {"style.css": "text/css; charset=utf-8", **{n: "text/javascript; charset=utf-8" for n in SCRIPTS}}
+STATIC = {
+    "style.css": "text/css; charset=utf-8",
+    "favicon.svg": "image/svg+xml",
+    "wechat-reply.png": "image/png",
+    "wechat-robot.webp": "image/webp",
+    "wechat-jump.webp": "image/webp",
+    **{n: "text/javascript; charset=utf-8" for n in SCRIPTS},
+}
 MEDIA_TYPES = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "gif": "image/gif",
                "webp": "image/webp", "mp4": "video/mp4", "wav": "audio/wav"}
 

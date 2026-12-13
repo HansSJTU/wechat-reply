@@ -18,7 +18,7 @@ const pluginUsers = pid => (state.chats || []).filter(x => (x.plugins_active || 
 const needsWxLogin = (snd, wx) => !wx?.authenticated && (snd === "needs_login" || wx?.state === "needs_login");
 
 // What is in the way, most basic first: {title, detail, go?: {label, act, arg}}.
-function setupTodo() {
+function setupTodo(chats = mergedChats()) {
   const c = state.config;
   if (!c || c.fetchError) return [];
   const out = [];
@@ -63,8 +63,8 @@ function setupTodo() {
         go: { label: "去配置", act: pl.reply_tool ? "source" : "plugin", arg: pl.id } });
     }
   }
-  if (!(state.chats || []).some(x => x.on)) {
-    out.push({ title: "还没有开启任何会话", detail: "在左边选一个会话，打开「启用机器人」；没有的话点「+」添加" });
+  if (state.chatsLoaded && !chats.some(x => x.on)) {
+    out.push({ title: "还没有开启任何会话", detail: "在会话的「配置」中打开「启用机器人」，或点「+」添加会话" });
   }
   return out;
 }
@@ -84,6 +84,72 @@ function renderOverview() {
   if (state.view === "system" && state.sysTab === "overview") renderSystemTab();
 }
 
+// A fresh URL restarts the one-shot WebP even if the previous run is still visible. The file (1.4 MB) is
+// downloaded once: each replay is a new object URL for the same Blob, so nothing goes over the network again.
+let mascotPlay = 0, jumpFile = null, jumpUrl = "";
+function jumpSrc() {
+  jumpFile ||= fetch("/static/wechat-jump.webp")
+    .then(r => r.ok ? r.blob() : Promise.reject(new Error(r.status)))
+    .catch(e => { jumpFile = null; throw e; });
+  return jumpFile.then(blob => URL.createObjectURL(blob));
+}
+
+function showMascot(control, action = reduceMotion() ? "still" : "jump") {
+  const stage = control.closest(".mascot");
+  const image = stage.querySelector("img");
+  const menu = stage.querySelector(".mascot-menu");
+  const toggle = image.dataset.pose === "idle" ? "logo" : "idle";
+  const pose = action === "still" ? toggle : action;
+  const play = pose === "jump" ? "重播动画" : "播放动画";
+  const still = pose === "idle" ? "查看图标" : "恢复原图";
+  menu.hidePopover?.();
+  image.dataset.pose = pose;
+  image.parentElement.setAttribute("aria-label", reduceMotion() ? still : play);
+  menu.querySelector(".play-label").textContent = play;
+  menu.querySelector(".still-label").textContent = still;
+  const run = ++mascotPlay;  // a later click wins over a download still under way
+  const show = src => {
+    if (run !== mascotPlay) return src.startsWith("blob:") && URL.revokeObjectURL(src);
+    if (jumpUrl) URL.revokeObjectURL(jumpUrl);  // the image that showed it is being replaced
+    jumpUrl = src.startsWith("blob:") ? src : "";
+    image.src = src;
+  };
+  if (pose !== "jump") return show(pose === "logo" ? "/static/wechat-reply.png" : "/static/wechat-robot.webp");
+  jumpSrc().then(show, () => run === mascotPlay && showMascot(control, "idle"));
+}
+
+function mascotHtml() {
+  return `<div class="mascot">
+    <button class="mascot-trigger" type="button" onclick="showMascot(this)" aria-label="${reduceMotion() ? "查看图标" : "播放动画"}">
+      <img class="status-mascot" src="/static/wechat-robot.webp" width="768" height="512" alt="" draggable="false"
+           data-pose="idle" onerror="if (this.dataset.pose !== 'idle') showMascot(this, 'idle')">
+    </button>
+    <button class="mascot-more" type="button" popovertarget="mascotMenu" aria-label="机器人菜单">
+      <svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true">
+        <circle cx="3.5" cy="9" r="1.55"/><circle cx="9" cy="9" r="1.55"/><circle cx="14.5" cy="9" r="1.55"/>
+      </svg>
+    </button>
+    <div id="mascotMenu" class="mascot-menu" popover="auto" role="group" aria-label="机器人">
+      <button type="button" onclick="showMascot(this, 'jump')">
+        ${_svg('<path d="M6 4.8a1 1 0 0 1 1.55-.83l12 7.2a1 1 0 0 1 0 1.66l-12 7.2A1 1 0 0 1 6 19.2Z"/>', 16)}
+        <span class="play-label">播放动画</span>
+      </button>
+      <button type="button" onclick="showMascot(this, 'still')">
+        ${_svg('<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="9" cy="9" r="1.5"/><path d="m4 18 5-5 3 3 4-5 5 5"/>', 16)}
+        <span class="still-label">查看图标</span>
+      </button>
+    </div>
+  </div>`;
+}
+
+// Use the same live switch values as the sidebar, including chats with no profile yet.
+function overviewChatSummary(chats) {
+  if (!state.chatsLoaded) return "暂未获取会话状态";
+  const active = chats.filter(x => x.on);
+  const groups = active.filter(x => x.is_group).length;
+  return active.length ? `已开启 ${active.length} 个会话 · ${groups} 个群聊 · ${active.length - groups} 个单聊` : "尚未开启会话";
+}
+
 function overviewHtml() {
   const c = state.config;
   if (!c || c.fetchError) return configErrorHtml(c);
@@ -93,17 +159,16 @@ function overviewHtml() {
   const who = wx?.authenticated && typeof wxAccountLabel === "function" ? wxAccountLabel(wx) : "";
   const wrong = wx?.state === "wrong_account";
   const sndHtml = wrong
-    ? `${st("red", "登录的微信号不对", "err")}<button type="button" class="ios-btn pri" onclick="selectSystem('storage')">去处理</button>`
-    : needsWxLogin(snd, wx)
-    ? `${st("orange", "等你扫码登录", "warn")}<button type="button" class="ios-btn pri" onclick="openWxLogin()">去扫码</button>`
+    ? st("red", "登录的微信号不对", "err")
+    : needsWxLogin(snd, wx) ? st("orange", "等你扫码登录", "warn")
     : wx?.state === "offline" ? st("red", "没连上微信", "err")  // the daemon's own word, as above
     : {
-      ready: st("green", who ? `就绪 · ${who}` : "就绪"),
+      ready: st("green", "就绪"),
       attached: st("orange", "等你在微信里手动发一条", "warn"),
       detached: st("red", "没连上微信", "err"),
       needs_login: st("orange", "已登录，等机器人连上", "warn"),
-      stopped: wx?.authenticated ? st("green", who ? `已登录 · ${who}` : "助手号已登录") : st("gray", "机器人没在运行"),
-      unknown: wx?.authenticated ? st("green", who ? `已登录 · ${who}` : "助手号已登录") : st("gray", "未知"),
+      stopped: wx?.authenticated ? st("green", "助手号已登录") : st("gray", "机器人没在运行"),
+      unknown: wx?.authenticated ? st("green", "助手号已登录") : st("gray", "未知"),
     }[snd] || st("gray", "未知");
 
   const statusRows = [
@@ -112,30 +177,49 @@ function overviewHtml() {
     infoRow("配置同步", liveStatusHtml(c)),
   ].join("");
 
-  const todo = setupTodo();
-  const todoRows = todo.length ? todo.map(t => rowHtml(
+  const chats = mergedChats();
+  const todo = setupTodo(chats);
+  const todoRows = todo.map(t => rowHtml(
     `<div class="set-title-row"><span class="set-title">${esc(t.title)}</span></div>${helpHtml(esc(t.detail || ""))}`,
     t.go ? `<button type="button" class="ios-btn pri" data-act="${esc(t.go.act)}" data-arg="${esc(t.go.arg)}" onclick="runOverviewGo(this)">${esc(t.go.label)}</button>` : ""
-  )).join("") : infoRow("一切就绪", st("green", "正常"), "机器人可以在开启的会话里正常工作了");
+  )).join("");
 
-  const quickRows = [
-    rowHtml('<div class="set-title-row"><span class="set-title">机器人的人设和说话方式</span></div>',
-      CHEV_SVG, "nav-row", `role="button" tabindex="0" onclick="selectSystem('chat')"`),
-    rowHtml('<div class="set-title-row"><span class="set-title">模型选择与 API Key</span></div>',
-      CHEV_SVG, "nav-row", `role="button" tabindex="0" onclick="selectSystem('models')"`),
-    rowHtml('<div class="set-title-row"><span class="set-title">群聊发言与语音总结</span></div>',
-      CHEV_SVG, "nav-row", `role="button" tabindex="0" onclick="selectSystem('group')"`),
-    rowHtml('<div class="set-title-row"><span class="set-title">添加一个微信会话</span></div>',
-      `<button type="button" class="ios-btn" onclick="addChatPrompt()">+ 添加</button>`),
-  ].join("");
+  const headline = todo.length ? `有 ${todo.length} 项待处理`
+    : state.chatsLoaded && snd === "ready" && c.bot_synced ? "一切就绪" : "运行概览";
 
-  const logoutCard = wx?.authenticated
-    ? secHtml("", `<div class="set-row center-act danger" role="button" tabindex="0" onclick="logoutWx(this)">退出登录</div>`)
-    : "";
+  const shortcuts = [
+    ["chat", "机器人人设", "调整说话方式和回复风格", "selectSystem('chat')"],
+    ["models", "模型与密钥", "选择模型，管理 API Key", "selectSystem('models')"],
+    ["group", "群聊与语音", "设置主动发言和语音总结", "selectSystem('group')"],
+    ["plus", "添加会话", "从微信好友或群聊中选择", "addChatPrompt()"],
+  ].map(([icon, title, desc, action]) => `
+    <button type="button" class="shortcut" onclick="${action}">
+      <span class="shortcut-icon ${icon}">${UI_ICONS[icon]}</span>
+      <span><strong>${title}</strong><small>${desc}</small></span>
+      ${CHEV_SVG}
+    </button>`).join("");
 
-  return pageHead("概览", "机器人在不在正常工作，还有什么要处理")
-    + secHtml("运行状态", statusRows)
-    + secHtml(todo.length ? `待处理（${todo.length}）` : "待处理", todoRows)
-    + secHtml("常用入口", quickRows)
-    + logoutCard;
+  const account = wx?.authenticated ? `
+    <div class="overview-account">
+      ${_WX_BUBBLE_SVG}<span>${esc(who || "助手号已登录")}</span>
+      <div class="set-row center-act danger" role="button" tabindex="0" onclick="logoutWx(this)">退出登录</div>
+    </div>` : "";
+
+  return `<div class="overview">
+    <section class="overview-status">
+      <div class="overview-intro">
+        ${mascotHtml()}
+        <div class="overview-label">${UI_ICONS.wave}运行状态</div>
+        <h2>${headline}</h2>
+        <p id="overviewSummary">${overviewChatSummary(chats)}</p>
+      </div>
+      <div class="overview-metrics">${statusRows}</div>
+    </section>
+    ${todoRows ? secHtml("待处理", todoRows) : ""}
+    <section class="shortcuts">
+      <h3>常用入口</h3>
+      <div class="shortcut-grid">${shortcuts}</div>
+    </section>
+    ${account}
+  </div>`;
 }

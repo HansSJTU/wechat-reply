@@ -1,5 +1,21 @@
 // Start-up: listeners, first load, refresh timers. Loaded last.
 applyShowKeys(state.showKeys);
+// Measure the space the browser actually reserves. A platform overlay
+// scrollbar takes no layout space, even when a thumb is visible.
+if (CSS.supports("scrollbar-gutter", "stable both-edges")) {
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:fixed;visibility:hidden;overflow:scroll;width:80px;height:80px";
+  document.body.append(probe);
+  document.documentElement.style.setProperty("--rail", (probe.offsetWidth - probe.clientWidth) + "px");
+  probe.className = "rail-probe";
+  document.documentElement.style.setProperty("--list-rail", (probe.offsetWidth - probe.clientWidth) + "px");
+  probe.remove();
+}
+phoneMode.addEventListener?.("change", () => {
+  finishNav();
+  phoneMotion?.cancel();
+  $(".app").dataset.layer = "page";
+});
 $("#body").addEventListener("input", onConfigInput);
 $("#body").addEventListener("change", onConfigInput);
 $("#body").addEventListener("focusout", flushDeferredRedraw);
@@ -13,7 +29,9 @@ setInterval(async () => {
   await loadRecent();
   refreshWxLogin();
   renderSidebar();
-  loadChatLog(false);
+  const summary = $("#overviewSummary");
+  if (summary && summary.textContent !== overviewChatSummary(mergedChats())) renderOverview();
+  pollChatLog();
 }, 10000);
 // the open chat follows the bot within a second (a voice's chain step by step): a cheap stamp of the files it
 // reads every second, the whole chat only when the stamp moved
@@ -24,7 +42,7 @@ setInterval(async () => {
   try {
     const { stamp } = await api("/api/chat/stamp");
     if (stamp !== stampPoll.last) {
-      if (stampPoll.last) loadChatLog(false);
+      if (stampPoll.last) pollChatLog();
       stampPoll.last = stamp;
     }
   } catch {} finally { stampPoll.busy = false; }

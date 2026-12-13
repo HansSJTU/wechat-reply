@@ -434,7 +434,8 @@ def chat(chat_id: str) -> dict:
     if (pend := reply_pending(chat_id, bot_sender)):
         items.append(pend)
     if switch_row and not any(abs(s["time"] - switch_row[1]) < 5 for s in switches):  # set outside a chat command
-        switches.append({"kind": "switch", "time": switch_row[1], "on": bool(switch_row[0]), "by": "（直接设置）"})
+        # no member sent it: the panel's 启用机器人 switch (panel/api/chats.py set_chat_switch); the UI words it
+        switches.append({"kind": "switch", "time": switch_row[1], "on": bool(switch_row[0]), "by": ""})
     switches.sort(key=lambda s: s["time"])
     # state periods for the strip: from the first message, initial state, then each switch
     start = min([i["time"] for i in items] + [s["time"] for s in switches], default=0)

@@ -3,15 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Agent管理面板</title>
+<title>Agent 管理面板</title>
+<link rel="icon" type="image/png" href="/static/wechat-reply.png">
+<link rel="icon" type="image/svg+xml" sizes="any" href="/static/favicon.svg">
+<link rel="apple-touch-icon" href="/static/wechat-reply.png">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<div class="app">
+<div class="app" data-layer="menu">
   <aside>
     <div class="top">
-      <h1>Agent管理面板</h1>
-      <button class="plus" title="添加会话" aria-label="添加会话" onclick="addChatPrompt()">+</button>
+      <img src="/static/wechat-reply.png" alt="" width="32" height="32">
+      <h1>会话 <span id="chatCount"></span></h1>
+      <button class="plus" type="button" title="添加会话" aria-label="添加会话" onclick="addChatPrompt()">
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.8" aria-hidden="true"><path d="M4 10h12M10 4v12"/></svg>
+      </button>
     </div>
     <div id="chatList"><div class="empty">加载中…</div></div>
     <div id="sysBar"></div>

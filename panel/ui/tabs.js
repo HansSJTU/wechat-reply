@@ -1,7 +1,8 @@
 // A chat's header and its 核心记忆 / 情景日志 / 提醒与纪念日 / 插件 / 推送日志 tabs.
-async function selectChat(chat) {
+async function selectChat(chat, layer = "menu") {
   const switched = state.view !== "chat" || state.shown !== chat;
   if (switched && !confirmLeaveDirty()) return;
+  if (switched || $(".app")?.dataset?.layer === "inbox") showPhoneLayer(layer);
   state.view = "chat";
   if (switched) resetNav();
   state.sel = state.shown = chat;
@@ -35,6 +36,7 @@ async function selectChat(chat) {
 async function setTab(t) {
   if (state.tab !== t && !confirmLeaveDirty()) return;
   if (state.tab !== t) resetNav();
+  showPhoneLayer(t === "plugins" ? "plugins" : "page");
   state.tab = t;
   store("agentTab", t);
   renderHeader();
@@ -58,8 +60,9 @@ function renderHeader() {
   if (!state.sel) return;
   const d = state.detail?.chat === state.sel ? state.detail : null;  // the counts wait for it; the tabs don't
   const e = entry(state.sel) || {};
-  const n = f => d ? ` (${f(d)})` : "";
+  const n = f => d ? `<span class="tab-count">${f(d)}</span>` : "";
   const loc = d?.profile?.location?.name ? ` · ${esc(d.profile.location.name)}` : "";
+  const meta = `${esc(state.sel)}${d ? ` · ${esc(d.timezone)}${loc} · 免打扰 ${esc(d.quiet_hours.join("–"))}` : ""}`;
   const tabs = [
     ["chat", "聊天"],
     ["facts", `核心记忆${n(d => d.facts.filter(f => f.status === 'active').length)}`],
@@ -70,15 +73,26 @@ function renderHeader() {
     ["config", "配置"],
   ];
   const isGroup = d ? d.is_group : e.is_group;
+  const name = esc(d?.name || e.name || state.sel);
+  const symbols = { chat: ["chat", "#23C856"], facts: ["memory", "#5856D6"], episodes: ["book", "#FF891B"],
+    reminders: ["proactive", "#FF3559"], plugins: ["plug", "#8354EC"], logs: ["article", "#087DFF"], config: ["gear", "#80828D"] };
   $("#hdr").innerHTML = `
     <div class="hrow">
-      <span class="title">${esc(d?.name || e.name || state.sel)}</span>
+      ${PHONE_BACK}
+      <span class="title truncate">${name}</span>
+      <span class="phone-tab truncate">${state.tab === "chat" ? name : tabs.find(([id]) => id === state.tab)[1]}</span>
       <span class="pill info">${isGroup ? '群聊' : '单聊'}</span>
-      <span class="sub">${esc(state.sel)}${d ? ` · ${esc(d.timezone)}${loc} · 免打扰 ${esc(d.quiet_hours.join("–"))}` : ""}</span>
+      <span class="sub" title="${meta}">${meta}</span>
+      ${state.tab === "chat" ? `<button type="button" id="cvStatus" class="cv-status" popovertarget="cvHead"
+        title="查看回复规则与运行记录" hidden><span class="dot"></span><span class="cv-label"></span>${CHEV_SVG}</button>` : ""}
       ${["config", "plugins"].includes(state.tab) ? `<span class="hdr-tools">${headerStatusHtml(state.config)}</span>` : ""}
     </div>
     <div class="tabs">${tabs.map(([id, label]) =>
-      `<button class="${state.tab === id ? 'on' : ''}" onclick="setTab('${id}')">${label}</button>`).join("")}</div>`;
+      `<button class="${state.tab === id ? 'on' : ''}" onclick="setTab('${id}')">
+        <span class="phone-symbol" style="--tint:${symbols[id][1]}" aria-hidden="true">${UI_ICONS[symbols[id][0]]}</span>${label}${CHEV_SVG}
+      </button>`).join("")}</div>`;
+  if (state.tab === "chat") syncChatStatus();
+  showSelectedNav(".tabs .on");
 }
 
 function renderTab() {
@@ -427,8 +441,9 @@ function plugSel(d) {
 function plugNavClick(id) {
   const d = state.detail;
   if (!d) return;
-  if (plugSel(d) === id) return state.fold ? closeFold() : undefined;  // the open one, from 高级设置: back to it
+  if (plugSel(d) === id) return state.fold ? closeFold() : showPhoneLayer("page");
   if (!confirmLeaveDirty()) return;
+  showPhoneLayer("page");
   resetNav();
   state.plugSel = { chat: d.chat, id };
   renderTab();
@@ -454,6 +469,7 @@ function plugNavHtml(d, sel) {
 function redrawPlugNav() {
   const d = state.detail, nav = $("#body .sys-nav");
   if (d && nav && state.tab === "plugins") nav.innerHTML = plugNavHtml(d, plugSel(d));
+  showSelectedNav(".sys-nav-item.on");
 }
 
 function renderPluginsTab(d) {
@@ -472,10 +488,11 @@ function renderPluginsTab(d) {
     <nav class="sys-nav" aria-label="插件">${nav}</nav>
     <div class="sys-scroll" id="sysScroll" data-page="${esc(page)}"><div class="ios-wrap">${pane}</div></div>
   </div>`;
+  showSelectedNav(".sys-nav-item.on");
   if (top) $("#sysScroll").scrollTop = top;
   const prevSel = prev?.dataset.page.split("|").slice(0, 2).join("|");
   if (prev && prevSel !== page.split("|").slice(0, 2).join("|") && !reduceMotion()) {
-    $("#sysScroll .ios-wrap")?.animate?.([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }],
+    $("#sysScroll .ios-wrap")?.animate?.([{ transform: "translateY(6px)" }, { transform: "none" }],
                                          { duration: 220, easing: "cubic-bezier(0.25, 0.1, 0.25, 1)" });
   }
 }

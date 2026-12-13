@@ -30,6 +30,8 @@ class PanelPageTest(unittest.TestCase):
         self.assertEqual(len(server.SCRIPTS), html.count("<script"))  # each tag matched the pattern
         self.assertEqual(server.SCRIPTS[-1], "main.js")  # ui_js() leaves out the last one, the start-up code
         self.assertIn('<link rel="stylesheet" href="/static/style.css">', html)
+        self.assertIn('href="/static/favicon.svg"', html)
+        self.assertIn('rel="apple-touch-icon" href="/static/wechat-reply.png"', html)
         self.assertNotIn("<script>", html)  # no inline code left behind
         for name in server.STATIC:
             self.assertTrue(os.path.isfile(os.path.join(server.UI, name)), name)
@@ -57,6 +59,209 @@ class PanelPageTest(unittest.TestCase):
         for mode, t in (("light", light), ("dark", dark)):
             self.assertGreaterEqual(contrast(t["--bubble"], t["--chip-ink"]), 4.5, f"{mode} left bubble link")
             self.assertGreaterEqual(contrast(t["--mine"], t["--mine-link"]), 4.5, f"{mode} right bubble link")
+
+    def test_overview_uses_same_chat_switches_as_sidebar(self):
+        run_ui_js(self, """
+state.config = { bot_running: true, bot_synced: true, sender: { status: "ready" } };
+const emptyTodo = () => setupTodo().some(t => t.title.includes("还没有开启任何会话"));
+must(!emptyTodo() && !overviewHtml().includes("一切就绪"), "loading is neither empty nor ready");
+state.chatsLoaded = true;
+must(emptyTodo(), "missing empty state");
+state.chats = [{chat: "a", on: false}, {chat: "b", on: true}, {chat: "c", on: true}];
+state.recent = [{chat: "a", on: true, is_group: true}, {chat: "b", on: false}];
+must(overviewHtml().includes("已开启 2 个会话 · 1 个群聊 · 1 个单聊"), "recent switches and saved chats");
+state.recent = state.chats.map(c => ({chat: c.chat, on: false}));
+must(emptyTodo() && !overviewHtml().includes("一切就绪"), "disabled chats shown as ready");
+""")
+
+    def test_overview_mascot_only_plays_on_request(self):
+        run_ui_js(self, """
+const html = mascotHtml();
+must(html.includes("wechat-robot.webp") && !html.includes("wechat-jump.webp"), "initially a still");
+let downloads = 0, urls = 0;
+const revoked = [];
+global.fetch = async url => { downloads++; must(url === "/static/wechat-jump.webp", url); return {ok: true, blob: async () => "webp"}; };
+URL.createObjectURL = () => `blob:jump-${++urls}`;
+URL.revokeObjectURL = url => revoked.push(url);
+const settle = () => new Promise(r => setTimeout(r));
+const image = {dataset: {pose: "idle"}, parentElement: {setAttribute() {}}};
+const menu = {querySelector: () => ({})};
+const control = {closest: () => ({querySelector: s => s === "img" ? image : menu})};
+(async () => {
+  showMascot(control);
+  await settle();
+  must(image.src === "blob:jump-1" && downloads === 1, "play the downloaded animation");
+  showMascot(control);
+  await settle();
+  must(image.src === "blob:jump-2" && downloads === 1, "replay restarts without downloading again");
+  must(revoked.join() === "blob:jump-1", "release the replaced URL");
+  showMascot(control, "still");
+  await settle();
+  must(image.src === "/static/wechat-robot.webp" && revoked.join() === "blob:jump-1,blob:jump-2", "restore illustration");
+  showMascot(control);
+  showMascot(control, "still");
+  await settle();
+  must(image.src === "/static/wechat-robot.webp" && revoked.includes("blob:jump-3"), "a late download loses to a later click");
+  jumpFile = null;
+  global.fetch = async () => ({ok: false, status: 404});
+  showMascot(control);
+  await settle();
+  must(image.src === "/static/wechat-robot.webp" && image.dataset.pose === "idle", "a failed download stays still");
+  window.matchMedia = () => ({matches: true});
+  showMascot(control);
+  await settle();
+  must(image.src === "/static/wechat-reply.png", "reduced motion shows the logo");
+  jumpFile = null;
+  global.fetch = async () => ({ok: true, blob: async () => "webp"});
+  showMascot(control, "jump");
+  await settle();
+  must(image.src.startsWith("blob:"), "explicit playback from the menu");
+})().catch(e => { console.error(e); process.exit(1); });
+""")
+
+    def test_chat_contact_avatars(self):
+        run_ui_js(self, """
+must(chatInitials("何知远") === "何", "Chinese name");
+must(chatInitials("  chris Wong（同事）") === "CW", "first and last initials");
+must(chatInitials("xiangs") === "X", "one name");
+must(chatInitials("🌸 𠮷田") === "𠮷", "full Unicode character");
+must(!chatInitials("🌸") && !chatInitials("wxid_abc123"), "unknown name or raw ID");
+const item = {sender:"wxid_abc123"};
+must(chatAvatar(item, {is_group:true, name:"读书会"}).includes("<svg"), "group member silhouette");
+must(chatAvatar(item, {is_group:false, name:"Jalin Ho"}).includes(">JH<"), "direct chat name");
+must(chatAvatar({bot:true}, {}).includes("chat-avatar bot"), "bot icon");
+must(chatAvatar({self:true}, {}).includes(">我<"), "manual sender");
+""")
+
+    def test_chat_groups_names_and_avatars(self):
+        run_ui_js(self, """
+const group = {is_group:true, on:true, periods:[]};
+const first = {kind:"msg", type:"text", time:100, text:"hello", sender:"<Chris>"};
+const next = {...first, time:120, text:"again"};
+const html = msgHtml(first, group);
+must(html.includes("&lt;Chris&gt;") && html.includes(">C</span>"), "escaped name and uppercase initial");
+const second = msgHtml(next, group, first);
+must(!second.includes('class="who"') && !second.includes('chat-avatar'), "one name and avatar per run");
+for (const prev of [{...first, sender:"Anna"}, {...first, kind:"switch"}, {...first, bot:true}]) {
+  const row = msgHtml(next, group, prev);
+  must(row.includes('class="who"') && row.includes('chat-avatar'), "distinct sender or switch");
+}
+must(msgHtml({...next, time:401}, group, first).includes('chat-avatar'), "avatar after a timestamp");
+must(msgHtml({...next, self:true}, group, first).includes("本账号（手动）"), "manual message");
+""")
+
+    def test_chat_poll_keeps_unchanged_rows_mounted(self):
+        run_ui_js(self, """
+const changes = [];
+const node = label => ({
+  remove() { changes.push("remove " + label); },
+  insertAdjacentHTML(where, html) { changes.push([label, where, html]); },
+});
+const log = {children: [], insertAdjacentHTML(where, html) { changes.push(["end", where, html]); }};
+const first = {kind:"msg", type:"text", sender:"A", time:100, text:"one"};
+const chat = {is_group:true, periods:[], on:true, items:[first, {...first, time:101, text:"two"}]};
+updateChatRows(log, chat);
+log.children = ["time", "one", "two"].map(node);
+must(!updateChatRows(log, chat) && !changes.length, "identical poll leaves the log alone");
+chat.items.push({...first, sender:"B", time:102, text:"three"});
+updateChatRows(log, chat);
+must(changes.length === 1 && changes[0][1] === "beforeend" && changes[0][2].includes("three")
+     && !changes[0][2].includes("two"), "append just the new row");
+log.children.push(node("three"));
+changes.length = 0;
+chat.items[1].text = "edited";
+updateChatRows(log, chat);
+must(changes.length === 2 && changes[0] === "remove two" && changes[1][0] === "three"
+     && changes[1][1] === "beforebegin" && changes[1][2].includes("edited"), "edit keeps both neighbours");
+changes.length = 0;
+chat.items.pop();
+updateChatRows(log, chat);
+must(changes.length === 1 && changes[0] === "remove three", "delete only the pending row");
+""")
+
+    def test_background_polls_coalesce_while_scrolling(self):
+        run_ui_js(self, """
+let now = 10, requests = 0;
+const timers = new Map();
+global.performance = { now: () => now };
+global.setTimeout = (fn, delay) => { const id = {}; timers.set(id, {fn, delay}); return id; };
+global.clearTimeout = id => timers.delete(id);
+loadChatLog = scroll => { must(!scroll, "background refresh"); requests++; };
+cv.scrollingUntil = 130;
+pollChatLog();
+pollChatLog();
+must(!requests && timers.size === 1, "only one poll scheduled");
+now = 130;
+cv.scrollingUntil = 200;
+timers.get(cv.deferred).fn();
+must(!requests && timers.get(cv.deferred).delay === 70, "keep waiting during the next gesture");
+now = 200;
+timers.get(cv.deferred).fn();
+must(requests === 1 && !timers.size, "load once when scrolling settles");
+""")
+
+    def test_chat_header_status_tracks_only_the_selected_chat(self):
+        run_ui_js(self, """
+const label = {};
+const btn = {hidden:true, querySelector: () => label, classList: {toggle(key,on){ btn[key] = on; }}};
+document.querySelector = selector => selector === "#cvStatus" ? btn : null;
+state.sel = "b";
+cv.status = {chat:"a", on:true};
+syncChatStatus();
+must(btn.hidden, "never show the previous chat's status");
+cv.status = {chat:"b", on:false};
+syncChatStatus();
+must(!btn.hidden && !btn.enabled && label.textContent === "机器人已关闭", "disabled");
+cv.status.on = true;
+syncChatStatus();
+must(btn.enabled && label.textContent === "机器人已开启", "enabled");
+""")
+
+    def test_chat_status_popover_has_the_rule_history_and_commands(self):
+        run_ui_js(self, """
+const chat = { is_group: true, bot_name: "小<溪>", on: true, group_auto: true,
+  items: [{kind: "switch", on: false, time: 120, by: "旧"},
+          {kind: "switch", on: true, time: 180, by: "A&B"}],
+  periods: [{from: 120, to: 180, on: false}, {from: 180, to: null, on: true}] };
+const history = chatStatusHtml(chat);
+must(history.includes("@小&lt;溪&gt; 必回"), "group auto rule");
+must(history.includes("A&amp;B 开启了机器人") && !history.includes("旧 关闭了机器人"), "latest switch");
+must(history.includes("旧 关闭 ·"), "previous switch remains on the timeline");
+const panel = chatStatusHtml({...chat, items: [{kind: "switch", on: true, time: 180, by: ""}]});
+must(panel.includes("在面板中开启了机器人") && panel.includes("在面板中开启 ·"), "a switch from the panel");
+must(history.includes("@小&lt;溪&gt; 关闭") && history.includes('class="tick"'), "command and timeline");
+must(chatStatusHtml({...chat, group_auto:false}).includes("仅在 @小&lt;溪&gt; 时回复"), "mention only");
+const direct = chatStatusHtml({...chat, on:false, is_group:false, items:[], periods:[]});
+must(direct.includes("仅记录消息") && direct.includes("私聊指令") && !direct.includes("@"), "private off");
+must(!direct.includes("发言判断") && !direct.includes("切换时间"), "no group or switch legend");
+""")
+
+    def test_phone_back_moves_one_level_at_a_time(self):
+        run_ui_js(self, """
+const app = {dataset: {layer: "page"}}, menu = {scrollTop: 83};
+document.querySelector = sel => ({".app": app, "#body .sys-nav": menu, "aside": {}, "main": {}}[sel] || null);
+phoneMode.matches = true;
+state.view = "system";
+phoneBack();
+must(app.dataset.layer === "menu", "settings detail returns to categories");
+menu.scrollTop = 83;
+showPhoneLayer("page", true);
+menu.scrollTop = 0;
+phoneBack();
+must(menu.scrollTop === 83, "restore category list position");
+phoneBack();
+must(app.dataset.layer === "inbox", "categories return to conversations");
+state.view = "chat";
+state.tab = "plugins";
+app.dataset.layer = "page";
+for (const next of ["plugins", "menu", "inbox"]) {
+  phoneBack();
+  must(app.dataset.layer === next, "plugin back to " + next);
+}
+phoneMode.matches = false;
+showPhoneLayer("page");
+must(app.dataset.layer === "inbox", "desktop navigation leaves the phone layer alone");
+""")
 
     def test_scripts_load_one_by_one_in_page_order(self):
         """Each <script> runs on its own, as in the browser: a top-level line that uses a function from a later file
@@ -94,10 +299,11 @@ for (const f of process.argv.slice(1)) vm.runInContext(fs.readFileSync(f, "utf8"
         self.assertEqual(code, 200)
         self.assertTrue(hdr["Content-Type"].startswith("text/html"))
         self.assertIn(b"/static/core.js", body)
-        for name in ("core.js", "main.js", "style.css"):
+        for name in ("core.js", "main.js", "style.css", "favicon.svg", "wechat-reply.png",
+                     "wechat-robot.webp", "wechat-jump.webp?play=1"):
             code, body, hdr = request(server.Handler, "GET", f"/static/{name}")
             self.assertEqual(code, 200, name)
-            self.assertEqual(hdr["Content-Type"], server.STATIC[name])
+            self.assertEqual(hdr["Content-Type"], server.STATIC[name.split("?")[0]])
             self.assertTrue(body)
         for path in ("/static/index.html", "/static/../server.py", "/static/%2e%2e/server.py", "/static/",
                      "/static/nope.js", "/media/../bot.db", "/media/x.txt"):
@@ -356,9 +562,9 @@ class ChatPickerTest(unittest.TestCase):
         run_ui_js(self, """
 const added = pickerRowHtml({ chat: "g@chatroom", name: "<b>群</b>", is_group: true, at: null, watched: true });
 must(added.includes("pk-row added on") && added.includes("已添加"), added);
-must(added.includes("&lt;b&gt;群&lt;/b&gt;") && added.includes("<svg"), "name escaped, group glyph: " + added);
+must(added.includes("&lt;b&gt;群&lt;/b&gt;") && added.includes("群聊"), "name escaped, group label: " + added);
 const free = pickerRowHtml({ chat: "wxid_amy", name: "Amy", is_group: false, at: null, watched: false });
-must(!free.includes(" on ") && free.includes(">A</span>") && free.includes("单聊"), free);
+must(!free.includes(" on ") && free.includes(">Amy</span>") && !free.includes(">A</span>") && free.includes("单聊"), free);
 picker.picked.add("wxid_amy");
 must(pickerRowHtml({ chat: "wxid_amy", name: "Amy", is_group: false, at: null }).includes('aria-selected="true"'), "picked");
 """)

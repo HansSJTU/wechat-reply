@@ -194,8 +194,8 @@ function wxLoginHtml() {
     <div class="wxl-stage">
       <div class="wxl-top">
         <div class="wxl-brand">
-          <span class="sq lg" style="background:linear-gradient(145deg,#2AD07E,#07C160)">${_WX_BUBBLE_SVG}</span>
-          <span class="wxl-brand-title">Agent管理面板</span>
+          <img src="/static/wechat-reply.png" alt="" width="28" height="28">
+          <span class="wxl-brand-title">Agent 管理面板</span>
           <span class="wxl-local-pill">${_WX_LOCK_SVG}<span>127.0.0.1 本机运行</span></span>
         </div>
         <button type="button" class="wxl-skip-btn" onclick="skipWxLogin(false)">

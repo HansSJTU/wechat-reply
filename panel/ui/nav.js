@@ -124,6 +124,51 @@ function setShown(el, show) {
   anim.finished.then(f.done, () => {});
 }
 
+// On phones the desktop columns become successive screens. Keep the current
+// level independent of refreshes, which regularly replace the header and body.
+const phoneMode = window.matchMedia?.("(max-width: 760px)") || { matches: false };
+const PHONE_BACK = `<button type="button" class="phone-back" aria-label="返回" onclick="phoneBack()">${BACK_SVG}</button>`;
+let phoneMotion;
+const phoneScroll = {};
+function showPhoneLayer(next, back = false) {
+  if (!phoneMode.matches) return;
+  const app = $(".app");
+  const from = app.dataset.layer;
+  if (from === next) return;
+  finishNav();
+  const list = $("#body .sys-nav");
+  if (list && (from === "menu" || from === "plugins")) phoneScroll[from] = list.scrollTop;
+  app.dataset.layer = next;
+  // The glass sheet and its backdrop stay put, even when the menu changes.
+  const pane = next === "inbox" ? $("#chatList") : $("#body");
+  phoneMotion?.cancel();
+  if (pane?.animate && !reduceMotion()) {
+    phoneMotion = pane.animate([
+      { transform: back ? "translateX(-24px)" : "translateX(24px)" },
+      { transform: "none" }
+    ], { duration: 240, easing: NAV_EASE });
+  }
+  if (next === "page" && !back) requestAnimationFrame(() => {
+    if (state.view === "system" && state.sysTab === "stats") renderStatsView();
+    autosizeTextareas();
+  });
+  if (back && next !== "inbox" && list) list.scrollTop = phoneScroll[next] || 0;
+}
+
+function phoneBack() {
+  const level = $(".app").dataset.layer;
+  if (level === "page" && state.fold) return closeFold();
+  if (level === "page" && state.sub) return closeSub();
+  if (hasDirtyConfig()) {
+    if (!confirmLeaveDirty()) return;
+    redrawConfig();
+  }
+  const plugin = state.view === "chat" && state.tab === "plugins";
+  const parent = level === "menu" ? "inbox" : level === "page" && plugin ? "plugins" : "menu";
+  stopSourceQr();
+  showPhoneLayer(parent, true);
+}
+
 // ---- Sub-page drill-down navigation (preserves scroll position) ----
 const scrollBox = () => $("#sysScroll") || $("#body");
 
@@ -137,71 +182,65 @@ function redrawNav() {
   if (state.view === "system") renderSystemHeader();  // the path shows the sub-page
 }
 
-// iOS navigation between a list and the page it opens. push: the new page slides in from the right edge over
-// the old one, which drifts a third to the left and dims; pop: the old page slides off to the right and the one
-// under it comes back. The old page is a still copy (a "ghost") laid over the pane while `go` draws the new one,
-// so nothing has to be rendered twice. Off with 减弱动态效果 (prefers-reduced-motion).
-// Smoothness: only transform and opacity animate (the compositor runs them; filter / box-shadow would repaint the
-// whole pane every frame). The dimming is a dark layer fading in or out, the edge shadow is painted once on the
-// page that moves, and both pages become layers (will-change) before they move.
-const NAV_MS = 380, NAV_EASE = "cubic-bezier(0.32, 0.72, 0, 1)";  // close to UINavigationController's curve
-const NAV_PARALLAX = "-30%", NAV_DIM = 0.16;
+// Move the two content columns side by side over the same stationary glass.
+// Neither page needs an opaque background, a dimmer or a new backdrop filter.
+const NAV_MS = 310, NAV_EASE = "cubic-bezier(0.32, 0.72, 0, 1)";
 const reduceMotion = () => Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
-let _navGhost = null;
-function finishNav() { _navGhost?.finish(); }  // another view is being drawn: no ghost of the last one stays on top
+let finishSlide = null;
+function finishNav() { finishSlide?.(); }
 
 function navTransition(dir, go) {
-  _navGhost?.finish();  // a click during a transition: end the running one first
+  finishNav();
   const old = scrollBox();
-  if (!old?.animate || reduceMotion()) return go();
-  const rect = old.getBoundingClientRect(), top = old.scrollTop;
-  const place = (el, z) => Object.assign(el.style, { left: `${rect.left}px`, top: `${rect.top}px`,
-                                                    width: `${rect.width}px`, height: `${rect.height}px`, zIndex: z });
-  const push = dir === "push";
-  // stacking: push = ghost (1) · dim (in the ghost) · new page (2); pop = new page (2) · dim (3) · ghost (4)
-  const ghost = document.createElement("div");
-  ghost.className = "nav-ghost";
-  ghost.inert = true;
-  place(ghost, push ? 1 : 4);
-  const snap = old.cloneNode(true);  // keeps its own id for its styles (#body); the real pane is earlier, so $() finds that
-  snap.classList.add("nav-snap");
-  // inside it nothing counts as the page: no ids, no unsaved fields (dirtyFields), no secret being typed
-  for (const el of snap.querySelectorAll("[id], [data-dirty], [data-retry], .secret input")) {
+  const outgoing = old?.querySelector(":scope > .ios-wrap");
+  if (!outgoing?.animate || reduceMotion()) return go();
+  // A quick drill-down can interrupt the category's entrance. Measure
+  // after it settles so the two slides share one coordinate system.
+  phoneMotion?.cancel();
+  outgoing.getAnimations().forEach(a => a.cancel());
+  const viewport = old.getBoundingClientRect();
+  const content = outgoing.getBoundingClientRect();  // includes the old scroll offset
+  go();
+  const box = scrollBox();
+  const incoming = box?.querySelector(":scope > .ios-wrap");
+  if (!incoming || outgoing.isConnected || !viewport.width) return;
+
+  // Reuse the detached content at its original size and position. Clip it
+  // to the detail column so it can't move behind the translucent sidebar.
+  const sheet = $("main"), bounds = sheet.getBoundingClientRect();
+  const clip = document.createElement("div");
+  clip.className = "nav-ghost";
+  clip.inert = true;
+  Object.assign(clip.style, {
+    left: `${viewport.left - bounds.left - sheet.clientLeft}px`, top: `${viewport.top - bounds.top - sheet.clientTop}px`,
+    width: `${viewport.width}px`, height: `${viewport.height}px`
+  });
+  Object.assign(outgoing.style, {
+    left: `${content.left - viewport.left}px`, top: `${content.top - viewport.top}px`, width: `${content.width}px`
+  });
+  // Keep the outgoing view out of field queries and autosave.
+  for (const el of outgoing.querySelectorAll("[id], [data-dirty], [data-retry], .secret input")) {
     el.removeAttribute("id");
     el.removeAttribute("data-dirty");
     el.removeAttribute("data-retry");
     if (el.matches(".secret input")) el.value = "";
   }
-  ghost.appendChild(snap);
-  const dim = document.createElement("div");
-  dim.className = "nav-dim";
-  if (push) ghost.appendChild(dim);
-  else place(dim, 3);
-  document.body.append(...(push ? [ghost] : [dim, ghost]));
-  snap.scrollTop = top;
-
-  go();
-  const box = scrollBox();
-  const saved = box.getAttribute("style");
-  Object.assign(box.style, { position: "relative", zIndex: 2, willChange: "transform" });
-  const mover = push ? box : snap;  // the page on top, with the edge shadow
-  mover.classList.add("nav-edge");
-  const opt = { duration: NAV_MS, easing: NAV_EASE };
-  const slide = (el, from, to) => el.animate([{ transform: `translate3d(${from}, 0, 0)` }, { transform: `translate3d(${to}, 0, 0)` }], opt);
-  const anims = push
-    ? [slide(box, "100%", "0"), slide(snap, "0", NAV_PARALLAX), dim.animate([{ opacity: 0 }, { opacity: NAV_DIM }], opt)]
-    : [slide(snap, "0", "100%"), slide(box, NAV_PARALLAX, "0"), dim.animate([{ opacity: NAV_DIM }, { opacity: 0 }], opt)];
+  clip.appendChild(outgoing);
+  sheet.appendChild(clip);
+  box.classList.add("nav-sliding");
+  const delta = (dir === "push" ? 1 : -1) * viewport.width;
+  const slide = (el, from, to) => el.animate(
+    [{ transform: `translateX(${from}px)` }, { transform: `translateX(${to}px)` }],
+    { duration: NAV_MS, easing: NAV_EASE, fill: "both" });
+  const anims = [slide(outgoing, 0, -delta), slide(incoming, delta, 0)];
   const done = () => {
-    if (_navGhost?.el !== ghost) return;
-    _navGhost = null;
-    ghost.remove();
-    dim.remove();
+    if (finishSlide !== done) return;
+    finishSlide = null;
+    clip.remove();
+    box.classList.remove("nav-sliding");
     anims.forEach(a => a.cancel());
-    mover.classList.remove("nav-edge");
-    if (saved == null) box.removeAttribute("style");
-    else box.setAttribute("style", saved);
   };
-  _navGhost = { el: ghost, finish: done };
+  finishSlide = done;
   Promise.all(anims.map(a => a.finished)).then(done, done);
 }
 
