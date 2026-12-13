@@ -64,6 +64,64 @@ class PanelPageTest(unittest.TestCase):
             self.assertGreaterEqual(contrast(t["--bubble"], t["--chip-ink"]), 4.5, f"{mode} left bubble link")
             self.assertGreaterEqual(contrast(t["--mine"], t["--mine-link"]), 4.5, f"{mode} right bubble link")
 
+    def test_debug_info_panels_have_type_colored_left_bars_and_red_failures(self):
+        with open(os.path.join(server.UI, "style.css"), encoding="utf-8") as f:
+            css = f.read()
+        light_block = re.search(r":root\s*\{([^}]*)\}", css).group(1)
+        dark_block = re.search(r"@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}", css).group(1)
+        tokens = lambda blk: dict(re.findall(r"(--[\w-]+):\s*(#[0-9a-fA-F]{6})\b", blk))
+
+        def lum(hex_c):
+            ch = [int(hex_c[i:i + 2], 16) / 255.0 for i in (1, 3, 5)]
+            lin = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in ch]
+            return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+        def contrast(a, b):
+            la, lb = sorted((lum(a), lum(b)))
+            return (lb + 0.05) / (la + 0.05)
+
+        self.assertRegex(css, r":is\(\.brief,\s*\.stt,\s*\.dec\)\s*\{[^}]*border-left:\s*3px\s+solid\s+var\(--bar-color,\s*var\(--accent\)\)")
+        self.assertRegex(css, r"\.stt\s*\{[^}]*--bar-color:\s*var\(--bar-stt\)")
+        self.assertRegex(css, r"\.dec\s*\{[^}]*--bar-color:\s*var\(--bar-dec\)")
+        self.assertRegex(css, r":is\(\.brief,\s*\.stt,\s*\.dec\)\.bad\s*\{[^}]*--bar-color:\s*var\(--warn\)")
+        self.assertRegex(css, r"\.brief\.why\s*\{[^}]*--bar-color:\s*var\(--muted\)")
+        for mode, t in (("light", tokens(light_block)), ("dark", tokens(dark_block))):
+            bars = [t["--accent"], t["--bar-stt"], t["--bar-dec"], t["--warn"]]
+            self.assertEqual(len(set(bars)), 4, f"{mode} bar tokens must be distinct")
+            for tok in ("--accent", "--bar-stt", "--bar-dec", "--warn"):
+                self.assertGreaterEqual(contrast(t["--panel"], t[tok]), 3.0, f"{mode} {tok} vs --panel")
+
+        run_ui_js(self, """
+const c = { is_group: true, bot_name: "小助", on: true, periods: [], threshold: 0.75, voice_threshold: 0.94, fact_thresholds: {} };
+const v = x => msgHtml({ kind: "msg", sender: "甲", time: 100, type: "voice", key: "1.wav", seconds: 3, ...x }, c);
+must(v({ mandarin: "你好" }).includes('<div class="stt">'), "transcribed voice uses default stt bar");
+must(v({ mandarin: "你好", stt_meta: { error: "未能判断语言，按余姚话转写" } }).includes('<div class="stt">'), "fallback transcript is not marked bad");
+must(v({}).includes('<div class="stt">'), "untranscribed voice uses default stt bar");
+must(v({ stt_error: "timeout" }).includes('<div class="stt bad">'), "stt_error turns stt bar red");
+must(v({ stt_chain: { state: "failed", steps: [] } }).includes('<div class="stt bad">'), "failed stt_chain turns stt bar red");
+must(v({ stt_meta: { error: "503" } }).includes('<div class="stt bad">'), "meta error without transcript turns stt bar red");
+must(v({ mandarin: "你好", stt_error: "language unsure" }).includes('<div class="stt">'), "transcript with a service warning is not marked bad");
+must(v({ stt_chain: { state: "running", at: 1, steps: [] } }).includes('<div class="stt bad">'), "chain the bot left behind turns stt bar red");
+must(v({ stt_chain: { state: "running", at: Date.now() / 1000, steps: [] } }).includes('<div class="stt">'), "chain still running uses default stt bar");
+must(v({ mandarin: "小助你好", named: true }).includes('<div class="dec">'), "named voice reply uses dec bar");
+
+const dc = { to: "none", kind: "chat", conf: { to: 0.61, kind: 0.99 }, facts: { hot_topic: 0, opening: 0 },
+  need: ["hot_topic", "opening"], rule: "topic", p: 0, th: 0.8, reply: false, reason: "no" };
+must(msgHtml({ kind: "msg", sender: "甲", time: 100, type: "text", text: "哈", decision: dc }, c).includes('<div class="dec" '), "decision card uses dec bar");
+const failed = msgHtml({ kind: "msg", sender: "甲", time: 100, type: "text", text: "哈", decision: { error: "TimeoutError: slow", n: 2, at: "x" } }, c);
+must(failed.includes('<div class="dec bad" ') && failed.includes("判断失败") && failed.includes("TimeoutError: slow") && failed.includes("合判 2 条"), "failed judge shows a red card with its error");
+""")
+
+    def test_chat_view_keeps_a_failed_judge_as_an_error_decision(self):
+        from panel import chat_view
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "group_decisions.jsonl"), "w", encoding="utf-8") as f:
+                f.write(json.dumps({"at": "2026-12-13 10:00:00", "chat": "g@chatroom", "ids": [1, 2], "new": ["a", "b"],
+                                    "verdict": None, "skipped": None, "error": "TimeoutError: slow"}) + "\n")
+            with patch.object(chat_view, "DATA", d):
+                got = chat_view._decisions("g@chatroom", [])
+        self.assertEqual(got, {2: {"error": "TimeoutError: slow", "n": 2, "at": "2026-12-13 10:00:00"}})
+
     def test_overview_uses_same_chat_switches_as_sidebar(self):
         run_ui_js(self, """
 state.config = { bot_running: true, bot_synced: true, sender: { status: "ready" } };

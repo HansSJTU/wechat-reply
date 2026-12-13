@@ -633,6 +633,7 @@ class Pipeline:
                 d = prompts.judge(l, g, self._transcript(history, live, g, tz), images, self._members(chat), voice, tz=tz)
         except Exception as e:
             log(f"[{chat}] judge failed: {type(e).__name__}: {e}")
+            self._record(chat, live, None, None, error=f"{type(e).__name__}: {e}")  # the chat view shows it red
             return None
         log(f"[{chat}] judge {time.monotonic() - t:.1f}s: to={d['to']} kind={d['kind']} "
             f"reply={d['reply']} — {d['reason'][:80]}")
@@ -667,9 +668,12 @@ class Pipeline:
         new = [line(h) for h in rows if h.get("id") in live_ids]
         return ("之前的群聊：\n" + ("\n".join(old) or "（无）") + "\n\n新消息：\n" + "\n".join(new))
 
-    def _record(self, chat, live, verdict, skipped):
+    def _record(self, chat, live, verdict, skipped, error=None):
+        """error: the judge itself failed (no verdict); recorded so the chat view can show it."""
         rec = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "chat": chat, "ids": [ev.get("local_id") for ev in live],
                "new": [ev.get("_text") for ev in live], "verdict": verdict, "skipped": skipped}
+        if error:
+            rec["error"] = error
         try:
             with _DECISIONS_LOCK:
                 with open(DECISIONS, "a", encoding="utf-8") as f:

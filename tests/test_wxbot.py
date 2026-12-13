@@ -312,6 +312,25 @@ class TestPipeline(unittest.TestCase):
             finally:
                 st.db.close()
 
+    def test_failed_judge_is_recorded_for_the_chat_view(self):
+        """A judge that raises is still written to group_decisions.jsonl (with its error), and the bot stays quiet."""
+        import json
+        from wxbot.app import pipeline
+        with tempfile.TemporaryDirectory() as d:
+            st = Store(os.path.join(d, "bot.db"))
+            try:
+                pipe = self._make_pipe(st, [])
+                path = os.path.join(d, "group_decisions.jsonl")
+                ev = {"chat": "g1@chatroom", "local_id": 7, "type": "text", "_text": "大家好"}
+                with patch.object(pipeline, "DECISIONS", path), \
+                     patch("wxbot.app.pipeline.prompts.judge", side_effect=TimeoutError("slow")):
+                    self.assertIsNone(pipe._judge("g1@chatroom", [ev], [], int(time.time())))
+                with open(path, encoding="utf-8") as f:
+                    rec = json.loads(f.readline())
+                self.assertEqual((rec["ids"], rec["verdict"], rec["error"]), ([7], None, "TimeoutError: slow"))
+            finally:
+                st.db.close()
+
     def test_transcript_partition_and_command_burst(self):
         with tempfile.TemporaryDirectory() as d:
             st = Store(os.path.join(d, "bot.db"))

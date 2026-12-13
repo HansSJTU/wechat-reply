@@ -199,7 +199,10 @@ function sttCard(i, c, terms) {
   top += sttMetaCard(i.stt_meta);
   const cand = Object.entries(i.candidates || {});
   const rows = cand.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("");
-  return `<div class="stt">${top}${rows ? `<details><summary>识别明细（${cand.length}）</summary><table>${rows}</table></details>` : ""}</div>`;
+  // red only when nothing usable came back (a transcript with a warning is not a failure), or the chain was left behind
+  const bad = !i.mandarin && Boolean(i.stt_error || i.stt_chain?.state === "failed" || i.stt_meta?.error
+    || (i.stt_chain?.state === "running" && progStale(i.stt_chain)));
+  return `<div class="stt${bad ? " bad" : ""}">${top}${rows ? `<details><summary>识别明细（${cand.length}）</summary><table>${rows}</table></details>` : ""}</div>`;
 }
 
 // Optional structured metadata returned by an external HTTP STT service (summary + optional score bars).
@@ -224,6 +227,9 @@ const FACT = {needs_response: "要回应", answerable: "能答准", share_to_gro
 const RULE = {bot: "跟它说话", question: "答问题", share: "接分享", topic: "聊话题", chat: "聊生活"};
 
 function decCard(dc, c) {
+  if (dc.error)  // the judge itself failed: no verdict to draw
+    return `<div class="dec bad" title="${esc(dc.error)}"><div class="hd"><span class="v">判断失败</span>
+      <span class="q"><span class="err">${esc(dc.error)}</span>${dc.n > 1 ? ` · 合判 ${dc.n} 条` : ""}</span></div></div>`;
   const spoke = dc.reply && !dc.skipped;
   const verdict = spoke ? "开口" : dc.reply ? "想开口，没说" : "不开口";
   const why = dc.skipped && dc.skipped !== "judge: no" ? ` · ${esc(dc.skipped)}` : "";

@@ -254,13 +254,16 @@ def stamp() -> str:
 
 def _decisions(chat_id, msgs):
     """The judge's verdicts for this chat, keyed by the local_id of the burst's last message. The `responses`
-    judge gives no facts, need or conf (wxbot/app/prompts.py judge)."""
+    judge gives no facts, need or conf (wxbot/app/prompts.py judge); a failed judge gives only `error`."""
     out = {}
     for r in _jsonl(os.path.join(DATA, "group_decisions.jsonl")):
         if r.get("chat") != chat_id or not r.get("ids"):
             continue
         ids = r["ids"]
         key, v = ids[-1], r.get("verdict")
+        if r.get("error"):  # the judge failed on this burst: no verdict, only why
+            out[key] = {"error": r["error"], "n": len(ids), "at": r["at"]}
+            continue
         if v is None:  # "reply model backed out": a note on the verdict already shown
             if key in out:
                 out[key]["skipped"] = r.get("skipped")
