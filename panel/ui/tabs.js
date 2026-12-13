@@ -88,7 +88,7 @@ function renderHeader() {
       <span class="pill info">${isGroup ? '群聊' : '单聊'}</span>
       <span class="sub" title="${meta}">${meta}</span>
       ${state.tab === "chat" ? `<button type="button" id="cvStatus" class="cv-status" popovertarget="cvHead"
-        title="查看回复规则与运行记录" hidden><span class="dot"></span><span class="cv-label"></span>${CHEV_SVG}</button>` : ""}
+        title="开关机器人 · 查看回复规则与运行记录" hidden><span class="dot"></span><span class="cv-label"></span>${CHEV_SVG}</button>` : ""}
       ${["config", "plugins"].includes(state.tab) ? `<span class="hdr-tools">${headerStatusHtml(state.config)}</span>` : ""}
     </div>
     <div class="tabs-row" data-tab="${esc(state.tab)}">

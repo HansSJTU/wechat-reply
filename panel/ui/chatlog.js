@@ -126,30 +126,61 @@ function syncChatStatus() {
   btn.querySelector(".cv-label").textContent = on ? "机器人已开启" : "机器人已关闭";
 }
 
-function chatStatusHtml(c) {
+function chatStatusRule(c) {
+  const bot = esc(c.bot_name || "机器人");
+  const rule = c.is_group ? (c.group_auto ? `@${bot} 必回，也可主动发言` : `仅在 @${bot} 时回复`) : "回复每条消息";
+  return c.on ? rule : "仅记录消息，不自动回复";
+}
+
+function chatStatusDetailsHtml(c) {
   const bot = esc(c.bot_name || "机器人");
   const last = [...c.items].reverse().find(i => i.kind === "switch");
-  const rule = c.is_group ? (c.group_auto ? `@${bot} 必回，也可主动发言` : `仅在 @${bot} 时回复`) : "回复每条消息";
   const prefix = c.is_group ? `@${bot} ` : "";
-  return `<div class="cv-rule">${c.on ? rule : "仅记录消息，不自动回复"}</div>
-    <div class="cv-info">
-      <div class="cv-history">
-        ${last ? `<div class="cv-last"><strong>${esc(switchText(last))}了机器人</strong>
-          <span>${day(last.time)} ${hm(last.time)}</span></div>` : ""}
-        ${strip(c)}
-        <div class="cv-key">
-          <span><i class="dot green"></i>转写语音并回复</span>
-          <span><i class="dot gray"></i>仅记录</span>
-          ${last ? '<span><i class="cv-mark"></i>切换时间</span>' : ""}
-        </div>
+  return `<div class="cv-history">
+      ${last ? `<div class="cv-last"><strong>${esc(switchText(last))}了机器人</strong>
+        <span>${day(last.time)} ${hm(last.time)}</span></div>` : ""}
+      ${strip(c)}
+      <div class="cv-key">
+        <span><i class="dot green"></i>转写语音并回复</span>
+        <span><i class="dot gray"></i>仅记录</span>
+        ${last ? '<span><i class="cv-mark"></i>切换时间</span>' : ""}
       </div>
-      <div class="cv-guide">
-        <div class="cv-command">${c.is_group ? "群聊" : "私聊"}指令 <code>${prefix}开启</code> <code>${prefix}关闭</code></div>
-        ${c.is_group ? `<div class="cv-key">发言判断
-          <span><i class="dot green"></i>达标</span><span><i class="dot red"></i>未达标</span>
-          <span><i class="dot gray"></i>跳过</span></div>` : ""}
-      </div>
+    </div>
+    <div class="cv-guide">
+      <div class="cv-command">${c.is_group ? "群聊" : "私聊"}指令 <code>${prefix}开启</code> <code>${prefix}关闭</code></div>
+      ${c.is_group ? `<div class="cv-key">发言判断
+        <span><i class="dot green"></i>达标</span><span><i class="dot red"></i>未达标</span>
+        <span><i class="dot gray"></i>跳过</span></div>` : ""}
     </div>`;
+}
+
+function chatStatusHtml(c) {
+  const sw = switchHtml(c.on, 'id="cvBotSwitch" onchange="toggleChatSwitch(this)" aria-label="启用机器人"');
+  return `<div class="cv-toggle">
+      <div class="cv-toggle-txt">
+        <label class="cv-toggle-lbl" for="cvBotSwitch">启用机器人</label>
+        <div class="cv-rule">${chatStatusRule(c)}</div>
+      </div>
+      ${sw}
+    </div>
+    <div class="cv-info">${chatStatusDetailsHtml(c)}</div>`;
+}
+
+function renderChatStatusInfo(c) {
+  const info = $("#cvInfo");
+  if (!info) return;
+  const chat = c.chat || "";
+  const sw = info.dataset.chat === chat ? info.querySelector("#cvBotSwitch") : null;
+  const rule = sw && info.querySelector(".cv-rule");
+  const details = sw && info.querySelector(".cv-info");
+  if (sw && rule && details) {
+    if (!sw.disabled) sw.checked = Boolean(c.on);
+    rule.innerHTML = chatStatusRule(c);
+    details.innerHTML = chatStatusDetailsHtml(c);
+  } else {
+    info.dataset.chat = chat;
+    info.innerHTML = chatStatusHtml(c);
+  }
 }
 
 function onAt(c, t) {
@@ -442,8 +473,8 @@ async function loadChatLog(scroll) {
   cv.last = sig;
   cv.status = { chat, on: c.on };
   syncChatStatus();
-  // Keep the popover and its close button mounted while updating the timeline.
-  $("#cvInfo").innerHTML = chatStatusHtml(c);
+  // Keep the popover, its switch and its close button mounted while updating the timeline.
+  renderChatStatusInfo(c);
   if (cvOnMatch(chat)) {
     if (scroll) {
       cv.stick = false;

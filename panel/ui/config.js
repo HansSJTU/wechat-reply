@@ -769,10 +769,26 @@ function viewChatConfig(d, c) {
 }
 
 async function toggleChatSwitch(input) {
+  // the 运行记录 popover's switch names its chat; the 配置 page's is the chat shown
+  const chat = input.closest("#cvInfo")?.dataset.chat || state.detail?.chat || state.sel;
+  if (!chat) return;
   await flip(input, async on => {
-    await api("/api/agent/chat_switch", { chat: state.detail.chat, on });
+    await api("/api/agent/chat_switch", { chat, on });
+    if (state.detail?.chat === chat) state.detail.on = on;
+    if (cv.status?.chat === chat || (state.view === "chat" && state.sel === chat)) {
+      cv.status = { chat, on };
+      syncChatStatus();
+    }
     toast(on ? "已开启" : "已关闭");
-    await refresh();
+    if (state.view === "chat" && state.tab === "chat" && state.sel === chat) {
+      if (cv.data?.chat === chat) {
+        const rule = $("#cvInfo .cv-rule");
+        if (rule) rule.innerHTML = chatStatusRule({ ...cv.data, on });
+      }
+      await Promise.all([loadChatLog(false), loadChats(true)]);
+    } else {
+      await refresh();
+    }
   });
 }
 

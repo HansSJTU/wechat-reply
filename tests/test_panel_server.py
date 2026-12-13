@@ -229,6 +229,8 @@ const chat = { is_group: true, bot_name: "小<溪>", on: true, group_auto: true,
   periods: [{from: 120, to: 180, on: false}, {from: 180, to: null, on: true}] };
 const history = chatStatusHtml(chat);
 must(history.includes("@小&lt;溪&gt; 必回"), "group auto rule");
+must(history.includes('id="cvBotSwitch"') && history.includes('onchange="toggleChatSwitch(this)"')
+     && history.includes("checked"), "checked quick switch");
 must(history.includes("A&amp;B 开启了机器人") && !history.includes("旧 关闭了机器人"), "latest switch");
 must(history.includes("旧 关闭 ·"), "previous switch remains on the timeline");
 const panel = chatStatusHtml({...chat, items: [{kind: "switch", on: true, time: 180, by: ""}]});
@@ -237,7 +239,75 @@ must(history.includes("@小&lt;溪&gt; 关闭") && history.includes('class="tick
 must(chatStatusHtml({...chat, group_auto:false}).includes("仅在 @小&lt;溪&gt; 时回复"), "mention only");
 const direct = chatStatusHtml({...chat, on:false, is_group:false, items:[], periods:[]});
 must(direct.includes("仅记录消息") && direct.includes("私聊指令") && !direct.includes("@"), "private off");
+must(!direct.includes("checked"), "unchecked quick switch when off");
 must(!direct.includes("发言判断") && !direct.includes("切换时间"), "no group or switch legend");
+""")
+
+    def test_chat_status_popover_quick_switch_toggles_and_stays_mounted(self):
+        run_ui_js(self, """
+(async () => {
+  let infoReplaced = 0;
+  const rule = { innerHTML: "" };
+  const details = { innerHTML: "" };
+  const info = {
+    dataset: { chat: "g1@chatroom" },
+    set innerHTML(v) { infoReplaced++; this._html = v; },
+    get innerHTML() { return this._html; },
+    querySelector: sel => sel === "#cvBotSwitch" ? sw : sel === ".cv-rule" ? rule : sel === ".cv-info" ? details : null,
+  };
+  const sw = { checked: true, disabled: false, closest: sel => sel === "#cvInfo" ? info : null };
+  const label = { textContent: "机器人已开启" };
+  const statusBtn = { hidden: false, enabled: true, querySelector: () => label,
+    classList: { toggle(k, on) { statusBtn[k] = on; } } };
+  const toastEl = { style: {}, classList: { remove() {}, add() {} } };
+  document.querySelector = sel => sel === "#cvInfo" ? info : sel === "#cvInfo .cv-rule" ? rule
+    : sel === "#cvStatus" ? statusBtn : sel === "#toast" ? toastEl : null;
+
+  const baseChat = { chat: "g1@chatroom", is_group: true, bot_name: "莫名其妙", on: true, group_auto: true,
+    items: [{ kind: "switch", on: true, time: 180, by: "" }], periods: [{ from: 180, to: null, on: true }] };
+  renderChatStatusInfo({ ...baseChat, on: false });
+  must(infoReplaced === 0 && sw.checked === false && rule.innerHTML.includes("仅记录消息"), "updates in place without unmounting switch");
+
+  // While a toggle request is in flight (disabled), background polls do not clobber sw.checked
+  sw.disabled = true;
+  sw.checked = true;
+  renderChatStatusInfo({ ...baseChat, on: false });
+  must(sw.checked === true, "disabled switch keeps in-flight state");
+  sw.disabled = false;
+
+  // Switching to a different chat replaces #cvInfo completely and updates dataset.chat
+  renderChatStatusInfo({ ...baseChat, chat: "g2@chatroom" });
+  must(infoReplaced === 1 && info.dataset.chat === "g2@chatroom", "different chat re-renders full #cvInfo");
+  info.dataset.chat = "g1@chatroom";
+
+  // Toggling from the 聊天 tab works even before state.detail loads, updates header + rule, and reloads log + sidebar
+  const calls = [];
+  state.view = "chat";
+  state.tab = "chat";
+  state.sel = "g1@chatroom";
+  state.detail = null;
+  cv.data = baseChat;
+  cv.status = { chat: "g1@chatroom", on: true };
+  api = async (url, body) => { calls.push(["api", url, body]); return { ok: true }; };
+  loadChatLog = async scroll => { calls.push(["log", scroll]); };
+  loadChats = async keep => { calls.push(["chats", keep]); };
+
+  sw.checked = false;
+  await toggleChatSwitch(sw);
+  must(!sw.disabled && sw.checked === false, "switch enabled after save");
+  must(!statusBtn.enabled && label.textContent === "机器人已关闭", "header status pill updated");
+  must(rule.innerHTML.includes("仅记录消息"), "popover rule updated immediately");
+  must(calls.length === 3 && calls[0][1] === "/api/agent/chat_switch"
+       && calls[0][2].chat === "g1@chatroom" && calls[0][2].on === false
+       && calls[1][0] === "log" && calls[1][1] === false
+       && calls[2][0] === "chats" && calls[2][1] === true, "saved switch and refreshed chat log + sidebar");
+
+  // Failure flips the switch back cleanly
+  api = async () => { throw new Error("boom"); };
+  sw.checked = true;
+  await toggleChatSwitch(sw);
+  must(!sw.disabled && sw.checked === false, "reverts switch on error");
+})().catch(e => { console.error(e); process.exit(1); });
 """)
 
     def test_chat_search_highlighting_is_html_and_url_safe(self):
