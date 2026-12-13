@@ -614,6 +614,205 @@ cv.data = null;
 })().catch(e => { console.error(e); process.exit(1); });
 """)
 
+    def test_chat_jump_to_bottom_pill_and_unread_count(self):
+        with open(os.path.join(server.UI, "style.css"), encoding="utf-8") as f:
+            css = f.read()
+        self.assertRegex(css, r"\.cv-jump\s*\{[^}]*right:\s*0;[^}]*border-radius:\s*99px\s+0\s+0\s+99px")
+        self.assertRegex(css, r"\.cv-jump\.show\s*\{[^}]*opacity:\s*1")
+
+        run_ui_js(self, r"""
+(async () => {
+  const listeners = {};
+  const body = { innerHTML: "", classList: { toggle() {} } };
+  const head = { hidePopover() {}, matches: () => false };
+  const info = { dataset: {}, innerHTML: "", querySelector: () => null };
+  const scrollCalls = [];
+  const countTop = html => (html.match(/<div class="(?:tsep|sw|m)\b/g) || []).length;
+  const makeChild = () => ({
+    remove() { const idx = log.children.indexOf(this); if (idx >= 0) log.children.splice(idx, 1); },
+    insertAdjacentHTML(where, html) {
+      const idx = log.children.indexOf(this);
+      const add = Array.from({ length: countTop(html) }, makeChild);
+      log.children.splice(where === "beforebegin" ? idx : idx + 1, 0, ...add);
+    },
+  });
+  const log = {
+    isConnected: true,
+    scrollHeight: 2000,
+    clientHeight: 500,
+    scrollTop: 0,
+    children: [],
+    set innerHTML(h) { this.html = h; this.children = Array.from({ length: countTop(h) }, makeChild); },
+    insertAdjacentHTML(w, h) {
+      this.html = (this.html || "") + h;
+      this.children.push(...Array.from({ length: countTop(h) }, makeChild));
+    },
+    querySelectorAll: () => [],
+    querySelector: () => null,
+    addEventListener(ev, fn) { listeners[ev] = fn; },
+    scrollTo(opts) { scrollCalls.push({ ...opts, from: this.scrollTop }); this.scrollTop = opts.top; },
+  };
+  const attrs = {};
+  const jumpBtn = {
+    innerHTML: "",
+    tabIndex: -1,
+    title: "",
+    show: false,
+    hasNew: false,
+    blurred: 0,
+    blur() { this.blurred++; },
+    setAttribute(k, v) { attrs[k] = v; },
+    classList: {
+      toggle(k, on) {
+        if (k === "show") jumpBtn.show = Boolean(on);
+        if (k === "has-new") jumpBtn.hasNew = Boolean(on);
+      },
+    },
+  };
+
+  let chatPayload = {
+    chat: "g_jump@chatroom", name: "测试群", is_group: true, bot_name: "小助", on: true, periods: [],
+    items: [
+      { kind: "msg", type: "text", time: 100, sender: "张三", text: "第一条" },
+      { kind: "msg", type: "voice", time: 200, sender: "李四", key: "v1.wav", seconds: 3 },
+      { kind: "msg", type: "text", time: 250, sender: "小助（机器人）", bot: true, text: "早" },
+      { kind: "msg", type: "emoji", time: 300, sender: "王五", text: "[表情]" },
+    ],
+  };
+  api = async url => {
+    must(url.startsWith("/api/chat?c="), url);
+    return JSON.parse(JSON.stringify(chatPayload));
+  };
+  document.querySelector = sel => ({
+    "#body": body, "#cvHead": head, "#cvInfo": info, "#log": log, "#cvJump": jumpBtn,
+  })[sel] || null;
+
+  state.view = "chat";
+  state.tab = "chat";
+  state.sel = chatPayload.chat;
+  resetChatSearch(chatPayload.chat);
+
+  renderChatTab();
+  must(body.innerHTML.includes('id="cvJump"') && body.innerHTML.includes('onclick="jumpChatBottom()"'),
+    "mounts right-edge jump button in chat tab");
+  await new Promise(r => setTimeout(r, 0));
+  // Initial load sticks to bottom (scrollTop = 2000; clamp to 1500 as browsers do)
+  log.scrollTop = 1500;
+  listeners.scroll();
+  must(!jumpBtn.show && jumpBtn.tabIndex === -1 && attrs["aria-hidden"] === "true" && cv.unread === 0,
+    "hidden while at bottom");
+
+  // Slight upward scroll (dist = 150 <= CHAT_JUMP_PX): unsticks, but no button yet when unread == 0
+  log.scrollTop = 1350;
+  listeners.scroll();
+  must(!cv.stick && !jumpBtn.show, "small scroll up does not show button without new messages");
+
+  // Far upward scroll (dist = 600 > CHAT_JUMP_PX): shows single-arrow 回到底部 pill
+  log.scrollTop = 900;
+  listeners.scroll();
+  must(jumpBtn.show && !jumpBtn.hasNew && jumpBtn.tabIndex === 0 && attrs["aria-hidden"] === "false",
+    "shows button when far from bottom");
+  must(jumpBtn.innerHTML.includes("回到底部") && jumpBtn.innerHTML.includes("cv-j-ic") && !jumpBtn.innerHTML.includes("cv-j-dot"),
+    "default state shows single arrow + 回到底部");
+
+  // Late STT transcript, emoji summary, pending reply, and switch marker must NOT count as unread new messages
+  chatPayload.items[1].mandarin = "补齐的语音转写";
+  chatPayload.items[2].text = "[表情包] 开心";
+  chatPayload.items[2].emoji_desc = "开心";
+  chatPayload.items.push({ kind: "switch", time: 350, on: true, by: "张三" });
+  chatPayload.items.push({ kind: "msg", type: "text", time: 360, sender: "小助（机器人）", bot: true, pending: true, text: "" });
+  await loadChatLog(false);
+  must(cv.unread === 0 && !jumpBtn.hasNew && jumpBtn.innerHTML.includes("回到底部"),
+    "in-place enrichments, switches, and pending replies do not trigger unread count");
+
+  // Real user message + finished bot reply arrive while scrolled up -> 2 条新消息
+  chatPayload.items = chatPayload.items.filter(i => !i.pending);
+  chatPayload.items.push(
+    { kind: "msg", type: "text", time: 400, sender: "张三", text: "新消息一" },
+    { kind: "msg", type: "text", time: 410, sender: "小助（机器人）", bot: true, text: "新回复二" },
+  );
+  log.scrollHeight = 2200;
+  await loadChatLog(false);
+  must(cv.unread === 2 && jumpBtn.show && jumpBtn.hasNew, "counts 2 newly committed messages");
+  must(jumpBtn.innerHTML.includes("2 条新消息") && jumpBtn.innerHTML.includes("cv-j-dot") && attrs["aria-label"] === "2 条新消息，回到底部",
+    "renders green dot + unread count + arrow");
+
+  // Renaming the bot rewrites the sender of every reply it sent (chat_view.py bot_sender): the read ones stay read
+  for (const i of chatPayload.items) if (i.bot) i.sender = "小帮（机器人）";
+  chatPayload.bot_name = "小帮";
+  await loadChatLog(false);
+  must(cv.unread === 2, `renaming the bot does not turn its old replies into new messages, got ${cv.unread}`);
+
+  // Clicking jumpChatBottom from a huge distance pre-skips intermediate rows, smooth-scrolls to bottom, clears unread, and hides immediately
+  log.scrollHeight = 5000;
+  log.scrollTop = 200;
+  document.activeElement = jumpBtn;
+  cv.search.listOpen = true;
+  jumpChatBottom();
+  must(!jumpBtn.show && jumpBtn.blurred === 1 && cv.unread === 0 && cv.stick && !cv.search.listOpen,
+    "hides and blurs immediately, clears unread, restores stick, and closes search list");
+  must(scrollCalls.length === 1 && scrollCalls[0].behavior === "smooth" && scrollCalls[0].top === 5000,
+    "smoothly glides the final segment to bottom");
+  must(scrollCalls[0].from === 4200 && cv.jumping, "skips to one glide (300px) above the bottom before gliding");
+  // Rows grew under the glide: its scrollend glides on to the new bottom instead of snapping there
+  log.scrollTop = 4500;  // where the glide stopped (the old bottom, clamped as browsers do)
+  log.scrollHeight = 5100;
+  listeners.scrollend();
+  must(cv.jumping && scrollCalls.length === 2 && scrollCalls[1].top === 5100 && scrollCalls[1].behavior === "smooth",
+    "a glide that ends short of a grown bottom glides on");
+  log.scrollTop = 4600;
+  listeners.scrollend();
+  must(!cv.jumping && !jumpBtn.show, "the glide reaching the bottom ends the jump");
+  log.scrollHeight = 5000;
+  log.scrollTop = 4500;
+  listeners.scroll();
+
+  // Even when scrolled up only 140px (between 80 and 220), a new off-screen message surfaces the pill immediately
+  log.scrollTop = 4360;
+  listeners.scroll();
+  must(!cv.stick && !jumpBtn.show, "hidden at 140px without unread");
+  chatPayload.items.push({ kind: "msg", type: "text", time: 500, sender: "李四", text: "刚来的消息" });
+  log.scrollHeight = 5080;
+  await loadChatLog(false);
+  must(cv.unread === 1 && jumpBtn.show && jumpBtn.innerHTML.includes("1 条新消息"),
+    "new off-screen message at 220px/140px surfaces 1 条新消息 immediately");
+
+  // Manual scroll back to bottom (< 80px) clears unread and hides pill
+  log.scrollTop = 4540;
+  listeners.scroll();
+  must(cv.unread === 0 && !jumpBtn.show && cv.stick, "manual scroll to bottom clears unread and hides button");
+
+  // Scrolled up, a batch of media loads re-reads the distance for the button once, not once per load
+  log.scrollTop = 4000;
+  listeners.scroll();
+  must(!cv.stick && jumpBtn.show, "scrolled up 580px shows the button");
+  const realSync = syncChatJumpBtn;
+  let syncs = 0;
+  syncChatJumpBtn = (...a) => { syncs++; return realSync(...a); };
+  listeners.load(); listeners.load(); listeners.loadedmetadata();
+  await new Promise(r => setTimeout(r, 5));
+  syncChatJumpBtn = realSync;
+  must(syncs === 1 && log.scrollTop === 4000, `one sync per batch of loads, no pin while scrolled up, got ${syncs}`);
+
+  // Reduced motion: straight to the bottom, no glide
+  window.matchMedia = () => ({ matches: true, addEventListener() {} });
+  jumpChatBottom();
+  window.matchMedia = () => ({ matches: false, addEventListener() {} });
+  must(scrollCalls.length === 2 && log.scrollTop === log.scrollHeight && !cv.jumping && !jumpBtn.show,
+    "reduced motion jumps at once without a smooth scroll");
+
+  // A glide that never arrives (no scrollend) is snapped to the bottom by the fallback timer
+  log.scrollTop = 4000;
+  listeners.scroll();
+  log.scrollTo = () => {};
+  jumpChatBottom();
+  must(cv.jumping && log.scrollTop === 4000, "jumping while the glide is under way");
+  await new Promise(r => setTimeout(r, 950));
+  must(!cv.jumping && log.scrollTop === log.scrollHeight && cv.stick && !jumpBtn.show,
+    "fallback timer ends a stalled jump at the bottom");
+})().catch(e => { console.error(e); process.exit(1); });
+""")
+
     def test_phone_back_moves_one_level_at_a_time(self):
         run_ui_js(self, """
 const app = {dataset: {layer: "page"}}, menu = {scrollTop: 83};

@@ -6,13 +6,18 @@ const f2 = x => x == null ? "–" : Number(x).toFixed(2);
 const cv = {
   last: "", stick: true, lastTop: 0, seq: 0, shown: 0, status: null, scrollingUntil: 0,
   data: null, dataAt: 0, fetchP: null, refreshing: false,
+  seenChat: "", seen: new Set(), unread: 0, jumping: false, jumpTimer: null,
   search: { chat: "", open: false, raw: "", terms: [], hits: [], idx: -1, curKey: "", listOpen: false, loading: false },
 };
 
 const SEARCH_SVG = '<svg class="cv-s-ic" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/></svg>';
 const UP_CHEV_SVG = '<svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 7.5L6 4L9.5 7.5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const DOWN_CHEV_SVG = '<svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const DOWN_ARROW_SVG = '<svg class="cv-j-ic" width="14.5" height="14.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M18.5 12.5L12 19l-6.5-6.5"/></svg>';
 const CHAT_SEARCH_POP_CAP = 120;
+const CHAT_STICK_PX = 80;
+const CHAT_JUMP_PX = 220;
+const CHAT_JUMP_FALLBACK_MS = 900;
 
 const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const cvSearchActive = (chat = state.sel) => Boolean(chat && cv.search.chat === chat && cv.search.terms.length);
@@ -38,6 +43,119 @@ function hlEsc(s, terms) {
   return out + esc(str.slice(last));
 }
 
+const hasScrollMetrics = log => Number.isFinite(log?.scrollHeight - log?.scrollTop - log?.clientHeight);
+const chatBottomDist = log => hasScrollMetrics(log) ? Math.max(0, log.scrollHeight - log.scrollTop - log.clientHeight) : 0;
+
+// Stable across late transcripts, emoji descriptions, file metadata, briefs and judge verdicts (chat_view.py).
+// A bot message's sender is the bot's current name (chat_view.py bot_sender): renaming the bot must not make
+// every reply it sent look new, so its key leaves the name out.
+function msgSeenKey(i, counts) {
+  const base = `${i.time}|${i.bot ? 1 : 0}|${i.self ? 1 : 0}|${i.type}|${i.bot ? "" : i.sender || ""}`;
+  const n = (counts.get(base) || 0) + 1;
+  counts.set(base, n);
+  return `${base}#${n}`;
+}
+
+function markChatSeen(c) {
+  if (!c?.chat) return;
+  const seen = new Set(), counts = new Map();
+  for (const i of c.items || []) {
+    if (i.kind === "msg" && !i.pending) seen.add(msgSeenKey(i, counts));
+  }
+  cv.seenChat = c.chat;
+  cv.seen = seen;
+  cv.unread = 0;
+}
+
+function countUnseenMessages(c) {
+  if (!c?.chat || cv.seenChat !== c.chat) return 0;
+  let n = 0;
+  const counts = new Map();
+  for (const i of c.items || []) {
+    if (i.kind === "msg" && !i.pending && !cv.seen.has(msgSeenKey(i, counts))) n++;
+  }
+  return n;
+}
+
+function chatJumpHtml(unread = cv.unread) {
+  return unread > 0
+    ? `<span class="dot green cv-j-dot" aria-hidden="true"></span><span class="cv-j-txt">${unread} 条新消息</span>${DOWN_ARROW_SVG}`
+    : `${DOWN_ARROW_SVG}<span class="cv-j-txt">回到底部</span>`;
+}
+
+function syncChatJumpBtn(log = $("#log")) {
+  const btn = $("#cvJump");
+  if (!btn || !log) return;
+  const dist = chatBottomDist(log);
+  if (hasScrollMetrics(log) && !cv.jumping && dist < CHAT_STICK_PX && cv.unread) {
+    if (cv.data?.chat === state.sel) markChatSeen(cv.data);
+    else cv.unread = 0;
+  }
+  const unread = cv.unread;
+  const show = !cv.jumping && (dist > CHAT_JUMP_PX || (unread > 0 && dist >= CHAT_STICK_PX));
+  const label = unread > 0 ? `${unread} 条新消息，回到底部` : "回到底部";
+  const html = chatJumpHtml(unread);
+  if (btn._html !== html) { btn.innerHTML = html; btn._html = html; }
+  if (btn._unread !== unread) {
+    btn._unread = unread;
+    btn.classList.toggle("has-new", unread > 0);
+    btn.setAttribute?.("aria-label", label);
+    btn.title = label;
+  }
+  if (btn._shown !== show) {
+    btn._shown = show;
+    if (!show && typeof document !== "undefined" && document.activeElement === btn) btn.blur?.();
+    btn.classList.toggle("show", show);
+    btn.tabIndex = show ? 0 : -1;
+    btn.setAttribute?.("aria-hidden", String(!show));
+  }
+}
+
+function jumpChatBottom() {
+  const log = $("#log");
+  if (!log) return;
+  clearTimeout(cv.jumpTimer);
+  if (cv.data?.chat === state.sel) markChatSeen(cv.data);
+  else cv.unread = 0;
+  cv.stick = true;
+  cv.jumping = true;
+  closeChatSearchList();
+  syncChatJumpBtn(log);
+  const dist = chatBottomDist(log);
+  if (dist <= 0 || reduceMotion() || typeof log.scrollTo !== "function") {
+    log.scrollTop = log.scrollHeight;
+    cv.lastTop = log.scrollTop;
+    cv.jumping = false;
+    syncChatJumpBtn(log);
+    return;
+  }
+  // Skip distant off-screen rows first so smooth scrolling doesn't wake dozens of lazy images on the way down.
+  const glide = Math.min(360, Math.max(180, (log.clientHeight || 400) * 0.6));
+  if (dist > glide * 2) {
+    log.scrollTop = Math.max(log.scrollTop, log.scrollHeight - (log.clientHeight || 0) - glide);
+    cv.lastTop = log.scrollTop;
+  }
+  log.scrollTo({ top: log.scrollHeight, behavior: "smooth" });
+  // The glide ends on scrollend (renderChatTab), however long the browser animates it. This only bounds a jump
+  // that never reaches the bottom (no scrollend, or rows that keep growing) and snaps the rest of the way.
+  cv.jumpTimer = setTimeout(() => { if (cv.jumping) finishChatJump(log, true); }, CHAT_JUMP_FALLBACK_MS);
+}
+
+function finishChatJump(log, snap) {
+  clearTimeout(cv.jumpTimer);
+  cv.jumping = false;
+  if (snap && cv.stick && log.isConnected !== false && chatBottomDist(log) > 2) {
+    log.scrollTop = log.scrollHeight;
+    cv.lastTop = log.scrollTop;
+  }
+  syncChatJumpBtn(log);
+}
+
+window.addEventListener?.("resize", () => {
+  const log = $("#log");
+  if (log) syncChatJumpBtn(log);
+});
+
 function renderChatTab() {
   const b = bodyEl("chatmode");
   b.innerHTML = `<section popover="auto" id="cvHead" class="cvhead" aria-labelledby="cvTitle">
@@ -45,14 +163,18 @@ function renderChatTab() {
       <button type="button" class="cv-close" popovertarget="cvHead" popovertargetaction="hide" aria-label="关闭运行记录">${X_TINY_SVG}</button>
     </div>
     <div id="cvInfo"></div>
-  </section><div id="log"></div>`;
+  </section><div id="log"></div>
+  <button type="button" id="cvJump" class="cv-jump" tabindex="-1" aria-hidden="true" aria-label="回到底部" title="回到底部" onclick="jumpChatBottom()">${chatJumpHtml(0)}</button>`;
   clearTimeout(cv.deferred);
   clearTimeout(cv.fast);
+  clearTimeout(cv.jumpTimer);
   cv.last = ""; cv.stick = !cvOnMatch(); cv.lastTop = 0; cv.scrollingUntil = 0;
+  cv.seenChat = ""; cv.seen = new Set(); cv.unread = 0; cv.jumping = false;
   // Dismiss only when the reader returns to the conversation. Automatic
   // scrolling for new messages must leave the open history alone.
   const history = $("#cvHead");
   const log = $("#log");
+  const raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame : fn => setTimeout(fn, 0);
   const dismiss = () => {
     if (history.hidePopover && history.matches(":popover-open")) history.hidePopover();
     closeChatSearchList();
@@ -65,13 +187,16 @@ function renderChatTab() {
     const voice = e.target.closest(".voice");
     if (voice) play(voice);
   });
+  // Pinned, follow the grown bottom; scrolled up or mid-jump, only re-read the distance for the jump button.
   let pending = false;
   function followMedia() {
-    if (pending || !cv.stick) return;
+    if (pending || log.isConnected === false) return;
     pending = true;
-    requestAnimationFrame(() => {
+    raf(() => {
       pending = false;
-      if (cv.stick && log.isConnected) log.scrollTop = log.scrollHeight;
+      if (log.isConnected === false) return;
+      if (cv.stick && !cv.jumping) log.scrollTop = log.scrollHeight;
+      syncChatJumpBtn(log);
     });
   }
   log.addEventListener("load", followMedia, true);
@@ -79,14 +204,36 @@ function renderChatTab() {
   // Only the reader unsticks it, by scrolling up: scrollTop drops. Content growing below never lowers it.
   log.addEventListener("scroll", () => {
     cv.scrollingUntil = performance.now() + 120;
-    if (!cvOnMatch() && log.scrollHeight - log.scrollTop - log.clientHeight < 80) cv.stick = true;
-    else if (log.scrollTop < cv.lastTop) cv.stick = false;
+    const dist = chatBottomDist(log);
+    if (dist < CHAT_STICK_PX) {
+      if (!cvOnMatch()) cv.stick = true;
+      if (dist <= 2) { clearTimeout(cv.jumpTimer); cv.jumping = false; }
+      if (cv.unread) {
+        if (cv.data?.chat === state.sel) markChatSeen(cv.data);
+        else cv.unread = 0;
+      }
+    } else if (log.scrollTop < cv.lastTop) {
+      clearTimeout(cv.jumpTimer);
+      cv.jumping = false;
+      cv.stick = false;
+    }
     cv.lastTop = log.scrollTop;
+    syncChatJumpBtn(log);
+  });
+  // A jump's glide ended. Short of the bottom (rows grew meanwhile, or this ended the jump's instant first hop),
+  // it glides on to the new bottom; jumpChatBottom's fallback timer bounds how long that can go on.
+  log.addEventListener("scrollend", () => {
+    if (!cv.jumping) return;
+    if (chatBottomDist(log) <= 2) finishChatJump(log, false);
+    else log.scrollTo({ top: log.scrollHeight, behavior: "smooth" });
   });
   if (cv.data?.chat === state.sel) {
     updateChatRows(log, cv.data);
+    markChatSeen(cv.data);
     if (cvOnMatch()) scrollToActiveChatMatch(log);
     else if (cv.stick) log.scrollTop = log.scrollHeight;
+    cv.lastTop = log.scrollTop;
+    syncChatJumpBtn(log);
   }
   loadChatLog(true);
 }
@@ -481,15 +628,26 @@ async function loadChatLog(scroll) {
   syncChatStatus();
   // Keep the popover, its switch and its close button mounted while updating the timeline.
   renderChatStatusInfo(c);
-  if (cvOnMatch(chat)) {
+  if (scroll) {
+    clearTimeout(cv.jumpTimer);
+    cv.jumping = false;
+  }
+  if (cvOnMatch(chat) && (scroll || !cv.stick)) {
     if (scroll) {
       cv.stick = false;
       scrollToActiveChatMatch(log);
     }
   } else {
     if (scroll) cv.stick = true;
-    if (cv.stick) log.scrollTop = log.scrollHeight;
+    if (cv.stick && !cv.jumping) log.scrollTop = log.scrollHeight;
   }
+  cv.lastTop = log.scrollTop;
+  if (scroll || cv.stick || cv.seenChat !== chat || (hasScrollMetrics(log) && chatBottomDist(log) < CHAT_STICK_PX)) {
+    markChatSeen(c);
+  } else {
+    cv.unread = countUnseenMessages(c);
+  }
+  syncChatJumpBtn(log);
 }
 
 function play(el) {
@@ -739,6 +897,8 @@ function scrollToActiveChatMatch(log) {
   if (!lr.height) return;
   const top = log.scrollTop + (tr.top - lr.top) - Math.max(24, (lr.height - Math.min(tr.height, lr.height * 0.7)) / 2);
   log.scrollTop = Math.max(0, top);
+  cv.lastTop = log.scrollTop;
+  syncChatJumpBtn(log);
 }
 
 function refreshChatLogHighlights(scrollToCur) {
@@ -748,9 +908,10 @@ function refreshChatLogHighlights(scrollToCur) {
   if (scrollToCur && cv.search.hits.length) {
     cv.stick = false;
     scrollToActiveChatMatch(log);
-  } else if (!cvOnMatch() && log.scrollHeight - log.scrollTop - log.clientHeight < 80) {
+  } else if (!cvOnMatch() && hasScrollMetrics(log) && chatBottomDist(log) < CHAT_STICK_PX) {
     cv.stick = true;
   }
+  syncChatJumpBtn(log);
 }
 
 async function ensureChatData(chat) {
