@@ -1615,16 +1615,40 @@ document.removeEventListener = () => {};
   await logoutWx(btn);
   must(duringLogout === 1, "signed out " + duringLogout + " times");
   must(!state.wxAuth.authenticated && !_wxQr.open && wxLoginSkipped() && !overviewHtml().includes("退出登录"), "logout state");
-  must(btn.textContent === "退出登录" && !_wxLoggingOut, "button restored");
+  must(btn.textContent === "退出中…" && !_wxLoggingOut, "signed out, the button is not handed back");
   const afterOv = overviewHtml();
   must(afterOv.includes("等你扫码登录") && afterOv.includes("去扫码") && !afterOv.includes("退出登录"), "overview after logout");
-  // it fails: the page asks what became of the account
+  // unsaved fields on the page: it is not redrawn, but the account's own parts are, so no live 退出登录 is left
+  const signOut = async () => {
+    state.wxAuth = { transport: "agent-wechat", state: "ready", authenticated: true, username: "wxid_helper_01" };
+    api = async () => ({ ok: true, transport: "agent-wechat", state: "needs_login", authenticated: false });
+    await logoutWx({ textContent: "退出登录", classList: { add() {}, remove() {} } });
+  };
+  const allNodes = document.querySelectorAll;
+  document.querySelectorAll = sel => sel.includes("data-dirty") ? [{}] : [];
+  state.sysTab = "storage";
+  nodes["#wxAuthCard"] = { innerHTML: storageSecs.join("") };
+  nodes["#body"].innerHTML = "the page as it was";
+  await signOut();
+  must(nodes["#body"].innerHTML === "the page as it was", "a page with unsaved fields was redrawn");
+  must(nodes["#wxAuthCard"].innerHTML.includes("未扫码登录") && !nodes["#wxAuthCard"].innerHTML.includes("退出登录"),
+       "storage kept a live 退出登录 after signing out");
+  state.sysTab = "overview";
+  let removed = 0;
+  nodes[".overview-account"] = { remove() { removed++; } };
+  await signOut();
+  must(removed === 1 && nodes["#body"].innerHTML === "the page as it was", "overview kept a live 退出登录 after signing out");
+  delete nodes[".overview-account"]; delete nodes["#wxAuthCard"];
+  document.querySelectorAll = allNodes;
+  // it fails: the button comes back, and the page asks what became of the account
   state.wxAuth = { transport: "agent-wechat", state: "ready", authenticated: true, username: "wxid_helper_01" };
   api = async url => {
     if (url.endsWith("/logout")) throw new Error("x");
     return { ok: true, transport: "agent-wechat", state: "needs_login", authenticated: false };
   };
+  btn.textContent = "退出中…";
   await logoutWx(btn);
+  must(btn.textContent === "退出登录" && !_wxLoggingOut, "button restored after a failed logout");
   await new Promise(r => setImmediate(r));
   must(!state.wxAuth.authenticated && !_wxQr.open, "status after a failed logout");
   // signed out, the bot's state is still read again until it has caught up

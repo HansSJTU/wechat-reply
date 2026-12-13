@@ -473,9 +473,7 @@ async function loadWxStatus({ allowAutoOpen = true } = {}) {
     const changed = !prev || prev.state !== res.state || prev.username !== res.username || prev.authenticated !== res.authenticated;
     if (changed) {
       renderSidebar();
-      if (state.view === "system" && ["overview", "storage"].includes(state.sysTab) && !hasDirtyConfig()) {
-        renderSystemTab();
-      }
+      redrawWxPage();
     }
   } catch {
     /* keep existing state.wxAuth if the panel status fetch fails momentarily */
@@ -495,7 +493,17 @@ async function refreshWxLogin() {
   await Promise.all([loadWxStatus({ allowAutoOpen: false }), behind && loadConfig().catch(() => {})]);
   if (senderState(state.config) === snd) return;
   renderSidebar();
-  if (state.view === "system" && ["overview", "storage"].includes(state.sysTab) && !hasDirtyConfig()) renderSystemTab();
+  redrawWxPage();
+}
+
+// The pages that show the account (概览, 存储与高级) redraw when its state changes. With unsaved fields on the page,
+// which a redraw would drop, only the account's own parts are, so a signed-out page never keeps a live 退出登录.
+function redrawWxPage() {
+  if (state.view !== "system" || !["overview", "storage"].includes(state.sysTab)) return;
+  if (!hasDirtyConfig()) return renderSystemTab();
+  const card = $("#wxAuthCard");
+  if (card) card.innerHTML = wxStorageAuthCardHtml(state.config);
+  if (!state.wxAuth?.authenticated) $(".overview-account")?.remove();
 }
 
 // Inset-grouped status card for 系统设定 → 存储与高级 when agent-wechat is selected
@@ -573,16 +581,14 @@ async function logoutWx(btn) {
     if (res.warning) toast(res.warning, { ms: 8000 });
     else toast("已退出微信登录");
     renderSidebar();
-    if (state.view === "system") {
-      renderSystemHeader();
-      if (!hasDirtyConfig()) renderSystemTab();
-    }
+    if (state.view === "system") renderSystemHeader();
+    redrawWxPage();  // takes the button away
   } catch (e) {
     toast("退出登录失败：" + e.message);
+    btn.classList.remove("off");
+    btn.textContent = "退出登录";
     loadWxStatus({ allowAutoOpen: false });  // whatever became of it
   } finally {
     _wxLoggingOut = false;
-    btn.classList.remove("off");
-    btn.textContent = "退出登录";
   }
 }

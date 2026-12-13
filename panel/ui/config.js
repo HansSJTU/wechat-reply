@@ -624,7 +624,7 @@ function viewSystemStorage(c) {
     + infoRow("配置文件状态", liveStatusHtml(c), "config.local.toml · 修改自动保存并热生效"));
   return notice()
     + pageHead(SYS_PAGES.storage.title, SYS_PAGES.storage.sub)
-    + wxCard
+    + `<div id="wxAuthCard">${wxCard}</div>`  // redrawn alone when the page can't be (redrawWxPage)
     + renderSchemaSections("storage", SYS_PAGES.storage.sections)
     + devCard;
 }
