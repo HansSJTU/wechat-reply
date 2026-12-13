@@ -5,6 +5,7 @@ async function selectChat(chat, layer = "menu") {
   if (switched || $(".app")?.dataset?.layer === "inbox") showPhoneLayer(layer);
   state.view = "chat";
   if (switched) {
+    if (typeof closeChatImage === "function") closeChatImage({ restoreFocus: false });
     resetNav();
     resetChatSearch(chat);
     if (cv.data?.chat !== chat) cv.data = null;
@@ -39,7 +40,10 @@ async function selectChat(chat, layer = "menu") {
 
 async function setTab(t) {
   if (state.tab !== t && !(await confirmLeaveDirty())) return;
-  if (state.tab !== t) resetNav();
+  if (state.tab !== t) {
+    if (typeof closeChatImage === "function") closeChatImage({ restoreFocus: false });
+    resetNav();
+  }
   showPhoneLayer(t === "plugins" ? "plugins" : "page");
   state.tab = t;
   store("agentTab", t);

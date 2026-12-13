@@ -32,6 +32,7 @@ class PanelPageTest(unittest.TestCase):
         self.assertIn('<link rel="stylesheet" href="/static/style.css">', html)
         self.assertIn('href="/static/favicon.svg"', html)
         self.assertIn('rel="apple-touch-icon" href="/static/wechat-reply.png"', html)
+        self.assertIn('<div id="imgViewer" class="iv-root" hidden></div>', html)
         self.assertIn('<div id="uiDialog" class="dlg-dim" hidden></div>', html)
         self.assertNotIn("<script>", html)  # no inline code left behind
         for name in server.STATIC:
@@ -812,6 +813,358 @@ cv.data = null;
     "fallback timer ends a stalled jump at the bottom");
 })().catch(e => { console.error(e); process.exit(1); });
 """)
+
+    def test_chat_image_viewer_enlarge_and_prev_next_navigation(self):
+        with open(os.path.join(server.UI, "style.css"), encoding="utf-8") as f:
+            css = f.read()
+        self.assertRegex(css, r"\.bub\s+img\.cv-img\s*\{[^}]*cursor:\s*zoom-in")
+        self.assertRegex(css, r"\.iv-root\s*\{[^}]*position:\s*fixed;[^}]*inset:\s*0")
+        self.assertRegex(css, r"\.iv-img\.quarter\s*\{[^}]*max-width:\s*var\(--iv-max-h\)")
+        self.assertRegex(css, r"\.iv-thumbs\s*\{[^}]*position:\s*relative;[^}]*overflow-x:\s*auto")
+        self.assertRegex(css, r"\.iv-th\.on\s*\{[^}]*opacity:\s*1")
+
+        run_ui_js(self, r"""
+const chat = {
+  chat: "g_img@chatroom", name: "摄影群", is_group: true, bot_name: "小助", on: true, periods: [],
+  items: [
+    { kind: "msg", type: "text", time: 100, sender: "张三", text: "看我拍的照" },
+    { kind: "msg", type: "image", time: 120, sender: "张三", image: "pic 1.jpg", text: "[图片]" },
+    { kind: "msg", type: "emoji", time: 150, sender: "李四", emoji_img: "emo.gif", emoji_desc: "点赞" },
+    { kind: "msg", type: "image", time: 180, sender: "王五", text: "[图片]" },  // expired: no file
+    { kind: "switch", time: 200, on: true, by: "张三" },
+    { kind: "msg", type: "image", time: 240, self: true, sender: "me", image: "dup.png", text: "[图片]" },
+    { kind: "msg", type: "image", time: 300, bot: true, sender: "小助（机器人）", image: "sketch.png", text: "[图片] 草图说明" },
+    { kind: "msg", type: "image", time: 360, sender: "张三", image: "dup.png", text: "[图片]" },
+    { kind: "msg", type: "image", time: 400, bot: true, pending: true, image: "pend.png", text: "" },
+  ],
+};
+
+// msgHtml marks chat photos as zoomable controls, while stickers stay plain <img>
+const imgBubble = msgHtml(chat.items[1], chat, null, { itemIdx: 1 });
+must(imgBubble.includes('class="cv-img"') && imgBubble.includes('data-image="pic 1.jpg"')
+  && imgBubble.includes('src="/media/pic%201.jpg"') && imgBubble.includes('role="button"')
+  && imgBubble.includes('tabindex="0"'), "photo bubble renders zoomable img.cv-img");
+const emojiBubble = msgHtml(chat.items[2], chat, null, { itemIdx: 2 });
+must(!emojiBubble.includes("cv-img"), "stickers are not photo-gallery images");
+
+// chatImagesOf collects only real viewable photos in chronological order
+const list = chatImagesOf(chat);
+must(list.map(x => `${x.itemIdx}:${x.image}`).join(",") === "1:pic 1.jpg,5:dup.png,6:sketch.png,7:dup.png",
+  `unexpected gallery items: ${JSON.stringify(list)}`);
+must(list[1].who === "本账号（手动）" && list[2].who === "小助" && list[2].alt === "[图片] 草图说明",
+  "sender labels and bot image descriptions are preserved");
+must(list[1].key !== list[3].key, "distinct messages sharing a filename get distinct keys");
+
+// Minimal DOM harness for #imgViewer and #log
+const makeClassList = obj => ({
+  _s: new Set(),
+  toggle(k, on) { const v = on === undefined ? !this._s.has(k) : Boolean(on); v ? this._s.add(k) : this._s.delete(k); obj[k] = v; },
+  add(...ks) { ks.forEach(k => { this._s.add(k); obj[k] = true; }); },
+  remove(...ks) { ks.forEach(k => { this._s.delete(k); obj[k] = false; }); },
+  contains(k) { return this._s.has(k); },
+});
+const makeEl = id => {
+  const el = {
+    id, hidden: false, disabled: false, textContent: "", href: "", alt: "", src: "",
+    dataset: {}, style: {}, attrs: {}, focused: 0, isConnected: true,
+    focus() { el.focused++; document.activeElement = el; },
+    setAttribute(k, v) { el.attrs[k] = v; },
+    closest(sel) { return sel.includes("button") && el.isBtn ? el : null; },
+  };
+  el.classList = makeClassList(el);
+  return el;
+};
+
+const els = {};
+for (const id of ["ivCount", "ivMeta", "ivClose", "ivStage", "ivCanvas", "ivImg", "ivErr",
+                  "ivPrev", "ivNext", "ivZoomOut", "ivZoomReset", "ivZoomIn", "ivRotate", "ivLocate", "ivDownload"]) {
+  els[id] = makeEl(id);
+}
+els.ivCanvas.getBoundingClientRect = () => ({ left: 100, top: 50, width: 800, height: 600 });
+els.ivCanvas.animate = (kf) => { els.ivCanvas.lastAnim = kf; };
+els.ivStage.clientWidth = 1000;
+els.ivStage.clientHeight = 700;
+
+let thumbFullWrites = 0, thumbAppends = 0;
+const thumbScrollCalls = [];
+const parseThumbNodes = html => {
+  const out = [];
+  const re = /<button\b([^>]*)>([\s\S]*?)<\/button>/g;
+  let m;
+  while ((m = re.exec(html)) !== null) {
+    const attrs = m[1], body = m[2];
+    const idx = Number((attrs.match(/data-idx="(\d+)"/) || [])[1]);
+    const on = /\biv-th\s+on\b/.test(attrs);
+    const src = (body.match(/src="([^"]+)"/) || [])[1] || "";
+    const node = makeEl(`th-${idx}`);
+    node.dataset = { idx: String(idx) };
+    node.src = src;
+    node.offsetWidth = 44;
+    node.offsetLeft = idx * 50;
+    node.offsetParent = ivThumbs;
+    node.attrs = {
+      tabindex: (attrs.match(/tabindex="([^"]+)"/) || [])[1] || "0",
+      "aria-current": (attrs.match(/aria-current="([^"]+)"/) || [])[1] || "false",
+    };
+    node.classList.add("iv-th");
+    if (on) node.classList.add("on");
+    node.closest = sel => sel === "#ivThumbs" ? ivThumbs : sel.includes(".iv-thumbs") || sel.includes("button") ? node : null;
+    node.remove = () => { const i = ivThumbs.children.indexOf(node); if (i >= 0) ivThumbs.children.splice(i, 1); };
+    node.insertAdjacentHTML = (where, h) => {
+      const i = ivThumbs.children.indexOf(node);
+      ivThumbs.children.splice(where === "beforebegin" ? i : i + 1, 0, ...parseThumbNodes(h));
+    };
+    out.push(node);
+  }
+  return out;
+};
+const ivThumbs = {
+  id: "ivThumbs", children: [], scrollLeft: 0, offsetLeft: 580, clientWidth: 120,
+  get scrollWidth() { return Math.max(120, this.children.length * 50); },
+  set innerHTML(h) { thumbFullWrites++; this._html = h; this.children = parseThumbNodes(h); },
+  get innerHTML() { return this._html || ""; },
+  insertAdjacentHTML(where, h) {
+    thumbAppends++;
+    const nodes = parseThumbNodes(h);
+    if (where === "beforeend") this.children.push(...nodes);
+  },
+  querySelectorAll(sel) {
+    return sel === ".iv-th.on" ? this.children.filter(c => c.classList.contains("on")) : [];
+  },
+  querySelector(sel) {
+    const m = sel.match(/data-idx="(\d+)"/);
+    return m ? this.children.find(c => c.dataset.idx === m[1]) || null : null;
+  },
+  scrollTo(opts) { thumbScrollCalls.push(opts); this.scrollLeft = opts.left; },
+  closest(sel) { return sel === "#ivThumbs" || sel.includes(".iv-thumbs") ? ivThumbs : null; },
+};
+els.ivThumbs = ivThumbs;
+
+const rootListeners = {};
+const docKeyListeners = [];
+const root = {
+  id: "imgViewer", hidden: true, _html: "",
+  classList: makeClassList({}),
+  set innerHTML(h) { this._html = h; },
+  get innerHTML() { return this._html; },
+  addEventListener(ev, fn) { rootListeners[ev] = fn; },
+  querySelector(sel) {
+    if (!this._html) return null;
+    if (sel === "#ivImg") return els.ivImg;
+    return null;
+  },
+  querySelectorAll() {
+    const activeThumbs = ivThumbs.children.filter(c => c.attrs.tabindex !== "-1");
+    return [els.ivClose, els.ivPrev, els.ivNext, ...activeThumbs, els.ivZoomOut, els.ivZoomReset, els.ivZoomIn, els.ivRotate, els.ivLocate, els.ivDownload]
+      .filter(x => !x.disabled && !x.hidden);
+  },
+};
+
+let headHidden = 0;
+const cvHead = { matches: () => true, hidePopover() { headHidden++; } };
+const thumb7 = makeEl("thumb7");
+thumb7.dataset = { image: "dup.png" };
+const row7 = {
+  dataset: { item: "7" },
+  classList: makeClassList({}),
+  getBoundingClientRect: () => ({ top: 900, height: 140 }),
+  querySelector: sel => sel === "img.cv-img" ? thumb7 : null,
+};
+thumb7.closest = sel => sel === ".m" ? row7 : sel === "img.cv-img" ? thumb7 : null;
+
+const row1Thumb = makeEl("thumb1");
+const row1 = {
+  dataset: { item: "1" },
+  classList: makeClassList({}),
+  getBoundingClientRect: () => ({ top: 120, height: 160 }),
+  querySelector: sel => sel === "img.cv-img" ? row1Thumb : null,
+};
+
+const logListeners = {};
+const bodyElStub = { innerHTML: "", classList: makeClassList({}) };
+const log = {
+  isConnected: true, scrollTop: 600, scrollHeight: 2000, clientHeight: 500, children: [],
+  addEventListener(ev, fn) { logListeners[ev] = fn; },
+  getBoundingClientRect: () => ({ top: 0, height: 500 }),
+  querySelector: sel => sel === '.m[data-item="1"]' ? row1 : sel === '.m[data-item="7"]' ? row7 : null,
+  querySelectorAll: () => [],
+};
+
+document.addEventListener = (ev, fn) => { if (ev === "keydown") docKeyListeners.push(fn); };
+document.removeEventListener = (ev, fn) => {
+  if (ev === "keydown") { const i = docKeyListeners.indexOf(fn); if (i >= 0) docKeyListeners.splice(i, 1); }
+};
+document.querySelector = sel => {
+  if (sel === "#imgViewer") return root;
+  if (sel === "#cvHead") return cvHead;
+  if (sel === "#log") return log;
+  if (sel === "#body") return bodyElStub;
+  if (sel.startsWith("#iv")) return els[sel.slice(1)] || null;
+  return null;
+};
+
+state.view = "chat";
+state.tab = "chat";
+state.sel = chat.chat;
+cv.data = chat;
+cv.search = { chat: chat.chat, open: true, raw: "照", terms: ["照"], hits: [{ itemIdx: 0, key: "k0" }], idx: 0, curKey: "k0", listOpen: true, loading: false };
+
+// Wire renderChatTab click delegation and simulate clicking the second "dup.png" (itemIdx 7, gallery index 3 of 4)
+const origLoad = loadChatLog;
+loadChatLog = async () => {};
+renderChatTab();
+loadChatLog = origLoad;
+cv.search.listOpen = true;
+document.activeElement = thumb7;
+logListeners.click({ target: thumb7 });
+
+must(iv.open && !root.hidden && iv.idx === 3 && iv.items.length === 4, "opens on exact clicked duplicate image (4/4)");
+must(els.ivCount.textContent === "4 / 4" && els.ivMeta.textContent.startsWith("张三 · "), "renders counter and sender/time");
+must(els.ivImg.src === "/media/dup.png" && els.ivDownload.href === "/media/dup.png" && els.ivDownload.attrs.download === "dup.png",
+  "binds image src and download link");
+must(!els.ivPrev.hidden && !els.ivPrev.disabled && !els.ivNext.hidden && els.ivNext.disabled,
+  "at newest image: left arrow enabled, right arrow disabled");
+must(headHidden === 1 && !cv.search.listOpen && document.activeElement === els.ivClose,
+  "hides open popover and search dropdown, moves focus into viewer");
+must(!stepChatImage(1) && iv.idx === 3, "does not wrap past newest image");
+must(ivThumbs.children.length === 4 && thumbFullWrites === 1 && thumbScrollCalls.length === 0 && ivThumbs.scrollLeft === 80,
+  "mounts 4 thumbnails once and centers the active newest thumbnail immediately without smooth scroll");
+must(ivThumbs.children[3].classList.contains("on") && ivThumbs.children[3].attrs["aria-current"] === "true"
+  && ivThumbs.children[3].attrs.tabindex === "0" && ivThumbs.children[0].attrs.tabindex === "-1",
+  "active thumbnail carries .on, aria-current, and roving tabindex=0");
+
+// Navigate left through earlier images ("之前的图"), checking slide direction and boundary focus handoff
+const fireKey = (key, extra = {}) => {
+  let stopped = false, prevented = false;
+  const ev = { key, preventDefault() { prevented = true; }, stopPropagation() { stopped = true; }, ...extra };
+  for (const fn of [...docKeyListeners]) fn(ev);
+  return { prevented, stopped };
+};
+
+fireKey("ArrowLeft");
+must(iv.idx === 2 && els.ivCount.textContent === "3 / 4" && els.ivImg.src === "/media/sketch.png",
+  "ArrowLeft moves to previous bot image (3/4)");
+must(!els.ivPrev.disabled && !els.ivNext.disabled && els.ivCanvas.lastAnim[0].transform === "translateX(-20px)",
+  "both arrows enabled in middle and slide animates from left");
+must(thumbFullWrites === 1 && thumbAppends === 0 && !ivThumbs.children[3].classList.contains("on")
+  && ivThumbs.children[2].classList.contains("on") && ivThumbs.children[2].attrs.tabindex === "0"
+  && thumbScrollCalls.length === 1 && thumbScrollCalls[0].behavior === "smooth",
+  "stepping updates active thumbnail in place and smoothly centers it without remounting strip");
+
+// Zoom & rotate on 3/4, then verify live background poll preserves current image + zoom/rotation while adding a 5th image
+zoomChatImage(1);
+rotateChatImage();
+must(iv.scale > 1.3 && iv.rot === 90 && els.ivImg.quarter && els.ivImg.zoomed && els.ivZoomReset.textContent === "135%",
+  "zoom and 90-degree rotation update transform state and swap aspect class");
+rotateChatImage();
+must(iv.rot === 180 && !els.ivImg.quarter, "180-degree rotation restores landscape aspect class");
+
+const updatedChat = {
+  ...chat,
+  items: [...chat.items, { kind: "msg", type: "image", time: 450, sender: "李四", image: "new.jpg", text: "[图片]" }],
+};
+cv.data = updatedChat;
+syncChatImageViewer(updatedChat);
+must(iv.idx === 2 && iv.items.length === 5 && els.ivCount.textContent === "3 / 5" && iv.rot === 180 && iv.scale > 1.3,
+  "background poll keeps current photo, zoom, and rotation while extending total count");
+must(thumbFullWrites === 1 && thumbAppends === 1 && ivThumbs.children.length === 5
+  && ivThumbs.children[4].src === "/media/new.jpg" && ivThumbs.children[2].classList.contains("on"),
+  "background poll appends only the new thumbnail without remounting existing thumbnails");
+
+// Vertical mouse wheel over #ivThumbs scrolls the filmstrip horizontally instead of zooming the main photo
+const scaleBeforeStripWheel = iv.scale, stripLeftBefore = ivThumbs.scrollLeft;
+rootListeners.wheel({ target: ivThumbs.children[2], deltaX: 0, deltaY: 36, preventDefault() {} });
+must(iv.scale === scaleBeforeStripWheel && ivThumbs.scrollLeft === stripLeftBefore + 36,
+  "mouse wheel over thumbnail strip scrolls strip horizontally without changing photo zoom");
+
+// Switching to another photo resets zoom and rotation back to 100% / 0deg
+document.activeElement = els.ivPrev;
+goChatImage(0);
+must(iv.idx === 0 && els.ivCount.textContent === "1 / 5" && els.ivImg.src === "/media/pic%201.jpg", "jumped to oldest photo");
+must(iv.scale === 1 && iv.rot === 0 && els.ivZoomOut.disabled && els.ivZoomReset.textContent === "100%",
+  "switching photo resets zoom and rotation");
+must(els.ivPrev.disabled && document.activeElement === els.ivNext,
+  "disabling focused prev button hands focus to next button");
+must(!stepChatImage(-1) && iv.idx === 0, "does not wrap past oldest image");
+
+// Touch horizontal swipe switches next (left swipe) and previous (right swipe) at 1x scale
+rootListeners.touchstart({ target: els.ivImg, touches: [{ clientX: 300, clientY: 200 }] });
+rootListeners.touchmove({ target: els.ivImg, touches: [{ clientX: 210, clientY: 205 }], preventDefault() {} });
+rootListeners.touchend({ target: els.ivImg, touches: [], changedTouches: [{ clientX: 210, clientY: 205 }] });
+must(iv.idx === 1 && els.ivImg.src === "/media/dup.png", "left touch swipe advances to next photo (2/5)");
+
+rootListeners.touchstart({ target: els.ivStage, touches: [{ clientX: 180, clientY: 200 }] });
+rootListeners.touchmove({ target: els.ivStage, touches: [{ clientX: 260, clientY: 204 }], preventDefault() {} });
+rootListeners.touchend({ target: els.ivStage, touches: [], changedTouches: [{ clientX: 260, clientY: 204 }] });
+must(iv.idx === 0 && els.ivImg.src === "/media/pic%201.jpg", "right touch swipe returns to earlier photo (1/5)");
+
+// A touch double-tap zooms once: the dblclick the browser sends after it must not zoom straight back out
+const tap = () => {
+  rootListeners.touchstart({ target: els.ivImg, touches: [{ clientX: 500, clientY: 350 }] });
+  rootListeners.touchend({ type: "touchend", target: els.ivImg, touches: [], changedTouches: [{ clientX: 500, clientY: 350 }] });
+};
+tap(); tap();
+must(iv.scale === 2, "touch double-tap zooms to 200%");
+rootListeners.dblclick({ target: els.ivImg, clientX: 500, clientY: 350, preventDefault() {} });
+must(iv.scale === 2, "dblclick that follows a touch double-tap is ignored");
+resetChatImageTransform();
+iv.lastTouchEnd = 0;  // the mouse double-clicks below come long after the last touch
+
+// Double-click zooms 1x -> 2x centered around cursor, pointer drag pans, and double-click resets to 1x
+rootListeners.dblclick({ target: els.ivImg, clientX: 600, clientY: 350, preventDefault() {} });
+must(iv.scale === 2 && iv.tx < 0 && !els.ivZoomOut.disabled, "double-click zooms to 200% toward cursor");
+const txBeforeDrag = iv.tx;
+rootListeners.pointerdown({ target: els.ivImg, pointerType: "mouse", button: 0, pointerId: 1, clientX: 400, clientY: 300, preventDefault() {} });
+rootListeners.pointermove({ pointerId: 1, clientX: 450, clientY: 320 });
+rootListeners.pointerup({ pointerId: 1 });
+must(iv.tx > txBeforeDrag, "pointer drag pans zoomed photo");
+
+// Dragging from the photo onto the backdrop must NOT close the viewer
+rootListeners.mousedown({ button: 0, target: els.ivImg, clientX: 400, clientY: 300 });
+rootListeners.click({ target: els.ivStage, clientX: 120, clientY: 120 });
+must(iv.open, "drag released on backdrop does not close viewer");
+
+rootListeners.dblclick({ target: els.ivImg, clientX: 500, clientY: 350, preventDefault() {} });
+must(iv.scale === 1 && iv.tx === 0 && iv.ty === 0, "second double-click resets scale and pan to 100%");
+
+// Broken image file shows fallback message without breaking prev/next navigation
+els.ivImg.onerror();
+must(iv.failed && els.ivImg.hidden && !els.ivErr.hidden, "onerror shows missing-file fallback");
+fireKey("ArrowRight");
+must(iv.idx === 1 && !iv.failed && !els.ivImg.hidden && els.ivErr.hidden, "stepping to next photo clears error state");
+
+// Escape closes viewer, stops propagation (keeping chat search intact), and restores prior focus
+window.matchMedia = () => ({ matches: true, addEventListener() {} });
+const escRes = fireKey("Escape");
+must(escRes.prevented && escRes.stopped && !iv.open && root.hidden, "Escape closes viewer cleanly");
+must(cv.search.raw === "照" && document.activeElement === thumb7, "search query untouched and focus restored to thumbnail");
+
+// The photo is a role="button": Enter and Space open it from the keyboard; other keys and other targets don't
+const logKey = (key, target, extra = {}) => {
+  let prevented = false;
+  logListeners.keydown({ key, target, preventDefault() { prevented = true; }, ...extra });
+  return prevented;
+};
+must(!logKey("a", thumb7) && !iv.open, "other keys on a photo do nothing");
+must(!logKey("Enter", { closest: () => null }) && !iv.open, "Enter elsewhere in the log does nothing");
+must(!logKey("Enter", thumb7, { isComposing: true }) && !iv.open, "Enter that ends an IME composition does nothing");
+must(logKey("Enter", thumb7) && iv.open && iv.idx === 3, "Enter on a focused photo opens it");
+fireKey("Escape");
+must(logKey(" ", thumb7) && iv.open && iv.idx === 3, "Space on a focused photo opens it without scrolling the log");
+fireKey("Escape");
+must(!iv.open, "closed again");
+
+// Single-image chat hides prev/next buttons; locateChatImage scrolls #log to the photo's row
+const oneImgChat = { ...chat, items: [chat.items[0], chat.items[1]] };
+cv.data = oneImgChat;
+openChatImage(1);
+must(iv.open && els.ivCount.textContent === "1 / 1" && els.ivPrev.hidden && els.ivNext.hidden,
+  "single-photo chat hides left/right nav buttons");
+must(locateChatImage() && !iv.open && log.scrollTop < 600 && row1.classList.contains("iv-flash") && document.activeElement === row1Thumb,
+  "locateChatImage closes viewer, scrolls log to message row, highlights bubble, and focuses thumbnail");
+window.matchMedia = () => ({ matches: false, addEventListener() {} });
+""")
+
 
     def test_phone_back_moves_one_level_at_a_time(self):
         run_ui_js(self, """

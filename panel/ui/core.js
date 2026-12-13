@@ -432,7 +432,10 @@ async function selectSystem(tab = state.sysTab, layer = "page") {
   if (!SYS_CATS.some(c => c.id === tab)) tab = "overview";
   const switching = state.view !== "system" || state.sysTab !== tab;
   if (switching && !(await confirmLeaveDirty())) return false;
-  if (switching) stopSourceQr();
+  if (switching) {
+    stopSourceQr();
+    if (typeof closeChatImage === "function") closeChatImage({ restoreFocus: false });
+  }
   showPhoneLayer(layer);
   Object.assign(state, { view: "system", shown: null, sysTab: tab, ...(switching && { sub: null, fold: null, subParent: null }) });
   store("agentSysTab", tab);
