@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="panel/ui/wechat-reply.png">
-  <img src="docs/assets/wechat-reply.gif" width="168" height="168" alt="小机器人摇了摇微信图标，钻进右下角的对话气泡，变成 wechat-reply 标志">
+  <img src="docs/assets/wechat-reply.gif" width="168" height="168" alt="小机器人摇了摇微信图标，从上沿跳进右下角的气泡，变成 wechat-reply 标志">
 </picture>
 
 # wechat-reply
