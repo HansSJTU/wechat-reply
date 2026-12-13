@@ -543,7 +543,13 @@ function wxStorageAuthCardHtml(c) {
 let _wxLoggingOut = false;  // also once the button that started it is redrawn
 async function logoutWx(btn) {
   if (_wxLoggingOut) return;
-  if (!confirm("退出当前助手微信号登录？退出后机器人将暂停收发消息，之后可随时重新登录。")) return;
+  if (!(await uiConfirm({
+    title: "退出助手微信号登录？",
+    body: "退出后机器人将暂停收发消息，之后可随时重新登录。",
+    okText: "退出登录",
+    danger: true,
+  }))) return;
+  if (_wxLoggingOut) return;
   _wxLoggingOut = true;
   btn.classList.add("off");
   btn.textContent = "退出中…";

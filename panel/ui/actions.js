@@ -18,12 +18,20 @@ async function addFact() {
 }
 
 async function editFact(id) {
-  const f = state.detail.facts.find(x => x.id === id);
+  const chat = state.detail?.chat;
+  const f = state.detail?.facts?.find(x => x.id === id);
   if (!f) return;
-  const content = prompt("修改记忆内容：", f.content);
+  const content = await uiPrompt({
+    title: "修改记忆内容",
+    body: f.subject ? `主体：${f.subject}` : "",
+    value: f.content,
+    multiline: true,
+    rows: 3,
+    okText: "保存",
+  });
   if (content === null || !content.trim()) return;
   try {
-    await api("/api/agent/fact", { action: "update", id, chat: state.detail.chat, content: content.trim() });
+    await api("/api/agent/fact", { action: "update", id, chat, content: content.trim() });
     toast("已更新");
     await refresh();
   } catch (e) { toast("失败: " + e.message); }
@@ -132,7 +140,7 @@ const pluginAction = (action, pid, extra = {}) =>
   serializeWrite(() => api("/api/agent/config/chat/plugin", { action, chat: state.detail.chat, plugin: pid, ...extra }));
 
 async function addChatPlugin(pid, btn) {
-  if (hasDirtyConfig() && !confirm("当前页面有未保存的更改，添加插件会刷新视图，确定继续吗？")) return;
+  if (!(await confirmLeaveDirty({ body: "当前页面有未保存的修改，添加插件会刷新视图并丢失这些修改。", okText: "继续添加" }))) return;
   const meta = (state.detail.available_plugins || []).find(p => p.id === pid);
   const needPro = !state.detail.proactive_enabled && !meta?.reply_tool;  // a reply tool (地图) needs no 主动消息
   btn.disabled = true;
@@ -148,7 +156,12 @@ async function addChatPlugin(pid, btn) {
 
 async function removeChatPlugin(pid, btn) {
   const name = state.detail.plugins[pid]?.name || pid;  // not in the onclick: a skill's name is anyone's text
-  if (!confirm(`确定从「${state.detail.name}」移除插件「${name}」吗？（移除后可随时重新添加）`)) return;
+  if (!(await uiConfirm({
+    title: `移除插件「${name}」？`,
+    body: `将从「${state.detail.name}」移除此插件，移除后可随时重新添加。`,
+    okText: "移除",
+    danger: true,
+  }))) return;
   btn.disabled = true;
   try {
     const res = await pluginAction("remove", pid);

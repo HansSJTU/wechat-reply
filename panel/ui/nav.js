@@ -159,14 +159,17 @@ function phoneBack() {
   const level = $(".app").dataset.layer;
   if (level === "page" && state.fold) return closeFold();
   if (level === "page" && state.sub) return closeSub();
+  const go = () => {
+    const plugin = state.view === "chat" && state.tab === "plugins";
+    const parent = level === "menu" ? "inbox" : level === "page" && plugin ? "plugins" : "menu";
+    stopSourceQr();
+    showPhoneLayer(parent, true);
+    return true;
+  };
   if (hasDirtyConfig()) {
-    if (!confirmLeaveDirty()) return;
-    redrawConfig();
+    return afterConfirm(confirmLeaveDirty(), () => { redrawConfig(); return go(); });
   }
-  const plugin = state.view === "chat" && state.tab === "plugins";
-  const parent = level === "menu" ? "inbox" : level === "page" && plugin ? "plugins" : "menu";
-  stopSourceQr();
-  showPhoneLayer(parent, true);
+  return go();
 }
 
 // ---- Sub-page drill-down navigation (preserves scroll position) ----
@@ -247,55 +250,60 @@ function navTransition(dir, go) {
 // state.sub is a sub-page (provider:*, role:*, …); state.fold a group drilled into from the list or from that
 // sub-page. A sub-page opened from inside a group remembers it (state.subParent) so back returns there.
 function openSub(key) {
-  if (!confirmLeaveDirty()) return false;
-  stopSourceQr();
-  const top = scrollBox()?.scrollTop || 0;
-  state.subParent = state.fold && !state.sub ? { fold: state.fold, foldTitle: state.foldTitle, scroll: top } : null;
-  if (!state.fold) state.listScroll = top;
-  state.fold = null;
-  state.sub = key;
-  navTransition("push", () => { redrawNav(); restoreScroll(0); });
-  return true;
+  return afterConfirm(confirmLeaveDirty(), () => {
+    stopSourceQr();
+    const top = scrollBox()?.scrollTop || 0;
+    state.subParent = state.fold && !state.sub ? { fold: state.fold, foldTitle: state.foldTitle, scroll: top } : null;
+    if (!state.fold) state.listScroll = top;
+    state.fold = null;
+    state.sub = key;
+    navTransition("push", () => { redrawNav(); restoreScroll(0); });
+    return true;
+  });
 }
 
 function closeSub() {
-  if (!confirmLeaveDirty()) return false;
-  stopSourceQr();
-  const parent = state.subParent;
-  state.sub = null;
-  state.subParent = null;
-  state.fold = parent?.fold || null;
-  state.foldTitle = parent?.foldTitle || "";
-  navTransition("pop", () => { redrawNav(); restoreScroll(parent ? parent.scroll : state.listScroll); });
-  return true;
+  return afterConfirm(confirmLeaveDirty(), () => {
+    stopSourceQr();
+    const parent = state.subParent;
+    state.sub = null;
+    state.subParent = null;
+    state.fold = parent?.fold || null;
+    state.foldTitle = parent?.foldTitle || "";
+    navTransition("pop", () => { redrawNav(); restoreScroll(parent ? parent.scroll : state.listScroll); });
+    return true;
+  });
 }
 
 function openFold(key) {
-  if (!confirmLeaveDirty()) return false;
-  stopSourceQr();
-  const top = scrollBox()?.scrollTop || 0;
-  state.foldScroll = top;
-  if (!state.sub) state.listScroll = top;
-  state.fold = key;
-  state.foldTitle = _folds.get(key)?.title || "";
-  navTransition("push", () => { redrawNav(); restoreScroll(0); });
-  return true;
+  return afterConfirm(confirmLeaveDirty(), () => {
+    stopSourceQr();
+    const top = scrollBox()?.scrollTop || 0;
+    state.foldScroll = top;
+    if (!state.sub) state.listScroll = top;
+    state.fold = key;
+    state.foldTitle = _folds.get(key)?.title || "";
+    navTransition("push", () => { redrawNav(); restoreScroll(0); });
+    return true;
+  });
 }
 
 function closeFold() {
-  if (!confirmLeaveDirty()) return false;
-  state.fold = null;
-  navTransition("pop", () => { redrawNav(); restoreScroll(state.foldScroll); });
-  return true;
+  return afterConfirm(confirmLeaveDirty(), () => {
+    state.fold = null;
+    navTransition("pop", () => { redrawNav(); restoreScroll(state.foldScroll); });
+    return true;
+  });
 }
 
 // back to the category's own list, from any depth
 function closeToList() {
-  if (!confirmLeaveDirty()) return false;
-  stopSourceQr();
-  state.sub = state.fold = state.subParent = null;
-  navTransition("pop", () => { redrawNav(); restoreScroll(state.listScroll); });
-  return true;
+  return afterConfirm(confirmLeaveDirty(), () => {
+    stopSourceQr();
+    state.sub = state.fold = state.subParent = null;
+    navTransition("pop", () => { redrawNav(); restoreScroll(state.listScroll); });
+    return true;
+  });
 }
 
 // what a chat / tab switch does: no sub-page or group stays open

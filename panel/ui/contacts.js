@@ -5,21 +5,21 @@
 const picker = { rows: [], q: "", picked: new Set(), manual: false, busy: false, error: "" };
 
 async function addChatPrompt() {
-  if (!confirmLeaveDirty()) return;
+  if (!(await confirmLeaveDirty())) return;
   Object.assign(picker, { rows: [], q: "", picked: new Set(), manual: false, busy: false, error: "", loading: true });
   let el = $("#chatPicker");
   if (!el) {
     el = document.createElement("div");
     el.id = "chatPicker";
     el.className = "pk-dim";
-    el.onmousedown = e => { if (e.target === el) closeChatPicker(); };
+    bindDimClose(el, closeChatPicker);
     document.body.appendChild(el);
   }
   el.innerHTML = `
     <div class="pk" role="dialog" aria-modal="true" aria-labelledby="pkTitle">
       <div class="pk-hd">
         <span class="pk-title" id="pkTitle">添加会话</span>
-        <button type="button" class="pk-x" aria-label="关闭" onclick="closeChatPicker()">${X_CIRCLE_SVG}</button>
+        <button type="button" class="pk-x" aria-label="关闭" onclick="closeChatPicker()">${X_TINY_SVG}</button>
       </div>
       <div class="pk-search">
         <input id="pkQ" class="ios-field" type="search" placeholder="搜索" autocomplete="off" oninput="pickerSearch(this.value)">

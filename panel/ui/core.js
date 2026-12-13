@@ -152,6 +152,138 @@ function toast(msg, { ms = 2400 } = {}) {
   el._t = setTimeout(() => el.classList.remove("show"), ms);
 }
 
+// One glass modal for every confirm and prompt, never the browser's own: a Promise of true/false, or of the text / null
+const _dlg = { open: false, kind: "", resolve: null, prevFocus: null, seq: 0, closeTimer: null };
+
+// a click on the dim backdrop closes; a press that starts inside the sheet and is dragged out doesn't
+function bindDimClose(el, close) {
+  let downOnDim = false;
+  el.onmousedown = e => { downOnDim = e.target === el; };
+  el.onclick = e => { if (downOnDim && e.target === el) close(); };
+}
+
+function _openUiDialog(kind, opts) {
+  const root = $("#uiDialog");
+  if (_dlg.open && _dlg.resolve) {
+    const prev = _dlg.resolve, prevKind = _dlg.kind;
+    _dlg.resolve = null;
+    prev(prevKind === "prompt" ? null : false);
+  }
+  clearTimeout(_dlg.closeTimer);
+  _dlg.seq++;
+  const {
+    title = "", body = "", okText = "确定", cancelText = "取消", danger = false,
+    value = "", placeholder = "", multiline = false, mono = false, rows = 3,
+  } = opts;
+  const isPrompt = kind === "prompt";
+  const inCls = `${multiline ? "ios-ta grow" : "ios-field"}${mono ? " mono" : ""} dlg-in`;
+  const inputHtml = !isPrompt ? "" : `<div class="dlg-in-wrap">${
+    multiline
+      ? `<textarea id="dlgInput" class="${inCls}" rows="${rows}" placeholder="${esc(placeholder)}" oninput="autosizeTextareas(this.parentElement)">${esc(value)}</textarea>`
+      : `<input id="dlgInput" type="text" class="${inCls}" value="${esc(value)}" placeholder="${esc(placeholder)}" autocomplete="off">`
+  }</div>`;
+  const okCls = danger ? "ios-btn dlg-btn danger-fill" : "ios-btn pri dlg-btn";
+  root.innerHTML = `<div class="dlg${isPrompt ? " is-prompt" : ""}" role="dialog" aria-modal="true" aria-labelledby="dlgTitle"${body ? ' aria-describedby="dlgBody"' : ""}>
+    <h3 class="dlg-title" id="dlgTitle">${esc(title)}</h3>
+    ${body ? `<p class="dlg-body" id="dlgBody">${esc(body)}</p>` : ""}
+    ${inputHtml}
+    <div class="dlg-acts">
+      <button type="button" class="ios-btn dlg-btn" data-dlg="cancel" onclick="closeUiDialog(false)">${esc(cancelText)}</button>
+      <button type="button" class="${okCls}" data-dlg="ok" onclick="closeUiDialog(true)">${esc(okText)}</button>
+    </div>
+  </div>`;
+  root.classList.remove("closing");
+  root.hidden = false;
+  bindDimClose(root, () => closeUiDialog(false));
+  if (!_dlg.open) {
+    _dlg.prevFocus = document.activeElement;
+    document.addEventListener("keydown", _onUiDialogKey, true);
+  }
+  _dlg.open = true;
+  _dlg.kind = kind;
+  if (isPrompt && multiline) autosizeTextareas(root);
+  const input = $("#dlgInput");
+  if (input) {
+    input.focus();
+    if (multiline) input.setSelectionRange(input.value.length, input.value.length);
+    else input.select();
+  } else {
+    // a destructive confirm starts on 取消, so a stray Enter never deletes or signs out
+    root.querySelector(`[data-dlg="${danger ? "cancel" : "ok"}"]`).focus();
+  }
+  return new Promise(res => { _dlg.resolve = res; });
+}
+
+function closeUiDialog(confirmed = false) {
+  if (!_dlg.open) return;
+  const root = $("#uiDialog");
+  const { kind, resolve, prevFocus } = _dlg;
+  const val = kind === "prompt" ? (confirmed ? $("#dlgInput").value : null) : Boolean(confirmed);
+  _dlg.open = false;
+  _dlg.resolve = null;
+  _dlg.prevFocus = null;
+  document.removeEventListener("keydown", _onUiDialogKey, true);
+  const seq = ++_dlg.seq;
+  const finishHide = () => {
+    if (_dlg.seq !== seq) return;
+    root.hidden = true;
+    root.classList.remove("closing");
+    root.innerHTML = "";
+  };
+  if (reduceMotion()) {
+    finishHide();
+  } else {
+    root.classList.add("closing");
+    _dlg.closeTimer = setTimeout(finishHide, 150);
+  }
+  try { if (prevFocus?.isConnected) prevFocus.focus({ preventScroll: true }); } catch {}
+  resolve?.(val);
+  flushDeferredRedraw();  // a redraw held back while the dialog was up
+}
+
+function _onUiDialogKey(e) {
+  if (!_dlg.open || e.isComposing || e.keyCode === 229) return;
+  const root = $("#uiDialog");
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    closeUiDialog(false);
+    return;
+  }
+  if (e.key === "Tab") {
+    const items = [...root.querySelectorAll("textarea, input, button:not([disabled])")];
+    if (items.length) {
+      const first = items[0], last = items[items.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey && (active === first || !items.includes(active))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (active === last || !items.includes(active))) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+    return;
+  }
+  if (e.key === "Enter") {
+    const t = e.target;
+    if (t?.tagName === "TEXTAREA" && e.shiftKey && !e.metaKey && !e.ctrlKey) return;  // Shift+Enter: a new line
+    e.preventDefault();
+    if (e.repeat) return;  // an Enter still held from the key that opened it confirms nothing
+    closeUiDialog(t?.dataset?.dlg !== "cancel");
+  }
+}
+
+const uiConfirm = opts => _openUiDialog("confirm", typeof opts === "string" ? { title: opts } : opts);
+const uiPrompt = (opts, value = "") => _openUiDialog("prompt", typeof opts === "string" ? { title: opts, value } : opts);
+// a step behind a confirm that is often not needed: it runs at once when `ok` is a plain boolean (nothing to ask,
+// so no frame is lost), after the answer when `ok` is a dialog's Promise; returns fn()'s value, or a Promise of it
+const afterConfirm = (ok, fn) => typeof ok?.then === "function" ? ok.then(yes => yes ? fn() : false) : (ok ? fn() : false);
+// throwing away edits not yet saved
+const confirmDiscard = (opts = {}) => uiConfirm({
+  title: "放弃未保存的更改？", okText: "放弃更改", danger: true, ...opts,
+});
+
 async function api(url, body) {
   const opt = body ? { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body) } : {};
   const r = await fetch(url, opt);
@@ -284,8 +416,9 @@ function showSelectedNav(selector) {
   }
 }
 
-function confirmLeaveDirty() {
-  return !hasDirtyConfig() || confirm("当前配置有未保存的更改，离开会丢失未保存的修改，确定继续吗？");
+// true at once when nothing is unsaved, else the answer of a dialog (a Promise)
+function confirmLeaveDirty(opts = {}) {
+  return !hasDirtyConfig() || confirmDiscard({ body: "当前配置有未保存的修改，离开后这些更改将会丢失。", ...opts });
 }
 
 // 概览, 表情包库 and 用量统计 are 系统设定 categories; these open them (and reload them when already open)
@@ -298,7 +431,7 @@ const selectStats = () => selectSystem("stats");
 async function selectSystem(tab = state.sysTab, layer = "page") {
   if (!SYS_CATS.some(c => c.id === tab)) tab = "overview";
   const switching = state.view !== "system" || state.sysTab !== tab;
-  if (switching && !confirmLeaveDirty()) return false;
+  if (switching && !(await confirmLeaveDirty())) return false;
   if (switching) stopSourceQr();
   showPhoneLayer(layer);
   Object.assign(state, { view: "system", shown: null, sysTab: tab, ...(switching && { sub: null, fold: null, subParent: null }) });

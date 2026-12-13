@@ -146,7 +146,11 @@ function setStickerQ(k, v) {
 }
 
 async function reloadStickers(btn) {
-  if (stkDirty() && !confirm("有未保存的表情包修改，刷新会丢失，确定继续吗？")) return;
+  if (stkDirty() && !(await confirmDiscard({
+    title: "放弃未保存的表情包修改？",
+    body: "当前有尚未保存的表情包描述或标签修改，刷新后将会丢失。",
+    okText: "继续刷新",
+  }))) return;
   btn.disabled = true;
   try {
     await loadStickers();
@@ -208,16 +212,22 @@ function toggleSticker(input) {
 
 async function deleteSticker(btn) {
   const card = btn.closest(".stk"), md5 = card.dataset.md5;
-  if (!confirm("从表情包库删除这个表情包？\n（图片文件保留；之后在开启的会话里再收到会重新加入。只想不让机器人发，用开关停用即可）")) return;
-  btn.disabled = true;
+  if (!(await uiConfirm({
+    title: "从表情包库删除？",
+    body: "本地图片文件仍会保留；之后在开启的会话里再收到会重新加入。如果只想不让机器人发，用右上角开关停用即可。",
+    okText: "删除",
+    danger: true,
+  }))) return;
+  if (btn.isConnected) btn.disabled = true;
   try {
     await api("/api/agent/sticker", { action: "delete", md5 });
     state.stickers = stkList().filter(s => s.md5 !== md5);
-    card.remove();
+    const liveCard = card.isConnected ? card : document.querySelector(`.stk[data-md5="${CSS.escape(md5)}"]`);
+    liveCard?.remove();
     updateStickerCounts();
     toast("已删除");
   } catch (e) {
-    btn.disabled = false;
+    if (btn.isConnected) btn.disabled = false;
     toast("删除失败：" + e.message);
   }
 }

@@ -335,7 +335,7 @@ async function goSub(sysTab, subKey) {
   if (state.view !== "system" || state.sysTab !== sysTab) {
     if (!(await selectSystem(sysTab))) return;
   }
-  openSub(subKey);
+  await openSub(subKey);
 }
 
 async function goKey(pid) {
@@ -533,8 +533,14 @@ async function checkSource(id, btn) {
 }
 
 async function logoutSource(id, btn) {
-  const isKey = isKeyAuth(state.config.sources.find(x => x.id === id) || {});
-  if (!confirm(isKey ? "删除保存的 Key？" : "退出当前登录？")) return;
+  const src = state.config.sources.find(x => x.id === id) || {};
+  const isKey = isKeyAuth(src);
+  if (!(await uiConfirm({
+    title: isKey ? `删除「${src.name || id}」的 Key？` : `退出「${src.name || id}」登录？`,
+    body: isKey ? "删除后依赖该 Key 的功能将无法使用，之后可随时重新填写。" : "退出后本机保存的登录态将被清除，之后可随时重新登录。",
+    okText: isKey ? "删除 Key" : "退出登录",
+    danger: true,
+  }))) return;
   if (btn) btn.disabled = true;
   try {
     const res = await api("/api/agent/source/logout", { source: id });
@@ -659,7 +665,12 @@ function chatOverriddenPaths(d) {
 async function resetAllChatOverrides(btn) {
   const paths = chatOverriddenPaths(state.detail);
   if (!paths.length) return;
-  if (!confirm(`确定还原此会话的 ${paths.length} 项自定义设置为全局默认吗？（长期记忆、主动消息、群成员说明与插件不受影响）`)) return;
+  if (!(await uiConfirm({
+    title: `还原 ${paths.length} 项自定义设置？`,
+    body: "此会话的自定义回复与群聊参数将恢复为全局默认（长期记忆、主动消息、群成员说明与插件不受影响）。",
+    okText: "还原默认",
+    danger: true,
+  }))) return;
   btn.style.pointerEvents = "none";
   try {
     await applyConfigResult(await writeConfig("chat", { resets: paths }), { force: true, msg: "已还原为全局默认" });
@@ -767,7 +778,12 @@ async function toggleChatSwitch(input) {
 
 async function stopWatching(btn) {
   if (btn.dataset.busy) return;
-  if (!confirm("停止监听这个会话？机器人不再监听它的消息，之后随时可以用「+」重新添加。")) return;
+  if (!(await uiConfirm({
+    title: "停止监听此会话？",
+    body: "停止后机器人不再记录或回复它的消息，之后随时可以用左上角「+」重新添加。",
+    okText: "停止监听",
+    danger: true,
+  }))) return;
   btn.dataset.busy = "1";
   btn.style.pointerEvents = "none";
   btn.style.opacity = "0.5";

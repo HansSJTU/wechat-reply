@@ -32,9 +32,13 @@ class PanelPageTest(unittest.TestCase):
         self.assertIn('<link rel="stylesheet" href="/static/style.css">', html)
         self.assertIn('href="/static/favicon.svg"', html)
         self.assertIn('rel="apple-touch-icon" href="/static/wechat-reply.png"', html)
+        self.assertIn('<div id="uiDialog" class="dlg-dim" hidden></div>', html)
         self.assertNotIn("<script>", html)  # no inline code left behind
         for name in server.STATIC:
             self.assertTrue(os.path.isfile(os.path.join(server.UI, name)), name)
+        for name in server.SCRIPTS:  # every confirm / prompt is the glass uiConfirm / uiPrompt, never the browser's
+            with open(os.path.join(server.UI, name), encoding="utf-8") as f:
+                self.assertIsNone(re.search(r"\b(?:alert|confirm|prompt)\s*\(", f.read()), f"native dialog in {name}")
 
     def test_bubble_links_have_readable_contrast_in_light_and_dark_mode(self):
         with open(os.path.join(server.UI, "style.css"), encoding="utf-8") as f:
@@ -1259,7 +1263,7 @@ document.removeEventListener = () => {};
 
   // 7) iOS-style bottom red 退出登录 card in 概览 (and 存储与高级): signs out in place without popping open the QR screen
   nodes["#toast"] = { textContent: "", style: {}, classList: { remove() {}, add() {} } };
-  global.confirm = () => true;
+  _openUiDialog = async () => true;  // 退出登录's confirm, answered yes
   state.view = "system"; state.sysTab = "overview";
   state.wxAuth = { transport: "agent-wechat", state: "ready", authenticated: true, username: "wxid_helper_01" };
   const readyOv = overviewHtml();
@@ -1388,6 +1392,92 @@ const fire = () => timers.pop()();
   api = url => url === "/api/agent/chats" ? Promise.reject(new Error("x")) : ok(url);
   await loadChats(true);
   must(!state.chatsLoaded, "unread chats taken for none");
+})().catch(e => { console.error(e); process.exit(1); });
+"""
+        run_ui_js(self, script)
+
+    def test_unified_glass_dialog_confirm_prompt_and_flows(self):
+        script = r"""
+let dlgInput = null;
+const btn = dlg => ({ dataset: { dlg }, focus() { document.activeElement = this; } });
+const okBtn = btn("ok"), cancelBtn = btn("cancel");
+const listeners = {};
+const root = {
+  hidden: true,
+  innerHTML: "",
+  closing: false,
+  classList: {
+    add(c) { if (c === "closing") root.closing = true; },
+    remove(c) { if (c === "closing") root.closing = false; },
+  },
+  querySelector: sel => sel === '[data-dlg="ok"]' ? okBtn : sel === '[data-dlg="cancel"]' ? cancelBtn : null,
+  querySelectorAll: sel => sel === "textarea.ios-ta.grow" ? [dlgInput].filter(x => x?.tagName === "TEXTAREA")
+    : [dlgInput, cancelBtn, okBtn].filter(Boolean),
+};
+document.addEventListener = (ev, fn) => { listeners[ev] = fn; };
+document.removeEventListener = ev => { delete listeners[ev]; };
+document.querySelector = sel => sel === "#uiDialog" ? root : sel === "#dlgInput" ? dlgInput : null;
+
+(async () => {
+  // 1) uiConfirm escapes HTML, renders danger button, ignores IME composition, and resolves on Enter / Escape / backdrop
+  let p = uiConfirm({ title: "退出 <script> 登录？", body: "暂停收发 & 随时重登", okText: "退出登录", danger: true });
+  must(!root.hidden && root.innerHTML.includes("&lt;script&gt;") && root.innerHTML.includes("暂停收发 &amp; 随时重登"), "escaped confirm");
+  must(root.innerHTML.includes("danger-fill") && root.innerHTML.includes("退出登录"), "danger button");
+  must(document.activeElement === cancelBtn, "a destructive confirm starts on 取消");
+  listeners.keydown({ key: "Escape", isComposing: true, preventDefault() { throw new Error("composed key intercepted"); } });
+  must(!root.hidden && _dlg.open, "IME composing key must not close dialog");
+  listeners.keydown({ key: "Enter", repeat: true, target: okBtn, preventDefault() {} });
+  must(_dlg.open, "a held-down Enter confirms nothing");
+
+  // Dragging from inside dialog out to backdrop does not close; clicking backdrop directly cancels
+  const inside = {};
+  root.onmousedown({ target: inside });
+  root.onclick({ target: root });
+  must(_dlg.open, "drag-out must not cancel");
+  root.onmousedown({ target: root });
+  root.onclick({ target: root });
+  must((await p) === false, "backdrop click cancels");
+
+  // 2) Sequential dialogs: previous closing animation timer never hides the next dialog
+  p = uiConfirm({ title: "第一次确认" });
+  closeUiDialog(true);
+  must((await p) === true, "first confirmed");
+  const p2 = uiConfirm({ title: "第二次确认" });
+  await new Promise(r => setTimeout(r, 180));
+  must(!root.hidden && !root.closing && root.innerHTML.includes("第二次确认"), "stale close timer hid second dialog");
+  must(document.activeElement === okBtn, "a plain confirm starts on its OK");
+  listeners.keydown({ key: "Enter", target: okBtn, preventDefault() {} });
+  must((await p2) === true, "Enter confirms");
+
+  // a redraw held back while a dialog was up happens once it closes
+  let redrawn = 0;
+  state.view = "system";
+  renderSystemConfig = () => { redrawn++; };
+  p = uiConfirm({ title: "第三次确认" });
+  _needRedraw = true;
+  must(!canRedraw(), "no redraw under an open dialog");
+  closeUiDialog(false);
+  await p;
+  await new Promise(r => setTimeout(r, 0));
+  must(redrawn === 1 && !_needRedraw, "deferred redraw lost after the dialog closed");
+
+  // 3) editFact uses multiline uiPrompt, Shift+Enter keeps editing, Enter saves trimmed text
+  dlgInput = { value: "", tagName: "TEXTAREA", style: {}, scrollHeight: 90, focus() { document.activeElement = this; }, setSelectionRange() {} };
+  const apiCalls = [];
+  api = async (url, body) => { apiCalls.push([url, body]); return { ok: true }; };
+  toast = () => {};
+  refresh = async () => {};
+  state.detail = { chat: "g@chatroom", facts: [{ id: 7, subject: "莫名其妙", content: "原始记忆内容" }] };
+  const editRun = editFact(7);
+  must(root.innerHTML.includes("is-prompt") && root.innerHTML.includes("<textarea") && root.innerHTML.includes("主体：莫名其妙"),
+       "multiline fact prompt: " + root.innerHTML);
+  dlgInput.value = "  更新后的完整记忆内容  ";
+  listeners.keydown({ key: "Enter", shiftKey: true, target: dlgInput, preventDefault() { throw new Error("Shift+Enter blocked"); } });
+  must(_dlg.open, "Shift+Enter stays in textarea");
+  listeners.keydown({ key: "Enter", shiftKey: false, target: dlgInput, preventDefault() {} });
+  await editRun;
+  must(apiCalls.length === 1 && apiCalls[0][0] === "/api/agent/fact" && apiCalls[0][1].content === "更新后的完整记忆内容",
+       "editFact saved updated text");
 })().catch(e => { console.error(e); process.exit(1); });
 """
         run_ui_js(self, script)

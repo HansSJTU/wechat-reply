@@ -475,7 +475,7 @@ state.view = "system"; state.sysTab = "proactive"; state.sub = "skill:a1";
   await openSkillFile(btn({{ path: paths[0] }}));
   must(calls.at(-1)[0].endsWith("path=" + encodeURIComponent("chef's-notes.md")), "the handler asks for that file: " + calls.at(-1)[0]);
   must(state.skillFile.path === "chef's-notes.md" && state.skillFile.text === "笔记", "the file is open");
-  window.confirm = global.confirm = () => true;
+  _openUiDialog = async () => true;  // 删除文件's confirm, answered yes
   answer = () => ({{ skill: state.skill }});
   await deleteSkillFile(btn({{ path: "chef's-notes.md" }}));
   must(calls.at(-1)[1].path === "chef's-notes.md" && calls.at(-1)[1].name === "a1", "delete gets the name as it is");

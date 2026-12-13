@@ -25,7 +25,7 @@ window.addEventListener("resize", () => autosizeTextareas());
 document.addEventListener("keydown", e => {
   if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f"
       && state.view === "chat"
-      && !$("#chatPicker:not([hidden])") && !$("#wxLogin:not([hidden])")) {
+      && !$("#chatPicker:not([hidden])") && !$("#wxLogin:not([hidden])") && !$("#uiDialog:not([hidden])")) {
     const box = $("#cvSearch"), input = $("#cvSearchIn");
     if (box && box.offsetParent !== null && document.activeElement !== input) {
       e.preventDefault();

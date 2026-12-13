@@ -1,7 +1,7 @@
 // A chat's header and its 核心记忆 / 情景日志 / 提醒与纪念日 / 插件 / 推送日志 tabs.
 async function selectChat(chat, layer = "menu") {
   const switched = state.view !== "chat" || state.shown !== chat;
-  if (switched && !confirmLeaveDirty()) return;
+  if (switched && !(await confirmLeaveDirty())) return;
   if (switched || $(".app")?.dataset?.layer === "inbox") showPhoneLayer(layer);
   state.view = "chat";
   if (switched) {
@@ -38,7 +38,7 @@ async function selectChat(chat, layer = "menu") {
 }
 
 async function setTab(t) {
-  if (state.tab !== t && !confirmLeaveDirty()) return;
+  if (state.tab !== t && !(await confirmLeaveDirty())) return;
   if (state.tab !== t) resetNav();
   showPhoneLayer(t === "plugins" ? "plugins" : "page");
   state.tab = t;
@@ -463,11 +463,13 @@ function plugNavClick(id) {
   const d = state.detail;
   if (!d) return;
   if (plugSel(d) === id) return state.fold ? closeFold() : showPhoneLayer("page");
-  if (!confirmLeaveDirty()) return;
-  showPhoneLayer("page");
-  resetNav();
-  state.plugSel = { chat: d.chat, id };
-  renderTab();
+  return afterConfirm(confirmLeaveDirty(), () => {
+    showPhoneLayer("page");
+    resetNav();
+    state.plugSel = { chat: d.chat, id };
+    renderTab();
+    return true;
+  });
 }
 
 function plugNavHtml(d, sel) {

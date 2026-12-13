@@ -132,18 +132,27 @@ function saveSkill(btn) {
     description: formVal("skDesc"), body: formVal("skBody") }, "已保存技能", () => { $("#skForm").dataset.dirty = "0"; }));
 }
 
-function deleteSkill(btn) {
+async function deleteSkill(btn) {
   const s = state.skill, n = skillUsers(s.id).length;
-  if (!confirm(`删除技能「${s.label}」？${n ? `会从 ${n} 个会话里移除，` : ""}文件夹移到 data/skills/.trash/。`)) return;
+  if (!(await uiConfirm({
+    title: `删除技能「${s.label}」？`,
+    body: `${n ? `会同时从正在使用的 ${n} 个会话里移除，` : ""}文件夹将移到 data/skills/.trash/。`,
+    okText: "删除技能",
+    danger: true,
+  }))) return;
   return busy(btn, "删除失败", () => skillAction({ action: "delete", name: s.name }, "已删除技能", resetNav));
 }
 
 // the file being edited in place: {name, path, text}; one at a time
-const leaveSkillFile = () => !typedIn("skFileEdit") || confirm("正在编辑的文件还没保存，放弃这些修改吗？");
+const leaveSkillFile = () => !typedIn("skFileEdit") || confirmDiscard({
+  title: "放弃未保存的文件修改？",
+  body: "正在编辑的附带文件尚未保存，离开后这些修改将会丢失。",
+  okText: "放弃修改",
+});
 
-function openSkillFile(btn) {
+async function openSkillFile(btn) {
   const { name } = state.skill, { path } = btn.dataset;
-  if (!leaveSkillFile()) return;
+  if (!(await leaveSkillFile())) return;
   return busy(btn, "打开文件失败", async () => {
     const r = await api(`/api/agent/skill/file?name=${encodeURIComponent(name)}&path=${encodeURIComponent(path)}`);
     state.skillFile = { name, path, text: r.text };
@@ -151,9 +160,16 @@ function openSkillFile(btn) {
   });
 }
 
-function newSkillFile() {
-  if (!leaveSkillFile()) return;
-  const path = (prompt("文件名，如 recipes.md、notes/menu.csv") || "").trim();
+async function newSkillFile() {
+  if (!(await leaveSkillFile())) return;
+  const raw = await uiPrompt({
+    title: "新建文本文件",
+    body: "输入文件名或相对路径，保存后模型可按需读取。",
+    placeholder: "如 recipes.md、notes/menu.csv",
+    mono: true,
+    okText: "新建",
+  });
+  const path = (raw || "").trim();
   if (!path) return;
   state.skillFile = { name: state.skill.name, path, text: "" };
   renderSystemTab();
@@ -168,9 +184,14 @@ function saveSkillFile(btn) {
     () => { state.skillFile = null; }));
 }
 
-function deleteSkillFile(btn) {
+async function deleteSkillFile(btn) {
   const { path } = btn.dataset;
-  if (!confirm(`删除 ${path}？`)) return;
+  if (!(await uiConfirm({
+    title: `删除文件「${path}」？`,
+    body: "该附带文件将从技能目录中删除。",
+    okText: "删除",
+    danger: true,
+  }))) return;
   return busy(btn, "删除文件失败", () => skillAction({ action: "delete_file", name: state.skill.name, path }, `已删除 ${path}`,
     () => { if (state.skillFile?.path === path) state.skillFile = null; }));
 }
@@ -178,8 +199,19 @@ function deleteSkillFile(btn) {
 async function uploadSkillFiles(input) {
   const { name } = state.skill;
   const have = new Set(state.skill.files.map(f => f.path));
-  const picked = [...input.files].filter(f => !have.has(f.name) || confirm(`${f.name} 已经有了，替换它吗？`));
+  const files = [...input.files];
   input.value = "";
+  const picked = [];
+  for (const f of files) {
+    if (!have.has(f.name) || await uiConfirm({
+      title: `替换已有文件「${f.name}」？`,
+      body: "同名文件已存在，继续上传将覆盖原有内容。",
+      okText: "替换",
+      danger: true,
+    })) {
+      picked.push(f);
+    }
+  }
   const write = async f => ({ action: "write_file", name, path: f.name, text: await f.text() });
   try {
     for (const f of picked.slice(0, -1)) await api("/api/agent/skill", await write(f));
@@ -188,7 +220,7 @@ async function uploadSkillFiles(input) {
 }
 
 async function goChatPlugin(chat, pid) {
-  if (!confirmLeaveDirty()) return;
+  if (!(await confirmLeaveDirty())) return;
   state.tab = "plugins";
   store("agentTab", "plugins");
   state.plugSel = { chat, id: pid };
@@ -199,9 +231,11 @@ async function goChatPlugin(chat, pid) {
 const NEW_MODES = { blank: "从空白新建", paste: "粘贴 SKILL.md", import: "导入 zip / 文件夹" };
 
 function setSkillNewMode(mode) {
-  if (!confirmLeaveDirty()) return;
-  state.skillNewMode = mode;
-  renderSystemTab();
+  return afterConfirm(confirmLeaveDirty(), () => {
+    state.skillNewMode = mode;
+    renderSystemTab();
+    return true;
+  });
 }
 
 function newSkillPage() {

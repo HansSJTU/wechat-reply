@@ -143,7 +143,7 @@ function syncToast(res, msg = "已保存") {
 
 const configShown = () => state.view === "system" || (state.view === "chat" && ["config", "plugins"].includes(state.tab));
 const typing = () => Boolean(document.activeElement?.closest?.("#body") && document.activeElement.matches("input:not([type=checkbox]), textarea"));
-const canRedraw = () => configShown() && !hasUnsavedFields() && !_pendingWrites && !typing() && !_foldsRunning.size;
+const canRedraw = () => configShown() && !hasUnsavedFields() && !_pendingWrites && !typing() && !_foldsRunning.size && !_dlg.open;
 const redrawConfig = () => {
   _needRedraw = false;
   if (state.view === "system") renderSystemConfig();
@@ -257,16 +257,22 @@ function secretRowsHtml(s, { label = s.label, help = s.help } = {}) {
 
 async function saveSecret(el, remove = false) {
   const row = el.closest(".secret");
+  const key = row.dataset.key;
   const input = row.querySelector("input");
   const value = remove ? "" : input.value.trim();
   if (!remove && !value) return toast("先把要保存的内容粘贴进去");
-  if (remove && !confirm("删除已保存的这一项？")) return;
-  row.querySelectorAll("button, input").forEach(b => b.disabled = true);
+  if (remove && !(await uiConfirm({
+    title: "删除已保存的凭据？",
+    body: "删除后用到这项凭据的功能将暂停工作，之后可随时重新粘贴保存。",
+    okText: "删除",
+    danger: true,
+  }))) return;
+  if (row.isConnected) row.querySelectorAll("button, input").forEach(b => b.disabled = true);
   try {
-    const res = await api("/api/agent/secret", { key: row.dataset.key, value, remove });
+    const res = await api("/api/agent/secret", { key, value, remove });
     if (input) input.value = "";
     const qrSrc = state.config?.sources?.find(s => s.id === _sourceQr.source);
-    if (_sourceQr.open && qrSrc?.auth?.paste?.key === row.dataset.key) stopSourceQr(false, { notify: false });
+    if (_sourceQr.open && qrSrc?.auth?.paste?.key === key) stopSourceQr(false, { notify: false });
     state.config = res.config;
     saved(remove ? "已删除" : "已保存");
     renderSidebar();
