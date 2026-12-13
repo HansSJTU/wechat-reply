@@ -111,7 +111,12 @@ function showMascot(control, action = reduceMotion() ? "still" : "jump") {
     if (run !== mascotPlay) return src.startsWith("blob:") && URL.revokeObjectURL(src);
     if (jumpUrl) URL.revokeObjectURL(jumpUrl);  // the image that showed it is being replaced
     jumpUrl = src.startsWith("blob:") ? src : "";
+    image.getAnimations?.().forEach(animation => animation.cancel());
     image.src = src;
+    // Keep the hug and jump at full size. Ease into the CSS logo scale with the film's final zoom.
+    if (pose === "jump") image.animate?.([{ scale: "1", offset: 0 }], {
+      delay: 3600, duration: 700, easing: "ease-in-out", fill: "backwards"
+    });
   };
   if (pose !== "jump") return show(pose === "logo" ? "/static/wechat-reply.png" : "/static/wechat-robot.webp");
   jumpSrc().then(show, () => run === mascotPlay && showMascot(control, "idle"));

@@ -645,6 +645,7 @@ body.show-keys .set-key { display: inline; }
    Only the transparent padding can overhang the original button. */
 .status-mascot[src^="blob:"] { width: 88.89%; height: 133.33%; }
 .status-mascot[src$="/wechat-reply.png"] { width: 65.76%; height: 98.64%; }
+.status-mascot:is([src^="blob:"], [src$="/wechat-reply.png"]) { scale: .75; }
 .mascot-more {
   position: absolute; right: 3px; top: 3px; width: 42px; height: 42px; border-radius: 50%;
   display: grid; place-items: center; anchor-name: --mascot-more;
@@ -739,6 +740,7 @@ body.show-keys .set-key { display: inline; }
   .overview-intro h2 { font-size: clamp(18px, 7.35cqi, 22px); max-width: 57%; text-wrap: balance; }
   .overview-intro p { max-width: 52%; text-wrap: balance; }
   .mascot-trigger { width: 46%; right: 0; }
+  .status-mascot:is([src^="blob:"], [src$="/wechat-reply.png"]) { scale: .86; }
   .overview-metrics { display: flex; flex-direction: column; padding: 9px 18px; align-items: stretch; gap: 0; }
   .overview-metrics .set-row { flex-direction: row; align-items: center; padding: 7px 0; }
   .overview-metrics .set-row + .set-row { border: 0; }
