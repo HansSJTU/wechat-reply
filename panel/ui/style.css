@@ -638,11 +638,13 @@ body.show-keys .set-key { display: inline; }
   display: grid; grid-template: 100% / 100%; place-items: center; border-radius: 19px;
 }
 .status-mascot {
-  display: block; width: 100%; height: 100%; object-fit: contain; user-select: none;
+  display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; pointer-events: none;
   filter: drop-shadow(0 7px 8px rgba(21, 32, 91, .18));
 }
-/* Match the square logo's footprint in the 3:2 animation, even on a narrow screen. */
-.status-mascot[data-pose="logo"] { width: 57.4%; height: 86.1%; }
+/* The square film starts with the middle 560 × 420 of the 630 × 420 still.
+   Only the transparent padding can overhang the original button. */
+.status-mascot[src^="blob:"] { width: 88.89%; height: 133.33%; }
+.status-mascot[src$="/wechat-reply.png"] { width: 65.76%; height: 98.64%; }
 .mascot-more {
   position: absolute; right: 3px; top: 3px; width: 42px; height: 42px; border-radius: 50%;
   display: grid; place-items: center; anchor-name: --mascot-more;
@@ -674,7 +676,6 @@ body.show-keys .set-key { display: inline; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .mascot-more { transition: opacity .15s; }
-  .mascot-trigger:active img { transform: scale(.98); }
 }
 @supports not selector(:popover-open) {
   .mascot-more, .mascot-menu { display: none; }

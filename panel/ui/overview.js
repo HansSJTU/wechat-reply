@@ -84,8 +84,7 @@ function renderOverview() {
   if (state.view === "system" && state.sysTab === "overview") renderSystemTab();
 }
 
-// A fresh URL restarts the one-shot WebP even if the previous run is still visible. The file (1.4 MB) is
-// downloaded once: each replay is a new object URL for the same Blob, so nothing goes over the network again.
+// Fetch the one-shot WebP on demand. A fresh object URL replays it without another download.
 let mascotPlay = 0, jumpFile = null, jumpUrl = "";
 function jumpSrc() {
   jumpFile ||= fetch("/static/wechat-jump.webp")
