@@ -61,6 +61,10 @@ def root() -> str:
     return os.path.join(paths.DATA, "skills")
 
 
+def examples_root() -> str:
+    return os.path.join(paths.ROOT, "examples", "skills")
+
+
 def check_name(name: str) -> str:
     if len(name) > MAX_NAME or not NAME.fullmatch(name):
         raise ValueError(f"名称只能用小写字母、数字和连字符（如 home-recipes），最多 {MAX_NAME} 个字符：{name!r}")
@@ -371,6 +375,28 @@ def import_zip(data: bytes) -> tuple[Skill, list[str]]:
 
     with zf:  # each file is read only when import_files gets to it
         return import_files({i.filename: (lambda i=i: text(i)) for i in zf.infolist() if not i.is_dir()})
+
+
+def examples() -> list[Skill]:
+    """Usable skills shipped under examples/skills/, in name order."""
+    base = examples_root()
+    if not os.path.isdir(base):
+        return []
+    out = [load(e.path) for e in sorted(os.scandir(base), key=lambda e: e.name)
+           if e.is_dir(follow_symlinks=False) and not e.name.startswith(".")]
+    return [s for s in out if not s.error]
+
+
+def install_example(name: str) -> Skill:
+    """Copy shipped skill `examples/skills/<name>` into `data/skills/<name>`."""
+    check_name(name)
+    sk = load(os.path.join(examples_root(), name))
+    if sk.error:
+        raise ValueError(f"没有自带示例技能 {name!r}")
+    entries = {SKILL_MD: render(sk.name, sk.title, sk.description, sk.body, sk.extra),
+               **{f["path"]: read_text(sk, f["path"]) for f in files(sk)}}
+    installed, _ = import_files(entries)
+    return installed
 
 
 def write_file(name: str, rel: str, text: str) -> Skill:

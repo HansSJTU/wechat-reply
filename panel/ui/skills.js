@@ -238,6 +238,16 @@ function setSkillNewMode(mode) {
   });
 }
 
+function skillExamplesHtml() {
+  const list = state.config?.skill_examples || [];
+  if (!list.length) return "";
+  const rows = list.map(s => infoRow(s.label,
+    skillOf(s.name) ? '<span class="set-val">已添加</span>'
+      : `<button type="button" class="ios-btn tint" data-name="${esc(s.name)}" onclick="installExampleSkill(this)">添加</button>`,
+    s.description)).join("");
+  return secHtml("自带示例", rows, "点「添加」复制到 <code>data/skills/</code>，之后可自由修改，并在会话的「插件」页启用。");
+}
+
 function newSkillPage() {
   const mode = state.skillNewMode || "blank";
   const seg = `<div class="ios-seg" style="margin-bottom:14px">${Object.entries(NEW_MODES).map(([m, l]) =>
@@ -258,7 +268,7 @@ function newSkillPage() {
         <input type="file" hidden webkitdirectory onchange="importSkillDir(this)">`, "含 SKILL.md 的技能文件夹"),
       "SKILL.md 要在最上层，或在唯一的一个文件夹里；名称取 SKILL.md 里的 name。脚本、图片等非文本文件会跳过，不会执行。"),
   }[mode]();
-  return pageHead("新建技能", "一个技能是一个文件夹：SKILL.md（什么时候用 + 做法）加可选的参考文件") + seg
+  return pageHead("新建技能", "一个技能是一个文件夹：SKILL.md（什么时候用 + 做法）加可选的参考文件") + skillExamplesHtml() + seg
     + `<div class="sk-form" data-dirty="0" oninput="this.dataset.dirty='1'">${body}</div>`;
 }
 
@@ -272,6 +282,7 @@ function newSkill(btn, failMsg, body) {
 const createSkill = btn => newSkill(btn, "创建失败",
   { action: "create", name: formVal("nkName").trim(), title: formVal("nkTitle"), description: formVal("nkDesc"), body: formVal("nkBody") });
 const importSkill = (btn, src) => newSkill(btn, "导入失败", { action: "import", ...src });
+const installExampleSkill = btn => newSkill(btn, "添加失败", { action: "install_example", name: btn.dataset.name });
 
 async function importSkillZip(input) {
   const bytes = new Uint8Array(await input.files[0].arrayBuffer());

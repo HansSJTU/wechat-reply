@@ -50,6 +50,8 @@ def mutate_skill(body: dict, root: str = ROOT, db_path: str | None = None) -> di
     elif action == "import":  # a zip (base64), or a folder's / a pasted SKILL.md's files
         sk, out["skipped"] = (skills.import_zip(base64.b64decode(body["zip"])) if body.get("zip")
                               else skills.import_files(body.get("files") or {}))
+    elif action == "install_example":
+        sk = skills.install_example(name)
     elif action == "write_file":
         sk = skills.write_file(name, body.get("path") or "", body.get("text") or "")
     elif action == "delete_file":

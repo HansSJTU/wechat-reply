@@ -48,6 +48,7 @@ def config_view(root: str = ROOT, db_path: str | None = None) -> dict:
     out["shared"] = _merge(copy.deepcopy(shared_defaults), copy.deepcopy(shared_local))
     out["available_plugins"] = plugins_api.list_plugins()
     out["skills"] = [skills.summary(sk) for sk in skills.all_skills().values()]
+    out["skill_examples"] = [skills.summary(sk) for sk in skills.examples()]
     out["skill_limits"] = skills.LIMITS
     out["flat_keys"] = {k: ".".join(v) for k, v in FLAT_KEYS.items()}  # a chat's flat key -> the setting it is
     out["bounds"] = schema.bounds()  # each number's range, as wxbot/core/schema.py checks it

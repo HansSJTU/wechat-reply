@@ -253,7 +253,7 @@ scripts/install.sh                # 机器人后台服务（日志：data/monito
 
 **地图（`features/maps/`，按会话选用）**：回复时可调用 `map_search`（城市内关键词搜索、某地附近按距离排序）与 `map_route`（开车、公交地铁最多 3 个方案含线路站点和车次、步行）。两家地图：**高德**（`features/maps/amap.py`，国内，带评分/人均/电话、打车费与过路费）和 **Google 地图**（`features/maps/google.py`，国外；Google Cloud 项目要绑结算账号并启用 Places API (New) 与 Routes API，默认只取免费额度较多的字段档；国内网络要给机器人开代理）。两家各是一个插件（`features/maps/__init__.py` 的 `MapPlugin`，回复工具类，不用开主动消息），在会话的「插件」页添加（两个都加时模型按地点在不在中国大陆挑一家）；同一页的「常用地点」每行写一个「名字 = 地址」（如 `家（爸妈）= XX市…`、`外婆家 = …`），说「回外婆家」就直接按地址查、不用再问，地址只在这个会话加了地图插件时才交给模型。两家都只请求固定主机，Key 存 `secrets/keys.toml`（`amap_key` / `google_maps_key`）且不进日志；在 `/agent` 系统设定 → 提醒与插件 → 回复工具 填 Key、点「检测 Key」。
 
-**技能（`features/skills.py`，按会话选用）**：写给回复模型的做法和资料，每个技能一个文件夹 `data/skills/<name>/`，格式同 Agent Skills（`SKILL.md` 开头写 `name`、`description`，可选 `title`，下面是正文；旁边放 `.md`/`.txt`/`.csv` 等参考文件）。每个技能自动成为一个插件 `skill-<name>`（`features/skills.py`，回复工具类，不用开主动消息），在会话的「插件」页添加。回复时模型只看到挂着的技能的名字和「什么时候用」，对得上才调用 `use_skill` 打开正文、用 `read_skill_file` 读参考文件；很短、每次都用的技能可设「加载方式 = 总是」直接放进提示词。技能只影响怎么回答，不改变机器人什么时候开口；只读文本，脚本等文件一律不执行。在 `/agent` 系统设定 → 提醒与插件 → 技能 新建、粘贴 SKILL.md 或导入 zip / 文件夹，编辑正文和附带文件；删除时移到 `data/skills/.trash/` 并从各会话摘掉。会话的插件页能「试一句话」，看模型打开了哪个技能、读了什么。`examples/skills/writing-help/` 是一个示例（帮忙写祝福、通知、请假条等），在面板里「导入 zip / 文件夹」选它，或拷到 `data/skills/` 下即可。
+**技能（`features/skills.py`，按会话选用）**：写给回复模型的做法和资料，每个技能一个文件夹 `data/skills/<name>/`，格式同 Agent Skills（`SKILL.md` 开头写 `name`、`description`，可选 `title`，下面是正文；旁边放 `.md`/`.txt`/`.csv` 等参考文件）。每个技能自动成为一个插件 `skill-<name>`（`features/skills.py`，回复工具类，不用开主动消息），在会话的「插件」页添加。回复时模型只看到挂着的技能的名字和「什么时候用」，对得上才调用 `use_skill` 打开正文、用 `read_skill_file` 读参考文件；很短、每次都用的技能可设「加载方式 = 总是」直接放进提示词。技能只影响怎么回答，不改变机器人什么时候开口；只读文本，脚本等文件一律不执行。在 `/agent` 系统设定 → 提醒与插件 → 技能 新建、粘贴 SKILL.md 或导入 zip / 文件夹，编辑正文和附带文件；删除时移到 `data/skills/.trash/` 并从各会话摘掉。会话的插件页能「试一句话」，看模型打开了哪个技能、读了什么。`examples/skills/` 自带两个示例：`svg-drawing`（SVG 画图排版：固定栅格、先算坐标的注释与图表/草图模板，配合 `svg` 插件使用）和 `writing-help`（帮忙写祝福、通知、请假条等），在面板「新建或导入技能」页直接点「添加」，或拷到 `data/skills/` 下即可。
 
 </details>
 
@@ -400,7 +400,7 @@ macOS 官方微信不提供机器人 API，`local` 通道从桌面客户端两�
 | `ai/` | 模型调度层（`responses` / `chat` / `decisions` / `audio` / `gemini`）、密钥读取与用量统计 |
 | `panel/` | `/agent` 免构建原生管理面板（聊天、记忆、提醒、插件、系统设定、表情包、用量），详见 [`panel/README.md`](panel/README.md) |
 | `install.sh` · `scripts/` | 一键安装入口与 `setup.sh`、macOS LaunchAgent 安装脚本（机器人、面板、`agent-wechat`）与原生启动器 |
-| `examples/` | 个人配置模板 `config.local.toml`、密钥模板 `keys.toml` 与示例技能 `skills/writing-help/` |
+| `examples/` | 个人配置模板 `config.local.toml`、密钥模板 `keys.toml` 与示例技能 `skills/svg-drawing/`、`skills/writing-help/` |
 | `tests/` | 离线单元测试，运行 `uv run tests/run.py` |
 | `pyproject.toml` · `uv.lock` | 机器人、面板、测试和脚本共用的依赖清单与锁定版本；在项目目录里 `uv run` 时都用同一个 `.venv`。改了依赖要运行 `uv lock` 并一起提交 `uv.lock` |
 

@@ -137,6 +137,10 @@ class TestSkillFiles(SkillCase):
         sk = skills.load(os.path.join(ROOT, "examples", "skills", "writing-help"))
         self.assertEqual((sk.error, sk.warning, sk.label), ("", "", "帮忙写文字"))
         self.assertEqual([f["path"] for f in skills.files(sk)], ["festivals.md", "occasions.md"])
+        svg_sk = skills.load(os.path.join(ROOT, "examples", "skills", "svg-drawing"))
+        self.assertEqual((svg_sk.error, svg_sk.warning, svg_sk.label), ("", "", "SVG 高清画图排版"))
+        self.assertEqual([f["path"] for f in skills.files(svg_sk)], ["charts.md", "diagrams.md", "sketches.md"])
+        self.assertEqual([s.name for s in skills.examples()], ["svg-drawing", "writing-help"])
 
     def test_remove_goes_to_trash(self):
         for _ in range(2):
@@ -356,6 +360,13 @@ class TestSkillsPanel(SkillCase):
         for body in ({"zip": "!!"}, {}, {"files": {"SKILL.md": "no front matter"}}):
             with self.assertRaises(ValueError):
                 self.call(skills_api.mutate_skill, action="import", **body)
+        r = self.call(skills_api.mutate_skill, action="install_example", name="svg-drawing")
+        self.assertEqual((r["skill"]["name"], [f["path"] for f in r["skill"]["files"]]),
+                         ("svg-drawing", ["charts.md", "diagrams.md", "sketches.md"]))
+        with self.assertRaises(ValueError):  # already installed
+            self.call(skills_api.mutate_skill, action="install_example", name="svg-drawing")
+        with self.assertRaises(ValueError):
+            self.call(skills_api.mutate_skill, action="install_example", name="no-such-example")
 
     def test_try_a_sentence_runs_the_tools_and_sends_nothing(self):
         self.put("home-recipes", {"SKILL.md": MD, "recipes.md": "红烧肉"})
@@ -415,6 +426,7 @@ for (const mode of ["blank", "paste", "import"]) {{
   must(page.includes("新建技能") && !/undefined|NaN/.test(page), "new skill page " + mode);
 }}
 must(page.includes("webkitdirectory") && page.includes('accept=".zip"'), "zip and folder import");
+must(page.includes("自带示例") && page.includes('data-name="svg-drawing"') && page.includes("installExampleSkill(this)"), "shipped examples installer");
 state.sub = null;
 pro = viewSystemProactive(state.config);
 must(state.skill === null, "back on the list the skill is read again next time");
@@ -564,6 +576,42 @@ class TestSkillsInReplies(SkillCase):
         self.assertNotIn("use_skill", tools_off)
         self.assertNotIn("家常菜谱", extra_off)
         self.assertIsNone(rounds_off)
+
+    def test_svg_skill_and_send_svg_offered_together(self):
+        skills.install_example("svg-drawing")
+        td, st = temp_store(self)
+        cfg = {"reply": {"debounce_seconds": 0.05, "history_hours": 12, "max_age_seconds": 600, "max_per_minute": 6,
+                         "stop_file": os.path.join(td, "STOP")},
+               "group": {"auto": False}, "summary": {"auto": False}, "llm": {"system_prompt": "sys"},
+               "stt": {"provider": "openai"}, "svg": {"enabled": True}}
+        sent, seen = [], {}
+        sender = fake_transport(
+            send_text=lambda to, text: (sent.append((to, text)) or {"client_msg_id": 1, "task_id": 1, "detail": "ok"}),
+            send_image=lambda to, data, **kw: (sent.append((to, len(data))) or {"client_msg_id": 2, "detail": "ok"}),
+        )
+        pipe = Pipeline(cfg, st, sender, profiles={CHAT: {"plugins": {"svg": True, "skill-svg-drawing": True}}})
+
+        def fake_reply(lcfg, history, **kw):
+            seen["tools"] = [t["name"] for t in kw.get("tools") or ()]
+            seen["rounds"] = kw.get("max_tool_rounds")
+            seen["extra"] = kw.get("extra") or ""
+            opened = kw["tool_handlers"]["use_skill"](name="svg-drawing")
+            self.assertIn("charts.md", opened["files"])
+            chart_guide = kw["tool_handlers"]["read_skill_file"](name="svg-drawing", path="charts.md", offset=None)
+            self.assertIn("63.66", chart_guide["content"])
+            return "画好了"
+
+        now = int(time.time())
+        with patch("wxbot.app.pipeline.prompts.reply", side_effect=fake_reply):
+            pipe.on_message({"chat": CHAT, "local_id": 1, "time": now, "type": "text", "text": "画张占比图",
+                             "is_group": False, "sender": CHAT, "sender_name": "甲", "reply": "always", "is_self": False})
+            end = time.time() + 5
+            while not sent and time.time() < end:
+                time.sleep(0.03)
+        self.assertEqual(seen["rounds"], skills.TOOL_ROUNDS)  # open + read + draw + one retry
+        for tool_name in ("use_skill", "read_skill_file", "send_svg"):
+            self.assertIn(tool_name, seen["tools"])
+        self.assertIn("send_svg 时必用", seen["extra"])  # the skill's own description is what points at it
 
 
 if __name__ == "__main__":

@@ -44,3 +44,4 @@ names = []                  # what people call the bot besides its WeChat nickna
 # amap = true                             # 高德地图 in replies (China; needs amap_key, not proactive)
 # google_maps = true                      # Google 地图 in replies (abroad; needs google_maps_key, not proactive)
 # svg = true                              # SVG 画图: drawings sent as images (agent-wechat only, not proactive)
+# skill-svg-drawing = true                # SVG 高清画图排版技能 (add svg-drawing in /agent 技能 first)
