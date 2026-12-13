@@ -1596,7 +1596,10 @@ document.removeEventListener = () => {};
   const readyOv = overviewHtml();
   const quickIdx = readyOv.indexOf("常用入口"), logoutIdx = readyOv.indexOf('center-act danger" role="button" tabindex="0" onclick="logoutWx(this)">退出登录</div>');
   must(quickIdx > 0 && logoutIdx > quickIdx, "overview missing bottom iOS red 退出登录 card");
-  must(wxStorageAuthCardHtml(state.config).includes('center-act danger" role="button" tabindex="0" onclick="logoutWx(this)">退出登录</div>'), "storage missing red 退出登录 row");
+  const storageSecs = wxStorageAuthCardHtml(state.config).split("<section").slice(1);
+  must(storageSecs.length === 2 && storageSecs[0].includes("助手微信号") && !storageSecs[0].includes("logoutWx")
+    && storageSecs[1].includes('center-act danger" role="button" tabindex="0" onclick="logoutWx(this)">退出登录</div>')
+    && !storageSecs[1].includes("ios-sec-hd"), "storage missing standalone red 退出登录 card");
   let duringLogout = 0;
   api = async url => {
     if (url === "/api/agent/wechat/logout") {

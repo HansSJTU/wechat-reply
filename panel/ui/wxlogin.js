@@ -528,16 +528,17 @@ function wxStorageAuthCardHtml(c) {
   }
   const btn = wx?.state === "wrong_account" ? ""  // scanning again cannot change the user; the detail above says how
     : `<button type="button" class="ios-btn${signedIn ? "" : " pri"}" onclick="openWxLogin(${signedIn ? "{ forceQr: true }" : ""})">${signedIn ? "重新扫码" : "扫码登录"}</button>`;
-  const logoutRow = signedIn
-    ? `<div class="set-row center-act danger" role="button" tabindex="0" onclick="logoutWx(this)">退出登录</div>`
+  // its own card under the account, like iOS Settings' 退出登录
+  const logoutCard = signedIn
+    ? secHtml("", `<div class="set-row center-act danger" role="button" tabindex="0" onclick="logoutWx(this)">退出登录</div>`)
     : "";
   const help = wx?.detail && !signedIn
     ? wx.detail
     : "请使用独立的备用微信号（勿用日常主力大号）在面板内扫码接入";
   return secHtml("助手微信号",
     infoRow("登录状态", `<span class="dot ${dot}"></span><span class="set-val ${cls}">${esc(txt)}</span>`, help)
-    + (btn && infoRow("账号操作", btn))
-    + logoutRow);
+    + (btn && infoRow("账号操作", btn)))
+    + logoutCard;
 }
 
 let _wxLoggingOut = false;  // also once the button that started it is redrawn
