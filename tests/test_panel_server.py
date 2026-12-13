@@ -417,6 +417,20 @@ recomputeChatSearch(group, "poll");
 syncChatSearchUI();
 must(writes === 2 && list.scrollTop === 40, "a new match redraws the list but keeps the reader's place");
 
+// ↑ / ↓ follow what the reader sees: the open list is newest first, the log oldest first
+const key = k => onChatSearchKey({ key: k, preventDefault() {}, stopPropagation() {} });
+cv.search.idx = 0; cv.search.listOpen = true;
+key("ArrowUp");
+must(cv.search.idx === 1, "↑ in the open list goes to the newer match above");
+key("ArrowDown");
+must(cv.search.idx === 0, "↓ in the open list goes to the older match below");
+cv.search.listOpen = false;
+key("ArrowDown");
+must(cv.search.idx === 1, "↓ in the log goes to the newer match below");
+key("ArrowUp");
+must(cv.search.idx === 0, "↑ in the log goes to the older match above");
+must(chatSearchPopHtml(cv.search).includes('onclick="stepChatSearch(1)" title="上一条'), "the list's ∧ button goes up the list");
+
 // On another tab, a copy older than CHAT_SEARCH_STALE_MS is refetched once and re-searched
 let fetches = 0;
 const fresh = { ...group, items: [...group.items, {kind: "msg", type: "text", time: 800, sender: "王五", text: "开会地点在三楼"}] };

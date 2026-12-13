@@ -616,8 +616,8 @@ function chatSearchPopHtml(s) {
     </button>`;
   }
   const more = start > 0 ? `<div class="cv-sp-ft">仅列出最近 ${CHAT_SEARCH_POP_CAP} 条，可用 ↑ / ↓ 浏览全部 ${total} 条</div>` : "";
-  const navBtns = total > 1 ? `<button type="button" class="cv-s-nav" onmousedown="event.preventDefault()" onclick="stepChatSearch(-1)" title="上一条更早消息（Enter / ↑）" aria-label="上一条">${UP_CHEV_SVG}</button>
-    <button type="button" class="cv-s-nav" onmousedown="event.preventDefault()" onclick="stepChatSearch(1)" title="下一条更新消息（Shift+Enter / ↓）" aria-label="下一条">${DOWN_CHEV_SVG}</button>` : "";
+  const navBtns = total > 1 ? `<button type="button" class="cv-s-nav" onmousedown="event.preventDefault()" onclick="stepChatSearch(1)" title="上一条：更新的消息（↑ / Shift+Enter）" aria-label="上一条">${UP_CHEV_SVG}</button>
+    <button type="button" class="cv-s-nav" onmousedown="event.preventDefault()" onclick="stepChatSearch(-1)" title="下一条：更早的消息（↓ / Enter）" aria-label="下一条">${DOWN_CHEV_SVG}</button>` : "";
   return `<div class="cv-sp-hd">
       <span>匹配记录 · 共 ${total} 条</span>
       <span class="cv-sp-acts">
@@ -871,12 +871,15 @@ function onChatSearchKey(e) {
     }
     return;
   }
+  // ↑ / ↓ move the way the reader sees: up the open list (newest first) is to newer matches,
+  // up the log (oldest first) is to older ones
+  const up = cv.search.listOpen && cv.search.raw.trim() ? 1 : -1;
   if (e.key === "ArrowUp" && cv.search.hits.length) {
     e.preventDefault();
-    stepChatSearch(-1);
+    stepChatSearch(up);
   } else if (e.key === "ArrowDown" && cv.search.hits.length) {
     e.preventDefault();
-    stepChatSearch(1);
+    stepChatSearch(-up);
   }
 }
 
