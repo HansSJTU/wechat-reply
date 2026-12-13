@@ -22,7 +22,26 @@ $("#body").addEventListener("focusout", flushDeferredRedraw);
 // long text boxes are as tall as their text, whenever a page is drawn or the window resized
 new MutationObserver(() => requestAnimationFrame(() => autosizeTextareas())).observe(document.body, { childList: true, subtree: true });
 window.addEventListener("resize", () => autosizeTextareas());
-document.addEventListener("keydown", onConfigKeydown);
+document.addEventListener("keydown", e => {
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f"
+      && state.view === "chat"
+      && !$("#chatPicker:not([hidden])") && !$("#wxLogin:not([hidden])")) {
+    const box = $("#cvSearch"), input = $("#cvSearchIn");
+    if (box && box.offsetParent !== null && document.activeElement !== input) {
+      e.preventDefault();
+      openChatSearch();
+      return;
+    }
+  }
+  onConfigKeydown(e);
+});
+document.addEventListener("compositionend", onChatSearchCompositionEnd);
+document.addEventListener("mousedown", e => {
+  if (!e.target.closest?.("#cvSearch")) {
+    if (cv.search.listOpen) closeChatSearchList();
+    if (cv.search.open && !cv.search.raw.trim()) closeChatSearch();
+  }
+});
 loadChats(false);
 // as the old /chats page: new messages, 开启/关闭 and transcripts show up within 10 s
 setInterval(async () => {

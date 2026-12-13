@@ -236,6 +236,238 @@ must(direct.includes("仅记录消息") && direct.includes("私聊指令") && !d
 must(!direct.includes("发言判断") && !direct.includes("切换时间"), "no group or switch legend");
 """)
 
+    def test_chat_search_highlighting_is_html_and_url_safe(self):
+        run_ui_js(self, r"""
+const terms = chatSearchTerms("  C++   <Script>  example  ");
+must(terms[0] === "<script>" && terms.includes("c++"), "normalized terms longest first");
+must(hlEsc("A & B <tp>", ["amp", "lt"]) === "A &amp; B &lt;tp&gt;", "never matches escaped entity text");
+must(hlEsc("用 C++ 写 <script>alert(1)</script>", terms)
+  === '用 <mark class="cv-hl">C++</mark> 写 <mark class="cv-hl">&lt;script&gt;</mark>alert(1)&lt;/script&gt;',
+  "escapes raw HTML inside and outside <mark>");
+const linked = hlLinkify("看 https://example.com/a?x=1&y=2, 好用", ["example", "好用"]);
+must(linked.includes('href="https://example.com/a?x=1&amp;y=2"'), "href has no <mark> tags");
+must(linked.includes('https://<mark class="cv-hl">example</mark>.com/a?x=1&amp;y=2</a>, <mark class="cv-hl">好用</mark>'),
+  "visible URL text and prose are highlighted");
+""")
+
+    def test_chat_search_matches_all_types_steps_and_preserves_header_input(self):
+        run_ui_js(self, r"""
+const chat = {
+  chat: "g1@chatroom", name: "家庭群", is_group: true, bot_name: "小助", on: true, periods: [],
+  items: [
+    {kind: "msg", type: "text", time: 100, sender: "张三", text: "早安"},
+    {kind: "msg", type: "text", time: 200, sender: "张三", text: "今晚去吃火锅吗"},
+    {kind: "msg", type: "voice", time: 300, sender: "妈妈", key: "v1.wav", seconds: 4, mandarin: "周五上午去医院复查"},
+    {kind: "msg", type: "app", time: 400, sender: "爸爸", link: {url: "https://mp.weixin.qq.com/s/1", title: "杭州秋季旅游指南", description: "西湖攻略", source: "文旅"}},
+    {kind: "msg", type: "app", time: 500, sender: "李四", text: "[文件] 年度合同.pdf（12 页，340 KB）", briefs: ["交付截止日为 12 月 31 日"]},
+    {kind: "msg", type: "emoji", time: 600, sender: "张三", emoji_img: "e1.gif", emoji_desc: "开心吃火锅"},
+    {kind: "switch", time: 650, on: true, by: "张三"},
+    {kind: "msg", type: "text", time: 700, sender: "小助（机器人）", bot: true, pending: true, text: "火锅"},
+    {kind: "msg", type: "text", time: 800, sender: "小助（机器人）", bot: true, text: "医院复查记得带医保卡"},
+  ],
+};
+state.view = "chat";
+state.tab = "chat";
+state.sel = chat.chat;
+cv.data = chat;
+
+// Starts collapsed as a magnifying-glass circle, expands on click, and collapses when empty
+resetChatSearch(chat.chat);
+const collapsedHtml = chatSearchHtml();
+must(!collapsedHtml.includes('cv-search open') && collapsedHtml.includes('aria-expanded="false"')
+  && collapsedHtml.includes('tabindex="-1"'), "collapsed magnifying glass circle by default");
+openChatSearch();
+must(cv.search.open && chatSearchHtml().includes('cv-search open'), "expands on click");
+closeChatSearch();
+must(!cv.search.open && !chatSearchHtml().includes('cv-search open'), "collapses back to circle when empty");
+
+// Pinyin still being composed is not searched; the committed character is, as soon as composition ends
+onChatSearchInput({ type: "input", isComposing: true, target: { value: "guo" } });
+must(cv.search.raw === "guo" && !cv.search.terms.length && !cv.search.listOpen, "composing pinyin is not a query");
+onChatSearchCompositionEnd({ target: { id: "cvSearchIn", value: "锅" } });
+must(cv.search.open && cv.search.listOpen && cv.search.hits.length === 2, "committed character matches and shows list");
+must(!chatSearchHtml().includes("oncompositionend="), "no invalid inline oncompositionend attribute");
+
+// Multi-term sender + content match, skipping non-matching messages by same sender, switches, and pending replies
+setChatSearch("张三 火锅");
+must(cv.search.hits.length === 2 && cv.search.hits[0].itemIdx === 1 && cv.search.hits[1].itemIdx === 5, "sender + keyword hits");
+must(cv.search.idx === 1 && activeChatHitItemIdx() === 5, "starts at newest match");
+
+// Stepping wraps cleanly and background polls keep the selected match when new messages arrive
+stepChatSearch(-1);
+must(cv.search.idx === 0 && activeChatHitItemIdx() === 1, "step up to older match");
+chat.items.push({kind: "msg", type: "text", time: 900, sender: "张三", text: "海底捞火锅订好了"});
+recomputeChatSearch(chat, "poll");
+must(cv.search.hits.length === 3 && cv.search.idx === 0 && activeChatHitItemIdx() === 1, "poll preserves active match");
+stepChatSearch(-1);
+must(cv.search.idx === 2 && activeChatHitItemIdx() === 9, "wraps around to newest match");
+
+// Voice STT, link cards, document briefs, and bot replies all match
+setChatSearch("医院");
+must(cv.search.hits.map(h => h.itemIdx).join() === "2,8", "voice transcript and bot reply");
+setChatSearch("西湖");
+must(cv.search.hits.map(h => h.itemIdx).join() === "3", "link description");
+setChatSearch("合同 交付");
+must(cv.search.hits.map(h => h.itemIdx).join() === "4", "file title + brief");
+
+// Only matched rows get <mark>, and stepping updates .search-cur without re-rendering rows
+setChatSearch("医院");
+const rowsByIdx = new Map();
+const log = {
+  children: [],
+  set innerHTML(html) { this.html = html; },
+  insertAdjacentHTML(where, html) { this.html = (this.html || "") + html; },
+  querySelectorAll(sel) { return sel === ".m.search-cur" ? [...rowsByIdx.values()].filter(r => r.cur) : []; },
+  querySelector(sel) { const m = sel.match(/data-item="(\d+)"/); return m ? rowsByIdx.get(+m[1]) : null; },
+};
+for (const idx of [2, 8]) rowsByIdx.set(idx, { cur: false, classList: { add() { this.o.cur = true; }, remove() { this.o.cur = false; } } });
+rowsByIdx.forEach(v => v.classList.o = v);
+document.querySelector = sel => sel === "#log" ? log : null;
+updateChatRows(log, chat);
+must((log.html.match(/<mark class="cv-hl">/g) || []).length === 2, "only matched messages have <mark>");
+must(!rowsByIdx.get(2).cur && rowsByIdx.get(8).cur, "newest match marked .search-cur");
+stepChatSearch(-1);
+must(rowsByIdx.get(2).cur && !rowsByIdx.get(8).cur, "O(1) .search-cur move");
+
+// Header redraw for the same chat redraws around the mounted #cvSearch without moving it (moving would blur it)
+const swapped = [];
+const part = name => ({ name, replaceWith(el) { swapped.push([name, el]); } });
+const hrow = part("hrow"), tabsEl = part("tabs");
+const row = { dataset: { tab: "facts" }, classList: { contains: c => c === "tabs-row" }, querySelector: sel => sel === ".tabs" ? tabsEl : null };
+const liveSearch = { dataset: { chat: chat.chat }, parentElement: row, classList: { toggle() {} }, querySelector: () => null };
+let hdrHtml = null;
+const hdr = { set innerHTML(h) { hdrHtml = h; }, contains: el => el === row, querySelector: sel => sel === ".hrow" ? hrow : null };
+global.document.createElement = tag => {
+  must(tag === "template", tag);
+  const t = { content: { querySelector: sel => ({ fresh: sel }) } };
+  Object.defineProperty(t, "innerHTML", { set(h) { t.html = h; } });
+  return t;
+};
+document.querySelector = sel => sel === "#hdr" ? hdr : sel === "#log" ? log : sel === "#cvSearch" ? liveSearch : null;
+renderHeader();
+must(hdrHtml === null, "header is not rewritten wholesale while the search box is mounted");
+must(swapped.map(([n, el]) => n + ":" + el.fresh).join() === "hrow:.hrow,tabs:.tabs" && row.dataset.tab === "chat",
+  "title row and tabs are swapped around the live search box");
+liveSearch.dataset.chat = "other";
+renderHeader();
+must(hdrHtml && hdrHtml.includes('class="tabs-row"'), "another chat's box is redrawn with the header");
+""")
+
+    def test_chat_search_review_fixes(self):
+        run_ui_js(self, r"""
+const group = {
+  chat: "g2@chatroom", name: "同事群", is_group: true, bot_name: "小助", on: true, periods: [],
+  items: [
+    {kind: "msg", type: "text", time: 100, sender: "王五", text: "明天开会"},
+    {kind: "msg", type: "text", time: 200, sender: "王五", text: "收到"},
+    {kind: "msg", type: "text", time: 300, self: true, sender: "me", text: "好的"},
+    {kind: "msg", type: "text", time: 400, bot: true, text: "已记下"},
+    {kind: "msg", type: "app", time: 500, sender: "赵六", link: {url: "https://mp.weixin.qq.com/s/9", title: "季度报告"}},
+    {kind: "msg", type: "image", time: 600, sender: "赵六", image: "p.jpg", text: "隐藏的替代文字"},
+  ],
+};
+state.view = "chat"; state.tab = "chat"; state.sel = group.chat; cv.data = group;
+const hits = q => { setChatSearch(q); return cv.search.hits.map(h => h.itemIdx).join(); };
+
+// A name alone lists nothing; a name narrows a term found in the message
+must(hits("王五") === "", "sender name alone is not a match");
+must(hits("王五 开会") === "0", "name + content term still matches");
+must(hits("我") === "" && hits("机器人") === "" && hits("小助") === "", "self / bot labels alone are not matches");
+must(hits("weixin") === "" && hits("替代文字") === "", "hidden URL and image alt text are not searched");
+must(hits("报告") === "4", "visible link title still matches");
+const direct = { chat: "u9", name: "妈妈", is_group: false, on: true, periods: [],
+  items: [{kind: "msg", type: "text", time: 1, sender: "wxid_m", text: "吃饭了吗"}] };
+state.sel = direct.chat; cv.data = direct;
+must(hits("妈") === "" && hits("妈 吃饭") === "", "a private chat's contact name is never matched");
+must(hits("吃饭") === "0", "private chat content matches");
+
+// The row key carries its item index, so a shifted row is redrawn with the right data-item
+state.sel = group.chat; cv.data = group;
+setChatSearch("");
+const log = { children: [], set innerHTML(h) { this.html = h; }, insertAdjacentHTML(w, h) { this.html += h; },
+  querySelectorAll: () => [], querySelector: () => null };
+updateChatRows(log, group);
+must(log.html.includes('data-item="5"'), "rows carry their item index");
+log.html = "";
+updateChatRows(log, { ...group, items: group.items.slice(1) });  // the oldest message left the window
+must(log.html.includes('data-item="4"') && log.html.includes("隐藏的替代文字") && !log.html.includes('data-item="5"'),
+  "shifted rows are redrawn with their new indices");
+
+// An active search with no matches leaves the log following the newest message
+setChatSearch("不存在的词");
+must(!cvOnMatch() && cv.search.terms.length, "no-hit search is active but not on a match");
+setChatSearch("开会");
+must(cvOnMatch(), "a search with a match holds the log");
+
+// A poll that changes nothing leaves the open list (and the reader's place in it) alone
+const list = { scrollTop: 0, clientHeight: 100, offsetTop: 0 };
+let writes = 0;
+const pop = { hidden: true, set innerHTML(h) { writes++; list.scrollTop = 0; }, querySelector: sel => sel === ".cv-sp-list" ? list : null };
+const box = { classList: { toggle() {} }, querySelector: () => null };
+document.querySelector = sel => ({ "#cvSearch": box, "#cvSearchPop": pop })[sel] || null;
+cv.search.listOpen = true;
+syncChatSearchUI();
+must(writes === 1 && !pop.hidden, "list drawn once");
+list.scrollTop = 40;
+recomputeChatSearch(group, "poll");
+syncChatSearchUI();
+must(writes === 1 && list.scrollTop === 40, "unchanged poll keeps the list and its scroll");
+group.items.push({kind: "msg", type: "text", time: 700, sender: "赵六", text: "开会改到下午"});
+recomputeChatSearch(group, "poll");
+syncChatSearchUI();
+must(writes === 2 && list.scrollTop === 40, "a new match redraws the list but keeps the reader's place");
+
+// On another tab, a copy older than CHAT_SEARCH_STALE_MS is refetched once and re-searched
+let fetches = 0;
+const fresh = { ...group, items: [...group.items, {kind: "msg", type: "text", time: 800, sender: "王五", text: "开会地点在三楼"}] };
+global.fetch = async () => { fetches++; return { ok: true, json: async () => fresh }; };
+state.tab = "facts";
+cv.dataAt = performance.now();
+refreshStaleChatSearchData(group.chat);
+must(fetches === 0, "a fresh copy is not refetched");
+cv.dataAt = performance.now() - CHAT_SEARCH_STALE_MS - 1;
+refreshStaleChatSearchData(group.chat);
+refreshStaleChatSearchData(group.chat);
+(async () => {
+  await new Promise(r => setTimeout(r, 0));
+  await new Promise(r => setTimeout(r, 0));
+  must(fetches === 1 && cv.data === fresh && cv.search.hits.length === 3, "stale copy refetched once and searched again");
+})().catch(e => { console.error(e); process.exit(1); });
+""")
+
+    def test_chat_search_from_other_tab_opens_popover_and_jumps_to_chat(self):
+        run_ui_js(self, r"""
+const longText = "🌸".repeat(40) + "关键结论：周六下午三点开会" + "🌸".repeat(40);
+const chat = {
+  chat: "u1", name: "Jalin", is_group: false, on: true, periods: [],
+  items: [
+    {kind: "msg", type: "text", time: 100, sender: "wxid_u1", text: longText},
+    {kind: "msg", type: "voice", time: 200, sender: "wxid_u1", key: "a.wav", mandarin: "周六记得带电脑"},
+  ],
+};
+let fetches = 0;
+global.fetch = async url => {
+  fetches++;
+  must(url === "/api/chat?c=u1", url);
+  return { ok: true, json: async () => chat };
+};
+state.view = "chat";
+state.tab = "facts";
+state.sel = "u1";
+cv.data = null;
+(async () => {
+  await setChatSearch("周六");
+  must(fetches === 1 && cv.search.listOpen && cv.search.hits.length === 2, "loads chat history once and opens popover");
+  const pop = chatSearchPopHtml(cv.search);
+  must(pop.includes("匹配记录 · 共 2 条") && pop.includes("语音"), "popover lists count and voice badge");
+  must(pop.indexOf("带电脑") < pop.indexOf("下午三点"), "newest match listed first in popover");
+  must(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(pop), "no split surrogate pairs in snippet");
+  setTab = async t => { state.tab = t; };
+  await jumpToChatMatch(0);
+  must(state.tab === "chat" && !cv.search.listOpen && cv.search.idx === 0, "switches to 聊天 tab and selects clicked match");
+})().catch(e => { console.error(e); process.exit(1); });
+""")
+
     def test_phone_back_moves_one_level_at_a_time(self):
         run_ui_js(self, """
 const app = {dataset: {layer: "page"}}, menu = {scrollTop: 83};

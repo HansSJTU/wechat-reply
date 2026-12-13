@@ -4,7 +4,11 @@ async function selectChat(chat, layer = "menu") {
   if (switched && !confirmLeaveDirty()) return;
   if (switched || $(".app")?.dataset?.layer === "inbox") showPhoneLayer(layer);
   state.view = "chat";
-  if (switched) resetNav();
+  if (switched) {
+    resetNav();
+    resetChatSearch(chat);
+    if (cv.data?.chat !== chat) cv.data = null;
+  }
   state.sel = state.shown = chat;
   state.searchRes = null;
   store("chatsSel", chat);
@@ -76,7 +80,7 @@ function renderHeader() {
   const name = esc(d?.name || e.name || state.sel);
   const symbols = { chat: ["chat", "#23C856"], facts: ["memory", "#5856D6"], episodes: ["book", "#FF891B"],
     reminders: ["proactive", "#FF3559"], plugins: ["plug", "#8354EC"], logs: ["article", "#087DFF"], config: ["gear", "#80828D"] };
-  $("#hdr").innerHTML = `
+  const html = `
     <div class="hrow">
       ${PHONE_BACK}
       <span class="title truncate">${name}</span>
@@ -87,10 +91,27 @@ function renderHeader() {
         title="查看回复规则与运行记录" hidden><span class="dot"></span><span class="cv-label"></span>${CHEV_SVG}</button>` : ""}
       ${["config", "plugins"].includes(state.tab) ? `<span class="hdr-tools">${headerStatusHtml(state.config)}</span>` : ""}
     </div>
-    <div class="tabs">${tabs.map(([id, label]) =>
-      `<button class="${state.tab === id ? 'on' : ''}" onclick="setTab('${id}')">
-        <span class="phone-symbol" style="--tint:${symbols[id][1]}" aria-hidden="true">${UI_ICONS[symbols[id][0]]}</span>${label}${CHEV_SVG}
-      </button>`).join("")}</div>`;
+    <div class="tabs-row" data-tab="${esc(state.tab)}">
+      <div class="tabs">${tabs.map(([id, label]) =>
+        `<button class="${state.tab === id ? 'on' : ''}" onclick="setTab('${id}')">
+          <span class="phone-symbol" style="--tint:${symbols[id][1]}" aria-hidden="true">${UI_ICONS[symbols[id][0]]}</span>${label}${CHEV_SVG}
+        </button>`).join("")}</div>
+      ${chatSearchHtml()}
+    </div>`;
+  // The same chat's search box stays where it is and the rest is redrawn around it: an input taken out of
+  // the page, even for a moment, loses its focus, caret and an IME's unfinished pinyin.
+  const hdr = $("#hdr"), keep = $("#cvSearch");
+  const row = keep?.dataset?.chat === state.sel ? keep.parentElement : null;
+  if (row?.classList?.contains("tabs-row") && hdr.contains?.(row)) {
+    const t = document.createElement("template");
+    t.innerHTML = html;
+    hdr.querySelector(".hrow").replaceWith(t.content.querySelector(".hrow"));
+    row.querySelector(".tabs").replaceWith(t.content.querySelector(".tabs"));
+    row.dataset.tab = state.tab;
+    syncChatSearchUI();
+  } else {
+    hdr.innerHTML = html;
+  }
   if (state.tab === "chat") syncChatStatus();
   showSelectedNav(".tabs .on");
 }
