@@ -1,5 +1,10 @@
 <div align="center">
 
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="panel/ui/wechat-reply.png">
+  <img src="docs/assets/wechat-reply.gif" width="168" height="168" alt="小机器人摇了摇微信图标，钻进右下角的对话气泡，变成 wechat-reply 标志">
+</picture>
+
 # wechat-reply
 
 **跑在你自己电脑上的微信 AI 助手 —— 听懂语音、看懂图文与视频、记住每段对话，只在恰当时机自然开口**
