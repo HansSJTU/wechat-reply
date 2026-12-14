@@ -3,12 +3,15 @@
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="panel/ui/wechat-reply.png">
   <source type="image/webp" srcset="panel/ui/wechat-jump.webp">
-  <img src="docs/assets/wechat-reply.gif" width="168" height="168" alt="小机器人摇了摇微信图标，从上沿跳进右下角的气泡，变成 wechat-reply 标志">
+  <img src="docs/assets/wechat-reply.gif" width="128" height="128" alt="小机器人摇了摇微信图标，从上沿跳进右下角的气泡，变成 wechat-reply 标志">
 </picture>
 
 # wechat-reply
 
-**跑在你自己电脑上的微信 AI 助手 —— 听懂语音、看懂图文与视频、记住每段对话，只在恰当时机自然开口**
+**以会话为中心的微信 AI 助手**
+
+跑在你自己的 Mac 上，听得懂语音、看得懂图文与视频，只在恰当时机开口。<br/>
+点开一个群，就能顺着聊天看懂它为什么接话、为什么沉默，也能随时改掉它记错的事。
 
 [![Release](https://img.shields.io/github/v/release/HansSJTU/wechat-reply?style=flat-square)](https://github.com/HansSJTU/wechat-reply/releases)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-1E293B?style=flat-square)](https://www.python.org/)
@@ -16,7 +19,7 @@
 [![Providers](https://img.shields.io/badge/模型厂商-14_国内外主流-059669?style=flat-square)](#模型推荐)
 [![License](https://img.shields.io/badge/License-GPL--3.0--or--later-2563EB?style=flat-square)](LICENSE)
 
-[核心功能](#核心功能) · [模型推荐](#模型推荐) · [快速开始](#快速开始) · [系统架构](#系统架构) · [进阶参考](#进阶参考) · [仓库结构](#仓库结构)
+[设计理念](#设计理念) · [快速开始](#快速开始) · [核心功能](#核心功能) · [模型推荐](#模型推荐) · [系统架构](#系统架构) · [进阶参考](#进阶参考) · [仓库结构](#仓库结构)
 
 </div>
 
@@ -31,23 +34,165 @@ https://github.com/user-attachments/assets/00425c0c-0069-4ba0-b0e5-473a80d71c48
 
 ---
 
+## 设计理念
+
+大多数 Agent 后台围绕模型、插件、日志等系统模块组织界面。那种设计是给工程师看的，不是给普通用户用的。
+
+我们的 `/agent` 管理面板像日常聊天和系统设置一样工作。**看懂助手的判断，应该像翻聊天记录一样自然。调整它的行为，应该像改手机设置一样顺手。**
+
+### 以会话为中心
+
+像在微信里一样，先选一个人或一个群。点开家庭群，这个群的聊天、记忆、提醒、插件和设置都在一起。共用的模型和密钥只需在「系统设定」里配一次。
+
+比如，给家庭群添加高德地图插件，在「常用地点」里填好「外婆家」的地址，家人就能直接问「从南站到外婆家要多久」。换到徒步群，同一个助手可以有另一份地点表。
+
+**助手能做什么、什么时候开口，由你分开决定。** 即使关掉家庭群的「主动发言」，家人依然可以在语音里点名问路。
+
+### 顺着聊天记录看懂助手的判断
+
+<picture>
+  <source media="(max-width: 560px) and (prefers-color-scheme: dark)" srcset="docs/assets/panel-chat-mobile-dark.jpg">
+  <source media="(max-width: 560px)" srcset="docs/assets/panel-chat-mobile.jpg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/panel-chat-dark.jpg">
+  <img src="docs/assets/panel-chat.jpg" width="100%" alt="家庭群管理面板。妈妈问大家几点到，助手判断自己答不准，没有接话。小雨在语音里点名问路，助手调用高德地图后回复。">
+</picture>
+
+<sub><code>/agent</code> 管理面板截图，使用虚构数据。转写、发言判断和工具调用显示在面板里，群里只收到助手的回复。</sub>
+
+图里的助手叫「小满」。妈妈问「你们几点到？」时，小满没替家人回答。**原消息下方就能看到它为什么「不开口」**：「没人接」得分很高，「能答准」却没过线。如果它本来能答，只是还在发言冷却期，卡片上会写「想开口，没说」。
+
+下一条语音里，小雨直接叫了「小满」。语音气泡下直接给出转写和「点名 → 直接回复」，回复下方则标出它用高德查了驾车路线及耗时。有人发表情包、视频、文件或分享链接时，助手读出的简介同样附在原消息下方。
+
+启用长期记忆后，点进这个群的「核心记忆」，还能预览助手回复时会参考的内容。记错的可以直接改，过时的可以归档。
+
+### 让设置容易找到，也容易改回来
+
+设置页借鉴了 iOS 和 macOS 的分层导航。常用项放在手边，高级选项点进去再看。**只有开关就在同一页时，受它控制的选项才会隐藏。**
+
+比如关掉「主动发言」，同页的「发言阈值」随即收起，下一层「高级群聊与总结设置」里的「发言冷却时间」则留在原处变灰，注明「主动发言」没开。你仍能找到它，也知道怎样让它生效。
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/assets/panel-settings-dark.jpg">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/panel-settings.jpg">
+  <source media="(prefers-color-scheme: dark)" type="image/webp" srcset="docs/assets/panel-settings-dark.webp">
+  <source type="image/webp" srcset="docs/assets/panel-settings.webp">
+  <img src="docs/assets/panel-settings.gif" width="100%" alt="在系统设定的「群聊与语音」里关掉「主动发言」，判断模式、发言阈值、语音消息阈值和发言延迟随即收起。再点进下一层「高级群聊与总结设置」，发言冷却时间等选项仍在，标题变灰，下方注明「当前不生效：『主动发言』没开」。">
+</picture>
+
+<sub>系统设定 › 群聊与语音，使用虚构数据。关掉「主动发言」后同页的相关选项收起；点进下一层，相关选项留在原处并注明原因。</sub>
+
+- **看得出改过什么。** 会话里的灰字和「默认（…）」表示沿用全局设置。清空自定义值或选回「默认」就能恢复，不用满屏放重置按钮。
+- **分得清保存和生效。** 设置改完自动保存。右上角先显示「已保存」，再显示「同步中…」「已生效」或「加载失败」等状态。
+- **回得去刚才的位置。** 手机端采用独立的层级页面，不是简单缩放。无论在桌面还是手机上从子页面返回，列表都停在离开时的位置。往上翻聊天记录时，新消息只提示条数，不会把你拉回底部。
+
+---
+
+## 快速开始
+
+> [!NOTE]
+> 建议准备一个**独立的备用微信号**。密钥、配置和聊天记录均存在 `.gitignore` 忽略的 `secrets/`、`config.local.toml` 和 `data/` 中。
+
+需要 Apple Silicon 芯片的 Mac 和 [Homebrew](https://brew.sh)。默认通过 [`agent-wechat`](https://github.com/thisnick/agent-wechat) 扫码接入微信。
+
+### 1. 一键安装
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/HansSJTU/wechat-reply/main/install.sh | bash
+```
+
+脚本把最新发行版下载到 `~/wechat-reply`（可用 `WECHAT_REPLY_DIR` 指定其他位置），然后：
+
+- 用 Homebrew 补装缺少的 `uv`、`ffmpeg`、`node`，并安装经过测试的 `@agent-wechat/cli`。
+- 创建 `secrets/keys.toml` 与 `config.local.toml`（已有则不动）。
+- 把 `agent-wechat` 守护进程、机器人和管理面板装成开机自启的后台服务，最后打开管理面板。
+
+中途出错时，按提示处理后在 `~/wechat-reply` 中运行 `scripts/setup.sh` 即可接着装，重复运行不会覆盖已有配置。
+
+### 2. 开启第一个会话
+
+打开本机的[管理面板](http://127.0.0.1:8766/agent)。
+
+1. 用备用微信号在面板登录页扫码，已登录可跳过。
+2. 在 **系统设定 › 模型与密钥** 填入 API Key 并保存。[默认方案](#模型推荐)用 DeepSeek 处理对话、语音转写和发言判断，用火山方舟理解视频。
+3. 点会话列表右上角的 **「+」**，选一个好友或群聊。首次添加时默认只在本机记录消息。
+4. 面板会自动进入该会话的「配置」。在「基本开关」里打开 **「启用机器人」**，再到「聊天」里点右上角的「机器人已开启」，即可查看回复规则和开关记录。
+
+在微信里也能随时暂停或恢复回复。单聊直接发 `关闭` 或 `开启`，群聊先 @ 助手再发指令。
+
+> **关闭回复后，助手仍在本机记录这个会话。** 关闭期间的语音不会送到云端转写，这段时间的消息也不会在重新开启后交给模型补读。要停止记录，在该会话的「配置」底部选「停止监听此会话」。
+
+### 3. 更新与卸载
+
+```bash
+~/wechat-reply/scripts/setup.sh update   # 更新到最新发行版并重启服务
+```
+
+从 v0.1.x 升级也是这一条，旧配置会自动转换。手动升级、退回旧版等见 [v0.2.0 更新说明](docs/releases/v0.2.0.md)。
+
+卸载后台服务：依次运行 `scripts/install.sh uninstall`、`scripts/install.sh panel uninstall`、`scripts/install.sh wx uninstall`。配置、聊天记录与助手号登录状态都会保留。
+
+<details>
+<summary><b>手动安装</b></summary>
+
+```bash
+brew install uv ffmpeg node
+git clone https://github.com/HansSJTU/wechat-reply.git && cd wechat-reply
+npm install -g @agent-wechat/cli@4.7.1
+scripts/install.sh wx             # agent-wechat 守护进程（127.0.0.1:6174），开机自启
+mkdir -p -m 700 secrets && cp examples/keys.toml secrets/keys.toml && chmod 600 secrets/keys.toml
+cp examples/config.local.toml config.local.toml
+scripts/install.sh panel          # 管理面板后台服务（日志：data/panel.log）；打开 http://127.0.0.1:8766/agent 扫码登录助手号
+uv run monitor.py run --dry-run   # 试运行：只打日志不发送
+scripts/install.sh                # 机器人后台服务（日志：data/monitor.log）
+```
+
+也可以不装后台服务，在前台运行 `uv run monitor.py run` 与 `uv run panel/server.py serve`。`agent-wechat` 跨机或 Docker 部署见 [`agent-wechat` 文档](https://thisnick.github.io/agent-wechat/)，并在 `secrets/keys.toml` 填 `agent_wechat_token`、`config.local.toml` 设 `[wechat] agent_wechat_url`；此时 `scripts/setup.sh` 不会在本机安装守护进程。
+
+</details>
+
+<details>
+<summary><b>常用命令行速查</b></summary>
+
+| 命令 | 说明 |
+| :--- | :--- |
+| `uv run monitor.py run [--dry-run]` | 前台运行（`--dry-run` 仅记录日志、不发送） |
+| `uv run monitor.py login [--qr]` | 在终端登录助手号：扫描它保存的二维码图片（一般直接在面板扫码即可） |
+| `uv run monitor.py chats [关键词]` | 列出或搜索会话 ID |
+| `uv run monitor.py send --to <id> --text '你好'` | 发送测试文本 |
+| `uv run monitor.py sync-emoji` | 同步并标注收藏表情包 |
+| `uv run monitor.py send-emoji --to <id> --md5 <前缀>` | 发送指定表情包 |
+| `touch data/STOP` / `rm data/STOP` | 全局暂停 / 恢复回复 |
+| `uv run tests/run.py` | 运行全套离线单元测试 |
+
+</details>
+
+---
+
 ## 核心功能
 
-数据、记忆、密钥和管理面板全部留在本地；**仅开启的会话调用云端模型**，关闭的会话只记录不上传。
+聊天记录、记忆和密钥均保存在本机。**只有开启机器人的会话才会调用云端模型或抓取链接**，将完成任务所需的聊天内容、媒体或记忆发给相应的服务商。
 
-- 🎧 **全模态理解**：语音转文字；图片、表情包、PDF / Office 文件、视频号与聊天视频全看懂；自动解析公众号、小红书、B站、知乎、微博等 **10 个平台**链接。
-- 🤫 **群聊不刷屏**：单聊必回，群里 @ / 引用 / 语音点名必回；没人叫时过**五层门控**（初筛 → 等待 → 概率打分 → 冷却 → 不确定不回），多条语音自动总结。
-- 🧠 **分群长期记忆**：各群独立核心事实 + 情景日志，每日凌晨自动整理，需要时回溯历史。
-- ⏰ **提醒与主动推送**：支持公历 / 农历纪念日、Cron 与聊天隐式待办（触发前核对，办完取消、改期顺延）；内置天气预警、股市异动、重要资讯、PATH 通勤插件。
-- 🧧 **自动抢红包**（默认关闭，仅 `agent-wechat`）：普通与拼手气红包按拟人随机延迟拆开，可按群开关，支持夜间休眠、祝福语 / 发送人排除、冷却与每日上限，可选抢到后按人设道谢。
-- 🔀 **多模型混搭**：内置 **14 家**国内外厂商，回复、转写、打分、看视频各配各的模型，支持按群覆盖。
-- 🛠️ **开箱管理**：默认 [`agent-wechat`](https://github.com/thisnick/agent-wechat) 扫码接入（支持 Docker / 远端），可选 macOS 原生通道；内置 `/agent` 面板改完即生效。
+| 在一个会话里，你想做什么？ | 打开哪里 |
+| --- | --- |
+| 回听语音、核对转写，查看链接、文件和视频的简介，或追溯一次发言判断 | 聊天 |
+| 核对助手记住的称呼和偏好，按日期回顾往事或搜索原话 | 核心记忆、情景日志 |
+| 给家人设农历生日提醒，检查从聊天里记下的待办 | 提醒与纪念日 |
+| 让助手能查地图、画图、使用技能，或订阅天气、行情、资讯和 PATH 通勤提醒 | 插件 |
+| 查一条提醒有没有发出、为什么跳过 | 推送日志 |
+| 调整回复风格、主动发言、语音总结和免打扰时段 | 配置 |
+
+- **全模态与 10 大平台解析**：能处理图片、表情包、PDF、Office 文件、聊天视频与视频号，也能读取公众号、小红书、B 站、知乎、微博、抖音等平台的分享（支持范围见[进阶参考](#进阶参考)）。
+- **克制的群聊规则与语音总结**：单聊默认逐条回复。群聊里 @ 助手、引用它的消息或在语音里点名都会直接回复。开启「主动发言」后，没人点名时它会先等一等，结合上下文、发言判断和冷却时间决定是否接话。连续多条语音还可以自动总结。
+- **自动抢红包**（默认关闭，仅支持 `agent-wechat`）：可按会话开启，设置随机延迟、夜间休眠、排除的祝福语或发送人、冷却时间与每日上限，也可以让助手抢到后道谢。
 
 ---
 
 ## 模型推荐
 
-未单独配置的文本 / 视觉角色默认跟随主力对话；视频理解建议 `thinking = false`。所有模型均可在 `/agent` → **「系统设定 → 模型与密钥」** 切换并用内置样例测试。
+在 **系统设定 › 模型与密钥** 选择模型并用内置样例测试。大多数文本和看图任务默认跟随主力对话。想给某个群单独换回复模型，在这个群的 **配置 › 回复模型** 里改即可。日常群聊与语音转写的 API 花销通常在每月 **¥5–15** 左右。
+
+<details>
+<summary><b>对话、转写、发言判断与视频理解的模型对比和费用估算</b></summary>
 
 **主力对话** `reply`
 
@@ -75,6 +220,8 @@ https://github.com/user-attachments/assets/00425c0c-0069-4ba0-b0e5-473a80d71c48
 
 **视频理解** `video`
 
+建议设置 `thinking = false`。
+
 | 供应商 | 模型 ID | 每 100 条视频 | 说明 |
 |---|---|---|---|
 | 火山方舟 | `doubao-seed-2-1-lite-260915` | ¥0.5–1.7 | 国内机器首选，支持大文件、直拉 CDN |
@@ -89,6 +236,8 @@ https://github.com/user-attachments/assets/00425c0c-0069-4ba0-b0e5-473a80d71c48
 > - **日常月花销参考**（每月 300 次回复 + 200 条语音 + 1,000 次群打分 + 30 条 30 秒视频 + 约 100 次长期记忆提取；没算新闻插件的打分、链接摘要和表情包识别）：
 >   - 默认国内方案（全用 DeepSeek，视频用方舟）约 **¥7–14 / 月**，其中一大半是模拟打分；发言判断换 OpenAI `gpt-6-luna` 约 **¥5–8 / 月**，语音换豆包约 **¥8.4–15.5 / 月**。
 >   - 北美 / 海外方案（回复、转写、打分用 Gemini，视频用 OpenRouter）约 **¥8.9 / 月**；视频也用 Gemini 约 ¥10.2，2027 年起约 ¥11.9。
+
+</details>
 
 <details>
 <summary><b>常用搭配（可直接复制到 <code>config.local.toml</code>）</b></summary>
@@ -127,84 +276,6 @@ use = "gemini/gemini-decision-1"
 use = "openrouter/bytedance-seed/seed-2.0-lite"   # 或 "gemini/gemini-3.8-flash"
 thinking = false
 ```
-
-</details>
-
----
-
-## 快速开始
-
-> [!NOTE]
-> 建议准备一个**独立的备用微信号**。密钥、配置和聊天记录均存在 `.gitignore` 忽略的 `secrets/`、`config.local.toml` 和 `data/` 中。
-
-需要 Apple Silicon 芯片的 Mac 和 [Homebrew](https://brew.sh)。
-
-### 1. 一键安装
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/HansSJTU/wechat-reply/main/install.sh | bash
-```
-
-脚本把最新发行版下载到 `~/wechat-reply`（可用 `WECHAT_REPLY_DIR` 指定其他位置），然后：
-
-- 用 Homebrew 补装缺少的 `uv`、`ffmpeg`、`node`，并安装经过测试的 `@agent-wechat/cli`；
-- 创建 `secrets/keys.toml` 与 `config.local.toml`（已有则不动）；
-- 把 `agent-wechat` 守护进程、机器人和管理面板装成开机自启的后台服务，最后打开管理面板。
-
-中途出错时，按提示处理后在 `~/wechat-reply` 中运行 `scripts/setup.sh` 即可接着装；重复运行不会覆盖已有配置。
-
-### 2. 在管理面板中完成配置
-
-打开 <http://127.0.0.1:8766/agent>：
-
-1. 用**独立的备用微信号**在面板登录页扫码接入（已登录则自动进入面板）；
-2. 在 **系统设定 › 模型与密钥** 中至少为一家模型厂商填入 API Key；
-3. 点 **「+」** 添加助手要回复的会话。
-
-保存后立即生效，无需重启。
-
-### 3. 更新与卸载
-
-```bash
-~/wechat-reply/scripts/setup.sh update   # 更新到最新发行版并重启服务
-```
-
-从 v0.1.x 升级也是这一条，旧配置会自动转换；手动升级、退回旧版等见 [v0.2.0 更新说明](docs/releases/v0.2.0.md)。
-
-卸载后台服务：依次运行 `scripts/install.sh uninstall`、`scripts/install.sh panel uninstall`、`scripts/install.sh wx uninstall`。配置、聊天记录与助手号登录状态都会保留。
-
-<details>
-<summary><b>手动安装</b></summary>
-
-```bash
-brew install uv ffmpeg node
-git clone https://github.com/HansSJTU/wechat-reply.git && cd wechat-reply
-npm install -g @agent-wechat/cli@4.7.1
-scripts/install.sh wx             # agent-wechat 守护进程（127.0.0.1:6174），开机自启
-mkdir -p -m 700 secrets && cp examples/keys.toml secrets/keys.toml && chmod 600 secrets/keys.toml
-cp examples/config.local.toml config.local.toml
-scripts/install.sh panel          # 管理面板后台服务（日志：data/panel.log）；打开 http://127.0.0.1:8766/agent 扫码登录助手号
-uv run monitor.py run --dry-run   # 试运行：只打日志不发送
-scripts/install.sh                # 机器人后台服务（日志：data/monitor.log）
-```
-
-也可以不装后台服务，在前台运行 `uv run monitor.py run` 与 `uv run panel/server.py serve`。`agent-wechat` 跨机或 Docker 部署见 [`agent-wechat` 文档](https://thisnick.github.io/agent-wechat/)，并在 `secrets/keys.toml` 填 `agent_wechat_token`、`config.local.toml` 设 `[wechat] agent_wechat_url`；此时 `scripts/setup.sh` 不会在本机安装守护进程。
-
-</details>
-
-<details>
-<summary><b>常用命令行速查</b></summary>
-
-| 命令 | 说明 |
-| :--- | :--- |
-| `uv run monitor.py run [--dry-run]` | 前台运行（`--dry-run` 仅记录日志、不发送） |
-| `uv run monitor.py login [--qr]` | 在终端登录助手号：扫描它保存的二维码图片（一般直接在面板扫码即可） |
-| `uv run monitor.py chats [关键词]` | 列出或搜索会话 ID |
-| `uv run monitor.py send --to <id> --text '你好'` | 发送测试文本 |
-| `uv run monitor.py sync-emoji` | 同步并标注收藏表情包 |
-| `uv run monitor.py send-emoji --to <id> --md5 <前缀>` | 发送指定表情包 |
-| `touch data/STOP` / `rm data/STOP` | 全局暂停 / 恢复回复 |
-| `uv run tests/run.py` | 运行全套离线单元测试 |
 
 </details>
 
