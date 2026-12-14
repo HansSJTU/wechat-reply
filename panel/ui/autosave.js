@@ -161,7 +161,8 @@ function scheduleStatusRefresh() {
   _syncTimer = setTimeout(async () => {
     await loadConfig();
     renderSidebar();
-    if (state.view === "system") renderSystemHeader();
+    if (state.view === "chat") renderHeader();
+    else if (state.view === "system") renderSystemHeader();
     renderOverview();  // 概览 shows whether the bot has the change
   }, 1300);
 }
