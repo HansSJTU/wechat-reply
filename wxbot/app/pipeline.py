@@ -28,7 +28,7 @@ from ..core.config import (chat_emoji_cfg, chat_group_cfg, chat_llm_cfg, chat_me
 from ..core.log import log
 from ..core.notify import notice
 from ..core.paths import DATA, ROOT
-from ..features import emoji, files, links, svg
+from ..features import emoji, files, links, red_packet, svg
 from ..infra import llm, net, reply_steps, runtime
 from ..media import emoticons, stt, videos
 from ..media import svg as svg_media
@@ -61,6 +61,16 @@ class Pipeline:
         self.pending = {}  # chat -> (created, text, meta): replies held until a send context exists
         self.lock = threading.Lock()
         self.activation_seed_at = 0.0  # when the first manual send after an attach (the seed) was captured
+        self.red_packets = red_packet.RedPacketManager(
+            lambda: self.cfg,
+            lambda: self.profiles,
+            self.store,
+            self.transport,
+            dry_run=self.dry_run,
+            on_claimed=self._on_red_packet_claimed,
+            on_result=lambda ev, result: self._red_packet_save(ev, red_packet=result),
+            make_steps=lambda ev: runtime.Steps(lambda progress: self._red_packet_save(ev, progress=progress)),
+        )
 
     @property
     def r(self):
@@ -82,6 +92,14 @@ class Pipeline:
                                  daemon=True).start()
         if ev.get("type") == "voice" and self._on(ev["chat"], ev):
             voice_waiting(ev)  # until understand() takes it up, the chat view shows it waiting its turn
+        if not ev.get("is_self") and (ev.get("red_packet") or ev.get("app_type") == 2001):
+            ev.setdefault("red_packet", {"message_id": ev.get("message_id") or ev.get("local_id"),
+                                         "wishing": ev.get("title") or ""})
+            self.red_packets.consider(
+                ev,
+                is_chat_on=lambda c=ev["chat"], r=ev.get("reply"): self.store.is_on(c, r),
+                stopped=self._stopped,
+            )
         w.put(ev)
 
     def on_ready(self, first, at):
@@ -271,10 +289,21 @@ class Pipeline:
                     log(f"[{chat}] summary failed: {type(e).__name__}: {e}")
                     self.summarized[chat] = time.time()
                 continue
+            if first.get("_kind") == "red_packet_thank":
+                try:
+                    self._thank_red_packet(chat, first)
+                except Exception as e:
+                    log(f"[{chat}] red packet thank failed: {type(e).__name__}: {e}")
+                continue
             if first.get("is_self"):
                 self._ingest_self(chat, first)
                 continue
+            if first.get("_rp_handled"):  # a red packet the grabber took over: recorded, never part of a reply burst
+                self._ingest(chat, first)
+                last = first
+                continue
             batch = [first]
+            thanks = []
             self._ingest(chat, batch[0])
             while not self._parse_command(batch[-1]):  # a burst gets one reply; commands take effect right away
                 try:
@@ -282,8 +311,14 @@ class Pipeline:
                     ev = q.get(timeout=self._group_wait(chat, batch) or debounce)
                 except queue.Empty:
                     break
+                if ev.get("_kind") == "red_packet_thank":
+                    thanks.append(ev)
+                    continue
                 if ev.get("is_self"):
                     self._ingest_self(chat, ev)
+                    continue
+                if ev.get("_rp_handled"):
+                    self._ingest(chat, ev)
                     continue
                 batch.append(ev)
                 self._ingest(chat, ev)
@@ -292,6 +327,11 @@ class Pipeline:
                 self._respond(chat, batch)
             except Exception as e:
                 log(f"[{chat}] reply failed: {type(e).__name__}: {e}")
+            for tk in thanks:
+                try:
+                    self._thank_red_packet(chat, tk)
+                except Exception as e:
+                    log(f"[{chat}] red packet thank failed: {type(e).__name__}: {e}")
 
     def _activation_send(self, chat, ev) -> bool:
         """Whether `ev` (a manual send) is the activation send after a WeChat launch (the seed): whatever was
@@ -369,9 +409,15 @@ class Pipeline:
         at = self._at(chat, ev) if on else ev["time"]
         fmeta = ({**ev["file"], "time": ev.get("time"), "chat": chat, "local_id": ev.get("local_id")}
                  if isinstance(ev.get("file"), dict) else None)
-        ev["_row_id"] = self.store.add(chat, "user", text, image, at=at, local_id=ev["local_id"], type=ev["type"],
-                                       **({"file": fmeta} if fmeta else {}))
-        self._memorize(chat, ev["_row_id"], at, "user", text, is_on=on)
+        rid = self.store.add(chat, "user", text, image, at=at, local_id=ev["local_id"], type=ev["type"],
+                             **({"file": fmeta} if fmeta else {}))
+        self._memorize(chat, rid, at, "user", text, is_on=on)
+        with ev.setdefault("_rp_lock", threading.Lock()):  # what a red packet's worker saved before the row
+            ev["_row_id"] = rid
+            rp_suf, rp_meta = ev.pop("_rp_pending_suffix", ""), ev.pop("_rp_pending_meta", {})
+        if rp_suf or rp_meta:
+            self.store.append_text(rid, rp_suf, **rp_meta)
+            red_packet.touch_live()
         log(f"[{chat}] <- {text[:80]!r}" + (" +image" if image else ""))
         if on:  # 关闭 chats stay offline: nothing is fetched for them
             d_link = self._describe_links(chat, ev["_row_id"], seen[0], ev)
@@ -525,6 +571,90 @@ class Pipeline:
     def _members(self, chat):
         """Who is who in this group (names as the messages show them)."""
         return chat_members(self.cfg, chat, resolved=self.profiles)
+
+    # ---- red packet claiming & optional thank-you --------------------------
+    def _red_packet_save(self, ev, suffix="", **meta):
+        """Append `suffix` and merge `meta` (progress, red_packet) into the packet's bot.db row; held on the event
+        until _ingest has written that row (the worker can get there first)."""
+        with ev.setdefault("_rp_lock", threading.Lock()):
+            rid = ev.get("_row_id")
+            if rid is None:
+                ev["_rp_pending_suffix"] = ev.get("_rp_pending_suffix", "") + suffix
+                ev.setdefault("_rp_pending_meta", {}).update(meta)
+                return
+        try:
+            self.store.append_text(rid, suffix, **meta)
+        except Exception as e:  # bookkeeping must not break the grab
+            log(f"[{ev['chat']}] red packet msg {rid} not updated: {type(e).__name__}: {e}")
+        red_packet.touch_live()
+
+    def _on_red_packet_claimed(self, ev, *, cents: int, yuan: str, wishing: str, reply_after: str):
+        chat = ev["chat"]
+        self._red_packet_save(ev, f"（已抢到 ¥{yuan}）" if yuan else "（已拆开红包）")
+        if reply_after == "llm" and cents > 0 and not self.dry_run:
+            with self.lock:
+                w = self.workers.get(chat)
+            if w is not None:
+                w.put({
+                    "_kind": "red_packet_thank",
+                    "chat": chat,
+                    "is_group": ev.get("is_group", False),
+                    "sender": ev.get("sender") or "",
+                    "sender_name": ev.get("sender_name") or ev.get("sender") or "",
+                    "yuan": yuan,
+                    "wishing": wishing,
+                    "time": time.time(),
+                    "reply": ev.get("reply"),
+                })
+
+    def _thank_red_packet(self, chat: str, tk: dict):
+        """Optional brief in-character thank-you after claiming a red packet (`reply_after = 'llm'`)."""
+        if not self._on(chat, tk) or self._stopped():
+            return
+        now = time.time()
+        if self.store.replies_since(chat, now - 60) >= int(self.r.get("max_per_minute", 6)):
+            return
+        profiles = self.profiles
+        group = bool(tk.get("is_group"))
+        since = max(now - float(self.r.get("history_hours", 12)) * 3600, self.store.history_floor(chat))
+        history = self.store.history(chat, since)
+        lcfg = chat_llm_cfg(self.cfg, chat, resolved=profiles)
+        who = tk.get("sender_name") or "对方"
+        wish = f"（封面写着：{tk['wishing']}）" if tk.get("wishing") else ""
+        extra = (
+            f"你刚刚在{'群里' if group else '聊天中'}抢到了 {who} 发的红包，领到 {tk['yuan']} 元{wish}。"
+            "顺口简短自然地道个谢或接句吉利话（几个字到一句话就行，也可配个契合的表情包或直接只发表情包），别像客服播报金额。"
+        )
+        members = self._members(chat)
+        if group and members:
+            extra = llm.MEMBERS_HEAD + "\n" + members + "\n" + extra
+        reply_kw = {"tz": chat_timezone(self.cfg, chat, resolved=profiles)}
+        steps = reply_steps.ReplySteps(chat)
+        e_tools, e_handlers, e_guide, e_ctx, planned = emoji.build_tools(
+            chat, self.store, self._emoji_cfg(chat, profiles), now=now)
+        if e_tools:
+            reply_kw.update(tools=e_tools, tool_handlers=e_handlers)
+        if e_guide:
+            extra = extra + "\n\n" + e_guide
+        if self.memory:
+            mem_ctx = self.memory.memory_data(chat, now=now)
+            reply_kw["context"] = "\n\n".join(p for p in (mem_ctx, e_ctx) if p) or None
+        elif e_ctx:
+            reply_kw["context"] = e_ctx
+        try:
+            with usage.scope(feature="red_packet", action="thank", chat=chat):
+                text = prompts.reply(lcfg, history, group=group, extra=extra, trace=steps, **reply_kw)
+            if text == prompts.SILENT:
+                text = ""
+            stickers = planned if text else []
+            text = emoji.clean_reply(text)
+            to = tk.get("sender") if group and tk.get("sender") else None
+            if text:
+                self._deliver(chat, text, stickers=stickers, to=to, progress=steps.progress())
+            elif stickers:
+                self._deliver_stickers(chat, stickers, to=to, progress=steps.progress())
+        finally:
+            steps.close()
 
     # ---- voice chat summaries ----------------------------------------------
     def _summary_since(self, chat, now, scfg):

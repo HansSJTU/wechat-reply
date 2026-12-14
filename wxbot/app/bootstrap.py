@@ -24,6 +24,7 @@ BUILTIN = (
     "wxbot.media.videos",       # 视频理解; [video]
     "wxbot.features",           # the chat slices' registries; checks [plugins] and each chat's plugins table
     "wxbot.features.memory",    # [memory]
+    "wxbot.features.red_packet",  # [red_packet]
     "wxbot.media.emoticons",    # [emoji]
     "wxbot.media.stt",          # [stt]
     "wxbot.transport.base",     # [wechat], [media]

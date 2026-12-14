@@ -201,6 +201,19 @@ def chat_emoji_cfg(cfg, chat: str, resolved=None) -> dict:
     return out
 
 
+def chat_red_packet_cfg(cfg, chat: str, resolved=None) -> dict:
+    """Effective [red_packet] config for `chat`: global [red_packet] (with defaults) overridden by
+    [chat_profiles.<chat>.red_packet] (bool toggles `enabled`; dict overrides keys)."""
+    out = {**schema.defaults("red_packet"), **copy.deepcopy(cfg.get("red_packet") or {})}
+    prof = chat_profile(cfg, chat, resolved=resolved)
+    val = prof.get("red_packet")
+    if isinstance(val, bool):
+        out["enabled"] = val
+    elif isinstance(val, dict):
+        _merge(out, val)
+    return out
+
+
 def chat_members(cfg, chat: str, resolved=None) -> str:
     """Who is who in a group: [chat_profiles.<chat>].members."""
     return str(chat_profile(cfg, chat, resolved=resolved).get("members") or "").strip()
@@ -236,14 +249,14 @@ def _check_tz(val, label: str):
         raise ValueError(f"{label} 不是有效的 IANA 时区：{val!r}") from None
 
 
-def _check_quiet_hours(val, label: str):
+def check_quiet_hours(val, label: str):
     if not isinstance(val, list) or len(val) != 2:
         raise ValueError(f"{label} 必须是包含 2 个 HH:MM 字符串的数组，如 [\"23:00\", \"06:00\"]（关闭免打扰请填 [\"00:00\", \"00:00\"]）")
     _check_hhmm(val[0], f"{label}[0]")
     _check_hhmm(val[1], f"{label}[1]")
 
 
-def _if_set(check):
+def if_set(check):
     """A check that lets an empty value (unset) through."""
     return lambda val, label: check(val, label) if val else None
 
@@ -282,7 +295,7 @@ schema.register(schema.Section("summary", (
     F("words", "strlist"), F("min_voices", "num", lo=1), F("wait_seconds", "num", lo=0),
     F("max_hours", "num", lo=0.1), F("timeout_seconds", "num", lo=1)), per_chat="summary"))
 schema.register(schema.Section("proactive", (
-    F("timezone", check=_if_set(_check_tz)), F("quiet_hours", check=_if_set(_check_quiet_hours)),
+    F("timezone", check=if_set(_check_tz)), F("quiet_hours", check=if_set(check_quiet_hours)),
     F("min_gap_minutes", "num", lo=0), F("check_interval_seconds", "num", lo=5),
     F("reminder_interval_seconds", "num", lo=5), F("pre_check_hours", "num", lo=0),
     F("cron_min_gap_minutes", "num", lo=1), F("timeout_seconds", "num", lo=1))))
@@ -343,7 +356,7 @@ def _validate_profile(cfg: dict, cid: str, prof: dict) -> None:
     if prof.get("timezone"):
         _check_tz(prof["timezone"], f"{pfx}.timezone")
     if prof.get("quiet_hours"):
-        _check_quiet_hours(prof["quiet_hours"], f"{pfx}.quiet_hours")
+        check_quiet_hours(prof["quiet_hours"], f"{pfx}.quiet_hours")
     if "location" in prof:
         loc = prof["location"]
         if not isinstance(loc, dict):

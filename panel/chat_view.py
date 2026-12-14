@@ -7,6 +7,7 @@ Merges, per watched chat:
   data/voice_stt_live.json    voices still waiting for or going through that (wxbot/app/understand.py VOICE_LIVE)
   data/reply_live.json        a reply being written: its tool steps so far (wxbot/reply_steps.py REPLY_LIVE)
   data/group_decisions.jsonl  the judge's verdict on each burst nobody @-ed the bot in (Decisions API probabilities)
+  data/red_packet_live        touched when a red packet's steps (kept in bot.db) move (wxbot/features/red_packet.py LIVE)
 开启 / 关闭 markers are read back from the command messages, parsed as wxbot/app/pipeline.py does.
 Stdlib only (config via wxbot/core/config.py); everything stays on this machine.
 """
@@ -22,6 +23,8 @@ from wxbot.app.understand import card_url, command, format_file
 from wxbot.core.config import chat_group_cfg, is_group_chat, load_config, merge_profiles, switch_words
 from wxbot.core.paths import DATA
 from wxbot.core.store import PROFILE_IDS_KEY
+from wxbot.features.red_packet import LIVE as RED_PACKET_LIVE
+from wxbot.features.red_packet import clean_wishing, format_red_packet_text
 from wxbot.infra.reply_steps import LIVE_KEEP, REPLY_LIVE
 from wxbot.infra.runtime import media_name, read_live
 
@@ -196,6 +199,8 @@ def _preview(m):
         if (f := m.get("file")) or m.get("app_type") == 6:
             name = (f.get("name") if isinstance(f, dict) else None) or m.get("title") or ""
             return f"[文件] {name}" if name else "[文件]"
+        if m.get("red_packet") or m.get("app_type") == 2001:
+            return format_red_packet_text(m)
         if (m.get("app_type") in (4, 5) or card_url(m)) and m.get("title"):
             return f"[链接] {m['title']}"
     return {"voice": "[语音]", "image": "[图片]", "video": "[视频]", "emoji": "[表情]"}.get(t, f"[{t}]")
@@ -243,7 +248,7 @@ def stamp() -> str:
     every second and reloads the open chat only when it moved."""
     out = []
     for p in (os.path.join(DATA, "messages.jsonl"), VOICE_STT, VOICE_LIVE, REPLY_LIVE,
-              os.path.join(DATA, "group_decisions.jsonl")):
+              os.path.join(DATA, "group_decisions.jsonl"), RED_PACKET_LIVE):
         try:
             st = os.stat(p)
             out.append(f"{st.st_mtime_ns}:{st.st_size}")
@@ -282,12 +287,13 @@ def chat(chat_id: str) -> dict:
     stt = {r["key"]: r for r in _jsonl(VOICE_STT) if r.get("chat") == chat_id}
     live = read_live(VOICE_LIVE)
     bot_msgs, switch_row, briefs, video_paths, emoji_meta, file_meta, stickers, progress = [], None, {}, {}, {}, {}, {}, {}
+    rp_results = {}  # local_id -> how the bot's grab of that red packet ended (wxbot/features/red_packet.py)
     con = _db()
     if con:
         try:
             # 简介 and downloaded video_path of links / 视频号 / user videos / files (appended in bot.db)
             for text, meta in con.execute(
-                "select text, meta from messages where chat = ? and (text like '%简介%' or meta like '%video_path%' or meta like '%progress%' or meta like '%emoji_%' or meta like '%\"file\"%')",
+                "select text, meta from messages where chat = ? and (text like '%简介%' or meta like '%video_path%' or meta like '%progress%' or meta like '%emoji_%' or meta like '%\"file\"%' or meta like '%red_packet%')",
                 (chat_id,),
             ):
                 mm = json.loads(meta or "{}")
@@ -304,6 +310,8 @@ def chat(chat_id: str) -> dict:
                     emoji_meta[lid] = mm
                 if isinstance(mm.get("file"), dict):
                     file_meta[lid] = mm["file"]
+                if isinstance(mm.get("red_packet"), dict):
+                    rp_results[lid] = mm["red_packet"]
             for md5, summary, odesc, mpath in con.execute("select md5, summary, official_desc, media_path from stickers"):
                 stickers[md5] = {"summary": summary or "", "official_desc": odesc or "", "media_path": mpath or ""}
             # manual sends from the bot account (meta.manual) are in messages.jsonl already, as is_self
@@ -398,6 +406,12 @@ def chat(chat_id: str) -> dict:
             elif m.get("file") or m.get("app_type") == 6:
                 finfo = file_meta.get(m.get("local_id")) or (m.get("file") if isinstance(m.get("file"), dict) else {"name": m.get("title") or ""})
                 it["text"] = format_file(finfo)
+            elif m.get("red_packet") or m.get("app_type") == 2001:
+                it["text"] = format_red_packet_text(m)
+                rp = m.get("red_packet") if isinstance(m.get("red_packet"), dict) else {}
+                # the card: its cover's wishing, and how the bot's grab ended ({} = not tried / still waiting)
+                it["red_packet"] = {"wishing": clean_wishing(rp.get("wishing") or m.get("title") or m.get("text")),
+                                    **rp_results.get(m.get("local_id"), {})}
             elif "quote" in it:
                 it["text"] = m.get("text") or "[引用]"
             else:

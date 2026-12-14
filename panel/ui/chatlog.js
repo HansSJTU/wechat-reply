@@ -469,6 +469,28 @@ function videoCard(i, terms) {
   }
   return `<div class="bub">${hlEsc(i.text || "[视频]", terms)}</div>`;
 }
+// a red packet as WeChat draws it: orange while there is something to open, faded once taken or gone.
+// i.red_packet: {wishing, state?: claimed | gone | skipped | failed, yuan?, why?} (panel/chat_view.py)
+const RP_ICON = `<svg class="rp-ic" viewBox="0 0 28 36" aria-hidden="true"><rect x="1" y="1" width="26" height="34" rx="3.5" fill="#F35543"/><path d="M1 4.5A3.5 3.5 0 0 1 4.5 1h19A3.5 3.5 0 0 1 27 4.5V11c-3.6 3.4-8.2 5.2-13 5.2S4.6 14.4 1 11Z" fill="#E03F2E"/><circle cx="14" cy="16" r="4.6" fill="#FCD06A"/></svg>`;
+const RP_DEFAULT_WISHING = "恭喜发财，大吉大利";  // what WeChat shows on a cover left blank
+// the card's status line: how the bot's grab ended, "" when it never tried
+function redPacketStatus(i) {
+  const rp = i.red_packet || {};
+  return rp.state === "claimed" ? (rp.yuan ? `已领取 ¥${rp.yuan}` : "已领取")
+    : rp.state === "gone" ? (rp.why === "手慢了，已派完" ? "已被领完" : rp.why || "已被领完")
+    : rp.state === "skipped" ? `未抢 · ${rp.why || ""}`
+    : rp.state === "failed" ? "没抢成"
+    : progressRunning(i.progress) ? "等待拆开…" : "";
+}
+function redPacketCard(i, terms) {
+  const rp = i.red_packet || {};
+  const done = rp.state === "claimed" || rp.state === "gone";
+  const status = redPacketStatus(i);
+  const tip = rp.state === "failed" && rp.why ? ` title="${esc(rp.why)}"` : "";
+  return `<div class="bub rp${done ? " done" : ""}"${tip}><div class="rp-main">${RP_ICON}<div class="rp-tx">
+    <div class="rp-w">${hlEsc(rp.wishing || RP_DEFAULT_WISHING, terms)}</div>${status ? `<div class="rp-st">${hlEsc(status, terms)}</div>` : ""}
+    </div></div><div class="rp-ft">微信红包</div></div>`;
+}
 function quoteLine(q) {
   if (!q || typeof q !== "object") return "";
   const who = String(q.sender || "").trim(), txt = String(q.text || "").trim();
@@ -557,6 +579,8 @@ function msgHtml(i, c, previous, { terms = null, itemIdx = null } = {}) {
     inner = finderCard(i, terms);
   } else if (i.type === "video") {
     inner = videoCard(i, terms);
+  } else if (i.red_packet) {
+    inner = redPacketCard(i, terms);
   } else if (i.link) {
     inner = linkCard(i.link, i.video, terms);
   } else {
@@ -704,6 +728,10 @@ function msgSearchParts(i) {
     if (i.finder.author) parts.push(i.finder.author);
   } else if (i.type === "video") {
     if (!i.video && i.text) parts.push(i.text);
+  } else if (i.red_packet) {  // what the card shows (redPacketCard)
+    parts.push(i.red_packet.wishing || RP_DEFAULT_WISHING, "微信红包");
+    const st = redPacketStatus(i);
+    if (st) parts.push(st);
   } else if (i.link) {
     for (const x of [i.link.title, i.link.description, i.link.source]) if (x) parts.push(x);  // the card hides the URL
   } else if (i.text != null) {
@@ -731,6 +759,7 @@ function msgMatches(i, c, terms) {
 function msgTypeTag(i) {
   if (i.type === "voice") return "语音";
   if (i.finder) return "视频号";
+  if (i.red_packet) return "红包";
   if (i.link) return "链接";
   if (i.quote) return "引用";
   if (i.type === "emoji") return "表情";

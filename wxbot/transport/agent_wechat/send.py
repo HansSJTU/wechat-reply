@@ -352,3 +352,23 @@ def send_sticker(client, account: str, chat: str, st: dict, *, prep_cache=None, 
                                    on_auth_error=on_auth_error, force=True)
         return _submit_sticker_send(client, account, chat, {"kind": "prepared", "preparationId": prep_id},
                                     on_auth_error=on_auth_error, track_send=track_send)
+
+
+def inspect_red_packet(client, account: str, message_id: str, *, on_auth_error=None) -> dict:
+    """Inspect a red packet's cover (`receivewxhb`) without opening it."""
+    path = f"/accounts/{account}/messages/{quote(str(message_id), safe='')}/red-packet"
+    with map_daemon_errors():
+        raw = call_with_auth(lambda: client.get(path, timeout=15.0), on_auth_error)
+    return unwrap(raw, "redPacket")
+
+
+def open_red_packet(client, account: str, message_id: str, *, on_auth_error=None) -> dict:
+    """Open an eligible ordinary red packet (`openwxhb` sent at most once by the daemon). One flat dict: a
+    `redPacket` cover nested in the result is merged under it, so `outcome` / `detail` / `refusal` are kept."""
+    path = f"/accounts/{account}/messages/{quote(str(message_id), safe='')}/red-packet/open"
+    with map_daemon_errors():
+        raw = call_with_auth(lambda: client.post(path, {}, timeout=20.0), on_auth_error)
+    res = unwrap(raw, "result")
+    if isinstance(cover := res.get("redPacket"), dict):
+        res = {**cover, **{k: v for k, v in res.items() if k != "redPacket"}}
+    return res

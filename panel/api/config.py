@@ -209,8 +209,13 @@ def save_chat_config(body: dict, root: str = ROOT, db_path: str | None = None) -
                     prof.pop("plugins", None)
             elif segs == ["emoji", "send_enabled"] and isinstance(prof.get("emoji"), bool):
                 prof.pop("emoji", None)
+            elif segs == ["red_packet", "enabled"] and isinstance(prof.get("red_packet"), bool):
+                prof.pop("red_packet", None)
             else:
                 toml_edit.nested_del(prof, segs)
+                if segs[0] == "red_packet" and isinstance(prof.get("red_packet"), dict):
+                    if set(prof["red_packet"]) == {"enabled"}:
+                        prof["red_packet"] = bool(prof["red_packet"]["enabled"])
 
         # Updates within this chat's profile
         for path, val in updates.items():
@@ -273,12 +278,16 @@ def save_chat_config(body: dict, root: str = ROOT, db_path: str | None = None) -
                 else:
                     raise ValueError(f"plugins.{pid} 必须是布尔值或表")
                 ptbl[pid] = _simplify_feature_val(nxt)
-            elif len(segs) >= 2 and k0 in ("llm", "group", "summary", "emoji", "models"):
-                if isinstance(prof.get(k0), bool):  # `emoji = true/false` is short for its send_enabled
-                    prof[k0] = {"send_enabled": prof[k0]}
+            elif len(segs) >= 2 and k0 in ("llm", "group", "summary", "emoji", "red_packet", "models"):
+                if k0 == "emoji" and isinstance(prof.get("emoji"), bool):  # `emoji = true/false` is short for its send_enabled
+                    prof["emoji"] = {"send_enabled": prof["emoji"]}
+                elif k0 == "red_packet" and isinstance(prof.get("red_packet"), bool):
+                    prof["red_packet"] = {"enabled": prof["red_packet"]}
                 def_v = toml_edit.nested_get(defaults, segs)
                 coerced = toml_edit.coerce_value(val, def_v)
                 toml_edit.nested_set(prof, segs, coerced)
+                if k0 == "red_packet" and isinstance(prof.get("red_packet"), dict) and set(prof["red_packet"]) == {"enabled"}:
+                    prof["red_packet"] = bool(prof["red_packet"]["enabled"])
             else:
                 def_v = None
                 if len(segs) == 1 and k0 in ("timezone", "quiet_hours"):

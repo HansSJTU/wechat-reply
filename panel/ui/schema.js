@@ -42,9 +42,12 @@ const GROUP_SCORED = { "group.auto": true, "group.judge_api": "decisions" };  //
 const SUMMARY_AUTO = { "summary.auto": true };
 const EMOJI_ON = { "emoji.enabled": true };
 const EMOJI_SEND = { "emoji.enabled": true, "emoji.send_enabled": true };
+const RED_PACKET_ON = { "red_packet.enabled": true };
 const LOCAL = { "wechat.transport": "local" };                                // the official client (key capture + Frida)
 
 const EFFORT_LABELS = { "": "默认", minimal: "最低", low: "低", medium: "中", high: "高" };
+const RED_PACKET_DIST = { lognormal: "拟人偏快", uniform: "均匀随机", normal: "居中正态" };
+const RED_PACKET_REPLY = { off: "安静不说话（推荐）", llm: "按人设顺口道谢" };
 const ZERO_OFF = "0 = 不限";
 
 // ---- 系统设定's settings categories (模型与密钥 is rendered from server models_view; 媒体与内容 / 提醒与插件 /
@@ -181,7 +184,7 @@ const SYS_PAGES = {
     ],
   },
   proactive: {
-    title: "提醒与插件", sub: "定时提醒、主动消息、推送插件、回复工具和技能的全局设置",
+    title: "提醒与插件", sub: "定时提醒、主动消息、抢红包、推送插件、回复工具和技能的全局设置",
     sections: [
       { title: "主动消息与提醒", fields: [
         f("proactive.dry_run", "主动消息试运行", { help: "只记录到「推送日志」不真发到微信（不影响正常对话回复）" }),
@@ -190,6 +193,23 @@ const SYS_PAGES = {
         f("memory.default_reminder_hour", "默认提醒时间", { unit: "点", help: "没说具体几点时按这个时间提醒" }),
         f("proactive.min_gap_minutes", "插件消息间隔", { unit: "分钟", help: "同一会话里降雨、行情、新闻这类推送之间的间隔" }),
       ] },
+      { title: "抢红包", footer: "仅在连接方式为 agent-wechat 时生效；单个会话可在其「配置 → 抢红包」里单独开关或覆盖参数。", fields: [
+        f("red_packet.enabled", "自动抢红包", { help: "默认关闭；打开后所有已开启的群聊和单聊默认都会抢普通红包与拼手气红包" }),
+        f("red_packet.when_chat_off", "暂停回复的会话也抢", { when: RED_PACKET_ON,
+          help: "会话关掉「启用机器人」（仅潜水记录、不回复）时是否照常抢红包" }),
+        f("red_packet.min_delay_seconds", "最短延迟", { unit: "秒", step: 0.5, when: RED_PACKET_ON,
+          help: "收到红包后至少等这么久再去拆，避免机械秒抢" }),
+        f("red_packet.max_delay_seconds", "最长延迟", { unit: "秒", step: 0.5, when: RED_PACKET_ON,
+          help: "随机等待的上限时间" }),
+        f("red_packet.distribution", "随机节奏", { seg: true, when: RED_PACKET_ON, enum: RED_PACKET_DIST,
+          help: "拟人偏快：多数集中在前中段、偶有慢半拍长尾，贴近真人手速分布" }),
+        f("red_packet.probability", "抢包概率", { unit: "%", step: 5, when: RED_PACKET_ON,
+          help: "100% 为逢包必抢；调低会随机放过一部分红包" }),
+        f("red_packet.quiet_hours", "夜间休眠不抢", { kind: "quiet_hours", when: RED_PACKET_ON,
+          help: "休眠时段内收到的红包静默放过（按会话时区）" }),
+        f("red_packet.skip_words", "跳过祝福语关键词", { kind: "strlist", placeholder: "添加关键词后回车…", when: RED_PACKET_ON,
+          help: "红包封面写着这些词时不抢（防止误抢专属包或测试包）" }),
+      ] },
       { title: "高级提醒与轮询设置", folded: true, summary: "隐式提醒置信度、提醒前检查、重复提醒间隔与轮询间隔", fields: [
         f("memory.implicit_min_confidence", "隐式提醒置信度", { step: 0.05, help: "群聊里没明说的提醒，把握超过这个才记下；0～1，越高越少误记" }),
         f("proactive.pre_check_hours", "提醒前检查时长", { unit: "小时", help: "发提醒前先看这段时间的聊天，事情已办就不再提醒" }),
@@ -197,6 +217,16 @@ const SYS_PAGES = {
         f("proactive.check_interval_seconds", "插件轮询间隔", { unit: "秒" }),
         f("proactive.reminder_interval_seconds", "提醒检查间隔", { unit: "秒" }),
         f("proactive.timeout_seconds", "主动消息请求超时", { unit: "秒" }),
+      ] },
+      { title: "高级抢红包设置", folded: true, summary: "冷却间隔、每日上限、过期时间、排除发送者与抢后互动", fields: [
+        f("red_packet.cooldown_seconds", "两次抢包间隔", { unit: "秒", step: 0.5, when: RED_PACKET_ON, help: ZERO_OFF }),
+        f("red_packet.max_per_day", "单会话每日上限", { unit: "个", when: RED_PACKET_ON, help: ZERO_OFF }),
+        f("red_packet.max_age_seconds", "过期红包放弃时间", { unit: "秒", when: RED_PACKET_ON,
+          help: "机器人刚启动或重连后，早于这么久的旧红包不再去拆" }),
+        f("red_packet.skip_senders", "不抢特定发送者", { kind: "strlist", placeholder: "输入微信名、备注或 wxid 后回车…",
+          when: RED_PACKET_ON, help: "这些人发的红包一律不抢" }),
+        f("red_packet.reply_after", "抢到后互动", { seg: true, when: RED_PACKET_ON, enum: RED_PACKET_REPLY,
+          help: "选「按人设顺口道谢」会在会话开启且真抢到金额后触发一句简短回复" }),
       ] },
     ],
   },
@@ -237,6 +267,26 @@ const CHAT_SECTIONS = [
     f("emoji.send_enabled", "发送表情包", { chat: "emoji.send_enabled", when: EMOJI_ON }),
     f("proactive.timezone", "时区", { chat: "timezone", enum: TZ_ENUM }),
     f("proactive.quiet_hours", "免打扰时段", { chat: "quiet_hours", kind: "quiet_hours" }),
+  ] },
+  { id: "red_packet", title: "抢红包", agentOnly: true, fields: [  // agentOnly: only agent-wechat can open packets
+    f("red_packet.enabled", "自动抢红包", { chat: "red_packet.enabled", help: "是否在这个会话自动抢普通红包与拼手气红包" }),
+    f("red_packet.min_delay_seconds", "最短延迟", { chat: "red_packet.min_delay_seconds", unit: "秒", step: 0.5, when: RED_PACKET_ON }),
+    f("red_packet.max_delay_seconds", "最长延迟", { chat: "red_packet.max_delay_seconds", unit: "秒", step: 0.5, when: RED_PACKET_ON }),
+    f("red_packet.distribution", "随机节奏", { chat: "red_packet.distribution", enum: RED_PACKET_DIST, when: RED_PACKET_ON }),
+    f("red_packet.probability", "抢包概率", { chat: "red_packet.probability", unit: "%", step: 5, when: RED_PACKET_ON }),
+    f("red_packet.quiet_hours", "夜间休眠不抢", { chat: "red_packet.quiet_hours", kind: "quiet_hours", when: RED_PACKET_ON }),
+    f("red_packet.skip_words", "跳过祝福语关键词", { chat: "red_packet.skip_words", kind: "strlist",
+      placeholder: "输入关键词后回车…", when: RED_PACKET_ON }),
+    f("red_packet.when_chat_off", "暂停回复的会话也抢", { chat: "red_packet.when_chat_off", advanced: true, when: RED_PACKET_ON,
+      help: "此会话关掉「启用机器人」时是否照常抢红包" }),
+    f("red_packet.cooldown_seconds", "两次抢包间隔", { chat: "red_packet.cooldown_seconds", unit: "秒", step: 0.5,
+      advanced: true, when: RED_PACKET_ON, help: ZERO_OFF }),
+    f("red_packet.max_per_day", "每日抢包上限", { chat: "red_packet.max_per_day", unit: "个", advanced: true,
+      when: RED_PACKET_ON, help: ZERO_OFF }),
+    f("red_packet.skip_senders", "不抢特定发送者", { chat: "red_packet.skip_senders", kind: "strlist",
+      placeholder: "输入微信名、备注或 wxid 后回车…", advanced: true, when: RED_PACKET_ON }),
+    f("red_packet.reply_after", "抢到后互动", { chat: "red_packet.reply_after", enum: RED_PACKET_REPLY,
+      advanced: true, when: RED_PACKET_ON }),
   ] },
   { id: "context", title: "背景与称呼", fields: [
     f("members", "群成员说明", { chat: "members", chatOnly: true, kind: "longstr", empty: "", group: true,

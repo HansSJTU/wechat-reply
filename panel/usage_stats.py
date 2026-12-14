@@ -24,6 +24,7 @@ BUILTIN_FEATURES = {  # feature: (name, what it covers)
     "files": ("文件摘要", "聊天里收到的 PDF、Office 与文本文件的简介"),
     "video": ("视频理解", "视频号、聊天视频和各网站视频的摘要"),
     "emoji": ("表情包识别", "识别收到的表情包、同步收藏表情"),
+    "red_packet": ("抢红包", "抢到红包后按人设顺口道谢"),
     "other": ("其他", "未分类模型调用"),
 }
 
@@ -39,6 +40,7 @@ ACTION_LABELS = {
     "weibo_images": "微博图文", "weibo_video": "微博视频", "zhihu_images": "知乎图文", "toutiao_images": "今日头条图文",
     "tencent_images": "腾讯新闻图文",
     "channels": "视频号视频", "chat_video": "聊天视频", "sticker_tag": "收到表情标注", "sync_tag": "表情库同步",
+    "thank": "抢到红包道谢",
 }  # an action not listed here (e.g. one an external STT service reports) shows under its own name
 
 PROVIDER_LABELS = {pid: p["label"] for pid, p in PROVIDERS.items()}

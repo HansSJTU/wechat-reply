@@ -18,6 +18,7 @@ class LocalTransport:
     kind = "local"
     can_send_stickers = True
     can_send_images = False
+    can_open_red_packets = False
     supports_idempotency_key = False  # send_text(chat, text) only
     held_notice = "微信机器人有待发的回复：请在调试版微信里手动发一条文字"
 
@@ -118,6 +119,12 @@ class LocalTransport:
 
     def send_image(self, chat, data: bytes, *, mime: str = "image/png", filename: str = "image.png") -> dict:
         raise Unsupported("local transport cannot send images")
+
+    def inspect_red_packet(self, message_id: str) -> dict:
+        raise Unsupported("local transport cannot inspect red packets")
+
+    def open_red_packet(self, message_id: str) -> dict:
+        raise Unsupported("local transport cannot open red packets")
 
     # ---- media ------------------------------------------------------------------
     def video_downloader(self, video):

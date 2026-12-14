@@ -397,6 +397,22 @@ pre_check_hours = 6         # hours of recent chat checked before firing an impl
 cron_min_gap_minutes = 30   # cron-style repeating reminders must fire at least this many minutes apart
 timeout_seconds = 60
 
+[red_packet]                # auto-open ordinary & lucky-draw red packets (agent-wechat 4.7+ only; off by default)
+enabled = false             # global switch (/agent 提醒与插件 → 抢红包): when true, watched 开启 groups and 1:1 chats
+                            # grab by default; per chat: `red_packet = true/false` or `[chat_profiles.<chat>.red_packet]`
+when_chat_off = false       # also grab in watched chats whose reply switch is 关闭 (record-only lurking chats)
+min_delay_seconds = 1.5     # minimum wait before opening a packet
+max_delay_seconds = 6.0     # maximum random wait (>= min_delay_seconds)
+distribution = "lognormal"  # delay curve: "lognormal" (human-like fast peak + right tail) / "uniform" / "normal"
+probability = 100           # % chance (0–100) to attempt each eligible packet; < 100 skips some at random
+quiet_hours = ["01:00", "07:00"]  # skip packets arriving in this window (chat timezone); ["00:00", "00:00"] = off
+skip_words = ["专属", "勿抢", "别抢", "测试", "挂"]  # skip when cover wishing contains any of these words
+cooldown_seconds = 0        # per-chat minimum seconds between open attempts (0 = unlimited)
+max_per_day = 0             # per-chat daily claimed packet cap in chat local day (0 = unlimited)
+max_age_seconds = 120       # ignore backlog packets older than this (seconds)
+skip_senders = []           # sender usernames / remarks / display names whose packets are never grabbed
+reply_after = "off"         # "off" (silent after grabbing) / "llm" (briefly thank in character when chat is 开启)
+
 [plugins.weather]           # QWeather (和风天气) alerts + minutely rain + sudden temperature drop / gale
 poll_minutes = 20           # official warnings + minutely precipitation cadence
 forecast_poll_minutes = 180 # 3-day / 24h forecast check cadence (temperature drop, gale, storm)

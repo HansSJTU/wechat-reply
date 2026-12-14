@@ -1224,6 +1224,19 @@ main:has(.cvhead:popover-open) .cv-status .chev-svg { transform: rotate(-90deg);
 .bub.link .ld { color: var(--muted); font-size: 12px; margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .bub.link .ls { color: var(--muted); font-size: 11px; margin-top: 6px; padding-top: 5px; border-top: 0.5px solid var(--line); }
 .m.right .bub.link :is(.ld, .ls) { color: white; border-top-color: #fff5; }
+/* 微信红包: orange card, faded once taken or gone (chatlog.js redPacketCard) */
+.bub.rp, .m.right .bub.rp { width: 240px; max-width: 100%; box-sizing: border-box; padding: 0; border-radius: 8px; overflow: hidden;
+  background: #FA9D3B; color: white; white-space: normal; }
+.bub.rp.done, .m.right .bub.rp.done { background: #FAD3A8; color: #7A4410; }  /* faded, still legible */
+.bub.rp.done .rp-ft { border-top-color: #7A441026; }
+.m.continued .bub.rp { border-radius: 8px; }
+.bub.rp .rp-main { display: flex; align-items: center; gap: 11px; padding: 12px 13px 11px; }
+.bub.rp .rp-ic { width: 26px; height: 33px; flex: none; }
+.bub.rp.done .rp-ic { opacity: .75; }
+.bub.rp .rp-tx { min-width: 0; }
+.bub.rp .rp-w { font-size: 14px; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bub.rp .rp-st { font-size: 12px; margin-top: 2px; opacity: .9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bub.rp .rp-ft { font-size: 11px; padding: 4px 13px 5px; border-top: 0.5px solid #ffffff59; opacity: .9; }
 :is(.brief, .stt, .dec) {
   background: var(--card); border: 0.5px solid var(--line);
   border-left: 3px solid var(--bar-color, var(--accent)); border-radius: 6px;

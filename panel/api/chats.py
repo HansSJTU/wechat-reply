@@ -10,7 +10,7 @@ from wxbot import transport
 from wxbot.core.config import (chat_group_cfg, chat_llm_cfg, chat_memory_enabled, chat_proactive_enabled, chat_profile,
                                chat_quiet_hours, chat_timezone, is_group_chat, load_config)
 from wxbot.core.store import PROFILE_IDS_KEY, Store
-from wxbot.features import chat_attached_plugins, chat_plugin_cfg
+from wxbot.features import chat_attached_plugins, chat_plugin_cfg, red_packet
 from wxbot.features.memory import MemoryManager
 
 
@@ -32,6 +32,7 @@ def list_chats(cfg: dict | None = None, db_path: str | None = None) -> list[dict
                 extra_ids.add(c)
 
     out = []
+    tkind = (cfg.get("wechat") or {}).get("transport") or transport.DEFAULT_KIND
     for cid in sorted(extra_ids):
         info = known.get(cid) or {}
         name = info.get("name") or bot_names.get(cid) or cid
@@ -45,6 +46,7 @@ def list_chats(cfg: dict | None = None, db_path: str | None = None) -> list[dict
         facts_n = len(st.list_facts(cid, status="active"))
         rems_n = len(st.list_reminders(cid, status="pending"))
         attached_p = chat_attached_plugins(cfg, cid, resolved=profiles)
+        rp_on = red_packet.chat_active(cfg, cid, is_chat_on=on, transport_kind=tkind, resolved=profiles)
         out.append({
             "chat": cid,
             "name": name,
@@ -52,6 +54,7 @@ def list_chats(cfg: dict | None = None, db_path: str | None = None) -> list[dict
             "on": on,
             "memory": bool(prof.get("memory", False)),
             "proactive": bool(prof.get("proactive", False)),
+            "red_packet": rp_on,
             "timezone": tz.key,
             "quiet_hours": list(qh),
             "location": prof.get("location") or {},
@@ -139,6 +142,11 @@ def get_chat_detail(chat: str, cfg: dict | None = None, db_path: str | None = No
             (st.get_state(models_api.MODEL_TESTS_KEY, {}) or {}).get(models_api.test_key("reply", chat))),
         "memory_enabled": chat_memory_enabled(cfg, chat, resolved=profiles),
         "proactive_enabled": chat_proactive_enabled(cfg, chat, resolved=profiles),
+        "red_packet_enabled": red_packet.chat_active(
+            cfg, chat, is_chat_on=on,
+            transport_kind=(cfg.get("wechat") or {}).get("transport") or transport.DEFAULT_KIND,
+            resolved=profiles,
+        ),
         "available_plugins": plugins_api.list_plugins(),
         "plugins": plugins_api.chat_plugins(cfg, chat, prof, profiles, st=st),
         "facts": facts,

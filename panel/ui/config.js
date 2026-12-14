@@ -602,15 +602,16 @@ function viewSystemProactive(c) {
   const tools = (c.sources || []).filter(s => isToolSource(s.id));
   const toolRows = tools.map(src => navRowHtml(`source:${src.id}`, esc(src.name), esc(src.description), sourceRowSummary(src),
     { icon: iconBadge(SOURCE_STYLE, src.id, UI_ICONS.link, "#007AFF", !src.enabled) })).join("");
-  const [mainSection, advSection] = SYS_PAGES.proactive.sections;
+  const mainSections = SYS_PAGES.proactive.sections.filter(s => !s.folded);
+  const advSections = SYS_PAGES.proactive.sections.filter(s => s.folded);
   return notice()
     + pageHead(SYS_PAGES.proactive.title, SYS_PAGES.proactive.sub)
-    + renderSchemaSections("proactive", [mainSection])
+    + renderSchemaSections("proactive", mainSections)
     + (avail.length ? secHtml("推送插件", plugRows, "这里是全局默认参数与凭据；要给某个群添加插件，请在该会话的「插件」页操作。") : "")
     + (tools.length ? secHtml("回复工具", toolRows,
         "回复时按需查询，不用开主动消息。") : "")
     + skillsSection(c)
-    + renderSchemaSections("proactive", [advSection]);
+    + renderSchemaSections("proactive", advSections);
 }
 
 // ---- Category 6: 存储与高级 ----
@@ -635,6 +636,7 @@ const flatKeys = () => state.config?.flat_keys || {};
 
 function chatOwn(prof, key) {
   if (key === "emoji.send_enabled" && typeof prof?.emoji === "boolean") return prof.emoji;
+  if (key === "red_packet.enabled" && typeof prof?.red_packet === "boolean") return prof.red_packet;
   return getPath(prof, key) ?? (flatKeys()[key] ? getPath(prof, flatKeys()[key]) : undefined);
 }
 
@@ -645,11 +647,15 @@ function chatItem(prof, fd) {
            source: fd.chatOnly ? "none" : own !== undefined ? "chat" : "system", default: global };
 }
 
+// a 配置 section this chat shows: group-only sections in groups, agent-wechat-only ones (抢红包) under agent-wechat
+const chatSectionShown = (sec, isGroup) => (!sec.group || isGroup)
+  && (!sec.agentOnly || (getPath(state.config?.shared, "wechat.transport") || state.config?.transport || "agent-wechat") === "agent-wechat");
+
 function chatOverriddenPaths(d) {
   const prof = d.profile || {};
   const out = [];
   for (const sec of CHAT_SECTIONS) {
-    if (sec.group && !d.is_group) continue;
+    if (!chatSectionShown(sec, d.is_group)) continue;
     for (const fd of sec.fields) {
       if (fd.chatOnly || (fd.group && !d.is_group)) continue;
       if (fd.kind === "role") {
@@ -710,9 +716,9 @@ function viewChatConfig(d, c) {
 
   // the config paths on the 配置 page itself, and in each section's 高级设置 page (`when` hides only for those)
   const listed = fd => !(fd.group && !isGroup);
-  const mainHere = new Set(CHAT_SECTIONS.filter(s => !s.group || isGroup).flatMap(s => s.fields)
+  const mainHere = new Set(CHAT_SECTIONS.filter(s => chatSectionShown(s, isGroup)).flatMap(s => s.fields)
     .filter(fd => listed(fd) && !fd.advanced).map(fd => fd.path));
-  const sections = CHAT_SECTIONS.filter(s => !s.group || isGroup).map(sec => {
+  const sections = CHAT_SECTIONS.filter(s => chatSectionShown(s, isGroup)).map(sec => {
     const rows = [], adv = [];
     const advHere = new Set(sec.fields.filter(fd => listed(fd) && fd.advanced).map(fd => fd.path));
     let advShown = false;
@@ -739,7 +745,10 @@ function viewChatConfig(d, c) {
       } else {
         const item = chatItem(prof, fd);
         const field = fd.chat === "stt_terms" && names.length
-          ? { ...fd, help: `${fd.help}；机器人别名（${names.join("、")}）会自动加入` } : fd;
+          ? { ...fd, help: `${fd.help}；机器人别名（${names.join("、")}）会自动加入` }
+          : fd.chat === "red_packet.enabled" && !d.on && !chatValue(prof, "red_packet.when_chat_off", false)
+          ? { ...fd, help: `${fd.help}（此会话当前已关闭机器人，需打开上方开关或在「高级设置」打开「暂停回复的会话也抢」才生效）` }
+          : fd;
         row = settingRow("chat", fd.chat, item, field, { key: fd.chat, here: fd.advanced ? advHere : mainHere });
       }
       if (fd.advanced) {

@@ -14,7 +14,7 @@ _SUMMARY_MAP = {
     "group_announcement": (("title", "text"),),
     "location_sharing": (("title", "title"),),
     "file_upload": (("title", "filename"),),
-    "red_packet": (("title", "greeting"), ("description", "description")),
+    "red_packet": (("title", "title"), ("title", "greeting"), ("title", "wishing"), ("description", "description")),
     "split_bill": (("title", "title"),),
 }
 
@@ -93,6 +93,15 @@ def build_appmsg(ev: dict, msg: dict, body: str, *, me: str, my_names: set[str],
                          "media_type": 4 if has_video else (2 if link else 0)}
     if sub == 6:
         res["file"] = fetch_file_info(ev["message_id"], body)
+    summary = msg.get("summary") if isinstance(msg.get("summary"), dict) else {}
+    if sub == 2001 or summary.get("kind") == "red_packet":
+        wishing = summary.get("wishing") or summary.get("greeting") or summary.get("title") or body
+        res["red_packet"] = {
+            "message_id": ev["message_id"],
+            "scene": summary.get("scene") or "ordinary",
+            "status": summary.get("status") or "",
+            "wishing": wishing or "",
+        }
     if (q := msg.get("quote")):
         # the quoted sender named like a message's sender (原名（群昵称）); the daemon's senderName is the 群昵称.
         # A lookup that only got back the bare id (left the group, not a contact) loses to senderName.

@@ -395,8 +395,7 @@ function renderSidebar() {
           <span class="chat-st ${c.on ? 'on' : 'off'}"><span class="dot ${c.on ? 'green' : 'gray'}"></span>${c.on ? '开启' : '关闭'}</span>
         </span>
         ${a ? `<span class="meta truncate">
-          插件 ${a.plugins_count ?? 0} · 待办 ${a.reminders_count ?? 0}
-          ${a.location?.name ? ' · ' + esc(a.location.name) : ''}
+          插件 ${a.plugins_count ?? 0} · 待办 ${a.reminders_count ?? 0}${a.red_packet ? ' · 抢红包' : ''}${a.location?.name ? ' · ' + esc(a.location.name) : ''}
         </span>` : ''}
       </span>
     </button>`;

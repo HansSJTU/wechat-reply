@@ -9,6 +9,7 @@ from ai import usage
 
 from ..core.log import log
 from ..core.paths import DATA
+from ..features import red_packet
 from ..infra import net, runtime, textutil
 from ..media import emoticons, stt
 
@@ -159,6 +160,8 @@ def understand(ev, cfg=None, terms=()):
         if ev.get("file") or ev.get("app_type") == 6:
             f = ev.get("file") if isinstance(ev.get("file"), dict) else {"name": ev.get("title") or ""}
             return format_file(f), None
+        if ev.get("red_packet") or ev.get("app_type") == 2001:
+            return red_packet.format_red_packet_text(ev), None
         if (url := card_url(ev)):
             src = f"（{ev['source_name']}）" if ev.get("source_name") else ""
             title = " ".join((ev.get("title") or "").split())

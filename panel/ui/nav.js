@@ -27,9 +27,9 @@ function sysValue(path, live) {
   return cur && !cur.inherit ? cur.v : getPath(state.config?.shared, path);
 }
 
-// where a chat sets `path` for itself: its 配置 key, else the same path in the [group] / [summary] / [emoji] / [llm]
+// where a chat sets `path` for itself: its 配置 key, else the same path in the [group] / [summary] / [emoji] / [llm] / [red_packet]
 // tables the bot merges per chat (config.py chat_*_cfg: emoji = {enabled = …} by hand); [stt], [media], [links]: none
-const PER_CHAT_TABLES = new Set(["group", "summary", "emoji", "llm"]);
+const PER_CHAT_TABLES = new Set(["group", "summary", "emoji", "llm", "red_packet"]);
 const chatKeyOf = path => CHAT_KEY[path] ?? (PER_CHAT_TABLES.has(path.split(".")[0]) ? path : undefined);
 
 // a chat's own value, else the global one

@@ -76,6 +76,7 @@ class AgentWeChat(Watch):
     kind = "agent-wechat"
     can_send_stickers = True
     can_send_images = True
+    can_open_red_packets = True
     supports_idempotency_key = True
     held_notice = "微信机器人有待发的回复：agent-wechat 没连上或没登录（打开 http://127.0.0.1:8766/agent 扫码登录）"
     _retry_base = 2.0
@@ -692,6 +693,24 @@ class AgentWeChat(Watch):
         try:
             return send.send_image(self.client, self.account, chat, data, mime=mime, filename=filename,
                                    on_auth_error=self._reload_token, track_send=self._track_sent)
+        except NotReady:
+            self._watch_ready()
+            raise
+
+    def inspect_red_packet(self, message_id: str) -> dict:
+        if self._identity_mismatch:
+            raise NotReady("agent-wechat account identity mismatch")
+        try:
+            return send.inspect_red_packet(self.client, self.account, message_id, on_auth_error=self._reload_token)
+        except NotReady:
+            self._watch_ready()
+            raise
+
+    def open_red_packet(self, message_id: str) -> dict:
+        if self._identity_mismatch:
+            raise NotReady("agent-wechat account identity mismatch")
+        try:
+            return send.open_red_packet(self.client, self.account, message_id, on_auth_error=self._reload_token)
         except NotReady:
             self._watch_ready()
             raise
