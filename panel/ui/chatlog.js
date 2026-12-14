@@ -469,6 +469,20 @@ function videoCard(i, terms) {
   }
   return `<div class="bub">${hlEsc(i.text || "[视频]", terms)}</div>`;
 }
+function quoteLine(q) {
+  if (!q || typeof q !== "object") return "";
+  const who = String(q.sender || "").trim(), txt = String(q.text || "").trim();
+  return who && txt ? `${who}：${txt}` : (txt || who);
+}
+function quoteHtml(q, terms) {
+  const full = quoteLine(q);
+  if (!full) return "";
+  const who = String(q.sender || "").trim(), txt = String(q.text || "").trim();
+  const inner = who && txt
+    ? `<span class="q-who">${hlEsc(who, terms)}：</span>${hlLinkify(txt, terms)}`
+    : hlLinkify(full, terms);
+  return `<div class="quote" title="${esc(full)}">${inner}</div>`;
+}
 
 const PROG_STALE_S = 900;  // still "running" this long after its last step: the bot was restarted mid-way
 const progStale = p => p.state === "running" && Date.now() / 1000 - (p.at || 0) > PROG_STALE_S;
@@ -547,6 +561,7 @@ function msgHtml(i, c, previous, { terms = null, itemIdx = null } = {}) {
     inner = linkCard(i.link, i.video, terms);
   } else {
     inner = `<div class="bub">${hlLinkify(i.text ?? `[${i.type}]`, terms)}</div>`;
+    if (i.quote) inner += quoteHtml(i.quote, terms);
     if (i.video) inner += videoCard(i, terms);
   }
   inner += chainHtml(i.progress);
@@ -694,6 +709,10 @@ function msgSearchParts(i) {
   } else if (i.text != null) {
     parts.push(String(i.text));
   }
+  if (i.quote) {
+    const ql = quoteLine(i.quote);
+    if (ql) parts.push(ql);
+  }
   for (const b of i.briefs || []) if (b) parts.push(b);
   if (i.progress?.note && i.progress.state !== "running") parts.push(i.progress.note);
   return parts;
@@ -713,6 +732,7 @@ function msgTypeTag(i) {
   if (i.type === "voice") return "语音";
   if (i.finder) return "视频号";
   if (i.link) return "链接";
+  if (i.quote) return "引用";
   if (i.type === "emoji") return "表情";
   if (i.type === "video") return "视频";
   if (i.type === "image") return "图片";

@@ -324,6 +324,8 @@ def chat(chat_id: str) -> dict:
     bot_sender = f"{bot_name}（机器人）" if bot_name != "机器人" else "机器人"
     decisions = _decisions(chat_id, msgs)
     is_group = is_group_chat(chat_id)
+    sender_names = {m["sender"]: m["sender_name"] for m in msgs
+                    if m.get("sender") and m.get("sender_name") and m["sender_name"] != m["sender"]}
     items, switches = [], []
     # on or off before any switch: the chat's reply mode when its first message was recorded (the transport)
     first_on = bool(msgs) and msgs[0]["reply"] in ("always", "mention")
@@ -333,6 +335,16 @@ def chat(chat_id: str) -> dict:
             live_on = bool(switch_row[0])
         it = {"kind": "msg", "time": m["time"], "type": m["type"], "sender": m.get("sender_name") or m.get("sender"),
               "self": m.get("is_self", False), "text": m.get("text"), "mentions_me": m.get("mentions_me", False)}
+        if isinstance(q := m.get("quote"), dict) and q:
+            # the quoted sender labelled as the log labels them: the bot by its name, a member by the sender name
+            # their own messages here carry (原名（群昵称）), else the transport's name, never a bare id
+            who = (q.get("sender") or "").strip()
+            sid = (q.get("sender_id") or "").strip()
+            if m.get("quotes_me"):
+                who = bot_name
+            elif sid and not is_group_chat(sid):
+                who = sender_names.get(sid) or ("" if who == sid else who)
+            it["quote"] = {"sender": who, "text": (q.get("text") or "").strip() or "[消息]"}
         heard = None
         if m["type"] == "voice" and m.get("voice_path"):
             key = os.path.basename(m["voice_path"])
@@ -386,6 +398,8 @@ def chat(chat_id: str) -> dict:
             elif m.get("file") or m.get("app_type") == 6:
                 finfo = file_meta.get(m.get("local_id")) or (m.get("file") if isinstance(m.get("file"), dict) else {"name": m.get("title") or ""})
                 it["text"] = format_file(finfo)
+            elif "quote" in it:
+                it["text"] = m.get("text") or "[引用]"
             else:
                 if card_url(m):
                     it["text"] = m.get("text") or m.get("title") or "[链接/文件]"

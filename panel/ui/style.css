@@ -1185,7 +1185,7 @@ main:has(.cvhead:popover-open) .cv-status .chev-svg { transform: rotate(-90deg);
 .m.right .who { grid-column: 1; text-align: right; }
 .m .body > :is(.chain, .brief, .stt, .dec, .lang) { max-width: 100%; overflow-wrap: anywhere; }
 .m .body .chain .st { max-width: 100%; white-space: normal; }
-.m.offp .bub { opacity: .78; }
+.m.offp :is(.bub, .quote) { opacity: .78; }
 .bub { background: var(--bubble); padding: 9px 15px; border-radius: 18px 18px 18px 6px; font-size: 14px; line-height: 1.55;
   overflow-wrap: anywhere; white-space: pre-wrap; max-width: 100%; }
 .m.right .bub { background: var(--mine); border-radius: 18px 18px 6px 18px; color: white; }
@@ -1209,6 +1209,15 @@ main:has(.cvhead:popover-open) .cv-status .chev-svg { transform: rotate(-90deg);
 .m.right .bub.vcard .vs { color: white; }
 .bub a { color: var(--chip-ink); text-underline-offset: 2px; }
 .m.right .bub a { color: var(--mine-link); }
+/* the vertical inset is a transparent border, not padding: overflow clips at the padding edge, so padding would
+   show the top of a clamped third line */
+.m .body > .quote {
+  margin-top: 4px; padding: 0 10px; border-block: 4px solid transparent; border-radius: 8px; max-width: min(100%, 440px);
+  background: var(--btn-bg); color: var(--muted); font-size: 12px; line-height: 1.45; white-space: pre-line;
+  overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.quote .q-who { color: var(--label-2); font-weight: 500; }
+.quote a { color: var(--chip-ink); text-underline-offset: 2px; }
 .bub.link { display: block; width: min(320px, 100%); box-sizing: border-box; text-decoration: none; color: inherit; white-space: normal; }
 .m.right .bub.link { color: white; }
 .bub.link .lt { font-weight: 600; line-height: 1.4; }

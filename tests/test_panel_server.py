@@ -123,6 +123,99 @@ must(failed.includes('<div class="dec bad" ') && failed.includes("判断失败")
                 got = chat_view._decisions("g@chatroom", [])
         self.assertEqual(got, {2: {"error": "TimeoutError: slow", "n": 2, "at": "2026-12-13 10:00:00"}})
 
+    def test_chat_view_and_ui_render_quoted_messages(self):
+        from panel import chat_view
+        with tempfile.TemporaryDirectory() as d:
+            rows = [
+                {"chat": "g@chatroom", "chat_name": "家庭群", "is_group": True, "type": "text",
+                 "sender": "wxid_u1", "sender_name": "张三", "time": 1000, "local_id": 1,
+                 "reply": "mention", "text": "周末弹琴又画画"},
+                {"chat": "g@chatroom", "chat_name": "家庭群", "is_group": True, "type": "app", "app_type": 57,
+                 "sender": "wxid_u2", "sender_name": "李四", "time": 1005, "local_id": 2, "reply": "mention",
+                 "text": "可以说是个多才多艺", "quotes_me": False,
+                 "quote": {"sender": "王芳（小姨）", "text": "周末弹琴又画画", "sender_id": "wxid_aunt"}},
+                {"chat": "g@chatroom", "chat_name": "家庭群", "is_group": True, "type": "app", "app_type": 57,
+                 "sender": "wxid_u2", "sender_name": "李四", "time": 1010, "local_id": 3, "reply": "mention",
+                 "text": "赞同", "quotes_me": False,
+                 "quote": {"sender": "wxid_u1", "text": "周末弹琴又画画", "sender_id": "wxid_u1"}},
+                {"chat": "g@chatroom", "chat_name": "家庭群", "is_group": True, "type": "app", "app_type": 57,
+                 "sender": "wxid_u2", "sender_name": "李四", "time": 1015, "local_id": 4, "reply": "mention",
+                 "text": "", "quotes_me": True,
+                 "quote": {"sender": "", "text": "", "sender_id": "wxid_bot"}},
+                # the bot's WeChat nickname from the transport: still labelled with the bot's name
+                {"chat": "g@chatroom", "chat_name": "家庭群", "is_group": True, "type": "app", "app_type": 57,
+                 "sender": "wxid_u2", "sender_name": "李四", "time": 1020, "local_id": 5, "reply": "mention",
+                 "text": "收到", "quotes_me": True,
+                 "quote": {"sender": "小助手的微信昵称", "text": "明天见", "sender_id": "wxid_bot"}},
+                # the local transport's bare displayname: the member's sender name from the log wins
+                {"chat": "g@chatroom", "chat_name": "家庭群", "is_group": True, "type": "app", "app_type": 57,
+                 "sender": "wxid_u2", "sender_name": "李四", "time": 1025, "local_id": 6, "reply": "mention",
+                 "text": "对", "quotes_me": False,
+                 "quote": {"sender": "三三", "text": "周末弹琴又画画", "sender_id": "wxid_u1"}},
+                # an unknown member named only by id: no bare wxid shown
+                {"chat": "g@chatroom", "chat_name": "家庭群", "is_group": True, "type": "app", "app_type": 57,
+                 "sender": "wxid_u2", "sender_name": "李四", "time": 1030, "local_id": 7, "reply": "mention",
+                 "text": "嗯", "quotes_me": False,
+                 "quote": {"sender": "wxid_gone", "text": "旧消息", "sender_id": "wxid_gone"}},
+            ]
+            with open(os.path.join(d, "messages.jsonl"), "w", encoding="utf-8") as f:
+                for r in rows:
+                    f.write(json.dumps(r, ensure_ascii=False) + "\n")
+            with open(os.path.join(d, "group_decisions.jsonl"), "w", encoding="utf-8") as f:
+                f.write(json.dumps({
+                    "at": "2026-12-13 18:25:00", "chat": "g@chatroom", "ids": [0, 1, 2], "new": ["a", "b", "c"],
+                    "verdict": {"to": "member", "kind": "chat", "conf": {"to": 0.49, "kind": 0.92},
+                                "facts": {"can_comment": 0.74, "life_chat": 0.98}, "need": [], "rule": None,
+                                "reply": False, "reason": "在跟某个群成员说话"},
+                    "skipped": "judge: no",
+                }, ensure_ascii=False) + "\n")
+            with patch.object(chat_view, "DATA", d), \
+                 patch.object(chat_view, "VOICE_STT", os.path.join(d, "voice_stt.jsonl")), \
+                 patch.object(chat_view, "VOICE_LIVE", os.path.join(d, "voice_stt_live.json")), \
+                 patch.object(chat_view, "REPLY_LIVE", os.path.join(d, "reply_live.json")), \
+                 patch.object(chat_view, "load_config", return_value={"group": {"names": ["小助"]}}):
+                got = chat_view.chat("g@chatroom")
+        msgs = [i for i in got["items"] if i["kind"] == "msg"]
+        self.assertEqual(msgs[1]["text"], "可以说是个多才多艺")
+        self.assertEqual(msgs[1]["quote"], {"sender": "王芳（小姨）", "text": "周末弹琴又画画"})
+        self.assertEqual(msgs[1]["decision"]["n"], 3)
+        self.assertEqual(msgs[2]["quote"], {"sender": "张三", "text": "周末弹琴又画画"})
+        self.assertEqual(msgs[3]["text"], "[引用]")
+        self.assertEqual(msgs[3]["quote"], {"sender": "小助", "text": "[消息]"})
+        self.assertEqual(msgs[4]["quote"], {"sender": "小助", "text": "明天见"})
+        self.assertEqual(msgs[5]["quote"], {"sender": "张三", "text": "周末弹琴又画画"})
+        self.assertEqual(msgs[6]["quote"], {"sender": "", "text": "旧消息"})
+        self.assertFalse(any("quotes_me" in i for i in msgs))
+
+        run_ui_js(self, r"""
+const chat = {
+  chat: "g@chatroom", name: "家庭群", is_group: true, bot_name: "小助", on: true, periods: [],
+  threshold: 0.75, voice_threshold: 0.94, fact_thresholds: {},
+  items: [
+    { kind: "msg", type: "text", time: 100, sender: "张三", text: "前一条" },
+    { kind: "msg", type: "app", time: 105, sender: "李四", text: "可以说是个多才多艺",
+      quote: { sender: "王芳（小姨）", text: "弹琴 <script> & https://example.com/a" },
+      decision: { to: "member", kind: "chat", conf: { to: 0.49, kind: 0.92 },
+                  facts: { can_comment: 0.74 }, need: [], reply: false, reason: "闲聊", n: 3 } },
+  ],
+};
+const html = msgHtml(chat.items[1], chat, chat.items[0], { itemIdx: 1 });
+const bubAt = html.indexOf('<div class="bub">可以说是个多才多艺</div>');
+const quoteAt = html.indexOf('<div class="quote"');
+const decAt = html.indexOf('<div class="dec"');
+must(bubAt >= 0 && quoteAt > bubAt && decAt > quoteAt, "quote sits between bubble and decision card");
+must(html.includes('<span class="q-who">王芳（小姨）：</span>'), "quoted sender rendered");
+must(html.includes("&lt;script&gt;") && html.includes('href="https://example.com/a"'), "escaped HTML and clickable link in quote");
+
+state.view = "chat"; state.tab = "chat"; state.sel = chat.chat; cv.data = chat;
+setChatSearch("小姨 example");
+must(cv.search.hits.length === 1 && cv.search.hits[0].itemIdx === 1, "search matches quoted sender and quoted text");
+must(msgTypeTag(chat.items[1]) === "引用", "quote type tag in search popover");
+const hi = msgHtml(chat.items[1], chat, chat.items[0], { terms: cv.search.terms, itemIdx: 1 });
+must(hi.includes('王芳（<mark class="cv-hl">小姨</mark>）') && hi.includes('href="https://example.com/a"'),
+  "highlights inside quote without breaking href");
+""")
+
     def test_overview_uses_same_chat_switches_as_sidebar(self):
         run_ui_js(self, """
 state.config = { bot_running: true, bot_synced: true, sender: { status: "ready" } };
