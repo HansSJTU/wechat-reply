@@ -271,6 +271,28 @@ class TestRedPacketManagerAndPipeline(unittest.TestCase):
         self.assertFalse(mgr.consider(self._event("hb_cap", wishing="恭喜", at=now), is_chat_on=True))
         self.assertEqual(results["hb_cap"], {"state": "skipped", "why": "已达今日上限", "wishing": "恭喜"})
 
+    def test_refused_lucky_draw_reports_the_refusal_not_the_cover_label(self):
+        _, st = temp_store(self)
+        now = datetime.datetime(2026, 12, 14, 14, 0, tzinfo=TZ_SH).timestamp()
+        results = {}
+        tr = fake_transport(can_open_red_packets=True, open_red_packet=lambda mid: {
+            "outcome": "refused", "refusal": "real_name_required", "kind": "lucky_draw",
+            "redPacketStatus": "unopened", "statusMessage": "Red Packet with random amount"})
+        cfg = {"red_packet": {**red_packet.DEFAULTS, "enabled": True, "skip_words": [],
+                              "quiet_hours": ["00:00", "00:00"]}}
+        mgr = red_packet.RedPacketManager(lambda: cfg, lambda: {}, st, tr, sleep_fn=lambda d: None, clock=lambda: now,
+                                          on_result=lambda ev, r: results.__setitem__(ev["message_id"], r))
+        self.assertTrue(mgr.consider(self._event("hb_lucky", at=now), is_chat_on=True))
+        deadline = time.monotonic() + 2.0
+        while "hb_lucky" not in results and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(results["hb_lucky"], {"state": "failed", "why": "机器人账号未实名认证"})
+        card = run_ui_js(self, """
+const c = { is_group: true, on: true, periods: [] };
+console.log(msgHtml({ kind: "msg", sender: "Hans", time: 100, type: "app",
+  red_packet: { wishing: "", state: "failed", why: "机器人账号未实名认证" } }, c));""")
+        self.assertIn("没抢成 · 机器人账号未实名认证", card)
+
     def test_daily_cap_counts_packets_still_waiting_and_unknown_outcomes(self):
         _, st = temp_store(self)
         now = datetime.datetime(2026, 12, 14, 14, 0, tzinfo=TZ_SH).timestamp()

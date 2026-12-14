@@ -479,7 +479,7 @@ function redPacketStatus(i) {
   return rp.state === "claimed" ? (rp.yuan ? `已领取 ¥${rp.yuan}` : "已领取")
     : rp.state === "gone" ? (rp.why === "手慢了，已派完" ? "已被领完" : rp.why || "已被领完")
     : rp.state === "skipped" ? `未抢 · ${rp.why || ""}`
-    : rp.state === "failed" ? "没抢成"
+    : rp.state === "failed" ? (rp.why && rp.why.length <= 16 ? `没抢成 · ${rp.why}` : "没抢成")  // long: hover
     : progressRunning(i.progress) ? "等待拆开…" : "";
 }
 function redPacketCard(i, terms) {

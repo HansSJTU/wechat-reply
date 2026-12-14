@@ -30,6 +30,10 @@ STATE_PREFIX = "red_packet:chat:"
 SEEN_CAP = 100
 DISTRIBUTIONS = ("lognormal", "uniform", "normal")
 REPLY_MODES = ("off", "llm")
+# agent-wechat's RedPacketOpenResult.refusal: why WeChat would not let this account open it
+REFUSALS = {"real_name_required": "机器人账号未实名认证", "phone_required": "机器人账号未绑定手机号",
+            "intercepted": "被微信风控拦截"}
+_RESULT_KEYS = ("outcome", "refusal", "serviceCode", "retcode", "errorMessage", "systemMessage", "redPacketStatus")
 
 DEFAULTS = {
     "enabled": False,
@@ -445,10 +449,15 @@ class RedPacketManager:
             log(f"[{chat}] red packet {mid}: {why}")
             return {"state": "gone", "why": why}
 
-        why = str(res.get("errorMessage") or res.get("statusMessage") or res.get("refusal") or outcome or "未知结果")
+        # never the cover's statusMessage here: on an unopened 拼手气 packet it is only its label ("Red Packet with
+        # random amount"), not why the open failed
+        refusal = str(res.get("refusal") or "")
+        why = REFUSALS.get(refusal) or str(res.get("errorMessage") or res.get("systemMessage") or refusal
+                                           or outcome or "未知结果")
         steps.fail(why[:80])
         steps.finish(failed=True)
-        log(f"[{chat}] red packet {mid} open ended as {outcome or 'unknown'}: {why}")
+        raw = {k: res[k] for k in _RESULT_KEYS if res.get(k) not in (None, "")}
+        log(f"[{chat}] red packet {mid} open ended as {outcome or 'unknown'}: {why} {raw}")
         return {"state": "failed", "why": why[:80]}
 
 
