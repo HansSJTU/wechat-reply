@@ -299,6 +299,19 @@ class LinksTest(unittest.TestCase):
         self.assertIn("《2026版全球高血压实践指南》", qq_text)
         self.assertIn("正常高值", qq_text)
 
+    def test_cloudflare_challenge_is_said_plainly(self):
+        def fake_stream(client, method, url, headers=None, **kw):
+            r = StreamResponse("<html>Just a moment...</html>", url=url, status=403)
+            if "cf" in url:
+                r.headers["cf-mitigated"] = "challenge"
+            return r
+
+        with patch.object(net, "_public", return_value=True), patch("httpx.Client.stream", fake_stream):
+            walled = links.fetch("https://cf.example.com/a")
+            plain = links.fetch("https://other.example.com/a")
+        self.assertEqual(walled["error"], "网站要先过人机验证（Cloudflare），机器打不开")
+        self.assertEqual(plain["error"], "RuntimeError: HTTP 403")
+
     def test_host_rewrite(self):
         self.assertEqual(
             web._rewrite_url("https://m.10jqka.com.cn/20261123/c682124586.shtml?from=wx"),

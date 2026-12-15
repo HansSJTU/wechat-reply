@@ -177,6 +177,14 @@ def _ua_for_host(host: str | None) -> str:
     return _ua_lookup(host) or UA
 
 
+class Challenged(RuntimeError):
+    """The site's bot wall (Cloudflare's `cf-mitigated: challenge`) wants a browser to run its check first:
+    no User-Agent or retry gets past it, so it is said as such rather than as a bare HTTP status."""
+
+    def __init__(self):
+        super().__init__("网站要先过人机验证（Cloudflare），机器打不开")
+
+
 def public_host(url: str) -> str:
     """The host of one request on the way: an http(s) URL whose host resolves only to public addresses."""
     p = urlsplit(url)
@@ -223,6 +231,8 @@ def _request(url: str, *, method: str = "GET", max_bytes: int = 8_000_000, timeo
                         method, data = "GET", None
                     continue
                 if r.status_code not in allow_statuses:
+                    if (r.headers.get("cf-mitigated") or "").lower() == "challenge":
+                        raise Challenged()
                     raise RuntimeError(f"HTTP {r.status_code}")
                 ctype = r.headers.get("content-type", "").split(";")[0].strip().lower()
                 if text_only and ctype and not (ctype.startswith("text/") or ctype == "application/xhtml+xml"):

@@ -116,6 +116,9 @@ def fetch(url, cfg=None, *, max_wait=None) -> dict:
     except sites.Off as e:
         _pages.finish(url, mine)  # not cached: switching the source back on works at once
         return {"url": url, "error": str(e)}
+    except net.Challenged as e:  # says itself what happened: no exception name in front
+        res = {"url": url, "error": str(e)}
+        log(f"links: {url[:80]} failed: {res['error']}")
     except Exception as e:
         res = {"url": url, "error": f"{type(e).__name__}: {e}"[:200]}
         log(f"links: {url[:80]} failed: {res['error']}")
