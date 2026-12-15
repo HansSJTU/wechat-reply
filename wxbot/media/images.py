@@ -68,6 +68,16 @@ def wxgf_to_jpeg(data: bytes) -> bytes | None:
 
 
 # ---- 简介 of a post's images / video -----------------------------------------------
+def summary_length(cap: int, n_images: int) -> str:
+    """The length the vision prompt asks for, e.g. "120-280": 280 字 per started batch of 6 images, at most 70%
+    of the `max_summary_chars` cut (0 = none), so a long post's 简介 is not cut mid-sentence. The defaults
+    (cap 400, up to 6 images) give the original 120-280."""
+    top = 280 * max(1, -(-n_images // 6))
+    if cap > 0:
+        top = min(top, int(cap * 0.7))
+    return f"{min(120, top)}-{top}"
+
+
 def summarize_images(llm_cfg, s: dict, *, site, key, urls, head, post, prompt, ua, headers=None) -> str:
     """Download up to `<site>_max_images` of `urls` and write a 简介 of `head` (the post's text lines) plus
     the images with the vision LLM. s: the readers' settings (sites.settings: timeout, cache and the
@@ -96,10 +106,12 @@ def summarize_images(llm_cfg, s: dict, *, site, key, urls, head, post, prompt, u
         text = "\n".join([*head, f"附图：{len(parts)} 张（{post}共 {len(urls)} 张）"])
         inp = [{"role": "user", "content": [{"type": "input_text", "text": text}, *parts]}]
         t1 = time.monotonic()
+        limit = int(s[site]["max_summary_chars"])
+        prompt = prompt.replace("{length}", summary_length(limit, len(parts)))
         with usage.scope(action=f"{site}_images"):
             out = llm.complete(llm_cfg, "link_summary", prompt, inp)
         summary = " ".join(llm._clean(out).split())
-        if (limit := int(s[site]["max_summary_chars"])) > 0:
+        if limit > 0:
             summary = summary[:limit]
         if summary:
             log(f"{site}: images {key} ({len(parts)}/{len(urls)} imgs, dl {dl_s:.1f}s, "

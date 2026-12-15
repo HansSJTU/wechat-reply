@@ -254,6 +254,19 @@ class TestXhsSummariesAndDescribe(unittest.TestCase):
         imgs = [p for p in content if p["type"] == "input_image"]
         self.assertEqual(len(imgs), 3)
         self.assertTrue(all(p["image_url"].startswith("data:image/jpeg;base64,") for p in imgs))
+        # the asked length follows the cap (70% of 300) and the images seen; no slot is left unfilled
+        self.assertIn("用 120-210 个汉字", posted[0]["instructions"])
+        self.assertNotIn("{length}", posted[0]["instructions"])
+
+    def test_summary_length_grows_with_images_up_to_the_cap(self):
+        from wxbot.media.images import summary_length
+        self.assertEqual(summary_length(400, 1), "120-280")    # the defaults: unchanged
+        self.assertEqual(summary_length(400, 18), "120-280")   # a 400 cut keeps it at 280
+        self.assertEqual(summary_length(1000, 6), "120-280")   # a short post stays short
+        self.assertEqual(summary_length(1000, 7), "120-560")
+        self.assertEqual(summary_length(1000, 18), "120-700")  # 70% of the cut
+        self.assertEqual(summary_length(0, 18), "120-840")     # no cut
+        self.assertEqual(summary_length(100, 3), "70-70")      # a cut below 120
 
     def test_download_and_summarize_video_note_with_fallback_and_cache(self):
         res = links.extract("https://www.rednote.com/discovery/item/6b053ede000000002501e480", VIDEO_NOTE_HTML)

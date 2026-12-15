@@ -138,7 +138,8 @@ images = true               # Xiaohongshu image notes: download up to max_images
 image_text_threshold = 0    # only notes with fewer clean caption chars (excluding #hashtags) get it; 0 = every image note
 max_images = 6              # max images fetched per Xiaohongshu note
 image_max_bytes = 5_000_000  # size cap per downloaded Xiaohongshu image
-max_summary_chars = 400     # max characters kept from the multi-image vision summary (0 = unlimited)
+max_summary_chars = 400     # max characters kept from the multi-image vision summary (0 = unlimited); the prompt
+                            # asks for 280 字 per 6 images seen, at most 70% of this
 
 [links.douyin]              # 抖音
 enabled = true
