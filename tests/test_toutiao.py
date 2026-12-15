@@ -20,7 +20,7 @@ WEITOUTIAO_SSR_HTML = open(os.path.join(FIXTURES, "toutiao_weitoutiao_ssr.html")
 class TestToutiaoParsingAndExtraction(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        runtime.MEDIA.clear()
+        runtime.clear_media()
 
     def test_short_url_and_parse_url(self):
         self.assertTrue(toutiao.is_short_url("https://m.toutiao.com/is/iAbCdEf123/"))
@@ -88,7 +88,7 @@ class TestToutiaoParsingAndExtraction(unittest.TestCase):
 class TestToutiaoFetchDescribeAndSources(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        runtime.MEDIA.clear()
+        runtime.clear_media()
 
     def test_short_link_resolves_and_fetches_article_info(self):
         short_url = "https://m.toutiao.com/is/iTestShort/"

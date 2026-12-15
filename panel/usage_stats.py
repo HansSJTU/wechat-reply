@@ -39,6 +39,8 @@ ACTION_LABELS = {
     "douyin_images": "抖音图文", "douyin_video": "抖音视频",
     "weibo_images": "微博图文", "weibo_video": "微博视频", "zhihu_images": "知乎图文", "toutiao_images": "今日头条图文",
     "tencent_images": "腾讯新闻图文",
+    "xhs_images_ask": "小红书看图追问", "douyin_images_ask": "抖音看图追问", "weibo_images_ask": "微博看图追问",
+    "zhihu_images_ask": "知乎看图追问", "toutiao_images_ask": "今日头条看图追问", "tencent_images_ask": "腾讯新闻看图追问",
     "channels": "视频号视频", "chat_video": "聊天视频", "sticker_tag": "收到表情标注", "sync_tag": "表情库同步",
     "thank": "抢到红包道谢",
 }  # an action not listed here (e.g. one an external STT service reports) shows under its own name

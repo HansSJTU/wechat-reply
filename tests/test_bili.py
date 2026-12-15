@@ -91,7 +91,7 @@ OPUS_DETAIL_RESP = {
 class TestBiliParsingAndSubtitles(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        runtime.MEDIA.clear()
+        runtime.clear_media()
         bili._buvid_cache = (time.time(), "buvid3_test", "buvid4_test")
         bili._wbi_cache = (time.time(), "7cd084941338484aae1ad9425b84077c", "4932caff0ff746eab6f01bf08b70ac45")
 

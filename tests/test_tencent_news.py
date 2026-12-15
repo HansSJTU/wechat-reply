@@ -24,7 +24,7 @@ def _rain_html(data: dict) -> str:
 class TestTencentNewsParsingAndExtraction(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        runtime.MEDIA.clear()
+        runtime.clear_media()
 
     def test_host_and_parse_url(self):
         cases = (
@@ -119,7 +119,7 @@ class TestTencentNewsParsingAndExtraction(unittest.TestCase):
 class TestTencentNewsFetchDescribeAndSources(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        runtime.MEDIA.clear()
+        runtime.clear_media()
 
     def test_fetch_article_and_topic_rain_endpoint(self):
         art_url = "https://view.inews.qq.com/a/20261201A04LQM00?shareto=wx&foo=bar"

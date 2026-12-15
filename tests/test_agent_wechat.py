@@ -1505,7 +1505,7 @@ class TestParityAndStickers(Base):
         from wxbot.app.pipeline import Pipeline
         from wxbot.readers import channels
 
-        runtime.MEDIA.clear()
+        runtime.clear_media()
         t = self.make(base_routes({
             ("GET", f"/accounts/{A}/messages/v_a/media"): Resp(body={"items": [
                 {"kind": "video", "variant": "original", "state": "available",
@@ -1553,7 +1553,7 @@ class TestParityAndStickers(Base):
         self.assertEqual((sm.call_count, got_ch), (1, ["视频号橘猫简介。", "视频号橘猫简介。"]))
 
         # Video cache key separates effective model, prompt, fps, and max_duration_seconds across chats
-        runtime.MEDIA.clear()
+        runtime.clear_media()
         got_v = []
         cfgs = [
             {"models": {"video": {"use": "openrouter/bytedance-seed/seed-2.0-lite", "thinking": False}}},

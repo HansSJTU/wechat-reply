@@ -111,7 +111,7 @@ VIDEO_NOTE_HTML = _xhs_html({
 class TestXhsParsing(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        runtime.MEDIA.clear()
+        runtime.clear_media()
 
     def test_extract_text_rich_note_preserves_quoted_undefined(self):
         res = links.extract("https://www.rednote.com/discovery/item/6b064ba3000000002b036c4e", TEXT_RICH_HTML)
@@ -214,7 +214,7 @@ class TestXhsParsing(unittest.TestCase):
 class TestXhsSummariesAndDescribe(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        runtime.MEDIA.clear()
+        runtime.clear_media()
 
     def test_summarize_images_downloads_caps_and_dedups_by_note_id(self):
         res = links.extract("https://www.rednote.com/discovery/item/6b0999990000000011112222", IMAGE_HEAVY_HTML)
@@ -257,6 +257,108 @@ class TestXhsSummariesAndDescribe(unittest.TestCase):
         # the asked length follows the cap (70% of 300) and the images seen; no slot is left unfilled
         self.assertIn("用 120-210 个汉字", posted[0]["instructions"])
         self.assertNotIn("{length}", posted[0]["instructions"])
+
+    def test_question_looks_at_the_kept_images_again(self):
+        """read_link's question: the note's images (downloaded once for the 简介, then kept) go to the vision
+        model again with the question, each labelled with its place in the note; the answer is not cached."""
+        res = links.extract("https://www.rednote.com/discovery/item/6b0999990000000011112222", IMAGE_HEAVY_HTML)
+        dl_calls, posted = [], []
+
+        def fake_get_bytes(url, max_bytes, timeout, ua=None, headers=None):
+            dl_calls.append(url)
+            return (b"not-an-image", "text/plain") if url.endswith("/2.jpg") else (JPEG_BYTES, "image/jpeg")
+
+        def fake_post(lcfg, role, instructions, inp, timeout=None):
+            posted.append({"instructions": instructions, "input": inp})
+            return "简介" if len(posted) == 1 else "第 4 张：头灯减 $5。"
+
+        cfg = {"links": {"xhs": {"max_images": 4}}}
+        with patch.object(net, "get_bytes", side_effect=fake_get_bytes), \
+             patch("wxbot.infra.llm.complete", side_effect=fake_post):
+            self.assertEqual(xhs.summarize_images({}, res, cfg), "简介")
+            a1 = xhs.summarize_images({}, res, cfg, question="哪些打折")
+            a2 = xhs.summarize_images({}, res, cfg, question="哪些打折")
+        self.assertEqual(len(dl_calls), 4)  # downloaded once, for the 简介
+        # 8 images, max_images 4 and the 3rd no image: the answer says which it did not see
+        self.assertEqual((a1, a2), ("第 4 张：头灯减 $5。\n（原笔记共 8 张图，第 3、5-8 张没看到，那些图里可能还有）",) * 2)
+        self.assertEqual(len(posted), 3)  # each question is asked anew
+        ask = posted[1]
+        self.assertIn("注明在第几张图", ask["instructions"])
+        content = ask["input"][0]["content"]
+        self.assertIn("问题：哪些打折", content[0]["text"])
+        labels = [p["text"] for p in content[1:] if p["type"] == "input_text"]
+        self.assertEqual(labels, ["第 1 张", "第 2 张", "第 4 张"])  # the 3rd, 2.jpg, was no image
+        self.assertEqual(sum(p["type"] == "input_image" for p in content), 3)
+        self.assertEqual(runtime.MEDIA.get(f"xhs_img:{xhs._ident(res)}", 3600)["summary"], "简介")
+
+    def test_read_link_question_answers_from_the_images(self):
+        iurl = "https://www.xiaohongshu.com/discovery/item/6b0999990000000011112222?xsec_token=i1"
+        spec, read = links.tool([iurl], {}, {})
+        self.assertEqual(spec["parameters"]["required"], ["url", "question"])  # strict: nullable, not optional
+        self.assertEqual(spec["parameters"]["properties"]["question"]["type"], ["string", "null"])
+        page = (iurl.replace("xiaohongshu", "rednote"), "text/html", IMAGE_HEAVY_HTML)
+        cfg8 = {"links": {"xhs": {"max_images": 8}}}
+        _, read = links.tool([iurl], cfg8, {})
+        with patch.object(web, "get_page", return_value=page), \
+             patch.object(net, "get_bytes", return_value=(JPEG_BYTES, "image/jpeg")), \
+             patch("wxbot.infra.llm.complete", return_value="第 8 张：登山杖减 $6。") as llm_call:
+            plain = read(iurl, None)
+            self.assertEqual(llm_call.call_count, 0)  # no question: no vision call
+            self.assertNotIn("image_answer", plain)
+            self.assertIn("partial", plain)  # short caption, no 简介 yet: "not seen", as before
+            out = read(iurl, "哪些打折")
+        self.assertEqual(out["image_answer"], "第 8 张：登山杖减 $6。")  # all 8 seen: no note
+        self.assertEqual(out["image_count"], 8)
+        self.assertNotIn("partial", out)  # it has looked: no "内容在图片里，暂时没看到" beside the answer
+        self.assertNotIn("xhs", out)
+
+        def ask(question, cfg=cfg8, **patches):
+            _, rd = links.tool([iurl], cfg, {})
+            runtime.IMAGES.clear()
+            with patch.object(web, "get_page", return_value=page), \
+                 patch.object(net, "get_bytes", **(patches.get("dl") or {"return_value": (JPEG_BYTES, "image/jpeg")})), \
+                 patch("wxbot.infra.llm.complete", **(patches.get("llm") or {"return_value": "答"})):
+                return rd(iurl, question)
+
+        failed = ask("哪些打折", dl={"side_effect": OSError("cdn 403")})
+        self.assertNotIn("image_answer", failed)
+        self.assertIn("没能下载", failed["image_error"])
+        self.assertNotIn("partial", failed)
+        empty = ask("哪些打折", llm={"return_value": ""})  # the model said nothing: not a download failure
+        self.assertIn("没能重新看图", empty["image_error"])
+        off = ask("哪些打折", {"links": {"xhs": {"images": False}}},
+                  llm={"side_effect": AssertionError("images are off")})
+        self.assertIn("设置里关着", off["image_error"])
+        # the caption threshold spares the automatic 简介 only: an explicit question still looks
+        long_caption = ask("哪些打折", {"links": {"xhs": {"image_text_threshold": 1, "max_images": 8}}})
+        self.assertEqual(long_caption["image_answer"], "答")
+        # without the chat's llm config (no caller passes one) a question changes nothing
+        _, read_no_llm = links.tool([iurl], {})
+        with patch.object(web, "get_page", return_value=page), \
+             patch("wxbot.infra.llm.complete", side_effect=AssertionError("no vision call")):
+            self.assertFalse({"image_answer", "image_error"} & read_no_llm(iurl, "哪些打折").keys())
+
+    def test_read_link_question_without_images_says_so(self):
+        """A question about a link with nothing to look at is not silently dropped."""
+        vurl = "https://www.xiaohongshu.com/discovery/item/6b053ede000000002501e480"
+        _, read = links.tool([vurl], {}, {})
+        with patch.object(web, "get_page", return_value=(vurl.replace("xiaohongshu", "rednote"), "text/html", VIDEO_NOTE_HTML)), \
+             patch("wxbot.infra.llm.complete", side_effect=AssertionError("no vision call")):
+            self.assertIn("没有可看的图片", read(vurl, "视频里说了什么")["image_error"])
+        murl = "https://mp.weixin.qq.com/s?__biz=MzA&mid=1&idx=1&sn=abc"
+        _, read = links.tool([murl], {}, {})
+        with patch.object(links, "fetch", side_effect=lambda *a, **kw: {"url": murl, "text": "正文"}):
+            self.assertIn("没有能重新看的图片", read(murl, "图里有什么")["image_error"])
+            self.assertNotIn("image_error", read(murl, None))
+            self.assertNotIn("image_error", read(murl, "   "))  # blank: no question
+
+    def test_read_link_step_label(self):
+        iurl = "https://www.xiaohongshu.com/discovery/item/6b0999990000000011112222"
+        _, read = links.tool([iurl], {}, {})
+        self.assertEqual(read.step_label({"url": iurl, "question": "哪些打折"})["name"], "看图找 哪些打折 xiaohongshu.com")
+        self.assertEqual(read.step_label({"url": iurl, "question": "  "})["name"], "读取链接 xiaohongshu.com")
+        self.assertEqual(read.step_label({"url": iurl, "question": None})["name"], "读取链接 xiaohongshu.com")
+        self.assertEqual(read.step_result({"title": "标题", "image_error": "没能重新看图"}), "没能重新看图")
 
     def test_summary_length_grows_with_images_up_to_the_cap(self):
         from wxbot.media.images import summary_length
@@ -362,7 +464,7 @@ class TestXhsSummariesAndDescribe(unittest.TestCase):
 
         # 3b. ...the images fail -> the long caption still gets a text 简介
         links._pages.clear()
-        runtime.MEDIA.clear()
+        runtime.clear_media()
         got_txt = []
         with patch.object(web, "get_page", return_value=(turl.replace("xiaohongshu", "rednote"), "text/html", TEXT_RICH_HTML)), \
              patch.object(xhs, "summarize_images", side_effect=RuntimeError("cdn 403")), \
@@ -392,7 +494,7 @@ class TestXhsSummariesAndDescribe(unittest.TestCase):
 class TestXhsPipelineAndChatView(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        runtime.MEDIA.clear()
+        runtime.clear_media()
 
     def test_understand_formats_app_type_4_xhs_video_card(self):
         ev = {
@@ -522,7 +624,7 @@ MEDIA_ONLY_HTML = _xhs_html({
 class TestXhsReviewFixes(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        runtime.MEDIA.clear()
+        runtime.clear_media()
 
     def test_meta_fallback_never_uses_og_image(self):
         page = ('<meta property="og:title" content="小红书 - 你的生活兴趣社区">'
@@ -647,7 +749,7 @@ class TestXhsReviewFixes(unittest.TestCase):
 class TestOversizedVideo(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        runtime.MEDIA.clear()
+        runtime.clear_media()
 
     def test_oversized_video_is_skipped_unseen_and_marked(self):
         res = links.extract("https://www.rednote.com/discovery/item/6b053ede000000002501e480", VIDEO_NOTE_HTML)

@@ -144,7 +144,7 @@ class TestCgiAndDownload(unittest.TestCase):
     def setUp(self):
         channels_cdn._auth_token = ""
         channels_cdn._auth_expires = 0.0
-        runtime.MEDIA.clear()
+        runtime.clear_media()
 
     def test_fetch_detail_caches_token_and_refreshes_on_timeout(self):
         calls = []
@@ -249,7 +249,7 @@ def _write_mp4(d: str, name: str = "v.mp4", data: bytes = MP4_BYTES) -> str:
 
 class TestArkSummarizeAndDescribe(unittest.TestCase):
     def setUp(self):
-        runtime.MEDIA.clear()
+        runtime.clear_media()
         keyed = patch.object(videos, "missing_key", return_value=False)  # not the real secrets file
         keyed.start()
         self.addCleanup(keyed.stop)
@@ -719,7 +719,7 @@ class TestNativeSenderCgi(unittest.TestCase):
 
 class TestUserChatVideos(unittest.TestCase):
     def setUp(self):
-        runtime.MEDIA.clear()
+        runtime.clear_media()
         keyed = patch.object(videos, "missing_key", return_value=False)  # not the real secrets file
         keyed.start()
         self.addCleanup(keyed.stop)
@@ -1036,7 +1036,7 @@ class TestReviewFixes(unittest.TestCase):
             self.assertEqual(sm.call_count, 2)
             self.assertEqual(got, [("第二次有了。", "/x/777.mp4")])
         finally:
-            runtime.MEDIA.clear()
+            runtime.clear_media()
 
     def test_video_file_id_prefers_tagged_field(self):
         src = Source.__new__(Source)

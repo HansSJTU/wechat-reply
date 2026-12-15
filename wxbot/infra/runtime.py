@@ -194,6 +194,16 @@ class Cache:
 
 # video / image 简介 of 小红书, 抖音, 微博, 知乎, 今日头条, 腾讯新闻, 哔哩哔哩, 视频号 and chat videos: {kind, summary, path}
 MEDIA = Cache(128)
+# a post's downloaded images (media/images.py), kept a while so a question about it (read_link's `question`) right
+# after its 简介 does not download them again, and waits for a download already under way: a few posts only, since
+# 18 images in base64 are several MB. "<key>#<how many>" -> [(1-based index, input_image part)]
+IMAGES = Cache(4)
+
+
+def clear_media():
+    """Forget every media 简介 and kept image (tests)."""
+    MEDIA.clear()
+    IMAGES.clear()
 
 
 # ---- media files ---------------------------------------------------------------

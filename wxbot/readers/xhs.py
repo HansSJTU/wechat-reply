@@ -159,10 +159,10 @@ def body_length(text: str) -> int:
     return len(re.sub(r"\s+", "", _HASHTAG_RE.sub("", text or "")))
 
 
-def needs_image_summary(res: dict, cfg=None) -> bool:
+def needs_image_summary(res: dict, cfg=None, asked: bool = False) -> bool:
     """True for image/text Xiaohongshu notes (all of them at [links.xhs] image_text_threshold = 0, the default)."""
     return sites.needs_image_summary(res, "xhs", sites.settings(cfg), "xhs", body_length,
-                                     skip=lambda d: d.get("note_type") == "video")
+                                     skip=lambda d: d.get("note_type") == "video", asked=asked)
 
 
 def _ident(res: dict) -> str:
@@ -174,7 +174,7 @@ def media_keys(res: dict) -> dict[str, str]:
     return {f"xhs_vid:{_ident(res)}": "video", f"xhs_img:{_ident(res)}": "image"}
 
 
-def summarize_images(llm_cfg: dict, res: dict, cfg=None) -> str:
+def summarize_images(llm_cfg: dict, res: dict, cfg=None, question: str = "") -> str:
     """Download up to `[links.xhs] max_images` images from a Xiaohongshu image note and summarize
     caption + images together with the vision LLM."""
     urls = list(res["xhs"].get("image_urls") or [])
@@ -182,7 +182,7 @@ def summarize_images(llm_cfg: dict, res: dict, cfg=None) -> str:
     if res.get("text"):
         head.append(f"配文：{res['text']}")
     return images.summarize_images(llm_cfg, sites.settings(cfg), site="xhs", key=f"xhs_img:{_ident(res)}", urls=urls, head=head,
-                                   post="原笔记", prompt=IMAGE_SUMMARY_PROMPT, ua=UA_IOS)
+                                   post="原笔记", prompt=IMAGE_SUMMARY_PROMPT, question=question, ua=UA_IOS)
 
 
 def download_video(xhs: dict, out_path: str, cfg=None) -> dict:

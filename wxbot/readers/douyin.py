@@ -561,10 +561,10 @@ def body_length(text: str) -> int:
     return len(re.sub(r"\s+", "", _HASHTAG_RE.sub("", text or "")))
 
 
-def needs_image_summary(res: dict, cfg=None) -> bool:
+def needs_image_summary(res: dict, cfg=None, asked: bool = False) -> bool:
     """True for Douyin 图文 notes (all of them at `[links.douyin] image_text_threshold = 0`, the default)."""
     return sites.needs_image_summary(res, "douyin", sites.settings(cfg), "douyin", body_length,
-                                     skip=lambda d: d.get("note_type") == "video")
+                                     skip=lambda d: d.get("note_type") == "video", asked=asked)
 
 
 def _ident(res: dict) -> str:
@@ -576,7 +576,7 @@ def media_keys(res: dict) -> dict[str, str]:
     return {f"dy_vid:{_ident(res)}": "video", f"dy_img:{_ident(res)}": "image"}
 
 
-def summarize_images(llm_cfg: dict, res: dict, cfg=None) -> str:
+def summarize_images(llm_cfg: dict, res: dict, cfg=None, question: str = "") -> str:
     """Download up to `[links.douyin] max_images` images from a Douyin 图文 note and summarize
     caption + images together with the vision LLM."""
     urls = list(res["douyin"].get("image_urls") or [])
@@ -585,7 +585,8 @@ def summarize_images(llm_cfg: dict, res: dict, cfg=None) -> str:
         head.append(f"配文：{res['text']}")
     return images.summarize_images(
         llm_cfg, sites.settings(cfg), site="douyin", key=f"dy_img:{_ident(res)}", urls=urls, head=head,
-        post="原作品", prompt=IMAGE_SUMMARY_PROMPT, ua=UA_DESKTOP, headers={"Referer": "https://www.douyin.com/"},
+        post="原作品", prompt=IMAGE_SUMMARY_PROMPT, question=question, ua=UA_DESKTOP,
+        headers={"Referer": "https://www.douyin.com/"},
     )
 
 

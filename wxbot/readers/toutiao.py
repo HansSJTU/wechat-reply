@@ -345,10 +345,10 @@ def body_length(text: str) -> int:
     return textutil.text_length(text)
 
 
-def needs_image_summary(res: dict, cfg=None) -> bool:
+def needs_image_summary(res: dict, cfg=None, asked: bool = False) -> bool:
     """True only when a Toutiao article / 微头条 is mostly images (`body_length` < [links.toutiao] image_text_threshold)."""
     return sites.needs_image_summary(res, "toutiao", sites.settings(cfg), "toutiao", body_length,
-                                     skip=lambda d: d.get("kind") == "video")
+                                     skip=lambda d: d.get("kind") == "video", asked=asked)
 
 
 def _ident(res: dict) -> str:
@@ -361,7 +361,7 @@ def media_keys(res: dict) -> dict[str, str]:
     return {f"tt_img:{_ident(res)}": "image"}
 
 
-def summarize_images(llm_cfg: dict, res: dict, cfg=None) -> str:
+def summarize_images(llm_cfg: dict, res: dict, cfg=None, question: str = "") -> str:
     """Download up to `[links.toutiao] max_images` images from a mostly-image Toutiao post and summarize with the vision LLM."""
     urls = list(res["toutiao"].get("image_urls") or [])
     head = [f"{k}：{res[k]}" for k in ("title", "source", "date") if res.get(k)]
@@ -369,7 +369,7 @@ def summarize_images(llm_cfg: dict, res: dict, cfg=None) -> str:
         head.append(f"正文：{res['text']}")
     return images.summarize_images(
         llm_cfg, sites.settings(cfg), site="toutiao", key=f"tt_img:{_ident(res)}", urls=urls, head=head,
-        post="原文", prompt=IMAGE_SUMMARY_PROMPT, ua=UA_IOS,
+        post="原文", prompt=IMAGE_SUMMARY_PROMPT, question=question, ua=UA_IOS,
         headers={"Referer": "https://m.toutiao.com/"},
     )
 

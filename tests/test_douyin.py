@@ -123,7 +123,7 @@ def _detail_note_payload(aweme_id="7300000000000000020"):
 class TestDouyinParsingAndExtraction(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        runtime.MEDIA.clear()
+        runtime.clear_media()
         isolate_keys(self, "DOUYIN_COOKIE")  # as a guest, whoever is logged in on this machine
 
     def test_short_host_and_parse_url(self):
@@ -389,7 +389,7 @@ class TestDouyinParsingAndExtraction(unittest.TestCase):
 class TestDouyinDescribeIntegration(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        runtime.MEDIA.clear()
+        runtime.clear_media()
         isolate_keys(self, "DOUYIN_COOKIE")  # as a guest, whoever is logged in on this machine
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)

@@ -103,7 +103,7 @@ class TestSteps(unittest.TestCase):
 class TestDescribeSteps(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        runtime.MEDIA.clear()
+        runtime.clear_media()
 
     def test_long_bili_video_without_subtitles_says_why(self):
         res = {"url": URL, "title": "中国航展30年", "text": "", "bili": {"kind": "video", "duration": 370, "has_subtitles": False}}
@@ -157,7 +157,7 @@ class TestDescribeSteps(unittest.TestCase):
         self.assertTrue(ors.call_args.args[3][0]["content"][0]["video_url"].startswith("data:video/mp4;base64,"))
 
         # Ark: the CDN link goes first; when Ark can't pull it, ✗ on that step and the local copy goes up
-        runtime.MEDIA.clear()
+        runtime.clear_media()
         links._pages.clear()
         with patch.object(videos.keys, "get", return_value="ark-key"), \
              patch.object(net, "get_bytes", return_value=(MP4_BYTES, "video/mp4")), \
@@ -192,7 +192,7 @@ class TestDescribeSteps(unittest.TestCase):
 
 class TestVideoSteps(unittest.TestCase):
     def setUp(self):
-        runtime.MEDIA.clear()
+        runtime.clear_media()
         keyed = patch.object(videos, "missing_key", return_value=False)  # not the real secrets file
         keyed.start()
         self.addCleanup(keyed.stop)

@@ -237,7 +237,7 @@ class TestZhihu(unittest.TestCase):
 class TestZhihuImagesAndAnswers(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        runtime.MEDIA.clear()
+        runtime.clear_media()
 
     def test_login_check_on_a_firewall_page(self):
         with patch.object(zhihu.keys, "get", return_value="z_c0=x"), \

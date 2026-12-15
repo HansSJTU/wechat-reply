@@ -167,10 +167,10 @@ def body_length(text: str) -> int:
     return textutil.text_length(text)
 
 
-def needs_image_summary(res: dict, cfg=None) -> bool:
+def needs_image_summary(res: dict, cfg=None, asked: bool = False) -> bool:
     """True only when a Tencent News article is image-only (`body_length` < [links.tencent] image_text_threshold)."""
     return sites.needs_image_summary(res, "tencent", sites.settings(cfg), "tencent", body_length,
-                                     skip=lambda d: d.get("kind") == "video")
+                                     skip=lambda d: d.get("kind") == "video", asked=asked)
 
 
 def _ident(res: dict) -> str:
@@ -182,14 +182,14 @@ def media_keys(res: dict) -> dict[str, str]:
     return {f"tx_img:{_ident(res)}": "image"}
 
 
-def summarize_images(llm_cfg: dict, res: dict, cfg=None) -> str:
+def summarize_images(llm_cfg: dict, res: dict, cfg=None, question: str = "") -> str:
     """Download up to `[links.tencent] max_images` images from an image-only article and summarize with the vision LLM."""
     head = [f"{k}：{res[k]}" for k in ("title", "source", "date") if res.get(k)]
     if res.get("text"):
         head.append(f"正文：{res['text']}")
     return images.summarize_images(
         llm_cfg, sites.settings(cfg), site="tencent", key=f"tx_img:{_ident(res)}", urls=list(res["tencent"]["image_urls"]),
-        head=head, post="原文", prompt=IMAGE_SUMMARY_PROMPT, ua=UA_DESKTOP,
+        head=head, post="原文", prompt=IMAGE_SUMMARY_PROMPT, question=question, ua=UA_DESKTOP,
         headers={"Referer": "https://news.qq.com/"},
     )
 

@@ -504,7 +504,7 @@ class Pipeline:
             offer(*self.memory.build_tools(chat, allow_write_reminders=allow_write, now=now),
                   self.memory.tool_instructions(chat, now=now, allow_write_reminders=allow_write), shown=False)
             reply_kw["context"] = self.memory.memory_data(chat, now=now)
-        spec, read_link = links.tool([u for h in history for u in links.find_urls(h["text"])], self.cfg)
+        spec, read_link = links.tool([u for h in history for u in links.find_urls(h["text"])], self.cfg, lcfg)
         if spec:  # someone shared a link in the window: the model may open it
             offer([spec], {"read_link": read_link}, links.INSTRUCTIONS)
         fspec, read_file = files.tool([h["file"] for h in history if h.get("file")], self.cfg)

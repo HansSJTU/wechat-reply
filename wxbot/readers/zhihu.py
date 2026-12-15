@@ -270,10 +270,10 @@ def read_label(res: dict) -> str:
     return f"读取链接 · {n}/{total} 个回答" if total > n else f"读取链接 · {n} 个回答"
 
 
-def needs_image_summary(res: dict, cfg=None) -> bool:
+def needs_image_summary(res: dict, cfg=None, asked: bool = False) -> bool:
     """True for a 知乎 answer, article or 想法 with images (only short ones when [links.zhihu] image_text_threshold > 0)."""
     return sites.needs_image_summary(res, "zhihu", sites.settings(cfg), "zhihu", body_length,
-                                     skip=lambda d: d.get("kind") in ("question", "zvideo"))
+                                     skip=lambda d: d.get("kind") in ("question", "zvideo"), asked=asked)
 
 
 def _ident(res: dict) -> str:
@@ -286,14 +286,14 @@ def media_keys(res: dict) -> dict[str, str]:
     return {f"zh_img:{_ident(res)}": "image"}
 
 
-def summarize_images(llm_cfg: dict, res: dict, cfg=None) -> str:
+def summarize_images(llm_cfg: dict, res: dict, cfg=None, question: str = "") -> str:
     """Download up to `[links.zhihu] max_images` images and summarize text + images with the vision LLM."""
     urls = list(res["zhihu"].get("image_urls") or [])
     head = [f"{k}：{res[k]}" for k in ("title", "source", "date") if res.get(k)]
     if res.get("text"):
         head.append(f"正文：{res['text']}")
     return images.summarize_images(llm_cfg, sites.settings(cfg), site="zhihu", key=f"zh_img:{_ident(res)}", urls=urls, head=head,
-                                   post="原文", prompt=IMAGE_SUMMARY_PROMPT, ua=UA_DESKTOP,
+                                   post="原文", prompt=IMAGE_SUMMARY_PROMPT, question=question, ua=UA_DESKTOP,
                                    headers={"Referer": "https://www.zhihu.com/"})
 
 

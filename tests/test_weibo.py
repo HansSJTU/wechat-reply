@@ -57,7 +57,7 @@ ARTICLE_DETAIL_JSON = {
 class TestWeibo(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        runtime.MEDIA.clear()
+        runtime.clear_media()
         weibo._visitor_cache = (0.0, "")
 
     def test_url_parsing(self):
@@ -225,7 +225,7 @@ class TestWeibo(unittest.TestCase):
 class TestWeiboReviewFixes(unittest.TestCase):
     def setUp(self):
         links._pages.clear()
-        runtime.MEDIA.clear()
+        runtime.clear_media()
         weibo._visitor_cache = (time.time(), "SUB=visitor")
 
     def test_video_page_urls(self):

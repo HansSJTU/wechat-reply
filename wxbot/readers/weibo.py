@@ -589,10 +589,10 @@ def body_length(text: str) -> int:
     return textutil.text_length(cleaned)
 
 
-def needs_image_summary(res: dict, cfg=None) -> bool:
+def needs_image_summary(res: dict, cfg=None, asked: bool = False) -> bool:
     """True for Weibo posts with images (only short ones when [links.weibo] image_text_threshold > 0)."""
     return sites.needs_image_summary(res, "weibo", sites.settings(cfg), "weibo", body_length,
-                                     skip=lambda d: bool(d.get("video_urls")))
+                                     skip=lambda d: bool(d.get("video_urls")), asked=asked)
 
 
 def _ident(res: dict) -> str:
@@ -605,14 +605,14 @@ def media_keys(res: dict) -> dict[str, str]:
     return {f"wb_vid:{_ident(res)}": "video", f"wb_img:{_ident(res)}": "image"}
 
 
-def summarize_images(llm_cfg: dict, res: dict, cfg=None) -> str:
+def summarize_images(llm_cfg: dict, res: dict, cfg=None, question: str = "") -> str:
     """Download up to `[links.weibo] max_images` images and summarize text + images with the vision LLM."""
     urls = list(res["weibo"].get("image_urls") or [])
     head = [f"{k}：{res[k]}" for k in ("source", "date") if res.get(k)]
     if res.get("text"):
         head.append(f"正文：{res['text']}")
     return images.summarize_images(llm_cfg, sites.settings(cfg), site="weibo", key=f"wb_img:{_ident(res)}", urls=urls, head=head,
-                                   post="原博", prompt=IMAGE_SUMMARY_PROMPT, ua=UA_DESKTOP,
+                                   post="原博", prompt=IMAGE_SUMMARY_PROMPT, question=question, ua=UA_DESKTOP,
                                    headers={"Referer": "https://weibo.com/"})
 
 
