@@ -6,7 +6,7 @@
 set -euo pipefail
 PROJECT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$PROJECT"
-AGENT_WECHAT_VERSION=4.7.1  # the @agent-wechat/cli this version of wechat-reply is tested with
+AGENT_WECHAT_VERSION=4.9.0  # the @agent-wechat/cli this version of wechat-reply is tested with
 PANEL_URL=http://127.0.0.1:8766/agent
 
 say() { printf '\n==> %s\n' "$*"; }
