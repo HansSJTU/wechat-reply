@@ -35,6 +35,9 @@ SEVERITY_RANK = {
     "red": 4, "红色": 4, "extreme": 4,
 }
 SEVERE_WEATHER_WORDS = ("暴雨", "大暴雨", "特大暴雨", "暴雪", "大暴雪", "特大暴雪", "冰雹", "台风", "强对流", "龙卷风")
+NO_RAIN_DATA = "该地点没有分钟级降水数据"
+NO_RAIN_DATA_WAIT = (3600.0, 86400.0)  # no minutely data for a place: first and longest wait, doubling in between
+_no_rain_data: dict[str, tuple[float, float]] = {}  # coord -> (ask again at, the wait that led there)
 ALERT_GONE_HOURS = 6  # an alert missing from the feed this long has ended; the same type and color later is news
 
 TIMING_SCHEMA = {
@@ -106,11 +109,16 @@ def _qweather_auth() -> tuple[str, dict[str, str]] | None:
     return None
 
 
+class NoDataError(RuntimeError):
+    """QWeather has no such data for the place (minutely rain covers only some regions)."""
+
+
 def _qget(host: str, headers: dict, path: str, params: dict, timeout: float = 15.0) -> dict:
     url = f"https://{host}{path}"
     r = httpx.get(url, headers=headers, params=params, timeout=timeout)
     if r.status_code != 200:
-        raise RuntimeError(f"QWeather HTTP {r.status_code} ({path}): {' '.join(r.text.split())[:200]}")
+        err = NoDataError if r.status_code == 400 and "data-not-available" in r.text else RuntimeError
+        raise err(f"QWeather HTTP {r.status_code} ({path}): {' '.join(r.text.split())[:200]}")
     data = r.json()
     code = str(data.get("code", ""))  # v7 endpoints carry a "code"; v1 endpoints use the HTTP status only
     if code and code not in ("200", "204"):
@@ -189,12 +197,23 @@ def fetch_weather_snapshot(loc: dict, include_forecast: bool = True) -> dict:
     else:
         snap["warning_error"] = "预警接口需要 lat/lon（LocationID 不支持）"
 
-    try:
-        m = _qget(host, headers, "/v7/minutely/5m", {"location": loc_str, "lang": "zh"})
-        snap["minutely"] = {"summary": m.get("summary") or "", "items": m.get("minutely") or []}
-    except Exception as e:
-        snap["minutely_error"] = str(e)
-        log_throttled(f"weather:minutely:{loc_str}", f"weather minutely fetch ({name}) failed: {e}")
+    ask_at, wait = _no_rain_data.get(loc_str, (0.0, 0.0))
+    if snap["fetched_at"] < ask_at:
+        snap["minutely_error"] = NO_RAIN_DATA
+    else:
+        try:
+            m = _qget(host, headers, "/v7/minutely/5m", {"location": loc_str, "lang": "zh"})
+            snap["minutely"] = {"summary": m.get("summary") or "", "items": m.get("minutely") or []}
+            _no_rain_data.pop(loc_str, None)
+        except NoDataError:
+            snap["minutely_error"] = NO_RAIN_DATA
+            first, longest = NO_RAIN_DATA_WAIT
+            wait = min(wait * 2, longest) if wait else first
+            _no_rain_data[loc_str] = (snap["fetched_at"] + wait, wait)
+            log(f"weather: no minutely rain data for {name}; asking again in {wait / 3600:.0f} h")
+        except Exception as e:
+            snap["minutely_error"] = str(e)
+            log_throttled(f"weather:minutely:{loc_str}", f"weather minutely fetch ({name}) failed: {e}")
 
     if include_forecast:
         try:

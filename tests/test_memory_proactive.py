@@ -1120,6 +1120,34 @@ class TestScheduler(unittest.TestCase):
 class TestWeather(unittest.TestCase):
     """QWeather polling, alert keys, timing and weather reminders (wxbot/features/weather.py)."""
 
+    def test_a_place_without_minutely_rain_is_asked_less_and_less(self):
+        no_data = MagicMock(status_code=400, text='{"error":{"status":400,"type":"https://x/#data-not-available"}}')
+        fine = MagicMock(status_code=200, json=lambda: {"code": "200", "summary": "没有雨", "minutely": [], "alerts": []})
+        rain, clock, asked, logged = [no_data], [0.0], [], []
+
+        def get(url, **kw):
+            if "/minutely/" not in url:
+                return fine
+            asked.append(clock[0] / 3600)
+            return rain[0]
+        loc = {"name": "伦敦", "lat": 51.51, "lon": -0.13}
+        with patch.object(weather, "_qweather_auth", return_value=("h", {})), \
+             patch.object(weather, "_no_rain_data", {}), patch.object(weather, "log", logged.append), \
+             patch.object(weather.httpx, "get", get), patch.object(weather.time, "time", lambda: clock[0]):
+            for hour in range(80):
+                clock[0] = hour * 3600.0
+                snap = weather.fetch_weather_snapshot(loc, include_forecast=False)
+                self.assertEqual(snap["minutely_error"], weather.NO_RAIN_DATA)
+            self.assertEqual(asked, [0, 1, 3, 7, 15, 31, 55, 79])  # 1, 2, 4, 8, 16, then every 24 h
+            self.assertEqual(len(logged), len(asked))
+            rain[0], clock[0] = fine, 103 * 3600.0
+            self.assertEqual(weather.fetch_weather_snapshot(loc, include_forecast=False)["minutely"]["summary"], "没有雨")
+            self.assertEqual(weather._no_rain_data, {})
+            rain[0] = MagicMock(status_code=500, text="busy")  # any other failure is tried again at the next poll
+            for _ in range(2):
+                weather.fetch_weather_snapshot(loc, include_forecast=False)
+        self.assertEqual(asked[-3:], [103, 103, 103])
+
     def test_qweather_jwt_and_rules(self):
         # Verify real Ed25519 JWT signing & cryptographic verification
         with tempfile.TemporaryDirectory() as d:
