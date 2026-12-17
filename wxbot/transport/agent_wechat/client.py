@@ -193,6 +193,9 @@ class Client:
         return self._request("post", path, headers=headers, timeout=timeout,
                              json={} if body is None else body)
 
+    def put(self, path, body, *, timeout=None):
+        return self._request("put", path, timeout=timeout, json=body)
+
     def post_file(self, path, filename: str, data: bytes, content_type: str = "application/octet-stream", *,
                   timeout=None):
         return self._request("post", path, timeout=timeout,

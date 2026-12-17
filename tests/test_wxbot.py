@@ -1,5 +1,6 @@
 """Unit tests for wxbot (crypto, store, LLM policy, pipeline, source, native sender)."""
 import hashlib
+import json
 import os
 import queue
 import sqlite3
@@ -397,6 +398,161 @@ class TestPipeline(unittest.TestCase):
                 hist, kw = seen[0]
                 self.assertTrue(any(h["text"].startswith("王芳（小姨）：@小助 明天下雨吗") for h in hist), hist)
                 self.assertIn(llm.MEMBERS_HEAD + "\n王芳 = 小姨", kw["extra"])
+            finally:
+                st.db.close()
+
+    def test_a_group_reply_quotes_its_message_once_others_have_spoken(self):
+        with tempfile.TemporaryDirectory() as d:
+            st = Store(os.path.join(d, "bot.db"))
+            try:
+                pipe, now, chat = self._make_pipe(st, [], auto=False), int(time.time()), "g5@chatroom"
+                sent = []
+                pipe.transport.can_quote = True
+                pipe.transport.send_text = lambda to, text, quote=None: (
+                    sent.append(quote) or {"client_msg_id": len(sent), "detail": "ok", "quoted": bool(quote)})
+                n = iter(range(1, 100))
+
+                def ev(sender, text, me=False, **kw):
+                    i = next(n)
+                    return {"chat": chat, "local_id": i, "message_id": f"m{i}", "server_id": str(900 + i), "time": now,
+                            "type": "text", "text": text, "is_group": True, "sender": sender, "sender_name": sender.upper(),
+                            "reply": "mention", "is_self": False, "mentions_me": me, "at_others": False, **kw}
+
+                def reply(batch, meanwhile=()):
+                    pipe.workers[chat] = queue.Queue()
+                    for e in batch:
+                        pipe._ingest(chat, e)
+
+                    def write(*a, **kw):
+                        for e in meanwhile:
+                            pipe.workers[chat].put(e)
+                        return "七点"
+                    with patch("wxbot.app.pipeline.prompts.reply", side_effect=write):
+                        pipe._respond(chat, batch)
+                    return sent[-1]
+
+                ask = ev("u1", "@小助 几点", me=True)
+                self.assertEqual(reply([ask, ev("u2", "哈哈")]),
+                                 {"message_id": "m1", "server_id": "901", "sender": "U1", "text": "@小助 几点"})
+                with st.lock:
+                    meta = json.loads(st.db.execute("select meta from messages where role = 'assistant'").fetchone()[0])
+                self.assertEqual(meta["quote"], {"sender": "U1", "text": "@小助 几点"})
+                self.assertEqual(st.said(chat, "901"), "@小助 几点")
+                self.assertEqual(reply([ev("u1", "@小助 在吗", me=True)], [ev("u2", "我在")])["text"], "@小助 在吗")
+                # nobody else spoke; several people asked; someone else spoke before it; switched off
+                self.assertIsNone(reply([ev("u1", "@小助 几点", me=True), ev("u1", "急")], [ev("u1", "人呢")]))
+                self.assertIsNone(reply([ev("u1", "@小助 几点", me=True), ev("u2", "@小助 几号", me=True)]))
+                self.assertIsNone(reply([ev("u2", "哈哈"), ev("u1", "@小助 几点", me=True)]))
+                st.db.execute("delete from messages")  # not the rate limit's business here
+                nested = ev("u1", "", me=True, quote={"sender": "乙", "text": "几点"})
+                nested.update(type="app", text="那明天呢")
+                self.assertEqual(reply([nested, ev("u2", "哈哈")])["text"], "那明天呢")
+                st.db.execute("delete from messages")
+                unnamed = ev("wxid_x", "@小助 几点", me=True, sender_name="wxid_x")
+                self.assertEqual(reply([unnamed, ev("u2", "哈哈")])["sender"], "")  # no bare id in the chat view
+                self.assertIsNone(reply([ev("u1", "@小助 几点", me=True, server_id=None), ev("u2", "哈哈")]))
+                pipe.cfg["group"]["quote_reply"] = False
+                self.assertIsNone(reply([ev("u1", "@小助 几点", me=True), ev("u2", "哈哈")]))
+            finally:
+                st.db.close()
+
+    def test_typing_shows_in_a_private_chat_while_the_model_writes(self):
+        with tempfile.TemporaryDirectory() as d:
+            st = Store(os.path.join(d, "bot.db"))
+            try:
+                pipe, shown, cleared = self._make_pipe(st, []), [], threading.Event()
+
+                def set_typing(chat, active):
+                    shown.append((chat, active))
+                    if not active:
+                        cleared.set()
+                    return True
+                pipe.transport.set_typing = set_typing
+                with patch("wxbot.app.pipeline.TYPING_REFRESH_SECONDS", 0.02):
+                    with self.assertRaises(RuntimeError), pipe._typing("wxid_mom", False):
+                        time.sleep(0.15)
+                        raise RuntimeError("the model failed")  # cleared all the same
+                    self.assertTrue(cleared.wait(2))
+                self.assertGreater(shown.count(("wxid_mom", True)), 1)  # refreshed
+                self.assertEqual((shown[-1], shown.count(("wxid_mom", False))), (("wxid_mom", False), 1))
+                shown.clear()
+                with pipe._typing("g@chatroom", True):
+                    pass
+                pipe.cfg["reply"]["typing"] = False
+                with pipe._typing("wxid_mom", False):
+                    time.sleep(0.02)
+                self.assertEqual(shown, [])
+            finally:
+                st.db.close()
+
+    def test_a_quoted_message_still_in_the_queue_is_found_later(self):
+        """The transport reads a sticker while the message it answers waits behind a reply being written: the pipeline
+        looks it up again in its turn, for the model and (the row's `quoted`) the chat view."""
+        with tempfile.TemporaryDirectory() as d:
+            st = Store(os.path.join(d, "bot.db"))
+            try:
+                pipe, chat, now = self._make_pipe(st, []), "g7@chatroom", int(time.time())
+
+                def ev(i, **kw):
+                    return {"chat": chat, "local_id": i, "server_id": str(700 + i), "time": now, "is_group": True,
+                            "sender": "u1", "sender_name": "甲", "reply": "mention", "is_self": False, **kw}
+
+                def sticker(i, sid):
+                    return ev(i, type="image", quote={"sender": "甲", "text": "[消息]", "server_id": sid})
+
+                def row(i):
+                    r = st.db.execute("select text, meta from messages where json_extract(meta, '$.local_id') = ?", (i,))
+                    text, meta = r.fetchone()
+                    return text, json.loads(meta).get("quoted")
+                pipe._ingest(chat, ev(1, type="text", text="周末聚餐"))
+                pipe._ingest(chat, sticker(2, "701"))
+                self.assertEqual(row(2), ("甲：[图片，无法查看]\n（引用 甲：周末聚餐）", "周末聚餐"))
+                pipe._ingest(chat, sticker(3, "999"))  # not in the history at all
+                self.assertEqual(row(3), ("甲：[图片，无法查看]\n（引用 甲：[消息]）", None))
+                st.set_enabled(chat, False)
+                pipe._ingest(chat, sticker(4, "701"))  # 关闭: not looked up
+                self.assertEqual(row(4)[1], None)
+                st.set_enabled(chat, True)
+                st.set_history_floor(chat, now + 1)
+                pipe._ingest(chat, {**sticker(5, "701"), "time": now + 2})  # said before the 开启
+                self.assertEqual(row(5)[1], None)
+            finally:
+                st.db.close()
+
+    def test_links_in_a_quoted_message_are_not_read_again(self):
+        with tempfile.TemporaryDirectory() as d:
+            st = Store(os.path.join(d, "bot.db"))
+            try:
+                pipe = self._make_pipe(st, [])
+                ev = {"chat": "wxid_mom", "local_id": 1, "time": int(time.time()), "type": "image", "is_group": False,
+                      "sender": "me", "sender_name": "我", "reply": "always",
+                      "quote": {"sender": "妈妈", "text": "看 https://example.com/a"}}
+                with patch("wxbot.app.pipeline.links.describe") as read:
+                    pipe._ingest(ev["chat"], {**ev, "is_self": False})
+                    pipe._ingest_self(ev["chat"], {**ev, "is_self": True})
+                read.assert_not_called()
+                self.assertEqual([h["text"].count("example.com") for h in st.history(ev["chat"], 0)], [1, 1])
+            finally:
+                st.db.close()
+
+    def test_a_sticker_sent_as_a_reply_keeps_what_it_answers(self):
+        with tempfile.TemporaryDirectory() as d:
+            st = Store(os.path.join(d, "bot.db"))
+            try:
+                pipe, chat = self._make_pipe(st, []), "g6@chatroom"
+                ev = {"chat": chat, "local_id": 1, "time": int(time.time()), "type": "emoji", "emoji": {}, "is_group": True,
+                      "sender": "u1", "sender_name": "甲", "reply": "mention", "is_self": False,
+                      "quote": {"sender": "乙", "text": "加班到十点"}}
+
+                def described(ev, store, lcfg, cfg, on_done):
+                    on_done({"md5": "a" * 32, "media_path": "", "summary": "摸摸头"})
+                with patch("wxbot.app.pipeline.emoticons.describe_incoming", side_effect=described), \
+                     patch("wxbot.app.pipeline.emoticons.display_text", return_value="[表情包] 摸摸头"):
+                    pipe._ingest(chat, ev)
+                self.assertEqual(st.history(chat, 0)[0]["text"], "甲：[表情包] 摸摸头\n（引用 乙：加班到十点）")
+                self.assertEqual(ev["_text"], "[表情包] 摸摸头")
+                self.assertTrue(pipe._eligible({**ev, "_emoji_ok": True}))
+                self.assertFalse(pipe._eligible({**ev, "_emoji_ok": True, "at_others": True}))  # meant for somebody else
             finally:
                 st.db.close()
 

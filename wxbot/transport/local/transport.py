@@ -20,6 +20,7 @@ class LocalTransport:
     can_send_images = False
     can_open_red_packets = False
     supports_idempotency_key = False  # send_text(chat, text) only
+    can_quote = False
     held_notice = "微信机器人有待发的回复：请在调试版微信里手动发一条文字"
 
     def __init__(self, cfg, store, *, dry_run=False, on_ready=None, on_status=None):
@@ -112,6 +113,12 @@ class LocalTransport:
         r = self.sender.send_text(chat, text)
         return {"client_msg_id": r["clientMessageId"], "task_id": r.get("taskId"),
                 "detail": f"task {r.get('taskId')}, result {r.get('result')}"}
+
+    def set_typing(self, chat, active) -> bool:
+        return False
+
+    def read_article(self, message_id):
+        return None
 
     def send_emoji(self, chat, st) -> dict:
         r = self.sender.send_emoji(chat, st["md5"], st["file_len"], st["emoji_type"], data=emoticons.raw_bytes(st))

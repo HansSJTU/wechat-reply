@@ -131,7 +131,7 @@ def account_status(cfg: dict, *, chat_names: dict | None = None, client: Client 
         authed = bool(acc.get("authenticated") and (acc.get("ownUsername") or "").strip())
         return {
             "transport": "agent-wechat",
-            "state": "ready" if authed else "needs_login",
+            "state": "ready" if authed else "reconnecting" if acc.get("connection") == "reconnecting" else "needs_login",
             "authenticated": authed,
             "url": url,
             **_account_fields(acc, chat_names),

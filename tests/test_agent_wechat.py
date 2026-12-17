@@ -17,6 +17,7 @@ from fake_transport import fake_transport
 from helpers import MP4_BYTES
 
 from wxbot import transport
+from wxbot.app.understand import quote_note
 from wxbot.core import config as wxcfg
 from wxbot.core.store import Store
 from wxbot.infra import runtime
@@ -82,6 +83,9 @@ class FakeDaemon:
 
     def post(self, url, **kw):
         return self._answer("POST", url, **kw)
+
+    def put(self, url, **kw):
+        return self._answer("PUT", url, **kw)
 
     def delete(self, url, **kw):
         return self._answer("DELETE", url, **kw)
@@ -551,6 +555,102 @@ class TestRun(Base):
             t.send_text("wxid_mom", "被拒文案")
         self.assertFalse(t._is_echo({**out, "id": "o12", "body": "被拒文案"}))
 
+    def test_a_quote_reply_goes_out_plain_when_the_quote_is_refused(self):
+        ok, sends = Resp(202, {"id": "s9", "state": "accepted", "localMessageId": "o9"}), ("POST", f"/accounts/{A}/sends")
+        gone = Resp(404, {"error": {"code": "quote_target_unavailable", "message": "gone"}})
+        recalled = Resp(410, {"error": {"code": "message_recalled", "message": "x"}})
+        late = Resp(202, {"id": "s1", "state": "failed", "errorCode": "quote_target_unavailable"})  # recalled while queued
+        target = {"message_id": "m1", "server_id": "777", "sender": "小姨", "text": "几点"}
+        for answers, quoted in (([ok], True), ([gone, ok], None), ([recalled, ok], None), ([late, ok], None)):
+            t = self.make(base_routes({sends: list(answers)}))
+            r = t.send_text("fam@chatroom", "七点", quote=target)
+            self.assertEqual(r.get("quoted"), quoted)
+            posted = self.fake.posted(f"/accounts/{A}/sends")
+            self.assertEqual(posted[0]["json"]["quote"], {"messageId": "m1", "serverId": "777"})
+            self.assertEqual(posted[-1]["json"], {"threadId": "fam@chatroom", "text": "七点",
+                                                  **({"quote": posted[0]["json"]["quote"]} if quoted else {})})
+            self.assertEqual(len({p["headers"]["Idempotency-Key"] for p in posted}), len(answers))
+            self.assertTrue(t._is_echo({"id": "o9", "threadId": "fam@chatroom", "type": 49, "appMessageType": 57,
+                                        "direction": "outgoing", "body": "七点"}))
+        # it may have gone out, or the quote isn't what is wrong (muted, no such chat): never sent a second time
+        for answer in (Resp(500, {"error": {"code": "internal", "message": "x"}}),
+                       Resp(404, {"error": {"code": "thread_not_found", "message": "x"}}),
+                       Resp(202, {"id": "s1", "state": "failed", "errorCode": "service_rejected"})):
+            t = self.make(base_routes({sends: answer}))
+            with self.assertRaises((aw.ApiError, aw.TerminalSendError)):
+                t.send_text("fam@chatroom", "七点", quote=target)
+            self.assertEqual(len(self.fake.posted(f"/accounts/{A}/sends")), 1)
+
+    def test_a_quote_replys_echo_before_its_id_is_known(self):
+        t = self.make(base_routes({("POST", f"/accounts/{A}/sends"): Resp(202, {"id": "s2", "state": "needs_review"})}))
+        t.send_text("fam@chatroom", "七点", quote={"message_id": "m1"})
+        out = {"threadId": "fam@chatroom", "type": 49, "direction": "outgoing", "body": "七点"}
+        self.assertFalse(t._is_echo({**out, "id": "o1", "appMessageType": 5}))  # a link with that title
+        self.assertTrue(t._is_echo({**out, "id": "o2", "appMessageType": 57}))
+
+    def test_typing_indicator(self):
+        path = ("PUT", f"/accounts/{A}/threads/wxid_mom/typing")
+        t = self.make(base_routes({path: Resp(body={"delivered": True, "status": "sent"})}))
+        self.assertTrue(t.set_typing("wxid_mom", True))
+        self.assertEqual(self.fake.calls[-1][2]["json"], {"active": True, "mode": "typing"})
+        for answer in (Resp(body={"delivered": False, "status": "unsupported_thread"}), Resp(404, {})):  # or an older daemon
+            self.assertFalse(self.make(base_routes({path: answer})).set_typing("wxid_mom", True))
+
+    def test_media_sent_as_a_reply_says_what_it_answers(self):
+        t = self.make(base_routes())
+        self.store.add("fam@chatroom", "user", "王芳（小姨）：周末\n聚餐", type="text", server_id="501")
+        self.store.add("fam@chatroom", "assistant", "[图片] 流程图", type="image", new_msg_id="502")
+        msg = {"id": "m", "threadId": "fam@chatroom", "type": 43, "senderId": "wxid_u1", "direction": "incoming",
+               "createdAt": None}
+        quoted = lambda **q: t.build({**msg, "quote": {"type": 1, "state": "missing", "embeddedText": None, **q}})
+        ev = quoted(serverId="501", senderId="wxid_aunt", direction="incoming")
+        self.assertEqual(ev["quote"], {"sender": "王芳（小姨）", "text": "周末 聚餐", "sender_id": "wxid_aunt"})
+        self.assertTrue(ev["at_others"])
+        ev = quoted(serverId="502", senderId=ME, direction="outgoing")  # the bot's: context, not a call for it
+        self.assertEqual(ev["quote"]["text"], "[图片] 流程图")
+        self.assertFalse(ev.get("quotes_me") or ev.get("at_others"))
+        self.assertNotIn("server_id", ev["quote"])
+        q = quoted(serverId="50", senderId=ME, type=47)["quote"]  # not in our history: looked up again by the pipeline
+        self.assertEqual((q["text"], q["server_id"]), ("[表情]", "50"))
+        self.assertNotIn("server_id", quoted(serverId="50", senderId=ME, state="recalled")["quote"])
+        self.assertNotIn("quote", t.build({**msg, "quote": None}))
+        # nobody's name known: no bare id, neither in the event nor in what the model reads
+        ev = quoted(serverId="501", senderId="wxid_gone")
+        self.assertEqual((ev["quote"]["sender"], quote_note(ev)), ("", "\n（引用 周末 聚餐）"))
+        # a 1:1 chat names both sides, though the quote carries no name
+        dm = {"threadId": "wxid_mom", "senderId": "wxid_mom"}
+        for sid, who, bot in (("wxid_mom", "妈妈", None), (ME, "小助手", True)):
+            ev = t.build({**msg, **dm, "quote": {"type": 3, "state": "missing", "serverId": "1", "senderId": sid}})
+            self.assertEqual((ev["quote"]["sender"], ev["quote"].get("from_bot"), ev.get("at_others")), (who, bot, None))
+            self.assertEqual(quote_note(ev), f"\n（引用 {who}：[图片]）")
+
+    def test_a_quote_brings_back_nothing_said_while_off(self):
+        t, chat = self.make(base_routes()), "fam@chatroom"
+        self.store.add(chat, "user", "王芳（小姨）：关着时说的", at=1000, type="text", server_id="601")
+        self.store.add(chat, "user", "王芳（小姨）：开着时说的", at=2000, type="text", server_id="602")
+        msg = {"id": "m", "threadId": chat, "type": 47, "senderId": "wxid_aunt", "direction": "incoming", "createdAt": None}
+        said = lambda sid: t.build({**msg, "quote": {"type": 1, "state": "missing", "serverId": sid,
+                                                     "senderId": "wxid_aunt"}})["quote"]["text"]
+        self.store.set_history_floor(chat, 1500)
+        self.assertEqual((said("601"), said("602")), ("[消息]", "开着时说的"))
+        self.store.set_enabled(chat, False)  # the floor moves only once the 开启 is handled
+        self.assertEqual(said("602"), "[消息]")
+
+    def test_article_through_the_account(self):
+        path = ("GET", f"/accounts/{A}/messages/m1/article")
+        t = self.make(base_routes({path: Resp(body={
+            "title": "腌菜", "accountName": "西湖医院", "publishedAt": "2026-11-23T08:27:00Z", "url": "https://mp.weixin.qq.com/s/a",
+            "markdown": "![图](https://mmbiz.qpic.cn/a)\n\n霉苋菜梗\n\n\n\n要腌满 20 天"})}))
+        self.assertEqual(t.read_article("m1"), {
+            "title": "腌菜", "source": "公众号：西湖医院", "date": "2026-11-23 16:27（北京时间）", "description": "",
+            "text": "霉苋菜梗\n\n要腌满 20 天"})
+        fresh = [Resp(401, {"error": {"code": "unauthorized", "message": ""}}), self.fake.routes[path]]
+        t = self.make(base_routes({path: fresh}))
+        with patch.object(t, "_reload_token", return_value=True):  # the daemon restarted with a new token
+            self.assertEqual(t.read_article("m1")["title"], "腌菜")
+        for answer in (Resp(502, {"error": {"code": "article_unavailable"}}), Resp(body={"title": "x", "markdown": ""})):
+            self.assertIsNone(self.make(base_routes({path: answer})).read_article("m1"))
+
     def test_mentions_combine_known_list_with_typed_name(self):
         t = self.make(base_routes())
         msg = {"id": "m", "threadId": "fam@chatroom", "type": 1, "senderId": "wxid_aunt", "direction": "incoming",
@@ -688,6 +788,72 @@ class TestRun(Base):
         self.assertEqual(len(logged), 2)
         self.assertIn("signed out", logged[0])
         self.assertIn("monitor.py login", logged[0])
+
+    def test_reconnecting_is_not_signed_out_until_it_takes_too_long(self):
+        routes = base_routes()
+        t = self.make(routes)
+        status, logged = [], []
+        t.on_status = status.append
+        t._watch_ready = lambda: None
+        routes[("GET", f"/accounts/{A}")] = Resp(body={"id": A, "authenticated": False, "ownUsername": ME,
+                                                       "connection": "reconnecting"})
+        clock = [1000.0]
+        with patch.object(aw_transport, "log", logged.append), \
+             patch.object(aw_transport.time, "monotonic", lambda: clock[0]):
+            t._check_account()
+            clock[0] += t._reconnect_grace - 1
+            t._check_account()
+            self.assertEqual((status, len(logged)), (["detached", "detached"], 1))
+            self.assertIn("reconnecting", logged[0])
+            self.assertNotIn("login", logged[0])
+            clock[0] += 2  # WeChat may no longer take the saved login: the daemon still says reconnecting
+            t._check_account()
+            self.assertEqual((status[-1], len(logged)), ("needs_login", 2))
+            self.assertIn("monitor.py login", logged[1])
+            routes[("GET", f"/accounts/{A}")] = base_routes()[("GET", f"/accounts/{A}")]
+            t._check_account()
+            self.assertEqual((status[-1], t._reconnecting_since), ("ready", None))
+            routes[("GET", f"/accounts/{A}")] = Resp(500, {"error": {"code": "internal", "message": "x"}})
+            t._check_account()  # the daemon's trouble, not the sign-in's
+            self.assertEqual(status[-1], "detached")
+
+    def test_the_ready_watch_reports_a_reconnect_that_takes_too_long(self):
+        routes = base_routes()
+        t = self.make(routes)
+        ready, status = threading.Event(), []
+        t.on_ready = lambda first, at: ready.set()
+        t.on_status = status.append
+        answers = [("the account is reconnecting", "detached"), ("signed out", "needs_login"), ("signed out", "needs_login")]
+
+        def account_ready():
+            if not answers:
+                return True
+            t._not_ready = answers.pop(0)
+            return False
+        t._set_status("detached")
+        with patch.object(t, "_account_ready", account_ready), \
+             patch.object(t, "_closed", SimpleNamespace(wait=lambda s: False)):
+            t._watch_ready()
+            self.assertTrue(ready.wait(5))
+        self.assertEqual(status, ["detached", "needs_login", "ready"])
+
+    def test_a_bot_started_while_the_account_reconnects_asks_for_no_scan(self):
+        status, notices = [], []
+        routes = base_routes()
+        back = Resp(body={"items": [{"id": A, "authenticated": False, "ownUsername": ME, "connection": "reconnecting"}]})
+        routes[("GET", "/accounts")] = [back, routes[("GET", "/accounts")]]
+        with patch.object(aw_transport, "notice", notices.append):
+            t = aw.AgentWeChat(cfg(), self.store, client=aw.Client("http://127.0.0.1:9", "t", http=FakeDaemon(routes)),
+                               on_status=status.append)
+        self.assertEqual((t.me, status, notices), (ME, ["detached"], []))
+        self.assertIsNone(t._reconnecting_since)  # the next reconnect gets its own grace
+
+    def test_drawings_are_sent_as_originals(self):
+        routes = base_routes({("POST", f"/accounts/{A}/uploads"): Resp(201, {"id": "src1"}),
+                              ("POST", f"/accounts/{A}/sends"): Resp(202, {"job": {"id": "j1", "state": "completed"}})})
+        t = self.make(routes)
+        t.send_image("wxid_mom", b"\x89PNG\r\n\x1a\nfake")
+        self.assertEqual(self.fake.posted(f"/accounts/{A}/sends")[0]["json"]["imageQuality"], "original")
 
     def test_waits_for_sign_in_and_fails_fast_on_bad_account(self):
         status = []
@@ -1043,6 +1209,14 @@ class TestSend(unittest.TestCase):
             self.assertEqual(aw_auth.qr_poll(cfg(), f"{A}:op1", client=c)["state"], "authenticating")
         c = self.client({("GET", f"/accounts/{A}/operations/op1"): Resp(502, {})})
         self.assertEqual(aw_auth.qr_poll(cfg(), f"{A}:op1", client=c)["state"], "offline")  # the panel retries it
+
+    def test_panel_status_while_the_account_reconnects(self):
+        from wxbot.transport.agent_wechat import auth as aw_auth
+
+        back = {("GET", "/accounts"): Resp(body={"items": [{"id": A, "authenticated": False, "ownUsername": ME,
+                                                            "connection": "reconnecting"}]})}
+        st = aw_auth.account_status(cfg(), client=self.client(back))
+        self.assertEqual((st["state"], st["authenticated"]), ("reconnecting", False))
 
     def test_panel_logout_waits_for_operation_and_clears_auth(self):
         from wxbot.transport.agent_wechat import auth as aw_auth

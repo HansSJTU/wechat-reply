@@ -287,13 +287,14 @@ def chat(chat_id: str) -> dict:
     stt = {r["key"]: r for r in _jsonl(VOICE_STT) if r.get("chat") == chat_id}
     live = read_live(VOICE_LIVE)
     bot_msgs, switch_row, briefs, video_paths, emoji_meta, file_meta, stickers, progress = [], None, {}, {}, {}, {}, {}, {}
+    quoted = {}  # local_id -> what a photo or sticker answers, found after messages.jsonl was written
     rp_results = {}  # local_id -> how the bot's grab of that red packet ended (wxbot/features/red_packet.py)
     con = _db()
     if con:
         try:
             # 简介 and downloaded video_path of links / 视频号 / user videos / files (appended in bot.db)
             for text, meta in con.execute(
-                "select text, meta from messages where chat = ? and (text like '%简介%' or meta like '%video_path%' or meta like '%progress%' or meta like '%emoji_%' or meta like '%\"file\"%' or meta like '%red_packet%')",
+                "select text, meta from messages where chat = ? and (text like '%简介%' or meta like '%video_path%' or meta like '%progress%' or meta like '%emoji_%' or meta like '%\"file\"%' or meta like '%red_packet%' or meta like '%\"quoted\"%')",
                 (chat_id,),
             ):
                 mm = json.loads(meta or "{}")
@@ -310,6 +311,8 @@ def chat(chat_id: str) -> dict:
                     emoji_meta[lid] = mm
                 if isinstance(mm.get("file"), dict):
                     file_meta[lid] = mm["file"]
+                if mm.get("quoted"):
+                    quoted[lid] = mm["quoted"]
                 if isinstance(mm.get("red_packet"), dict):
                     rp_results[lid] = mm["red_packet"]
             for md5, summary, odesc, mpath in con.execute("select md5, summary, official_desc, media_path from stickers"):
@@ -348,11 +351,11 @@ def chat(chat_id: str) -> dict:
             # their own messages here carry (原名（群昵称）), else the transport's name, never a bare id
             who = (q.get("sender") or "").strip()
             sid = (q.get("sender_id") or "").strip()
-            if m.get("quotes_me"):
+            if m.get("quotes_me") or q.get("from_bot"):
                 who = bot_name
             elif sid and not is_group_chat(sid):
                 who = sender_names.get(sid) or ("" if who == sid else who)
-            it["quote"] = {"sender": who, "text": (q.get("text") or "").strip() or "[消息]"}
+            it["quote"] = {"sender": who, "text": quoted.get(m.get("local_id")) or (q.get("text") or "").strip() or "[消息]"}
         heard = None
         if m["type"] == "voice" and m.get("voice_path"):
             key = os.path.basename(m["voice_path"])
@@ -449,6 +452,8 @@ def chat(chat_id: str) -> dict:
               "bot": True, "text": f"[发送状态未确认] {text}" if uncertain else text}
         if uncertain:
             bi["uncertain"] = True
+        if isinstance(mm.get("quote"), dict):
+            bi["quote"] = mm["quote"]
         if mm.get("progress"):  # the reply's tool steps (wxbot/reply_steps.py)
             bi["progress"] = mm["progress"]
         if mtype == "image" and img_path and os.path.isfile(img_path):

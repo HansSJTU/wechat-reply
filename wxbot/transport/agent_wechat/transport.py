@@ -8,13 +8,13 @@ from urllib.parse import quote
 
 import httpx
 
-from ...core.log import log
+from ...core.log import log, log_throttled
 from ...core.notify import notice
 from ..base import BUILD_ATTEMPTS, NotReady, Unsupported, Watch, build_with_retry, deliver_event, ensure_media_dir
 from . import client as client_mod
 from . import media, messages, send, stickers
-from .client import (ApiError, Client, Contacts, NoAccountError, TerminalSendError, epoch, list_chats, pick_account,
-                     recover_expired_cursor, unwrap)
+from .client import (ApiError, Client, Contacts, NoAccountError, TerminalSendError, call_with_auth, epoch, list_chats,
+                     pick_account, recover_expired_cursor, unwrap)
 
 SEEN_LIMIT = 200  # recent message IDs kept in bot.db to deduplicate replays across restarts / 410 recovery
 
@@ -78,10 +78,12 @@ class AgentWeChat(Watch):
     can_send_images = True
     can_open_red_packets = True
     supports_idempotency_key = True
+    can_quote = True
     held_notice = "微信机器人有待发的回复：agent-wechat 没连上或没登录（打开 http://127.0.0.1:8766/agent 扫码登录）"
     _retry_base = 2.0
     _retry_max_age = 300.0
     _contact_reload_cooldown = 15.0
+    _reconnect_grace = 120.0  # a saved sign-in still "reconnecting" after this long is taken as signed out
 
     def __init__(self, cfg, store, *, dry_run=False, on_ready=None, on_status=None, on_contacts_reload=None, client=None):
         s = client_mod.settings(cfg)
@@ -95,7 +97,9 @@ class AgentWeChat(Watch):
         self._connected: bool | None = None
         self._identity_mismatch = False
         self._status: str | None = None  # last status sent to on_status
-        self._not_ready_why = ""  # why the last _account_ready() said no
+        self._not_ready = ("", "detached")  # (why, status) of the last _account_ready() that said no
+        self._not_ready_said = ""  # the last such reason logged, until the account is ready again
+        self._reconnecting_since: float | None = None
         self._closed = threading.Event()
         self._events: queue.Queue = queue.Queue()
         self._failed: list[dict] = []
@@ -190,8 +194,12 @@ class AgentWeChat(Watch):
             try:
                 acc = pick_account(self.client, s["account"])
                 if acc.get("authenticated") and acc.get("ownUsername"):
+                    self._reconnecting_since = None
                     return acc
-                why, status = "the account is not signed in: run `uv run monitor.py login`", "needs_login"
+                if self._reconnecting(acc):
+                    why, status = "the account is reconnecting", "detached"
+                else:
+                    why, status = "the account is not signed in: run `uv run monitor.py login`", "needs_login"
             except NoAccountError as e:  # no account (yet): `monitor.py login` creates and signs it in
                 why, status = str(e), "needs_login"
             except ApiError as e:
@@ -334,30 +342,52 @@ class AgentWeChat(Watch):
         self._status = status
         self.on_status(status)
 
+    def _reconnecting(self, acc: dict) -> bool:
+        """The daemon is signing the account back in with its saved login (after a restart): no scan is needed.
+        It says so for a login WeChat no longer takes too, so only believe it for a while."""
+        if acc.get("authenticated") or acc.get("connection") != "reconnecting":
+            self._reconnecting_since = None
+            return False
+        now = time.monotonic()
+        if self._reconnecting_since is None:
+            self._reconnecting_since = now
+        return now - self._reconnecting_since < self._reconnect_grace
+
     def _account_ready(self) -> bool:
         try:
             acc = self._fetch_account()
         except ApiError as e:
             if e.status == 401:
                 self._reload_token()
-            self._not_ready_why = f"agent-wechat refused the account check ({e})"
+            self._not_ready = f"agent-wechat refused the account check ({e})", "detached"
             return False
         except Exception as e:
-            self._not_ready_why = f"account check failed ({type(e).__name__}: {e})"
+            self._not_ready = f"account check failed ({type(e).__name__}: {e})", "detached"
             return False
         own = acc.get("ownUsername") or ""
+        if self._reconnecting(acc):
+            self._not_ready = "the account is reconnecting", "detached"
+            return False
         if acc.get("authenticated") and own and self.me and own != self.me:
             if not self._identity_mismatch:
                 log(f"agent-wechat: account {self.account} switched WeChat identity ({self.me!r} -> {own!r}); "
                     "refusing to send")
             self._identity_mismatch = True
-            self._not_ready_why = f"account switched WeChat identity to {own!r}"
+            self._not_ready = f"account switched WeChat identity to {own!r}", "needs_login"
             return False
         if not acc.get("authenticated") or (self.me and own != self.me):
-            self._not_ready_why = "the account is signed out: run `uv run monitor.py login`"
+            self._not_ready = "the account is signed out: run `uv run monitor.py login`", "needs_login"
             return False
         self._identity_mismatch = False
+        self._not_ready_said = ""
         return True
+
+    def _say_not_ready(self):
+        why, status = self._not_ready
+        if why != self._not_ready_said:
+            self._not_ready_said = why
+            log(f"agent-wechat: cannot send, {why}; holding replies until it can")
+        self._set_status(status)
 
     def _check_account(self):
         """Sending works once the account is signed in: say so (held replies go out), else watch until it is."""
@@ -365,9 +395,7 @@ class AgentWeChat(Watch):
             self._set_status("ready")
             self.on_ready(False, time.time())
         else:
-            if self._status != "needs_login":
-                log(f"agent-wechat: cannot send, {self._not_ready_why}; holding replies until it can")
-            self._set_status("needs_login")
+            self._say_not_ready()
             self._watch_ready()
 
     def _check_account_if_connected(self):
@@ -401,6 +429,8 @@ class AgentWeChat(Watch):
                         self._set_status("ready")
                         self.on_ready(False, time.time())
                         return
+                    if self._not_ready[1] != self._status:  # e.g. reconnecting for too long: needs a scan
+                        self._say_not_ready()
             finally:
                 self._watching_ready.release()
         threading.Thread(target=watch, name="agent-wechat-ready", daemon=True).start()
@@ -530,6 +560,8 @@ class AgentWeChat(Watch):
             fetch_sticker=lambda ev: media.fetch_incoming_sticker(
                 self.download, ev, self.cfg, fresh_on=self.is_fresh_on(ev["chat"], ev["time"], is_self=ev["is_self"])),
             fetch_file_info=lambda mid, body: media.fetch_file_info(self.client, self.account, mid, body),
+            # while 关闭 not even looked up: a 开启 just before this message may not have set the history floor yet
+            said=lambda chat, sid: self.store.said(chat, sid) if self.store.is_on(chat, self.mode.get(chat)) else "",
         )
 
     # ---- media ---------------------------------------------------------------------------------------------
@@ -539,6 +571,15 @@ class AgentWeChat(Watch):
 
     def file_info(self, mid, body):
         return media.fetch_file_info(self.client, self.account, mid, body)
+
+    def read_article(self, message_id):
+        try:
+            path = f"/accounts/{self.account}/messages/{quote(str(message_id), safe='')}/article"
+            a = call_with_auth(lambda: self.client.get(path, timeout=30.0), self._reload_token)
+        except Exception as e:
+            log(f"agent-wechat: article of message {message_id} not read ({type(e).__name__}: {e})")
+            return None
+        return messages.article(a)
 
     def fetch_file(self, file_info, max_bytes, timeout):
         return media.fetch_file(self.download, file_info, max_bytes, timeout)
@@ -597,14 +638,25 @@ class AgentWeChat(Watch):
         finally:
             entry["done"].set()
 
-    def send_text(self, chat, text, *, idempotency_key=None) -> dict:
+    def send_text(self, chat, text, *, quote=None, idempotency_key=None) -> dict:
         if self._identity_mismatch:
             raise NotReady("agent-wechat account identity mismatch")
         with self._track_sent("text", chat, text) as tr:
-            r = send.send_text(self.client, self.account, chat, text, on_auth_error=self._reload_token,
+            r = send.send_text(self.client, self.account, chat, text, quote=quote, on_auth_error=self._reload_token,
                                idempotency_key=idempotency_key)
             tr.finish(r)
             return r
+
+    def set_typing(self, chat, active) -> bool:
+        if self._identity_mismatch:
+            return False
+        try:
+            path, body = f"/accounts/{self.account}/threads/{quote(chat, safe='')}/typing", {"active": active, "mode": "typing"}
+            r = call_with_auth(lambda: self.client.put(path, body, timeout=3.0), self._reload_token)
+            return bool(r.get("delivered"))
+        except Exception as e:  # only a nicety: an older daemon, or one that is down, has none
+            log_throttled("agent-wechat:typing", f"agent-wechat: typing indicator not sent ({type(e).__name__}: {e})")
+            return False
 
     def _is_echo(self, msg, *, origin=None) -> bool:
         """An outgoing message the bot sent itself. Matches exact IDs first; waits briefly for matching
@@ -612,6 +664,8 @@ class AgentWeChat(Watch):
         ids = {str(i) for i in (msg.get("id"), msg.get("serverId")) if i}
         chat, body, now = msg.get("threadId"), msg.get("body") or "", time.time()
         mtype = int(msg.get("type") or 0)
+        if mtype == 49 and int(msg.get("appMessageType") or 0) == 57:
+            mtype = 1  # a quote reply: sent as text
         media_kind = {3: "image", 47: "sticker"}.get(mtype)
 
         def _pop_id() -> bool:
@@ -692,6 +746,7 @@ class AgentWeChat(Watch):
             raise NotReady("agent-wechat account identity mismatch")
         try:
             return send.send_image(self.client, self.account, chat, data, mime=mime, filename=filename,
+                                   quality="original",  # standard is a q60 JPEG, hard on a drawing's small text
                                    on_auth_error=self._reload_token, track_send=self._track_sent)
         except NotReady:
             self._watch_ready()

@@ -43,6 +43,7 @@ const SUMMARY_AUTO = { "summary.auto": true };
 const EMOJI_ON = { "emoji.enabled": true };
 const EMOJI_SEND = { "emoji.enabled": true, "emoji.send_enabled": true };
 const RED_PACKET_ON = { "red_packet.enabled": true };
+const AGENT_WECHAT = { "wechat.transport": "agent-wechat" };
 const LOCAL = { "wechat.transport": "local" };                                // the official client (key capture + Frida)
 
 const EFFORT_LABELS = { "": "默认", minimal: "最低", low: "低", medium: "中", high: "高" };
@@ -67,6 +68,7 @@ const SYS_PAGES = {
         f("llm.web_search", "联网搜索", { help: "天气、新闻、价格等实时问题先上网查（OpenAI / OpenRouter 支持）" }),
         f("llm.location", "默认搜索地区", { kind: "search_location", help: "问「今天天气」时默认按哪里查；每个会话可单独覆盖" }),
         f("llm.wechat_emoji", "使用微信表情", { help: "回复里用 [微笑] 这类微信自带表情，不用 emoji 字符" }),
+        f("reply.typing", "显示「正在输入…」", { when: AGENT_WECHAT, help: "单聊里写回复时，对方手机上能看到；群聊没有这个状态" }),
       ] },
       { title: "微信内控制指令", footer: "单聊直接发，群聊先 @ 机器人再发。语音里说这些词也能生效。", fields: [
         f("reply.on_words", "开启指令", { kind: "strlist", placeholder: "添加开启词…" }),
@@ -88,6 +90,7 @@ const SYS_PAGES = {
     sections: [
       { title: "群聊主动发言", footer: "被 @ 或引用时一定会回；每个群可以在自己的「配置」里单独调整阈值。", fields: [
         f("group.auto", "主动发言", { help: "关掉后只在被 @ 或引用时回复" }),
+        f("group.quote_reply", "被插话时引用原消息", { when: AGENT_WECHAT, help: "回复发出前又有别人说话，就引用要回的那条，看得清在回谁" }),
         f("group.judge_api", "判断模式", { seg: true, when: GROUP_AUTO, enum: { decisions: "打分", responses: "模型判断" } }),
         f("group.reply_threshold", "发言阈值", { step: 0.05, when: GROUP_SCORED, help: "0～1，越高越安静" }),
         f("group.voice_reply_threshold", "语音消息阈值", { step: 0.01, when: GROUP_SCORED,
@@ -309,6 +312,7 @@ const CHAT_SECTIONS = [
     f("group.auto", "主动发言", { chat: "group.auto", help: "关掉后只在被 @ 或引用时回复" }),
     f("group.reply_threshold", "发言阈值", { chat: "group.reply_threshold", step: 0.05, when: GROUP_SCORED,
       help: "0～1，越高越安静" }),
+    f("group.quote_reply", "被插话时引用原消息", { chat: "group.quote_reply", advanced: true, when: AGENT_WECHAT }),
     f("summary.auto", "自动总结语音", { chat: "summary.auto" }),
     f("summary.min_voices", "语音总结触发条数", { chat: "summary.min_voices", unit: "条", when: SUMMARY_AUTO }),
     f("group.names", "机器人别名", { chat: "group.names", kind: "strlist", placeholder: "输入别名后回车添加…", advanced: true }),

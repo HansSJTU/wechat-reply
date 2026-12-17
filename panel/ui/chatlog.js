@@ -573,8 +573,7 @@ function msgHtml(i, c, previous, { terms = null, itemIdx = null } = {}) {
   } else if (i.type === "image" && i.image) {
     inner = `<div class="bub"><img class="cv-img" loading="lazy" decoding="async" data-image="${esc(i.image)}" src="/media/${encodeURIComponent(i.image)}" alt="${esc(i.text || "图片")}" role="button" tabindex="0" aria-label="点击放大查看图片"></div>`;
   } else if (i.type === "emoji" && i.emoji_img) {
-    inner = `<div class="bub"><img loading="lazy" decoding="async" src="/media/${encodeURIComponent(i.emoji_img)}" alt="表情包" style="max-width:140px;max-height:140px;border-radius:6px"></div>`
-      + (i.emoji_desc ? `<div class="brief"><b>表情</b>${hlEsc(i.emoji_desc, terms)}</div>` : "");
+    inner = `<div class="bub"><img loading="lazy" decoding="async" src="/media/${encodeURIComponent(i.emoji_img)}" alt="表情包" style="max-width:140px;max-height:140px;border-radius:6px"></div>`;
   } else if (i.finder) {
     inner = finderCard(i, terms);
   } else if (i.type === "video") {
@@ -585,9 +584,11 @@ function msgHtml(i, c, previous, { terms = null, itemIdx = null } = {}) {
     inner = linkCard(i.link, i.video, terms);
   } else {
     inner = `<div class="bub">${hlLinkify(i.text ?? `[${i.type}]`, terms)}</div>`;
-    if (i.quote) inner += quoteHtml(i.quote, terms);
     if (i.video) inner += videoCard(i, terms);
   }
+  if (i.quote) inner += quoteHtml(i.quote, terms);
+  if (i.type === "emoji" && i.emoji_img && i.emoji_desc)
+    inner += `<div class="brief"><b>表情</b>${hlEsc(i.emoji_desc, terms)}</div>`;
   inner += chainHtml(i.progress);
   for (const b of i.briefs || []) inner += `<div class="brief"><b>简介</b>${hlEsc(b, terms)}</div>`;
   if (i.progress?.note && i.progress.state !== "running")
@@ -761,10 +762,10 @@ function msgTypeTag(i) {
   if (i.finder) return "视频号";
   if (i.red_packet) return "红包";
   if (i.link) return "链接";
-  if (i.quote) return "引用";
   if (i.type === "emoji") return "表情";
   if (i.type === "video") return "视频";
   if (i.type === "image") return "图片";
+  if (i.quote) return "引用";
   if (typeof i.text === "string" && i.text.startsWith("[文件]")) return "文件";
   return "";
 }

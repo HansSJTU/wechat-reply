@@ -20,6 +20,7 @@ from panel.api import chats as chats_api
 from panel.api import credentials, shared
 from panel.api import memory as memory_api
 from wxbot.core.paths import ROOT
+from wxbot.core.store import Store
 from wxbot.infra import runtime
 
 
@@ -157,7 +158,18 @@ must(failed.includes('<div class="dec bad" ') && failed.includes("判断失败")
                  "sender": "wxid_u2", "sender_name": "李四", "time": 1030, "local_id": 7, "reply": "mention",
                  "text": "嗯", "quotes_me": False,
                  "quote": {"sender": "wxid_gone", "text": "旧消息", "sender_id": "wxid_gone"}},
+                # a photo that answers the bot: no call for it, but it is still the bot that is quoted
+                {"chat": "g@chatroom", "chat_name": "家庭群", "is_group": True, "type": "image",
+                 "sender": "wxid_u2", "sender_name": "李四", "time": 1035, "local_id": 8, "reply": "mention",
+                 "quote": {"sender": "小助手的微信昵称", "text": "明天见", "sender_id": "wxid_bot", "from_bot": True}},
+                # what it answers was still in the chat's queue when the log was written: the bot's row has it
+                {"chat": "g@chatroom", "chat_name": "家庭群", "is_group": True, "type": "image",
+                 "sender": "wxid_u2", "sender_name": "李四", "time": 1040, "local_id": 9, "reply": "mention",
+                 "quote": {"sender": "张三", "text": "[消息]", "sender_id": "wxid_u1", "server_id": "77"}},
             ]
+            st = Store(os.path.join(d, "bot.db"))
+            st.add("g@chatroom", "user", "李四：[图片]", at=1040, local_id=9, type="image", quoted="晚上吃啥")
+            st.db.close()
             with open(os.path.join(d, "messages.jsonl"), "w", encoding="utf-8") as f:
                 for r in rows:
                     f.write(json.dumps(r, ensure_ascii=False) + "\n")
@@ -185,6 +197,8 @@ must(failed.includes('<div class="dec bad" ') && failed.includes("判断失败")
         self.assertEqual(msgs[4]["quote"], {"sender": "小助", "text": "明天见"})
         self.assertEqual(msgs[5]["quote"], {"sender": "张三", "text": "周末弹琴又画画"})
         self.assertEqual(msgs[6]["quote"], {"sender": "", "text": "旧消息"})
+        self.assertEqual(msgs[7]["quote"], {"sender": "小助", "text": "明天见"})
+        self.assertEqual(msgs[8]["quote"], {"sender": "张三", "text": "晚上吃啥"})
         self.assertFalse(any("quotes_me" in i for i in msgs))
 
         run_ui_js(self, r"""
@@ -211,6 +225,13 @@ state.view = "chat"; state.tab = "chat"; state.sel = chat.chat; cv.data = chat;
 setChatSearch("小姨 example");
 must(cv.search.hits.length === 1 && cv.search.hits[0].itemIdx === 1, "search matches quoted sender and quoted text");
 must(msgTypeTag(chat.items[1]) === "引用", "quote type tag in search popover");
+const pic = { kind: "msg", type: "image", image: "a.png", time: 106, sender: "李四", quote: { sender: "张三", text: "前一条" } };
+must(msgHtml(pic, chat).includes('<div class="quote" title="张三：前一条">') && msgTypeTag(pic) === "图片", "a photo sent as a reply");
+const stk = msgHtml({ kind: "msg", type: "emoji", emoji_img: "e.gif", emoji_desc: "摸摸头", time: 106, sender: "李四",
+                      quote: { sender: "张三", text: "加班" } }, chat);
+must(stk.indexOf('class="quote"') > 0 && stk.indexOf('class="quote"') < stk.indexOf("<b>表情</b>"), "a sticker's quote sits above its description");
+const own = { kind: "msg", type: "text", bot: true, time: 107, text: "七点", quote: { sender: "张三", text: "几点" } };
+must(msgHtml(own, chat).includes('<div class="quote" title="张三：几点">'), "the bot's quote reply");
 const hi = msgHtml(chat.items[1], chat, chat.items[0], { terms: cv.search.terms, itemIdx: 1 });
 must(hi.includes('王芳（<mark class="cv-hl">小姨</mark>）') && hi.includes('href="https://example.com/a"'),
   "highlights inside quote without breaking href");
@@ -1939,6 +1960,31 @@ document.removeEventListener = () => {};
     throw new Error("unexpected " + url);
   };
 
+  // 0) Reconnecting for too long (the bot says so in the config): opens once both answers are in, in either order
+  {
+    const realApi = api, realOpen = openWxLogin, config = state.config, view = state.view;
+    const real = [loadRecent, renderSidebar, selectSystem, selectChat, redrawWxPage];
+    const stuck = { ...config, bot_running: true, config_applied: { pid: 7 }, sender: { pid: 7, status: "needs_login", transport: "agent-wechat" } };
+    let opened = 0;
+    openWxLogin = () => { opened++; _wxQr.open = true; };
+    loadRecent = async () => {}; renderSidebar = () => {}; selectSystem = () => {}; selectChat = () => {}; redrawWxPage = () => {};
+    const later = (ms, v) => new Promise(r => setTimeout(() => r(v), ms));
+    for (const [first, cfg, want] of [["status", stuck, 1], ["config", stuck, 1], ["status", { ...stuck, sender: { ...stuck.sender, status: "detached" } }, 0]]) {
+      Object.assign(state, { config: null, wxAuth: null, view: "chat" });
+      opened = 0; _wxQr.open = false;
+      api = async url => url === "/api/agent/wechat/status"
+        ? later(first === "status" ? 0 : 30, { ok: true, transport: "agent-wechat", state: "reconnecting", authenticated: false })
+        : url === "/api/agent/config" ? later(first === "config" ? 0 : 30, cfg) : { chats: [] };
+      await loadChats(false);
+      await later(50);
+      must(opened === want, `${first} first, bot ${cfg.sender.status}: opened ${opened} times`);
+    }
+    _wxQr.open = false;
+    Object.assign(state, { config, view, wxAuth: null });
+    api = realApi; openWxLogin = realOpen;
+    [loadRecent, renderSidebar, selectSystem, selectChat, redrawWxPage] = real;
+  }
+
   // 1) Auto-opens login overlay with Sequoia Aurora background, skip button, bound account hint, and 3 precautions
   await loadWxStatus({ allowAutoOpen: true });
   await new Promise(r => setImmediate(r));  // the QR code it asks for
@@ -1995,7 +2041,7 @@ document.removeEventListener = () => {};
   const realNow = Date.now;
   let skew = 0;
   Date.now = () => realNow() + skew;
-  for (const [st, word] of [["needs_login", "等你扫码登录"], ["offline", "没连上微信"]]) {
+  for (const [st, word] of [["needs_login", "等你扫码登录"], ["reconnecting", "正在重新连接微信"], ["offline", "没连上微信"]]) {
     const ready = { ...state.wxAuth, state: "ready", authenticated: true };
     state.wxAuth = ready;
     must(overviewHtml().includes("就绪"), "not ready before " + st);

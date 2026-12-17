@@ -3,6 +3,7 @@ import hashlib
 import re
 
 from ...core.config import is_group_chat
+from ...infra import textutil
 from ..base import QUOTED, TYPES, format_quoted_finder
 from .client import epoch
 
@@ -66,6 +67,38 @@ def quote_text(q: dict, *, is_group: bool = False) -> str:
     return QUOTED.get(qtype, "[消息]")
 
 
+def quote_ref(ev: dict, q: dict, member_name, me: str, said=None) -> dict:
+    """{sender, text, sender_id?, from_bot?, server_id?} of the message `q` refers to; sender is '' when only a bare id
+    is known. said: (chat, server ID) -> what our own history has of it, for a quote that carries no content (a photo's,
+    a sticker's). server_id: not in the history (yet: it may still wait in the chat's queue), so the pipeline looks again."""
+    # the quoted sender named like a message's sender (原名（群昵称）); the daemon's senderName is the 群昵称.
+    # A lookup that only got back the bare id (left the group, not a contact) loses to senderName.
+    sid = q.get("senderId") or ""
+    who = member_name(ev["chat"], sid) if member_name and sid else ""
+    if not who or who == sid:
+        who = q.get("senderName") or ""
+    text, missing = quote_text(q, is_group=ev["is_group"]), ""
+    if said and q.get("state") != "recalled" and q.get("serverId"):
+        if found := said(ev["chat"], str(q["serverId"])):
+            text = found
+        else:
+            missing = str(q["serverId"])
+    return {"sender": who, "text": text, **({"sender_id": sid} if sid else {}),
+            **({"from_bot": True} if q.get("direction") == "outgoing" or (me and sid == me) else {}),
+            **({"server_id": missing} if missing else {})}
+
+
+def article(a: dict) -> dict | None:
+    """The daemon's MessageArticle as wxbot/features/links.py reads a page; None without any text."""
+    text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", a.get("markdown") or "")
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    if not text:
+        return None
+    return {"title": a.get("title") or "", "source": f"公众号：{a['accountName']}" if a.get("accountName") else "",
+            "date": textutil.format_ts(epoch(a["publishedAt"])) if a.get("publishedAt") else "",
+            "description": "", "text": text}
+
+
 def parse_mentions(msg: dict, text: str, *, me: str, my_names: set[str]) -> tuple[bool, bool]:
     """(@ this account, @ someone else), combining WeChat's mention list with typed `@<my name>` in `text`."""
     m = msg.get("mentions") or {}
@@ -103,14 +136,7 @@ def build_appmsg(ev: dict, msg: dict, body: str, *, me: str, my_names: set[str],
             "wishing": wishing or "",
         }
     if (q := msg.get("quote")):
-        # the quoted sender named like a message's sender (原名（群昵称）); the daemon's senderName is the 群昵称.
-        # A lookup that only got back the bare id (left the group, not a contact) loses to senderName.
-        sid = q.get("senderId") or ""
-        who = member_name(ev["chat"], sid) if ev["is_group"] and member_name and sid else ""
-        if not who or who == sid:
-            who = q.get("senderName") or who
-        res["quote"] = {"sender": who, "text": quote_text(q, is_group=ev["is_group"]),
-                        **({"sender_id": q["senderId"]} if q.get("senderId") else {})}
+        res["quote"] = quote_ref(ev, q, member_name, me)
         res["text"] = body
         res.pop("title", None)
         if ev["is_group"]:
@@ -126,7 +152,7 @@ def build_appmsg(ev: dict, msg: dict, body: str, *, me: str, my_names: set[str],
 
 
 def build_message(msg: dict, *, contacts, me: str, mode: dict[str, str], my_names,
-                  fetch_image, fetch_voice, fetch_sticker, fetch_file_info) -> dict:
+                  fetch_image, fetch_voice, fetch_sticker, fetch_file_info, said=None) -> dict:
     base = int(msg.get("type") or 0)
     chat, mid = msg["threadId"], str(msg["id"])
     is_group = is_group_chat(chat)
@@ -155,4 +181,10 @@ def build_message(msg: dict, *, contacts, me: str, mode: dict[str, str], my_name
                                member_name=contacts.member_name))
     else:
         ev["text"] = body  # location, contact card, call: the daemon's readable summary
+    if base in (3, 34, 43, 47) and isinstance(q := msg.get("quote"), dict):
+        # a photo, voice, video or sticker sent as a reply. What it answers is context only: unlike a text reply, it
+        # is no call for the bot (no quotes_me), but one to somebody else isn't for the bot either.
+        ev["quote"] = quote_ref(ev, q, contacts.member_name, me, said)
+        if is_group and q.get("senderId") and not ev["quote"].get("from_bot"):
+            ev["at_others"] = True
     return ev

@@ -34,7 +34,7 @@ function setupTodo(chats = mergedChats()) {
   } else if (!local && needsWxLogin(snd, wx)) {
     out.push({ title: "助手微信号还没登录", detail: "准备一个独立的备用微信号（勿用日常主力大号），在面板中扫码接入",
       go: { label: "去扫码", act: "wx_login", arg: "" } });
-  } else if (snd === "detached" || wx?.state === "offline") {
+  } else if (wx?.state !== "reconnecting" && (snd === "detached" || wx?.state === "offline")) {
     out.push({ title: "没连上微信", detail: local
       ? "需要用 WeChat-debug 打开微信，机器人才能发送消息"
       : "agent-wechat 没在运行：在项目目录运行 scripts/setup.sh 安装并启动它",
@@ -165,6 +165,7 @@ function overviewHtml() {
   const sndHtml = wrong
     ? st("red", "登录的微信号不对", "err")
     : needsWxLogin(snd, wx) ? st("orange", "等你扫码登录", "warn")
+    : wx?.state === "reconnecting" ? st("orange", "正在重新连接微信", "warn")
     : wx?.state === "offline" ? st("red", "没连上微信", "err")  // the daemon's own word, as above
     : {
       ready: st("green", "就绪"),

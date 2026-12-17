@@ -281,7 +281,7 @@ F = schema.Field
 schema.register(schema.Section("reply", (
     F("debounce_seconds", "num", lo=0), F("history_hours", "num", lo=0.01), F("max_age_seconds", "num", lo=0),
     F("max_per_minute", "num", lo=1), F("pending_ttl_seconds", "num", lo=0),
-    F("off_words", "strlist"), F("on_words", "strlist"))))
+    F("off_words", "strlist"), F("on_words", "strlist"), F("typing", "bool"))))
 schema.register(schema.Section("llm", (
     F("system_prompt", "str"), F("style_prompt", "str"), F("location", "table"),
     F("max_images", "num", lo=0), F("timeout_seconds", "num", lo=1)), per_chat="llm"))
@@ -290,7 +290,7 @@ schema.register(schema.Section("group", (
     F("reply_threshold", "num", lo=0, hi=1), F("voice_reply_threshold", "num", lo=0, hi=1),
     F("fact_thresholds", "table", check=_check_fact_thresholds),
     F("wait_seconds", "num", lo=0), F("cooldown_minutes", "num", lo=0), F("share_cooldown_minutes", "num", lo=0),
-    F("judge_context", "num", lo=1)), per_chat="group"))
+    F("judge_context", "num", lo=1), F("quote_reply", "bool")), per_chat="group"))
 schema.register(schema.Section("summary", (
     F("words", "strlist"), F("min_voices", "num", lo=1), F("wait_seconds", "num", lo=0),
     F("max_hours", "num", lo=0.1), F("timeout_seconds", "num", lo=1)), per_chat="summary"))

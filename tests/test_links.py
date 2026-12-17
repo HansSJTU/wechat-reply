@@ -41,6 +41,29 @@ class LinksTest(unittest.TestCase):
         with patch.object(web, "get_page", return_value=(url, "text/html", WX_PAGE)):
             self.assertIn("霉苋菜梗", links.fetch(url)["text"])  # read_link right after gets a fresh try
 
+    def test_an_article_whose_page_fails_is_read_through_the_account(self):
+        url, bad = "https://mp.weixin.qq.com/s/retry3", "<html><body>no article</body></html>"
+        got = {"title": "腌菜", "source": "公众号：西湖医院", "date": "", "description": "", "text": "霉苋菜梗"}
+        asked = []
+        with patch.object(web, "get_page", side_effect=lambda u, s: (u, "text/html", bad)), patch.object(links.time, "sleep"):
+            self.assertIn("没有文章正文", links.fetch(url, article=lambda: None)["error"])
+            res = links.fetch(url, article=lambda: asked.append(1) or got)
+            self.assertEqual((res["text"], res["url"], "error" in res), ("霉苋菜梗", url, False))
+            self.assertEqual(links.fetch(url)["text"], "霉苋菜梗")  # kept for read_link, which has no message at hand
+        with patch.object(web, "get_page", side_effect=RuntimeError("HTTP 500")):
+            self.assertIn("error", links.fetch("https://example.com/a", article=lambda: asked.append(2) or got))
+        with patch.object(web, "get_page", side_effect=lambda u, s: (u, "text/html", WX_PAGE)):
+            links.fetch("https://mp.weixin.qq.com/s/fine", article=lambda: asked.append(3) or got)
+        self.assertEqual(asked, [1])  # only for a 公众号 page, and only when it failed
+        # a page with a description but no text: the article, else what there was
+        bare = WX_PAGE.replace("<p>霉苋菜梗是杭州常见的腌制菜。</p><p>亚硝酸盐会让血红蛋白失去携氧能力。</p>", "")
+        with patch.object(web, "get_page", side_effect=lambda u, s: (u, "text/html", bare)), \
+             patch.object(web, "article_text", return_value=""):
+            res = links.fetch("https://mp.weixin.qq.com/s/pics", article=lambda: None)
+            self.assertIn("了解腌菜", res["description"])
+            self.assertTrue(res["partial"])
+            self.assertEqual(links.fetch("https://mp.weixin.qq.com/s/script", article=lambda: got)["text"], "霉苋菜梗")
+
     def test_find_urls(self):
         t = "看看这个https://mp.weixin.qq.com/s/abc_DEF-1，挺好的。还有 https://a.com/x?y=1&z=2."
         self.assertEqual(links.find_urls(t), ["https://mp.weixin.qq.com/s/abc_DEF-1", "https://a.com/x?y=1&z=2"])

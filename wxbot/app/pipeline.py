@@ -13,6 +13,7 @@ start on and `listen` ones off.
   off  nothing leaves the machine: no cloud STT, no LLM, no reply; messages are only recorded. With
        [stt] offline, the local STT service listens for a spoken 开启.
 """
+import contextlib
 import datetime
 import json
 import os
@@ -35,7 +36,7 @@ from ..media import svg as svg_media
 from ..readers import channels
 from ..transport import NotReady, Unsupported
 from . import prompts
-from .understand import card_url, command, format_file, spot_offline, understand, voice_waiting
+from .understand import card_url, command, format_file, media_quote_note, spot_offline, understand, voice_waiting
 
 # what the reply model is told about why it is speaking up unasked (the Decisions API gives no reason text)
 AUTO_HINT = {"bot": "有人没 @ 你但在跟你说话，回应他。",
@@ -48,7 +49,13 @@ AUTO_HINT = {"bot": "有人没 @ 你但在跟你说话，回应他。",
              "other": ""}
 DECISIONS = os.path.join(DATA, "group_decisions.jsonl")  # every unprompted-turn verdict, for tuning
 _DECISIONS_LOCK = threading.Lock()
+TYPING_REFRESH_SECONDS = 5.0  # WeChat drops 正在输入… on its own after a while
 FOLLOW_UP_SECONDS = 120  # a group message this soon after the bot's reply to its sender is a follow-up: no wait
+
+
+def _server_id(d: dict) -> dict:
+    """WeChat's ID of a message, kept with it: a photo or sticker sent as a reply names what it answers by this."""
+    return {"server_id": str(d["server_id"])} if d.get("server_id") else {}
 
 
 class Pipeline:
@@ -149,6 +156,7 @@ class Pipeline:
             ),
             chat=chat, local_id=ev.get("local_id"), allow_video=not self.dry_run and fresh,
             steps=self._steps(row_id),
+            article=(lambda: self.transport.read_article(ev["message_id"])) if c_url and ev.get("message_id") else None,
         )
         return done if fresh else None
 
@@ -188,7 +196,7 @@ class Pipeline:
             if not had_dur and dur > 0:
                 head = f"[视频（{dur}秒）]"
                 ev["_text"] = head
-                self.store.replace_text(row_id, prefix + f"{head}\n简介：{s}", video_path=path)
+                self.store.replace_text(row_id, prefix + f"{head}{media_quote_note(ev)}\n简介：{s}", video_path=path)
             else:
                 self.store.append_text(row_id, f"\n简介：{s}", video_path=path)
 
@@ -209,7 +217,7 @@ class Pipeline:
         def on_done(st):
             ev["_text"] = disp = emoticons.display_text(st)
             ev["_emoji_ok"] = ecfg["auto_judge"] and disp != "[表情]"
-            self.store.replace_text(row_id, prefix + disp, emoji_md5=st["md5"], emoji_path=st["media_path"] or None)
+            self.store.replace_text(row_id, prefix + disp + media_quote_note(ev), emoji_md5=st["md5"], emoji_path=st["media_path"] or None)
 
         return emoticons.describe_incoming(ev, self.store, lcfg, {**self.cfg, "emoji": ecfg}, on_done)
 
@@ -370,6 +378,16 @@ class Pipeline:
         floor = self.store.history_floor(chat)
         return floor if floor - 1.0 < ev["time"] < floor else ev["time"]
 
+    def _look_up_quote(self, chat, ev) -> dict:
+        """What a photo, voice, video or sticker answers, when the transport found it nowhere: by now the messages
+        before this one are in the history, transcribed, and a 开启 among them has set the floor. Returns the row's
+        `quoted`, which the chat view shows (messages.jsonl was written before this)."""
+        q = ev.get("quote") or {}
+        if not q.get("server_id") or not (text := self.store.said(chat, q["server_id"])):
+            return {}
+        ev["quote"] = {k: v for k, v in q.items() if k != "server_id"} | {"text": text}
+        return {"quoted": text}
+
     def _ingest_self(self, chat, ev):
         """Manual message sent from the dedicated bot account: record into history & memory while 开启,
         never trigger a reply loop. The activation send is skipped."""
@@ -382,11 +400,13 @@ class Pipeline:
         at = self._at(chat, ev)
         fmeta = ({**ev["file"], "time": ev.get("time"), "chat": chat, "local_id": ev.get("local_id")}
                  if isinstance(ev.get("file"), dict) else None)
+        quoted = self._look_up_quote(chat, ev)
+        text += media_quote_note(ev)  # not read for links: the quoted message's own are its own
         row_id = self.store.add(chat, "assistant", text, image, at=at, local_id=ev.get("local_id"),
-                                type=ev.get("type"), manual=True, **({"file": fmeta} if fmeta else {}))
+                                type=ev.get("type"), manual=True, **_server_id(ev), **quoted, **({"file": fmeta} if fmeta else {}))
         self._memorize(chat, row_id, at, "assistant", text, is_on=True)
         log(f"[{chat}] (self) -> {text[:80]!r}")
-        self._describe_links(chat, row_id, text, ev)
+        self._describe_links(chat, row_id, seen[0], ev)
         self._describe_file(chat, row_id, ev)
         self._describe_channel(chat, row_id, ev)
         self._describe_video(chat, row_id, ev)
@@ -406,11 +426,13 @@ class Pipeline:
         prefix = f"{ev.get('sender_name') or ev.get('sender')}：" if ev.get("is_group") else ""
         if ev.get("is_group"):  # who said it, for the LLM
             text = prefix + text
+        quoted = self._look_up_quote(chat, ev) if on else {}
+        text += media_quote_note(ev)
         at = self._at(chat, ev) if on else ev["time"]
         fmeta = ({**ev["file"], "time": ev.get("time"), "chat": chat, "local_id": ev.get("local_id")}
                  if isinstance(ev.get("file"), dict) else None)
         rid = self.store.add(chat, "user", text, image, at=at, local_id=ev["local_id"], type=ev["type"],
-                             **({"file": fmeta} if fmeta else {}))
+                             **_server_id(ev), **quoted, **({"file": fmeta} if fmeta else {}))
         self._memorize(chat, rid, at, "user", text, is_on=on)
         with ev.setdefault("_rp_lock", threading.Lock()):  # what a red packet's worker saved before the row
             ev["_row_id"] = rid
@@ -531,16 +553,16 @@ class Pipeline:
                 reply_kw.update(tools=tools, tool_handlers=handlers)
             t = time.monotonic()
             reply_action = "auto" if auto else ("mention" if group else "direct")
-            with usage.scope(feature="reply", action=reply_action, chat=chat):
+            with usage.scope(feature="reply", action=reply_action, chat=chat), self._typing(chat, group):
                 text = prompts.reply(lcfg, history, group=group, extra=extra, trace=steps, **reply_kw)
-            if declined := text == prompts.SILENT:
-                text = ""
-            stickers = planned if text else []  # [不回] cancels the planned stickers and drawings too
-            if svg_on and (text or (planned_svgs and not auto and not declined)):
-                text, images = svg.finish_reply(text or svg.IMAGE_ONLY, planned_svgs, cfg=self.cfg, chat=chat,
-                                                history=history, unprompted=bool(auto))
-            else:
-                images = []
+                if declined := text == prompts.SILENT:
+                    text = ""
+                stickers = planned if text else []  # [不回] cancels the planned stickers and drawings too
+                if svg_on and (text or (planned_svgs and not auto and not declined)):
+                    text, images = svg.finish_reply(text or svg.IMAGE_ONLY, planned_svgs, cfg=self.cfg, chat=chat,
+                                                    history=history, unprompted=bool(auto))
+                else:
+                    images = []
             log(f"[{chat}] llm {time.monotonic() - t:.1f}s -> {text[:80]!r}"
                 + (f" +{len(images)} image(s)" if images else "")
                 + (f" +{len(stickers)} sticker(s)" if stickers else "") + (f" (unprompted, {auto})" if auto else ""))
@@ -548,7 +570,8 @@ class Pipeline:
             # whom a group reply answers (one sender's batch): their next message is a follow-up (_follows_bot)
             to = senders.pop() if group and len(senders := {ev.get("sender") for ev in live}) == 1 else None
             if text:
-                self._deliver(chat, text, auto=auto, images=images, stickers=stickers, to=to, progress=steps.progress())
+                self._deliver(chat, text, auto=auto, images=images, stickers=stickers, to=to, progress=steps.progress(),
+                              quote=self._quote_for(chat, live, addressed, gcfg) if group else None)
             elif images:
                 self._deliver_images(chat, images, auto=auto, stickers=stickers, to=to, progress=steps.progress())
             elif stickers:
@@ -557,6 +580,52 @@ class Pipeline:
                 self._record(chat, live, None, "reply model backed out")
         finally:
             steps.close()
+
+    @contextlib.contextmanager
+    def _typing(self, chat, group):
+        """正在输入… in a 1:1 chat while the model writes ([reply] typing); WeChat has none for groups."""
+        if group or self.dry_run or not self.r.get("typing", True):
+            yield
+            return
+        done = threading.Event()
+
+        def show():
+            shown = False
+            while not done.is_set() and self.transport.set_typing(chat, True):  # False: this chat has none
+                shown = True
+                done.wait(TYPING_REFRESH_SECONDS)
+            if shown:
+                self.transport.set_typing(chat, False)
+        threading.Thread(target=show, name="typing", daemon=True).start()
+        try:
+            yield
+        finally:
+            done.set()
+
+    def _quote_for(self, chat, live, addressed, gcfg):
+        """The message a group reply should quote ([group] quote_reply): the one it answers, when somebody else has
+        spoken since, so it's clear who the reply is for. None: nobody has, or it answers several people."""
+        if not (self.transport.can_quote and gcfg.get("quote_reply", True)):
+            return None
+        at = [i for i, ev in enumerate(live) if not addressed or self._addressed(ev)]
+        if len({live[i].get("sender") for i in at}) != 1:
+            return None
+        target = live[at[-1]]
+        if not (target.get("message_id") and target.get("server_id")):  # daemons before 4.9 need both
+            return None
+        with self.lock:
+            w = self.workers.get(chat)
+        waiting = []
+        if w is not None:
+            with w.mutex:  # came in while the model was writing
+                waiting = [ev for ev in w.queue if not (ev.get("_kind") or ev.get("is_self") or ev.get("type") == "system")]
+        if all(ev.get("sender") == target.get("sender") for ev in live[at[-1] + 1:] + waiting):
+            return None
+        # a quote reply's own words, without the line for what it quotes in turn
+        text = " ".join(((target.get("text") if target.get("quote") else "") or target.get("_text") or "").split())
+        who = target.get("sender_name") or ""
+        return {"message_id": target["message_id"], "server_id": target["server_id"],
+                "sender": "" if who == target.get("sender") else who, "text": text if len(text) <= 100 else text[:100] + "…"}
 
     def _emoji_cfg(self, chat, profiles):
         """The chat's [emoji] settings; sending is off where the transport cannot send stickers."""
@@ -733,8 +802,10 @@ class Pipeline:
     def _eligible(ev):
         """Could this message, on its own, be worth an unprompted word? Free filter before the judge."""
         kind, text = ev.get("type"), ev.get("_text") or ""  # what understand() made of it, no "name：" prefix
+        if ev.get("at_others"):
+            return False
         if kind == "text":
-            return not ev.get("at_others") and bool(text.strip())
+            return bool(text.strip())
         if kind == "voice":  # transcribed only: "[语音] …", not "[语音]" / "[语音，无法识别]"
             return text.startswith("[语音] ") and bool(text[len("[语音] "):].strip())
         if kind == "image":
@@ -878,9 +949,10 @@ class Pipeline:
 
     # ---- sending -----------------------------------------------------------
     def _deliver(self, chat, text, auto=None, at=None, memorize=True, stickers=None, images=None,
-                 held_at=None, allow_off=False, **meta):
+                 held_at=None, allow_off=False, quote=None, **meta):
         """memorize=False: a reply sent while the chat is 关闭 (the off confirmation, "现在是关闭状态…"),
-        kept in the history but out of long-term memory, like everything else said while off."""
+        kept in the history but out of long-term memory, like everything else said while off.
+        quote: the message the text replies to (_quote_for)."""
         if not text:
             if images:
                 self._deliver_images(chat, images, auto=auto, memorize=memorize, stickers=stickers,
@@ -895,7 +967,7 @@ class Pipeline:
             self._deliver_stickers(chat, stickers or (), auto=auto, memorize=memorize, to=meta.get("to"))
             return
         try:
-            r = self.transport.send_text(chat, text)
+            r = self.transport.send_text(chat, text, **({"quote": quote} if quote else {}))
         except NotReady as e:
             created = held_at if held_at is not None else time.time()
             with self.lock:
@@ -903,7 +975,7 @@ class Pipeline:
                 if cur is None or created >= cur[0]:
                     self.pending[chat] = (created, text,
                                           {"auto": auto, "at": at, "memorize": memorize, "stickers": stickers,
-                                           "images": images, "allow_off": allow_off, **meta})
+                                           "images": images, "allow_off": allow_off, "quote": quote, **meta})
             log(f"[{chat}] held: {e}")
             notice(self.transport.held_notice)
             return
@@ -912,7 +984,8 @@ class Pipeline:
             return
         uncertain = bool(r.get("uncertain"))
         self._record_sent(chat, text, r, at, memorize=memorize and not uncertain, auto=auto or None,
-                          **({"uncertain": True} if uncertain else {}), **meta)
+                          **({"uncertain": True} if uncertain else {}),
+                          quote={k: quote[k] for k in ("sender", "text")} if quote and r.get("quoted") else None, **meta)
         log(f"[{chat}] -> {'uncertain' if uncertain else 'sent'} ({r.get('detail')})")
         if images:  # with the text uncertain too: a picture is no duplicate, and the reply is little without it
             self._deliver_images(chat, images, auto=auto, memorize=memorize, to=meta.get("to"), paired=True,
@@ -1021,7 +1094,7 @@ class Pipeline:
         memorize=False. Meta that is None is left out."""
         at = at or time.time()
         row_id = self.store.add(chat, "assistant", text, at=at, client_msg_id=r["client_msg_id"],
-                                task_id=r.get("task_id"), **{k: v for k, v in meta.items() if v is not None})
+                                task_id=r.get("task_id"), **_server_id(r), **{k: v for k, v in meta.items() if v is not None})
         self._memorize(chat, row_id, at, "assistant", text, is_on=memorize)
 
     def deliver_proactive(self, chat, text, source="proactive", **meta) -> str:

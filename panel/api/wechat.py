@@ -28,7 +28,7 @@ def _check_bound(cfg: dict, res: dict, bound: str, names: dict) -> dict:
     with it (`_bind_bot_account` in wxbot/app/main.py). Nor does scanning again help: an agent-wechat account takes
     only the WeChat user it first signed in, so the way back is another agent-wechat account, signed in or not."""
     user = str(res.get("username") or "").strip()
-    if res.get("state") not in ("ok", "ready", "needs_login") or not bound or not user or user == bound:
+    if res.get("state") not in ("ok", "ready", "reconnecting", "needs_login") or not bound or not user or user == bound:
         return res
     want, got = (f"{n}（{u}）" if n and n != u else u
                  for n, u in ((names.get(bound), bound), (res.get("nickname"), user)))

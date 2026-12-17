@@ -45,6 +45,7 @@ class Transport(Protocol):
     can_send_images: bool
     can_open_red_packets: bool
     supports_idempotency_key: bool    # send_text takes idempotency_key=
+    can_quote: bool                   # send_text takes quote=
     held_notice: str                  # the macOS notification while replies wait for NotReady to clear
 
     @property
@@ -71,7 +72,11 @@ class Transport(Protocol):
 
     def send_text(self, chat: str, text: str) -> dict:
         """{"client_msg_id", "task_id"?, "detail"}; raises NotReady when nothing was submitted (the pipeline
-        holds the reply), anything else is final."""
+        holds the reply), anything else is final. With can_quote, quote={"message_id", "server_id"} replies to that
+        message; "quoted" in the result says whether WeChat took it as one (else it went out as plain text)."""
+
+    def set_typing(self, chat: str, active: bool) -> bool:
+        """Show (or clear) 正在输入… in a 1:1 chat; False when it isn't shown there. Never raises."""
 
     def send_emoji(self, chat: str, sticker) -> dict:
         """{"client_msg_id", "new_msg_id"}; raises Unsupported where it can't."""
@@ -92,6 +97,10 @@ class Transport(Protocol):
 
     def finder_downloader(self, finder):
         """Likewise for a 视频号 card."""
+
+    def read_article(self, message_id: str) -> dict | None:
+        """The 公众号 article a link card shares, read through the account's own session: {title, source, date,
+        description, text}, or None when it can't be read. Never raises."""
 
     def fetch_file(self, file_info: dict, max_bytes: int, timeout: float) -> str | None:
         """A local path for a file not on this disk."""

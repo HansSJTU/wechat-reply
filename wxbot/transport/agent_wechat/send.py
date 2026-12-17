@@ -29,6 +29,9 @@ _SAVED_FALLBACK_CODES = {"custom_sticker_not_found", "sticker_source_unavailable
 _PACK_FALLBACK_CODES = {"sticker_pack_not_added", "sticker_source_unavailable", "sticker_source_not_allowed",
                         "unsupported_sticker_send_format", "unsupported_media", "sticker_pack_item_not_found",
                         "media_integrity_failed"}
+# A quote the daemon refuses before anything is sent: a *quote* code (quote_target_unavailable, unsupported_quote_type,
+# ...), or this one for a recalled message (quote_send.rs). WeChat's own refusal is service_rejected: never resent.
+_RECALLED = "message_recalled"
 # Upstream returns HTTP 404 "not_found" when a cached preparation job row no longer exists (lib.rs:423).
 _PREP_STALE_CODES = {"not_found", "sticker_preparation_expired", "sticker_preparation_not_found",
                      "sticker_preparation_not_available"}
@@ -74,13 +77,27 @@ def _post_send_admitted(client, account: str, payload: dict, key: str, *, on_aut
             raise
 
 
-def send_text(client, account: str, chat: str, text: str, *, on_auth_error=None, idempotency_key=None) -> dict:
+def send_text(client, account: str, chat: str, text: str, *, quote=None, on_auth_error=None, idempotency_key=None) -> dict:
     """POST /sends once (its idempotency key makes a retried request return the same send), then wait for WeChat
     to accept it. Raises NotReady when nothing was submitted; TerminalSendError when the send definitively failed;
-    any other error is final (never resent)."""
-    key = idempotency_key or uuid.uuid4().hex
-    intent = unwrap(_post_send_admitted(client, account, {"threadId": chat, "text": text}, key,
-                                        on_auth_error=on_auth_error), "send")
+    any other error is final (never resent). quote: {"message_id", "server_id"} of the message it replies to; when
+    the daemon can't quote that (recalled, not a quotable kind) nothing went out, and the text is sent without it."""
+    if quote:
+        ref = {k: str(v) for k, v in (("messageId", quote.get("message_id")), ("serverId", quote.get("server_id"))) if v}
+        try:
+            return {**_send_text(client, account, {"threadId": chat, "text": text, "quote": ref}, on_auth_error,
+                                 idempotency_key), "quoted": True}
+        except (ApiError, TerminalSendError) as e:
+            if "quote" not in e.code and e.code != _RECALLED:
+                raise
+            log(f"agent-wechat: quote reply to {chat} refused ({e}); sending it without the quote")
+            idempotency_key = None  # the key is taken by the refused one
+    return _send_text(client, account, {"threadId": chat, "text": text}, on_auth_error, idempotency_key)
+
+
+def _send_text(client, account: str, payload: dict, on_auth_error, idempotency_key) -> dict:
+    chat, key = payload["threadId"], idempotency_key or uuid.uuid4().hex
+    intent = unwrap(_post_send_admitted(client, account, payload, key, on_auth_error=on_auth_error), "send")
     sid, state = intent.get("id"), intent.get("state")
     deadline = time.monotonic() + SEND_WAIT_SECONDS
     while state in ("queued", "submitting") and sid and time.monotonic() < deadline:

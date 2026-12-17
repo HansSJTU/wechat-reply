@@ -120,6 +120,20 @@ def spot_offline(ev: dict, cfg: dict) -> str | None:
     return f"[语音] {r.text}" if r.text else None
 
 
+def quote_note(ev: dict) -> str:
+    """The line that says what a message replies to, after its own text; '' when it quotes nothing."""
+    if not (q := ev.get("quote")):
+        return ""
+    who = q.get("sender") or ""
+    return f"\n（引用 {who + '：' if who and who != q.get('sender_id') else ''}{q.get('text') or ''}）"
+
+
+def media_quote_note(ev: dict) -> str:
+    """quote_note of a photo, voice, video or sticker: kept apart from understand()'s text, which the pipeline
+    matches on ("[语音] …") and later replaces (a sticker's description)."""
+    return "" if ev.get("type") == "app" else quote_note(ev)
+
+
 def understand(ev, cfg=None, terms=()):
     """Returns (text, image_path) or None for events the bot should ignore. cfg: the whole config, for the
     voice's [stt] (None: no STT). terms: names said in this chat, spelling hints for the speech step."""
@@ -147,8 +161,7 @@ def understand(ev, cfg=None, terms=()):
         return emoticons.display_text(ev.get("emoji")), None
     if kind == "app":
         if ev.get("quote"):
-            q = ev["quote"]
-            return f"{ev.get('text') or ''}\n（引用 {q.get('sender') or ''}：{q.get('text') or ''}）", None
+            return (ev.get("text") or "") + quote_note(ev), None
         if ev.get("finder"):  # 视频号 shared card (wxbot/readers/channels.py downloads & appends 简介 for 开启 chats)
             f = ev["finder"]
             who = f.get("biz_nickname") or f.get("nickname") or ""

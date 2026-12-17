@@ -457,6 +457,15 @@ async function pollWxQr(seq) {
 
 let _wxLogins = 0;  // sign-ins seen: a status asked for before one is out of date when it arrives
 
+// Opens the sign-in screen by itself when only a scan helps. An account that has been reconnecting for too long is
+// known from the bot's report, in state.config: loadChats asks again once that is in, whichever answer came first.
+function autoOpenWxLogin() {
+  const wx = state.wxAuth;
+  if (wx?.transport !== "agent-wechat" || wx.authenticated || wxLoginSkipped() || _wxQr.open) return;
+  if (wx.state === "needs_login" || (wx.state === "reconnecting" && senderState(state.config) === "needs_login"))
+    openWxLogin({ forceQr: false, auto: true });
+}
+
 async function loadWxStatus({ allowAutoOpen = true } = {}) {
   const logins = _wxLogins;
   try {
@@ -466,9 +475,8 @@ async function loadWxStatus({ allowAutoOpen = true } = {}) {
     state.wxAuth = res;
     if (res.authenticated) {
       setWxLoginSkipped(false);
-    } else if (allowAutoOpen && res.transport === "agent-wechat" && res.state === "needs_login"
-               && !wxLoginSkipped() && !_wxQr.open) {
-      openWxLogin({ forceQr: false, auto: true });
+    } else if (allowAutoOpen) {
+      autoOpenWxLogin();
     }
     const changed = !prev || prev.state !== res.state || prev.username !== res.username || prev.authenticated !== res.authenticated;
     if (changed) {
@@ -518,6 +526,8 @@ function wxStorageAuthCardHtml(c) {
       dot = "green";
       txt = `已登录 · ${wxAccountLabel(wx) || "助手号"}`;
       signedIn = true;
+    } else if (wx.state === "reconnecting" && snd !== "needs_login") {  // the bot says needs_login once it takes too long
+      dot = "orange"; txt = "正在重新连接"; cls = "warn";
     } else if (wx.state === "offline") {
       dot = "red"; txt = "守护进程未响应"; cls = "err";
     } else if (wx.state === "config_error") {

@@ -12,6 +12,8 @@ import sqlite3
 import threading
 import time
 
+from .config import is_group_chat
+
 SCHEMA = """
 create table if not exists cursors (key text primary key, local_id integer not null);
 create table if not exists messages (
@@ -316,6 +318,22 @@ class Store:
                 row["svg"] = mm["svg"]
             out.append(row)
         return out
+
+    def said(self, chat, server_id: str) -> str:
+        """What the message with WeChat's `server_id` says, on one line, without its sender; '' when unknown, or said
+        before the history floor: what was said while 关闭 must not reach the LLM through a later quote."""
+        with self.lock:
+            rows = self.db.execute("select role, text, meta from messages where chat = ? and time >= ? and meta like ? "
+                                   "order by id desc limit 5",
+                                   (chat, self.history_floor(chat), f"%{server_id}%")).fetchall()
+        for role, text, meta in rows:
+            m = json.loads(meta)
+            if server_id in (str(m.get("server_id")), str(m.get("new_msg_id"))):  # a bot's picture has the latter
+                if role == "user" and is_group_chat(chat):
+                    text = text.partition("：")[2] or text  # _ingest puts the name first
+                text = " ".join(text.split())
+                return text if len(text) <= 200 else text[:200] + "…"
+        return ""
 
     def previous(self, chat, row_id):
         """The message just before row `row_id` in `chat`: dict(time, role, meta), or None."""

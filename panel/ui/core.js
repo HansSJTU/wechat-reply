@@ -304,6 +304,7 @@ async function loadChats(keepSel = true) {
     loadRecent(),
   ]);
   if (cfgRes.status === "fulfilled") state.config = cfgRes.value;
+  if (!keepSel) autoOpenWxLogin();
   if (chatsRes.status === "fulfilled") {
     Object.assign(state, { chats: chatsRes.value.chats || [], chatsLoaded: true });
     _paintWxQr();  // the sign-in screen says what the chats will do

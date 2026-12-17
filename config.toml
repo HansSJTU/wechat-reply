@@ -26,6 +26,7 @@ history_hours = 12          # conversation window sent to the LLM
 max_age_seconds = 600       # don't answer backlog older than this (e.g. after downtime)
 max_per_minute = 6          # per chat
 pending_ttl_seconds = 300   # a reply held for a send context is dropped after this
+typing = true               # 1:1 chats show 正在输入… while the model writes (agent-wechat 4.8+)
 stop_file = "data/STOP"     # touch it to pause all replies; delete to resume
 off_words = ["关闭"]         # switch a chat off / on (1:1: the whole message; group: after @<me>), also
                             # spoken when transcribed (with the bot's name in a group)
@@ -280,6 +281,7 @@ names = []                  # what people call the bot besides its WeChat nickna
 #  4. cooldowns: cooldown_minutes between unprompted replies, share_cooldown_minutes between replies by the
 #     share way; skipped for the bot way (the message was aimed at the bot)
 #  5. the reply model may still back out ([不回]) if it can't answer for sure
+quote_reply = true          # a reply quotes the message it answers when others have spoken since (agent-wechat only)
 wait_seconds = 20
 cooldown_minutes = 10        # 0 = off. Replies to messages aimed at the bot neither wait for it nor start it
 share_cooldown_minutes = 0  # 0 = off
