@@ -69,6 +69,8 @@ const SYS_PAGES = {
         f("llm.location", "默认搜索地区", { kind: "search_location", help: "问「今天天气」时默认按哪里查；每个会话可单独覆盖" }),
         f("llm.wechat_emoji", "使用微信表情", { help: "回复里用 [微笑] 这类微信自带表情，不用 emoji 字符" }),
         f("reply.typing", "显示「正在输入…」", { when: AGENT_WECHAT, help: "单聊里写回复时，对方手机上能看到；群聊没有这个状态" }),
+        f("reply.think_effort", "深度思考", { seg: true, enum: { "": "不调高", medium: "中", high: "高", xhigh: "最高" },
+          help: "对方明确说「深度思考」「认真想想」「仔细重画」时，这一轮回复改用这个推理强度：同一个模型，更慢也更贵" }),
       ] },
       { title: "微信内控制指令", footer: "单聊直接发，群聊先 @ 机器人再发。语音里说这些词也能生效。", fields: [
         f("reply.on_words", "开启指令", { kind: "strlist", placeholder: "添加开启词…" }),

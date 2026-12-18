@@ -278,10 +278,17 @@ def _check_fact_thresholds(val, label):
 
 # the tables config itself owns; every other module registers its own (wxbot/app/bootstrap.py loads them)
 F = schema.Field
+
+
+def _check_think_effort(v, label):
+    if v not in ("", "medium", "high", "xhigh"):
+        raise ValueError(f"{label} 只能是 \"\"（不调高）、medium、high 或 xhigh")
+
 schema.register(schema.Section("reply", (
     F("debounce_seconds", "num", lo=0), F("history_hours", "num", lo=0.01), F("max_age_seconds", "num", lo=0),
     F("max_per_minute", "num", lo=1), F("pending_ttl_seconds", "num", lo=0),
-    F("off_words", "strlist"), F("on_words", "strlist"), F("typing", "bool"))))
+    F("off_words", "strlist"), F("on_words", "strlist"), F("typing", "bool"),
+    F("think_effort", "str", check=_check_think_effort))))
 schema.register(schema.Section("llm", (
     F("system_prompt", "str"), F("style_prompt", "str"), F("location", "table"),
     F("max_images", "num", lo=0), F("timeout_seconds", "num", lo=1)), per_chat="llm"))

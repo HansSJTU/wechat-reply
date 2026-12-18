@@ -79,24 +79,29 @@ def enabled(cfg, chat: str, *, resolved=None, can_send: bool = True) -> bool:
 
 
 def _recent_svg_context(history: list[dict] | None, limit: int = 2, max_chars: int = 12000) -> str:
-    """Recent SVGs the bot drew in this chat window, so follow-up edits ('改宽一点') have the previous markup."""
+    """Recent SVGs the bot drew in this chat window, so follow-up edits ('改宽一点') have the previous markup.
+    A drawing somebody quoted from before the window comes first so newer ones do not crowd it out."""
     if not history:
         return ""
-    picked: list[str] = []
+    order = ([i for i, h in enumerate(history) if h.get("quoted_old")]
+             + [i for i in range(len(history) - 1, -1, -1) if not history[i].get("quoted_old")])
+    picked: list[tuple[int, str]] = []
     used = 0
-    for h in reversed(history):
+    for i in order:
+        h = history[i]
         raw = h.get("svg") if h.get("role") == "assistant" else None
         if not raw or used + len(raw) > max_chars:
             continue
         title = (h.get("text") or "").removeprefix("[图片]").strip() or "未命名图稿"
-        picked.append(f"--- {title} ---\n{raw}")
+        picked.append((i, f"--- {title} ---\n{raw}"))
         used += len(raw)
         if len(picked) >= limit:
             break
     if not picked:
         return ""
-    picked.reverse()
-    return "【本会话最近发出的 SVG 图稿（对方要求修改原图时可在此基础上调整，勿在文字回复中贴出源码）】\n" + "\n\n".join(picked)
+    picked.sort(key=lambda x: x[0])
+    return ("【本会话最近发出的 SVG 图稿（对方要求修改原图时可在此基础上调整，勿在文字回复中贴出源码）】\n"
+            + "\n\n".join(text for _, text in picked))
 
 
 def build_tools(

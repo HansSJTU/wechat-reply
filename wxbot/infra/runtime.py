@@ -159,6 +159,10 @@ class Cache:
         with self.lock:
             return self._fresh(key, ttl)
 
+    def drop(self, key) -> None:
+        with self.lock:
+            self.data.pop(key, None)
+
     def busy(self, key) -> bool:
         with self.lock:
             return key in self.inflight

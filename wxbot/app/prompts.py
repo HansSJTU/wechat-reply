@@ -73,11 +73,15 @@ def build_input(history, max_images, tz=None):
     Each message starts with its send time in `tz` (the chat's timezone), so the model can tell how long ago
     something was said; the bot's own lines too, and `finish` strips the stamp if the model copies it."""
     # the bot's own images (SVG 画图) go in as text only: they must not use up the user's photos' places
-    with_image = [i for i, h in enumerate(history)
-                  if h.get("image_path") and h["role"] != "assistant"][-max_images:] if max_images else []
+    users = [i for i, h in enumerate(history) if h.get("image_path") and h["role"] != "assistant"]
+    # a picture somebody quotes from before the window comes first: newer ones must not crowd out what is asked about
+    first = [i for i in users if history[i].get("quoted_old")][:max_images] if max_images else []
+    room = max_images - len(first)
+    rest = [i for i in users if i not in first]
+    with_image = first + (rest[-room:] if room > 0 else [])
     out = []
     for i, h in enumerate(history):
-        text = _stamp(h.get("time"), tz) + h["text"]
+        text = _stamp(h.get("time"), tz) + ("（较早的消息，下文有人引用它）" if h.get("quoted_old") else "") + h["text"]
         if h["role"] == "assistant":
             out.append({"role": "assistant", "content": [{"type": "output_text", "text": text}]})
             continue

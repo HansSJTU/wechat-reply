@@ -27,6 +27,8 @@ max_age_seconds = 600       # don't answer backlog older than this (e.g. after d
 max_per_minute = 6          # per chat
 pending_ttl_seconds = 300   # a reply held for a send context is dropped after this
 typing = true               # 1:1 chats show 正在输入… while the model writes (agent-wechat 4.8+)
+think_effort = "high"       # asked to 深度思考 / 认真想想 / 仔细重画: that reply runs at this reasoning effort
+                            # (same model, slower and dearer; "" = never raised)
 stop_file = "data/STOP"     # touch it to pause all replies; delete to resume
 off_words = ["关闭"]         # switch a chat off / on (1:1: the whole message; group: after @<me>), also
                             # spoken when transcribed (with the bot's name in a group)

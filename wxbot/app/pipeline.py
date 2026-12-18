@@ -18,9 +18,11 @@ import datetime
 import json
 import os
 import queue
+import re
 import threading
 import time
 
+import ai
 from ai import usage
 
 from .. import features
@@ -51,6 +53,57 @@ DECISIONS = os.path.join(DATA, "group_decisions.jsonl")  # every unprompted-turn
 _DECISIONS_LOCK = threading.Lock()
 TYPING_REFRESH_SECONDS = 5.0  # WeChat drops 正在输入… on its own after a while
 FOLLOW_UP_SECONDS = 120  # a group message this soon after the bot's reply to its sender is a follow-up: no wait
+
+
+def _refs(ev) -> dict:
+    """What a later turn may need of a message beyond its text: the server ID of the message it quotes (to reach it
+    past the reply's window), and the handle of a 视频号 or chat video (for deep analysis to fetch it again)."""
+    out = {}
+    if (ref := (ev.get("quote") or {}).get("ref")):
+        out["quote_ref"] = str(ref)
+    for kind in ("finder", "video"):
+        h = ev.get(kind)
+        if not (isinstance(h, dict) and h.get("message_id")):
+            continue
+        if kind == "finder" and h.get("media_type", 4) != 4:
+            continue  # a 视频号 post of pictures or a live: nothing to download and transcribe
+        out["media"] = {"kind": kind, **{k: v for k, v in h.items() if isinstance(v, (str, int, float, bool))}}
+    return out
+
+
+# a message that explicitly asks the bot to think harder ("深度思考一下再改"): its reply runs at [reply] think_effort
+THINK_RE = re.compile(r"深度思考|深入思考|深思|认真(?:想|思考|画|做|写|答|回答)|仔细(?:想|思考|画|做|写|答|回答|重画)"
+                      r"|好好(?:想|思考)|想清楚|三思|think (?:harder|deeply|carefully)", re.I)
+THINK_TIMEOUT = 240  # seconds: a high-effort answer with tools takes far longer than a chat line
+
+
+_EFFORT_RANK = {"": 0, "minimal": 1, "low": 2, "medium": 3, "high": 4, "xhigh": 5}
+
+
+def _asks_to_think(live) -> bool:
+    """Whether one of this batch's messages (its own words, not what it quotes) asks for deep thinking."""
+    return any(THINK_RE.search((ev.get("_text") if ev.get("type") == "voice" else ev.get("text")) or "")
+               for ev in live if not ev.get("is_self"))
+
+
+def _thinking_cfg(lcfg: dict, effort: str) -> dict:
+    """`lcfg` with the reply role's reasoning effort raised to at least `effort` (switching `thinking` back on if
+    it was explicitly off, otherwise `ai.registry.effort_dropped` drops the effort) and room for the longer answer."""
+    models = {**(lcfg.get("models") or {})}
+    role = {**(models.get("reply") or {})}
+    try:
+        cur = ai.resolve(lcfg, "reply")
+        cur_effort, cur_thinking = str(cur.params.get("effort") or ""), cur.params.get("thinking")
+    except ValueError:
+        cur_effort, cur_thinking = str(role.get("effort") or ""), role.get("thinking")
+    if _EFFORT_RANK.get(effort, 0) > _EFFORT_RANK.get(cur_effort, 0):
+        role["effort"] = effort
+    if cur_thinking is False:
+        role["thinking"] = True
+    role["timeout_seconds"] = max(float(role.get("timeout_seconds") or 0), float(lcfg.get("timeout_seconds") or 0),
+                                  THINK_TIMEOUT)
+    models["reply"] = role
+    return {**lcfg, "models": models}
 
 
 def _server_id(d: dict) -> dict:
@@ -378,6 +431,41 @@ class Pipeline:
         floor = self.store.history_floor(chat)
         return floor if floor - 1.0 < ev["time"] < floor else ev["time"]
 
+    def _media_downloader(self, kind, handle):
+        """The transport's downloader of a 视频号 ("finder") or chat video ("video") for deep analysis, or None."""
+        get = getattr(self.transport, "finder_downloader" if kind == "finder" else "video_downloader", None)
+        return get(handle) if get else None
+
+    MAX_QUOTED = 3  # older messages pulled into one reply's history because they are quoted
+
+    def _with_quoted(self, chat, history, since):
+        """`history` with the messages its rows quote that were said before `since` (outside the window), put first:
+        a reply to "深度分析一下" quoting yesterday's 视频号 sees that card, its 简介, its link or file, and its video."""
+        have = {h.get("server_id") for h in history if h.get("server_id")}
+        refs = []
+        for h in reversed(history):  # the newest quotes first
+            if (ref := h.get("quote_ref")) and ref not in have and ref not in refs:
+                refs.append(ref)
+        if not (refs := refs[:self.MAX_QUOTED]):
+            return history
+        old = self.store.quoted_rows(chat, refs, since)
+        return [{**r, "quoted_old": True} for r in old] + history
+
+    BARE_QUOTES = ("[图片]", "[表情]", "[视频]", "[语音]", "[文件]", "[消息]", "[链接]", "[链接/文件]")
+
+    def _name_bare_quote(self, chat, ev) -> dict:
+        """A reply that quotes a picture (or sticker, video…) gets only "[图片]" from WeChat: which one is meant is
+        lost — the bot's drawing six days ago reads like tonight's report. Before the message's line is written,
+        name it from our history by the quoted message's server ID ("[图片] 自行车车架改装…" style). A 开启 sets the
+        floor: what was said while 关闭 stays out. Returns the row's `quoted`, which the chat view shows."""
+        q = ev.get("quote") or {}
+        cur = (q.get("text") or "").strip()
+        if (q.get("server_id") or not q.get("ref") or cur not in self.BARE_QUOTES
+                or not (text := self.store.said(chat, q["ref"])) or text == cur):
+            return {}
+        q["text"] = text
+        return {"quoted": text}
+
     def _look_up_quote(self, chat, ev) -> dict:
         """What a photo, voice, video or sticker answers, when the transport found it nowhere: by now the messages
         before this one are in the history, transcribed, and a 开启 among them has set the floor. Returns the row's
@@ -393,6 +481,7 @@ class Pipeline:
         never trigger a reply loop. The activation send is skipped."""
         if self._activation_send(chat, ev) or not self._on(chat, ev):
             return
+        named = self._name_bare_quote(chat, ev)
         seen = self._see(chat, ev, on=True)
         if seen is None or not seen[0].strip():
             return
@@ -400,10 +489,11 @@ class Pipeline:
         at = self._at(chat, ev)
         fmeta = ({**ev["file"], "time": ev.get("time"), "chat": chat, "local_id": ev.get("local_id")}
                  if isinstance(ev.get("file"), dict) else None)
-        quoted = self._look_up_quote(chat, ev)
+        quoted = {**named, **self._look_up_quote(chat, ev)}
         text += media_quote_note(ev)  # not read for links: the quoted message's own are its own
         row_id = self.store.add(chat, "assistant", text, image, at=at, local_id=ev.get("local_id"),
-                                type=ev.get("type"), manual=True, **_server_id(ev), **quoted, **({"file": fmeta} if fmeta else {}))
+                                type=ev.get("type"), manual=True, **_server_id(ev), **quoted, **({"file": fmeta} if fmeta else {}),
+                                **_refs(ev))
         self._memorize(chat, row_id, at, "assistant", text, is_on=True)
         log(f"[{chat}] (self) -> {text[:80]!r}")
         self._describe_links(chat, row_id, seen[0], ev)
@@ -414,6 +504,7 @@ class Pipeline:
 
     def _ingest(self, chat, ev):
         on = self._on(chat, ev)
+        named = self._name_bare_quote(chat, ev) if on else {}  # before _see writes the "（引用 …）" line
         seen = self._see(chat, ev, on)
         if seen is None:
             ev["_skip"] = True
@@ -426,13 +517,13 @@ class Pipeline:
         prefix = f"{ev.get('sender_name') or ev.get('sender')}：" if ev.get("is_group") else ""
         if ev.get("is_group"):  # who said it, for the LLM
             text = prefix + text
-        quoted = self._look_up_quote(chat, ev) if on else {}
+        quoted = {**named, **(self._look_up_quote(chat, ev) if on else {})}
         text += media_quote_note(ev)
         at = self._at(chat, ev) if on else ev["time"]
         fmeta = ({**ev["file"], "time": ev.get("time"), "chat": chat, "local_id": ev.get("local_id")}
                  if isinstance(ev.get("file"), dict) else None)
         rid = self.store.add(chat, "user", text, image, at=at, local_id=ev["local_id"], type=ev["type"],
-                             **_server_id(ev), **quoted, **({"file": fmeta} if fmeta else {}))
+                             **_server_id(ev), **quoted, **({"file": fmeta} if fmeta else {}), **_refs(ev))
         self._memorize(chat, rid, at, "user", text, is_on=on)
         with ev.setdefault("_rp_lock", threading.Lock()):  # what a red packet's worker saved before the row
             ev["_row_id"] = rid
@@ -495,7 +586,7 @@ class Pipeline:
             return
         # context starts at the last 开启: nothing said while the chat was off reaches the LLM
         since = max(now - float(self.r.get("history_hours", 12)) * 3600, self.store.history_floor(chat))
-        history = self.store.history(chat, since)
+        history = self._with_quoted(chat, self.store.history(chat, since), since)
         lcfg = chat_llm_cfg(self.cfg, chat, resolved=profiles)
         extra, auto = None, None
         if group and addressed:
@@ -545,7 +636,8 @@ class Pipeline:
             reply_kw["silent"] = prompts.SILENT  # an empty answer may still be a drawing; [不回] is not
         da_tools, da_handlers, da_guide, planned_analyses = deep_analysis.build_tools(
             self.cfg, chat, resolved=profiles, can_send=self.transport.can_send_images,
-            history=history, unprompted=bool(auto))
+            history=history, unprompted=bool(auto), media_downloader=self._media_downloader, live_batch=live,
+            tz=reply_kw["tz"])
         if da_tools:
             offer(da_tools, da_handlers, da_guide)
         e_tools, e_handlers, e_guide, e_ctx, planned = emoji.build_tools(
@@ -558,14 +650,18 @@ class Pipeline:
                 reply_kw.update(tools=tools, tool_handlers=handlers)
             t = time.monotonic()
             reply_action = "auto" if auto else ("mention" if group else "direct")
+            reply_cfg = lcfg
+            if not auto and (effort := str(self.r.get("think_effort", "high") or "")) and _asks_to_think(live):
+                reply_cfg = _thinking_cfg(lcfg, effort)  # asked to think: this turn only, same model
+                eff = reply_cfg["models"]["reply"].get("effort") or effort
+                log(f"[{chat}] deep think: reasoning effort {eff} for this reply")
             with usage.scope(feature="reply", action=reply_action, chat=chat), self._typing(chat, group):
-                text = prompts.reply(lcfg, history, group=group, extra=extra, trace=steps, **reply_kw)
+                text = prompts.reply(reply_cfg, history, group=group, extra=extra, trace=steps, **reply_kw)
                 if declined := text == prompts.SILENT:
                     text = ""
                 analyses = [] if (declined or auto) else list(planned_analyses)
                 if analyses and not text:
-                    text = ("收到，我仔细读完整理成研报长图发你，稍等一两分钟。" if analyses[0].url or analyses[0].file_info
-                            else "收到，我查查资料，整理成研报长图发你，稍等一两分钟。")
+                    text = deep_analysis.confirmation(analyses[0])
                 stickers = planned if text else []  # [不回] cancels the planned stickers and drawings too
                 if svg_on and (text or (planned_svgs and not auto and not declined)):
                     text, images = svg.finish_reply(text or svg.IMAGE_ONLY, planned_svgs, cfg=self.cfg, chat=chat,
@@ -912,18 +1008,19 @@ class Pipeline:
                        names, summary_words)
 
     def _summary_targets_content(self, chat, live, ev) -> bool:
-        """True when a group '@bot 总结' clearly refers to a shared link / file / video rather than voice chat."""
+        """True when a group '@bot 总结' clearly refers to a shared link / file / video / 视频号 rather than voice chat."""
         if not deep_analysis.enabled(self.cfg, chat, resolved=self.profiles, can_send=self.transport.can_send_images):
             return False
         qtxt = str((ev.get("quote") or {}).get("text") or "")
-        if any(k in qtxt for k in ("[链接]", "[文件]", "[视频]", "http://", "https://")):
+        if any(k in qtxt for k in ("[链接]", "[文件]", "[视频]", "[视频（", "[视频号", "http://", "https://")):
             return True
         for item in live:
             if item is ev:
                 continue
-            if card_url(item) or item.get("file") or links.find_urls(item.get("_text") or ""):
+            if (card_url(item) or item.get("file") or item.get("finder") or item.get("video")
+                    or links.find_urls(item.get("_text") or "")):
                 return True
-        # No un-summarized voices, and a link or file arrived right before this message (within 5 min)
+        # No un-summarized voices, and a link, file or video arrived right before this message (within 5 min)
         scfg = chat_summary_cfg(self.cfg, chat, resolved=self.profiles)
         since_sum = self._summary_since(chat, ev["time"], scfg)
         voices, _ = self.store.voices(chat, since_sum)
@@ -934,7 +1031,7 @@ class Pipeline:
         for h in reversed(recent):
             if h.get("id") in live_ids or h.get("role") != "user":
                 continue
-            if h.get("file") or links.find_urls(h.get("text") or ""):
+            if h.get("file") or h.get("media") or links.find_urls(h.get("text") or ""):
                 return True
             break
         return False

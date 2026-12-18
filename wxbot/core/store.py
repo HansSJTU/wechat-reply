@@ -201,6 +201,33 @@ def _query_terms(query: str) -> list[str]:
     return list(dict.fromkeys(p.lower() for p in _QUERY_SPLIT.split(query or "") if p.strip()))
 
 
+def _history_row(r) -> dict | None:
+    """A messages row as the reply's history sees it; None for an unconfirmed send of the bot's."""
+    rid, t, role, x, i, meta = r
+    mm = None
+    if meta:
+        try:
+            mm = json.loads(meta)
+        except ValueError:
+            mm = None
+    mm = mm if isinstance(mm, dict) else {}
+    if role == "assistant" and mm.get("uncertain"):
+        return None  # unconfirmed send: keep out of confirmed LLM assistant context
+    row = dict(id=rid, time=t, role=role, text=x, image_path=i)
+    if isinstance(mm.get("file"), dict):
+        f = mm["file"]
+        row["file"] = {**f, "time": f.get("time") or t}
+    if isinstance(mm.get("svg"), str) and mm["svg"]:
+        row["svg"] = mm["svg"]
+    if sid := mm.get("server_id") or mm.get("new_msg_id"):
+        row["server_id"] = str(sid)
+    if mm.get("quote_ref"):
+        row["quote_ref"] = str(mm["quote_ref"])
+    if isinstance(mm.get("media"), dict):  # a 视频号 or chat video: what deep analysis needs to fetch it again
+        row["media"] = {**mm["media"], **({"video_path": mm["video_path"]} if mm.get("video_path") else {})}
+    return row
+
+
 class Store:
     def __init__(self, path):
         if path != ":memory:":  # a fresh checkout has no data/ yet
@@ -300,23 +327,23 @@ class Store:
         with self.lock:
             rows = self.db.execute("select id, time, role, text, image_path, meta from messages "
                                    "where chat = ? and time >= ? order by id", (chat, since)).fetchall()
+        return [row for row in map(_history_row, rows) if row is not None]
+
+    def quoted_rows(self, chat, server_ids, before) -> list[dict]:
+        """History rows (as history() gives them) of the messages with these WeChat server IDs that were said before
+        `before` (outside a reply's window) but not before the history floor: what was said while 关闭 stays out."""
+        ids = [str(s) for s in server_ids if s]
+        if not ids:
+            return []
+        with self.lock:
+            rows = self.db.execute(
+                "select id, time, role, text, image_path, meta from messages where chat = ? and time >= ? and time < ? "
+                "and (" + " or ".join("meta like ?" for _ in ids) + ") order by id",
+                (chat, self.history_floor(chat), before, *(f"%{s}%" for s in ids))).fetchall()
         out = []
-        for rid, t, r, x, i, meta in rows:
-            mm = None
-            if meta:
-                try:
-                    mm = json.loads(meta)
-                except ValueError:
-                    mm = None
-            if r == "assistant" and isinstance(mm, dict) and mm.get("uncertain"):
-                continue  # unconfirmed send: keep out of confirmed LLM assistant context
-            row = dict(id=rid, time=t, role=r, text=x, image_path=i)
-            if isinstance(mm, dict) and isinstance(mm.get("file"), dict):
-                f = mm["file"]
-                row["file"] = {**f, "time": f.get("time") or t}
-            if isinstance(mm, dict) and isinstance(mm.get("svg"), str) and mm["svg"]:
-                row["svg"] = mm["svg"]
-            out.append(row)
+        for row in map(_history_row, rows):
+            if row is not None and row.get("server_id") in ids:
+                out.append(row)
         return out
 
     def said(self, chat, server_id: str) -> str:

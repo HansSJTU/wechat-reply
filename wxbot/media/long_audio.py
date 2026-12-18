@@ -276,6 +276,15 @@ def _stt_cfg_for_long_chunk(cfg: dict | None, chunk_s: float) -> dict:
     return base
 
 
+def _file_tag(path: str) -> str:
+    """A short content hash of `path` (12 hex)."""
+    h = hashlib.sha1()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()[:12]
+
+
 def transcribe_audio_file(audio_path: str, cfg: dict | None, *, duration: float = 0.0,
                           terms=(), steps=runtime.NO_STEPS) -> tuple[str, float, int]:
     """Slice `audio_path` adaptively for `[stt]` and transcribe it -> `(transcript, duration_s, chunks)`."""
@@ -295,16 +304,20 @@ def transcribe_audio_file(audio_path: str, cfg: dict | None, *, duration: float 
     steps.start(f"语音转写（{len(segments)} 段）" if len(segments) > 1 else "语音转写")
     steps.note(f"STT={provider_tag}，片长上限 {int(cap_s)}s")
 
+    # Each chunk's file name is its key at the [stt] service (an HTTP STT may keep clips by it and answer a known key
+    # with the clip it already has), so it names this very audio: a hash of the file and the slice's time range.
+    # "chunk_000.wav" for every recording once got a 视频号 the first minutes of an earlier talk.
+    tag = _file_tag(audio_path)
     with tempfile.TemporaryDirectory(prefix="wxbot_stt_chunks_") as td:
         wav_jobs: list[tuple[int, float, str]] = []
         for idx, (s0, s1) in enumerate(segments):
-            wav_path = os.path.join(td, f"chunk_{idx:03d}.wav")
+            wav_path = os.path.join(td, f"long_{tag}_{int(s0 * 1000)}-{int(s1 * 1000)}.wav")
             _extract_wav_segment(audio_path, wav_path, s0, s1)
             wav_jobs.append((idx, s0, wav_path))
 
         def run_one(job: tuple[int, float, str]) -> tuple[int, float, str, str]:
             idx, s0, wav_path = job
-            res = stt.transcribe(wav_path, long_cfg, terms=terms, meta={"key": f"long_{idx:03d}.wav"})
+            res = stt.transcribe(wav_path, long_cfg, terms=terms)  # its key at the service: the file name
             return idx, s0, (res.text or "").strip(), res.error
 
         results: list[tuple[int, float, str, str]] = []
@@ -379,23 +392,28 @@ def _write_disk_cache(key: str, url: str, entry: dict) -> None:
         log(f"long_audio: disk cache write skipped: {type(e).__name__}: {e}")
 
 
-def transcribe_video_url(url: str, cfg: dict | None, *, duration_hint: float = 0.0,
-                         max_minutes: float = 90.0, terms=(), steps=runtime.NO_STEPS) -> dict:
-    """Download a video's audio track via `yt-dlp` and transcribe it adaptively with `[stt]`.
+def _cache_key(source: str) -> str:
+    return hashlib.sha1((source or "").strip().encode("utf-8")).hexdigest()[:20]
 
-    Returns `{transcript, duration, chunks, cached}` (cached in memory + on disk under `data/transcripts/`
-    per canonical URL so re-runs and bot restarts reuse the transcript without re-downloading or re-running STT).
-    """
-    if max_minutes > 0 and duration_hint and duration_hint > max_minutes * 60 + 5:
-        raise LongAudioError(f"视频时长 {int(duration_hint // 60)} 分钟，超过音轨转写上限（{int(max_minutes)} 分钟）")
 
-    key = hashlib.sha1((url or "").strip().encode("utf-8")).hexdigest()[:20]
+def forget_transcript(source: str) -> None:
+    """Drop `source`'s cached transcript (it turned out to be of something else)."""
+    key = _cache_key(source)
+    _TRANSCRIPT_CACHE.drop(key)
+    with contextlib.suppress(OSError):
+        os.unlink(_disk_cache_path(key))
+
+
+def cached_transcript(source: str, produce, *, steps=runtime.NO_STEPS) -> dict:
+    """The transcript of `source` (a canonical URL, or "media:<id>" for a chat video) from the memory or disk cache
+    (`data/transcripts/`), else `produce()` -> `{transcript, duration, chunks}`, cached. Returns it with `cached`.
+    Re-runs and bot restarts reuse a transcript without downloading or running STT again."""
+    key = _cache_key(source)
     mine, hit = _TRANSCRIPT_CACHE.claim(key, CACHE_TTL_SECONDS, 600.0, take_over=True)
     if hit is not None:
         steps.start("复用转写缓存")
         steps.note(f"已缓存 {len(hit.get('transcript') or '')} 字")
         return {**hit, "cached": True}
-
     result = None
     try:
         disk_hit = _read_disk_cache(key)
@@ -403,9 +421,25 @@ def transcribe_video_url(url: str, cfg: dict | None, *, duration_hint: float = 0
             result = disk_hit
             steps.start("复用转写缓存")
             steps.note(f"本地缓存 {len(disk_hit['transcript'])} 字")
-            log(f"long_audio: {url[:70]} -> disk cache hit ({len(disk_hit['transcript'])} chars)")
+            log(f"long_audio: {source[:70]} -> disk cache hit ({len(disk_hit['transcript'])} chars)")
             return {**disk_hit, "cached": True}
+        result = produce()
+        _write_disk_cache(key, source, result)
+        return {**result, "cached": False}
+    finally:
+        _TRANSCRIPT_CACHE.finish(key, mine, result)
 
+
+def transcribe_video_url(url: str, cfg: dict | None, *, duration_hint: float = 0.0,
+                         max_minutes: float = 90.0, terms=(), steps=runtime.NO_STEPS) -> dict:
+    """Download a video's audio track via `yt-dlp` and transcribe it adaptively with `[stt]` (cached per URL).
+
+    Returns `{transcript, duration, chunks, cached}`.
+    """
+    if max_minutes > 0 and duration_hint and duration_hint > max_minutes * 60 + 5:
+        raise LongAudioError(f"视频时长 {int(duration_hint // 60)} 分钟，超过音轨转写上限（{int(max_minutes)} 分钟）")
+
+    def produce() -> dict:
         host = (urlsplit(url).hostname or "").lower()
         cookie_header, cookie_domain, referer = "", "", ""
         if host == "bilibili.com" or host.endswith(".bilibili.com") or host in ("b23.tv", "acg.tv"):
@@ -428,8 +462,20 @@ def transcribe_video_url(url: str, cfg: dict | None, *, duration_hint: float = 0
             stt_s = time.monotonic() - t1
             log(f"long_audio: {url[:70]} -> {len(transcript)} chars ({int(dur)}s, {chunks} chunk(s), "
                 f"dl {dl_s:.1f}s, stt {stt_s:.1f}s)")
-            result = {"transcript": transcript, "duration": int(dur), "chunks": chunks}
-            _write_disk_cache(key, url, result)
-            return {**result, "cached": False}
-    finally:
-        _TRANSCRIPT_CACHE.finish(key, mine, result)
+            return {"transcript": transcript, "duration": int(dur), "chunks": chunks}
+
+    return cached_transcript(url, produce, steps=steps)
+
+
+def transcribe_media_file(path: str, cfg: dict | None, *, duration: float = 0.0, max_minutes: float = 90.0,
+                          label: str = "", terms=(), steps=runtime.NO_STEPS) -> dict:
+    """Transcribe a local video or audio file's speech (a 视频号 or chat video already on disk) -> `{transcript,
+    duration, chunks}`; ffmpeg reads the audio track straight from the MP4."""
+    dur = float(duration) if duration and duration > 0 else probe_duration(path)
+    if max_minutes > 0 and dur > max_minutes * 60 + 5:
+        raise LongAudioError(f"视频时长 {int(dur // 60)} 分钟，超过音轨转写上限（{int(max_minutes)} 分钟）")
+    t0 = time.monotonic()
+    transcript, dur, chunks = transcribe_audio_file(path, cfg, duration=dur, terms=terms, steps=steps)
+    log(f"long_audio: {label or os.path.basename(path)} -> {len(transcript)} chars ({int(dur)}s, {chunks} chunk(s), "
+        f"stt {time.monotonic() - t0:.1f}s)")
+    return {"transcript": transcript, "duration": int(dur), "chunks": chunks}

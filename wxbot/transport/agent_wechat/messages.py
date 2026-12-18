@@ -68,9 +68,10 @@ def quote_text(q: dict, *, is_group: bool = False) -> str:
 
 
 def quote_ref(ev: dict, q: dict, member_name, me: str, said=None) -> dict:
-    """{sender, text, sender_id?, from_bot?, server_id?} of the message `q` refers to; sender is '' when only a bare id
-    is known. said: (chat, server ID) -> what our own history has of it, for a quote that carries no content (a photo's,
-    a sticker's). server_id: not in the history (yet: it may still wait in the chat's queue), so the pipeline looks again."""
+    """{sender, text, sender_id?, from_bot?, server_id?, ref?} of the message `q` refers to; sender is '' when only a
+    bare id is known. said: (chat, server ID) -> what our own history has of it, for a quote that carries no content (a
+    photo's, a sticker's). server_id: not in the history (yet: it may still wait in the chat's queue), so the pipeline
+    looks again. ref: the quoted message's server ID, so a reply can reach a quoted message older than its window."""
     # the quoted sender named like a message's sender (原名（群昵称）); the daemon's senderName is the 群昵称.
     # A lookup that only got back the bare id (left the group, not a contact) loses to senderName.
     sid = q.get("senderId") or ""
@@ -83,9 +84,10 @@ def quote_ref(ev: dict, q: dict, member_name, me: str, said=None) -> dict:
             text = found
         else:
             missing = str(q["serverId"])
+    ref = str(q["serverId"]) if q.get("serverId") and q.get("state") != "recalled" else ""
     return {"sender": who, "text": text, **({"sender_id": sid} if sid else {}),
             **({"from_bot": True} if q.get("direction") == "outgoing" or (me and sid == me) else {}),
-            **({"server_id": missing} if missing else {})}
+            **({"server_id": missing} if missing else {}), **({"ref": ref} if ref else {})}
 
 
 def article(a: dict) -> dict | None:

@@ -604,7 +604,8 @@ class TestRun(Base):
                "createdAt": None}
         quoted = lambda **q: t.build({**msg, "quote": {"type": 1, "state": "missing", "embeddedText": None, **q}})
         ev = quoted(serverId="501", senderId="wxid_aunt", direction="incoming")
-        self.assertEqual(ev["quote"], {"sender": "王芳（小姨）", "text": "周末 聚餐", "sender_id": "wxid_aunt"})
+        # ref: the quoted message's server ID, so a later reply can reach it past its history window
+        self.assertEqual(ev["quote"], {"sender": "王芳（小姨）", "text": "周末 聚餐", "sender_id": "wxid_aunt", "ref": "501"})
         self.assertTrue(ev["at_others"])
         ev = quoted(serverId="502", senderId=ME, direction="outgoing")  # the bot's: context, not a call for it
         self.assertEqual(ev["quote"]["text"], "[图片] 流程图")
@@ -612,7 +613,9 @@ class TestRun(Base):
         self.assertNotIn("server_id", ev["quote"])
         q = quoted(serverId="50", senderId=ME, type=47)["quote"]  # not in our history: looked up again by the pipeline
         self.assertEqual((q["text"], q["server_id"]), ("[表情]", "50"))
-        self.assertNotIn("server_id", quoted(serverId="50", senderId=ME, state="recalled")["quote"])
+        recalled = quoted(serverId="50", senderId=ME, state="recalled")["quote"]
+        self.assertNotIn("server_id", recalled)
+        self.assertNotIn("ref", recalled)  # a recalled message must not come back through a quote
         self.assertNotIn("quote", t.build({**msg, "quote": None}))
         # nobody's name known: no bare id, neither in the event nor in what the model reads
         ev = quoted(serverId="501", senderId="wxid_gone")

@@ -8,6 +8,7 @@ import time
 import unittest
 import wave
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 import ai
 from fake_transport import fake_transport
@@ -18,6 +19,7 @@ from panel.api import config as config_api
 from panel.api import plugins as plugins_api
 from panel.api import shared
 from panel.api import sources as sources_api
+from wxbot.app import prompts
 from wxbot.app.pipeline import Pipeline
 from wxbot.core.config import load_config, validate_config
 from wxbot.core.paths import ROOT
@@ -225,6 +227,22 @@ class TestLongAudioAdaptiveSTT(unittest.TestCase):
             self.assertAlmostEqual(dur, 2.0, places=1)
             self.assertEqual(text, "[00:00] 测试演讲内容。")
             self.assertGreaterEqual(calls[0][1], 90.0)
+
+            # the chunk's name is its key at an HTTP STT service, which may answer a known key with the clip it
+            # keeps: another recording's chunks must never share it ("chunk_000.wav" once got a 视频号 an old talk)
+            other = os.path.join(td, "other.wav")
+            with wave.open(other, "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(16000)
+                wf.writeframes(b"\x01\x00" * 16000 * 2)
+            with patch("wxbot.media.long_audio.stt.transcribe", side_effect=fake_transcribe):
+                long_audio.transcribe_audio_file(other, {"models": {"stt": {"use": "openai/gpt-transcribe"}}}, duration=2.0)
+                long_audio.transcribe_audio_file(wav_path, {"models": {"stt": {"use": "openai/gpt-transcribe"}}}, duration=2.0)
+            names = [c[0] for c in calls]
+            self.assertNotEqual(names[0], names[1])  # different audio, different key
+            self.assertEqual(names[0], names[2])  # the same audio and slice keeps its key
+            self.assertRegex(names[0], r"^long_[0-9a-f]{12}_0-2000\.wav$")
 
     def test_long_audio_disk_cache_persists_across_memory_clear(self):
         url = "https://www.youtube.com/watch?v=cacheTest123"
@@ -689,6 +707,645 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
                 os.unlink(h["image_path"])
         return store, calls
 
+    def _video_chat(self, *, floor_after_card=False):
+        """A group where a 视频号 card came 20 h ago (downloaded and summarized), then someone quotes it now."""
+        _, store = temp_store(self)
+        now = time.time()
+        card = store.add(GROUP, "user", "甲：[视频号（星河厨房，246秒）] 家常菜的三个小窍门", at=now - 20 * 3600,
+                         type="app", server_id="9047", media={"kind": "finder", "message_id": "m-card",
+                                                              "nickname": "星河厨房", "desc": "家常菜的三个小窍门",
+                                                              "duration": 246, "media_type": 4})
+        store.append_text(card, "\n简介：一是先焯水，二是后调味，三是火候要稳。", video_path="/nope/card.mp4")
+        if floor_after_card:
+            store.set_history_floor(GROUP, now - 10 * 3600)  # 关闭 then 开启 since the card
+        store.add(GROUP, "user", "某人：今天下雨", at=now - 60, type="text", server_id="9100")
+        store.add(GROUP, "user", "丙：@小助 深度分析一下\n（引用 甲：[视频号] 星河厨房：家常菜的三个小窍门）",
+                  at=now, type="app", server_id="9101", quote_ref="9047")
+        pipe = Pipeline(load_config(), store, fake_transport(can_send_images=True))
+        since = now - 12 * 3600
+        return pipe, store, pipe._with_quoted(GROUP, store.history(GROUP, since), since)
+
+    def test_a_quoted_message_older_than_the_window_is_in_the_history(self):
+        _, _, hist = self._video_chat()
+        self.assertEqual(len(hist), 3)
+        old = hist[0]
+        self.assertTrue(old["quoted_old"])
+        self.assertIn("简介：一是先焯水", old["text"])
+        self.assertEqual(old["media"]["video_path"], "/nope/card.mp4")
+        self.assertEqual(old["media"]["nickname"], "星河厨房")
+        # the model reads it as an earlier message somebody quotes
+        text = prompts.build_input(hist, 0)[0]["content"][0]["text"]
+        self.assertIn("（较早的消息，下文有人引用它）", text)
+        # said while 关闭 (before the history floor): stays out, quote or not
+        _, _, hist2 = self._video_chat(floor_after_card=True)
+        self.assertEqual(len(hist2), 2)
+        self.assertFalse(any(h.get("quoted_old") for h in hist2))
+
+    def test_deep_analysis_of_a_quoted_video(self):
+        isolate_keys(self, "OPENAI_API_KEY", initial='openai_api_key = "sk-test-key"\n')
+        _, _, hist = self._video_chat()
+        cfg = load_config()
+        cfg["chat_profiles"] = {GROUP: {"plugins": {"deep_analysis": True}}}
+        asked = []
+        dl = lambda handle, out, vcfg: {"path": out, "size": 1, "duration": 246}
+        specs, handlers, guide, planned = deep_analysis.build_tools(
+            cfg, GROUP, can_send=True, history=hist,
+            media_downloader=lambda kind, handle: asked.append((kind, handle["message_id"])) or dl)
+        self.assertIn("视频号", guide)
+        self.assertIn("video", specs[0]["parameters"]["required"])
+        res = handlers["deep_analyze"](url=None, file_name=None, video=None, topic=None, focus=None)
+        self.assertTrue(res["ok"], res)
+        self.assertIn("仔细读完", res["note"])
+        req = planned[0]
+        self.assertEqual((req.media["kind"], req.media["title"], req.url, req.topic), ("finder", "家常菜的三个小窍门", "", ""))
+        self.assertIn("先焯水", req.media["summary"])
+        self.assertEqual(asked, [("finder", "m-card")])
+        self.assertIs(req.download, dl)
+
+        # the MP4 is gone from disk: fetched again through the transport with a long-talk budget, then transcribed
+        got = {}
+
+        def fake_download(handle, out, vcfg):
+            got["vcfg"] = vcfg["video"]
+            with open(out, "wb") as f:
+                f.write(b"mp4")
+            return {"path": out, "size": 3_000_000, "duration": 246}
+
+        req.download = fake_download
+        long_audio._TRANSCRIPT_CACHE.clear()
+        with patch.object(long_audio, "transcribe_media_file",
+                          return_value={"transcript": "[00:00] 第一个是先焯水……", "duration": 246, "chunks": 2}) as tr, \
+             patch.object(long_audio, "_read_disk_cache", return_value=None), \
+             patch.object(long_audio, "_write_disk_cache"):
+            src = deep_analysis.load_source(req, cfg)
+        tr.assert_called_once()
+        self.assertGreaterEqual(got["vcfg"]["max_duration_seconds"], 90 * 60)
+        self.assertGreater(got["vcfg"]["max_bytes"], 100_000_000)
+        self.assertEqual((src["kind"], src["category"], src["title"]), ("video", "视频精读", "家常菜的三个小窍门"))
+        self.assertIn("第一个是先焯水", src["body"])
+        self.assertIn("视频模型看片所写", src["meta"])
+        self.assertIn("视频号：星河厨房", src["byline"])
+
+        # on disk already: no download
+        with tempfile.NamedTemporaryFile(suffix=".mp4") as f:
+            req.media = {**req.media, "video_path": f.name}
+            req.download = None
+            long_audio._TRANSCRIPT_CACHE.clear()
+            with patch.object(long_audio, "transcribe_media_file",
+                              return_value={"transcript": "讲话", "duration": 246, "chunks": 1}) as tr, \
+                 patch.object(long_audio, "_read_disk_cache", return_value=None), \
+                 patch.object(long_audio, "_write_disk_cache"):
+                deep_analysis.load_source(req, cfg)
+            self.assertEqual(tr.call_args.args[0], f.name)
+        long_audio._TRANSCRIPT_CACHE.clear()
+
+        # named by its title, or "最近"
+        _, h2, _, planned2 = deep_analysis.build_tools(cfg, GROUP, can_send=True, history=hist)
+        self.assertTrue(h2["deep_analyze"](url=None, file_name=None, video="小窍门", topic=None, focus=None)["ok"])
+        self.assertEqual(planned2[0].media["title"], "家常菜的三个小窍门")
+        self.assertIsNone(planned2[0].download)  # no transport downloader offered
+
+    def test_video_target_edges(self):
+        isolate_keys(self, "OPENAI_API_KEY", initial='openai_api_key = "sk-test-key"\n')
+        cfg = load_config()
+        cfg["chat_profiles"] = {GROUP: {"plugins": {"deep_analysis": True}}}
+        now = time.time()
+
+        def vrow(sid, title, who, summary="", path="", at=0.0):
+            return {"id": int(sid), "time": now - at, "role": "user", "server_id": sid,
+                    "text": f"甲：[视频号（{who}，60秒）] {title}" + (f"\n简介：{summary}" if summary else ""),
+                    "media": {"kind": "finder", "message_id": f"m{sid}", "nickname": who, "desc": title,
+                              "duration": 60, "media_type": 4, **({"video_path": path} if path else {})}}
+
+        a = vrow("1", "家常菜的三个小窍门", "星河厨房", "先焯水、火候", at=600)
+        b = vrow("2", "周末骑行路线", "单车日记", "沿河绿道", at=500)
+        ask = {"id": 9, "time": now, "role": "user", "text": "甲：@小助 深度分析一下"}
+        dl = lambda h, out, c: {"path": out}
+
+        def tool(history, downloader=lambda k, h: dl, live_batch=None):
+            _, h, _, planned = deep_analysis.build_tools(cfg, GROUP, can_send=True, history=history,
+                                                         media_downloader=downloader, live_batch=live_batch)
+            return h["deep_analyze"], planned
+
+        # by author, by a word of its 简介; a name that matches nothing lists the videos instead of guessing
+        for name, want in (("星河厨房", "家常菜的三个小窍门"), ("绿道", "周末骑行路线"),
+                           ("星河厨房 家常菜的三个小窍门", "家常菜的三个小窍门"),  # author and title together
+                           ("单车日记，骑行", "周末骑行路线")):
+            run, planned = tool([a, b, ask])
+            self.assertTrue(run(url=None, file_name=None, video=name, topic=None, focus=None)["ok"])
+            self.assertEqual(planned[0].media["title"], want)
+        # the model's own way of naming it: author｜title｜duration｜date sender (full-width bars, extra words)
+        run, planned = tool([a, b, ask])
+        self.assertTrue(run(url=None, file_name=None, video="星河厨房｜家常菜的三个小窍门，别错过｜60秒｜12月17日20:53甲",
+                            topic=None, focus=None)["ok"])
+        self.assertEqual(planned[0].media["title"], "家常菜的三个小窍门")
+
+        # the requester quotes a video: a name that matches nothing still picks that video; when the model puts
+        # follow-up verification or extended research into `topic`, keep the video AND preserve `topic` in `focus`
+        qa = {**ask, "quote_ref": "1"}
+        run, planned = tool([a, b, qa])
+        self.assertTrue(run(url=None, file_name=None, video="完全对不上的名字", topic=None, focus=None)["ok"])
+        self.assertEqual((planned[0].media["title"], planned[0].topic, planned[0].focus), ("家常菜的三个小窍门", "", ""))
+
+        long_src = {"meta": "类型：视频号", "body": "这是一段超过两千字的完整转写正文。" * 200}
+        for mixed_topic in ("按甲分享的视频逐条查证", "结合视频深入调研固态电池路线"):
+            run, planned = tool([a, b, qa])
+            self.assertTrue(run(url=None, file_name=None, video=None, topic=mixed_topic, focus=None)["ok"])
+            req = planned[0]
+            self.assertEqual((req.media["title"], req.topic, req.focus), ("家常菜的三个小窍门", "", mixed_topic))
+            self.assertTrue(deep_analysis._should_use_web_search({"web_search": True}, long_src, req))
+            user_prompt = deep_analysis._build_user_prompt(long_src, req, None)
+            self.assertIn(mixed_topic, user_prompt)
+            self.assertIn("在报告最后单列一节", user_prompt)
+
+        run, planned = tool([a, b, ask])
+        res = run(url=None, file_name=None, video="减肥食谱", topic=None, focus=None)
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["available_videos"], ["家常菜的三个小窍门 · 星河厨房", "周末骑行路线 · 单车日记"])
+        self.assertEqual(planned, [])
+
+        # the quote sits on the first of two lines sent together by the same requester, and someone else chatted after
+        q = {**ask, "id": 7, "time": now - 20, "text": "甲：这个视频", "quote_ref": "1"}
+        chatter = {"id": 8, "time": now - 5, "role": "user", "text": "乙：哈哈"}
+
+        def target(history, **kw):
+            run, planned = tool(history, live_batch=kw.get("live_batch"))
+            self.assertTrue(run(url=None, file_name=None, video=kw.get("video"), topic=kw.get("topic"), focus=None)["ok"])
+            return planned[0]
+
+        self.assertEqual(target([a, b, q, chatter, ask]).media["title"], "家常菜的三个小窍门")
+        # someone else's recent quote (ambient): fills a bare "深度分析一下", but NEVER hijacks an explicit `topic`
+        q_other = {"id": 7, "time": now - 120, "role": "user", "text": "乙：哈哈太逗了", "quote_ref": "1"}
+        self.assertEqual(target([a, b, q_other, ask]).media["title"], "家常菜的三个小窍门")
+        self.assertEqual(target([a, b, q_other, ask], video="最近").media["title"], "家常菜的三个小窍门")
+        open_req = target([a, b, q_other, ask], topic="2026年新能源车企毛利率对比")
+        self.assertIsNone(open_req.media)
+        self.assertEqual(open_req.topic, "2026年新能源车企毛利率对比")
+        # same person's older casual quote (> DIRECT_QUOTE_SECONDS) also doesn't hijack a new explicit `topic`
+        q_old_self = {**q, "time": now - 120}
+        open_req2 = target([a, b, q_old_self, ask], topic="2026年新能源车企毛利率对比")
+        self.assertIsNone(open_req2.media)
+        self.assertEqual(open_req2.topic, "2026年新能源车企毛利率对比")
+        # live_batch: requester's own addressed quote survives another member's link arriving in the same debounce
+        late_link = {"id": 10, "time": now + 1, "role": "user", "text": "乙：看这个 https://example.com/late"}
+        batch = [{"_row_id": 9, "sender_name": "甲", "mentions_me": True}, {"_row_id": 10, "sender_name": "乙"}]
+        self.assertEqual(target([a, b, qa, late_link], live_batch=batch).media["title"], "家常菜的三个小窍门")
+
+        # newer content shared after the quote is what is meant: a new link, or a new video (also for "最近")
+        link = {**chatter, "text": "乙：看这个 https://example.com/x"}
+        self.assertEqual(target([a, b, q, link, ask]).url, "https://example.com/x")
+        c = {**vrow("4", "刚发的讲座", "新频道", at=10), "id": 8}
+        self.assertEqual(target([a, b, q, c, ask], video="最近").media["title"], "刚发的讲座")
+        # a quote from an earlier turn the bot already answered names nothing now; two videos could be meant: ask
+        bot = {"id": 8, "time": now - 10, "role": "assistant", "text": "嗯"}
+        run, planned = tool([a, b, q, bot, ask])
+        res = run(url=None, file_name=None, video=None, topic=None, focus=None)
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["available"], ["家常菜的三个小窍门 · 星河厨房", "周末骑行路线 · 单车日记"])
+        self.assertEqual(planned, [])
+
+        # nothing on disk, no way to fetch it, no 简介: said before anything is promised
+        bare = vrow("3", "看不到的视频", "某人", at=60)
+        run, planned = tool([bare, ask], downloader=None)
+        res = run(url=None, file_name=None, video="最近", topic=None, focus=None)
+        self.assertFalse(res["ok"])
+        self.assertIn("没法重新下载", res["error"])
+        # 视频号 switched off in 系统设定
+        cfg_off = {**cfg, "links": {**cfg["links"], "finder": {**cfg["links"]["finder"], "enabled": False}}}
+        _, h, _, _ = deep_analysis.build_tools(cfg_off, GROUP, can_send=True, history=[a, ask],
+                                               media_downloader=lambda k, h: dl)
+        self.assertIn("关闭了「视频号」", h["deep_analyze"](url=None, file_name=None, video="最近", topic=None, focus=None)["error"])
+
+        # a chat video that itself quotes something: its title is no line of the quote
+        v = {"id": 5, "time": now, "role": "user", "text": "甲：[视频（30秒）]\n（引用 乙：[图片] 流程图）\n简介：跑步",
+             "media": {"kind": "video", "message_id": "v5"}}
+        self.assertEqual(deep_analysis._media_of(v)["title"], "聊天视频")
+        self.assertEqual(deep_analysis._media_of(v)["summary"], "跑步")
+        # two untitled chat videos are told apart by their 简介 when listed; the placeholder word "聊天视频" alone
+        # must not match an unrelated query, while copying the listed label picks the right one
+        v2 = {**v, "id": 6, "text": "甲：[视频（20秒）]\n简介：游泳池里蝶泳训练",
+              "media": {"kind": "video", "message_id": "v6"}}
+        _, h, _, p_v = deep_analysis.build_tools(cfg, GROUP, can_send=True, history=[v, v2, ask],
+                                                 media_downloader=lambda k, h: dl)
+        res = h["deep_analyze"](url=None, file_name=None, video="骑车", topic=None, focus=None)
+        self.assertEqual(res["available_videos"], ["聊天视频 · 跑步", "聊天视频 · 游泳池里蝶泳训练"])
+        res_ph = h["deep_analyze"](url=None, file_name=None, video="聊天视频 骑车", topic=None, focus=None)
+        self.assertFalse(res_ph["ok"])
+        self.assertEqual(res_ph["available_videos"], ["聊天视频 · 跑步", "聊天视频 · 游泳池里蝶泳训练"])
+        self.assertTrue(h["deep_analyze"](url=None, file_name=None, video="聊天视频 · 跑步", topic=None, focus=None)["ok"])
+        self.assertEqual(p_v[0].media["summary"], "跑步")
+
+    def _pick(self, history, chat=GROUP, live_batch=None, **args):
+        """(result, planned request or None) of one deep_analyze call."""
+        cfg = load_config()
+        cfg["chat_profiles"] = {chat: {"plugins": {"deep_analysis": True}}}
+        _, h, _, planned = deep_analysis.build_tools(cfg, chat, can_send=True, history=history, live_batch=live_batch,
+                                                     media_downloader=lambda k, hd: lambda *a: {})
+        res = h["deep_analyze"](**{"url": None, "file_name": None, "video": None, "topic": None, "focus": None, **args})
+        self.assertEqual(bool(res["ok"]), bool(planned), res)
+        return res, (planned[0] if planned else None)
+
+    @staticmethod
+    def _row(i, ago, text, role="user", **kw):
+        return {"id": i, "time": 1_000_000.0 - ago, "role": role, "text": text, "server_id": f"s{i}", **kw}
+
+    def test_url_is_matched_by_what_names_the_page(self):
+        yt = ["https://www.youtube.com/watch?v=AAAAAAAAAAa", "https://www.youtube.com/watch?v=AAAAAAAAAAb"]
+        mp = ["https://mp.weixin.qq.com/s?__biz=X&mid=1&idx=1&sn=a&chksm=z", "https://mp.weixin.qq.com/s?__biz=Y&mid=2&idx=1&sn=b"]
+        for raw, urls, want in (
+            (yt[0], yt, yt[0]),
+            ("https://www.youtube.com/watch?app=desktop&v=AAAAAAAAAAa", yt, yt[0]),
+            ("https://youtu.be/AAAAAAAAAAa?t=30", yt, yt[0]),
+            ("https://www.youtube.com/watch?v=AAAAAAAAAAc", yt, None),  # a video nobody shared: not the newest one
+            ("https://www.youtube.com/watch", yt, None),
+            ("https://mp.weixin.qq.com/s?mid=1&amp;__biz=X&amp;idx=1&amp;sn=a", mp, mp[0]),
+            ("https://mp.weixin.qq.com/s", mp, None),
+            ("https://mp.weixin.qq.com/s?__biz=X&mid=1", mp, mp[0]),
+            ("https://example.com/abc", ["https://example.com/abcdef", "https://example.com/abcxyz"], None),
+            ("https://example.com/abc", ["https://example.com/abcdef"], "https://example.com/abcdef"),  # cut short
+            ("http://example.com/a/", ["https://www.example.com/a?from=timeline"], "https://www.example.com/a?from=timeline"),
+            ("https://example.com/a/b", ["https://example.com/a"], None),
+        ):
+            self.assertEqual(deep_analysis._pick_url(raw, urls), want, raw)
+        # the only link of its kind: an address that names no video or article still isn't it
+        for raw, known in (("https://www.youtube.com/watch", yt[0]), ("https://m.youtube.com/watch?t=3", yt[0]),
+                           ("https://mp.weixin.qq.com/s", mp[0]), ("https://mp.weixin.qq.com/s?__biz=X", mp[0])):
+            self.assertIsNone(deep_analysis._pick_url(raw, [known]), raw)
+        self.assertEqual(deep_analysis._pick_url("https://mp.weixin.qq.com/s/abc", ["https://mp.weixin.qq.com/s/abc?from=x"]),
+                         "https://mp.weixin.qq.com/s/abc?from=x")
+
+    def test_what_the_request_quotes_is_what_is_analysed(self):
+        isolate_keys(self, "OPENAI_API_KEY", initial='openai_api_key = "sk-test-key"\n')
+        row = self._row
+        a, b = "https://example.com/a", "https://example.com/b"
+        card_a = row(1, 900, f"乙：[链接] 潮汐发电入门 — 摘要（某刊） {a}")
+        link_b = row(2, 30, f"丙：{b}")
+
+        def ask(ref, note="", text="甲：@小助 深度分析一下"):
+            return row(9, 0, f"{text}\n（引用 {note}）", **({"quote_ref": ref} if ref else {}))
+
+        # the model names the newer link, a file or an unknown video: the quoted link stays the one
+        for args in ({"url": b}, {"url": "https://nope.example/x"}, {"file_name": "x.pdf"}, {"video": "某视频"}, {}):
+            res, req = self._pick([card_a, link_b, ask("s1")], **args)
+            self.assertEqual(req.url, a, args)
+        self.assertIn("《潮汐发电入门》", res["note"])  # the confirmation names it
+        self.assertIn("《潮汐发电入门》", deep_analysis.confirmation(req))
+        # unless the request itself spells out the other one, or the requester sent another right after
+        _, req = self._pick([card_a, link_b, ask("s1", text=f"甲：别看这个，分析 {b}")], url=b)
+        self.assertEqual(req.url, b)
+        batch = [{"_row_id": 9, "sender_name": "甲", "mentions_me": True}, {"_row_id": 10, "sender_name": "甲"}]
+        _, req = self._pick([card_a, ask("s1"), row(10, -1, f"甲：{b}")], live_batch=batch)
+        self.assertEqual(req.url, b)
+
+        # a remark: researched as a topic, never the newest link; a link its speaker sent beside it may be meant
+        remark = row(3, 400, "丁：潮汐电站三年内能回本吗")
+        for args in ({}, {"url": b}):
+            _, req = self._pick([card_a, remark, link_b, ask("s3")], **args)
+            self.assertEqual((req.url, req.topic), ("", "潮汐电站三年内能回本吗"), args)
+            self.assertIn("对方引用的消息：潮汐电站三年内能回本吗", req.context_excerpt)
+        own = row(4, 420, f"丁：{a}")
+        self.assertEqual(self._pick([own, remark, link_b, ask("s3")], url=a)[1].url, a)
+        # something the bot said: whatever it was about may be named
+        said = row(5, 60, "这篇讲得挺细", role="assistant")
+        self.assertEqual(self._pick([card_a, said, ask("s5")], url=a)[1].url, a)
+        self.assertFalse(self._pick([card_a, said, ask("s5")])[0]["ok"])
+
+        # a picture, or a message that can't be found: ask, or research what the context makes plain
+        photo = row(6, 50, "丙：[图片]", image_path="/nope.jpg")
+        for req_row in (ask("s6"), ask("gone", "乙：[视频号] 某某"), ask("", "乙：[视频号] 某某")):
+            for args in ({}, {"url": b}):
+                res, _ = self._pick([card_a, link_b, photo, req_row], **args)
+                self.assertFalse(res["ok"])
+                self.assertIn("不要改成分析别的", res["error"])
+            self.assertEqual(self._pick([card_a, link_b, photo, req_row], topic="图里的潮汐表")[1].topic, "图里的潮汐表")
+        # ... but a quote whose own line still shows the link is enough
+        self.assertEqual(self._pick([card_a, link_b, ask("", f"乙：{a}")])[1].url, a)
+
+    def test_nothing_named_takes_only_what_is_plainly_meant(self):
+        isolate_keys(self, "OPENAI_API_KEY", initial='openai_api_key = "sk-test-key"\n')
+        row = self._row
+        a, b = "https://example.com/a", "https://example.com/b"
+        ask = row(9, 0, "甲：@小助 深度分析一下")
+        batch = [{"_row_id": 9, "sender_name": "甲", "mentions_me": True}, {"_row_id": 10, "sender_name": "乙"}]
+        self.assertEqual(self._pick([row(1, 900, f"乙：{a}"), row(2, 20, f"丙：{b}"), ask])[1].url, b)  # just shared
+        self.assertEqual(self._pick([row(1, 300, f"乙：{a}"), row(3, 5, "丙：哈哈"), ask])[1].url, a)  # the only one
+        # somebody else's link after the request is not what was asked about
+        self.assertEqual(self._pick([row(1, 300, f"乙：{a}"), ask, row(10, -3, f"乙：{b}")], live_batch=batch)[1].url, a)
+        # the same link twice is one; a link the bot cited is none
+        self.assertEqual(self._pick([row(1, 300, f"乙：{a}"), row(2, 200, f"丙：{a}"),
+                                     row(3, 10, f"可以看 {b}", role="assistant"), ask])[1].url, a)
+        for hist, listed in (
+            ([row(1, 300, f"乙：{a}"), row(2, 200, f"丙：{b}"), ask], [a, b]),       # two could be meant
+            ([row(1, 30, f"乙：{a}"), row(2, 20, f"丙：{b}"), ask], [a, b]),
+            ([row(1, 11 * 3600, f"乙：{a}"), row(3, 60, "丙：下雨了"), ask], [a]),   # hours ago
+        ):
+            res, _ = self._pick(hist)
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["available"], listed)
+        # the model read the conversation and names one, or a topic: taken
+        self.assertEqual(self._pick([row(1, 11 * 3600, f"乙：{a}"), ask], url=a)[1].url, a)
+        self.assertEqual(self._pick([row(1, 300, f"乙：{a}"), ask], topic="潮汐发电")[1].topic, "潮汐发电")
+
+        # two videos of one author: the author's name alone does not choose; the same video shared twice does
+        def video(i, ago, title):
+            return row(i, ago, f"乙：[视频号（星河厨房，60秒）] {title}", media={
+                "kind": "finder", "message_id": f"m{i}", "nickname": "星河厨房", "desc": title, "duration": 60})
+        v1, v2 = video(1, 5000, "焯水的窍门 #做菜 #家常"), video(2, 4000, "磨刀的窍门")
+        self.assertFalse(self._pick([v1, v2, ask], video="星河厨房")[0]["ok"])
+        res, req = self._pick([v1, v2, ask], video="星河厨房 焯水")
+        self.assertEqual(req.media["handle"]["message_id"], "m1")
+        self.assertIn("《焯水的窍门》", res["note"])
+        self.assertEqual(self._pick([v1, video(3, 100, "焯水的窍门 #做菜 #家常"), ask], video="焯水")[1]
+                         .media["handle"]["message_id"], "m3")
+
+    def test_things_listed_alike_are_told_apart(self):
+        isolate_keys(self, "OPENAI_API_KEY", initial='openai_api_key = "sk-test-key"\n')
+        row, ask = self._row, self._row(9, 0, "甲：@小助 深度分析一下")
+
+        def clip(i, ago, who, kind="video", text="[视频（300秒）]", **h):
+            return row(i, ago, f"{who}：{text}", media={"kind": kind, "duration": 300, **h})
+
+        def pdf(i, ago, who, **f):
+            return row(i, ago, f"{who}：[文件] 合同.pdf", file={"name": "合同.pdf", **f})
+
+        card = "[视频号（星河厨房，60秒）]"
+        same_author = [clip(1, 300, "乙", "finder", card, nickname="星河厨房", message_id="m1"),
+                       clip(2, 200, "丙", "finder", card, nickname="星河厨房", message_id="m2")]
+        for what, pair, arg, listed in (
+            ("untitled videos", [clip(1, 300, "乙", message_id="m1"), clip(2, 200, "丙", message_id="m2")], "video", "available_videos"),
+            ("older rows without a media id", [clip(1, 300, "乙"), clip(2, 200, "丙")], "video", "available_videos"),
+            ("sent in the same minute", [clip(1, 201, "乙"), clip(2, 200, "乙")], "video", "available_videos"),
+            ("untitled 视频号 of one author", same_author, "video", "available_videos"),
+            ("two files of one name", [pdf(1, 300, "乙", md5="x"), pdf(2, 200, "丙", md5="y")], "file_name", "available_files"),
+        ):
+            with self.subTest(what):
+                res, _ = self._pick([*pair, ask])  # two could be meant: ask
+                self.assertFalse(res["ok"])
+                names = res["available"]
+                self.assertEqual(len(set(names)), 2, names)
+                word = {"video": "星河厨房" if pair is same_author else "某段录像", "file_name": "合同.pdf"}[arg]
+                res, _ = self._pick([*pair, ask], **{arg: word})
+                self.assertEqual(res[listed], names)
+                for label, want in zip(names, pair, strict=True):  # each can be named by its line
+                    _, req = self._pick([*pair, ask], **{arg: label})
+                    got = req.media["handle"] if arg == "video" else req.file_info
+                    self.assertEqual(got, {k: v for k, v in want["media" if arg == "video" else "file"].items() if k != "kind"})
+        # who and when, the time as the model reads it in the history
+        tz = ZoneInfo("America/New_York")
+        pair = [clip(1, 300, "乙"), clip(2, 200, "丙")]
+        labels = deep_analysis._Shares(pair, True, tz)
+        for r, who in zip(pair, "乙丙", strict=True):
+            stamp = prompts._stamp(r["time"], tz).strip("[] ")
+            self.assertEqual(labels.label(r), f"聊天视频（{who}，{stamp}，300秒）")
+        # one and the same, sent twice, is no choice; a lone one keeps its plain name
+        self.assertEqual(self._pick([pdf(1, 300, "乙", md5="x"), pdf(2, 200, "丙", md5="x"), ask])[1].file_info["name"], "合同.pdf")
+        self.assertEqual(deep_analysis._Shares(pair[:1], True).label(pair[0]), "聊天视频")
+        self.assertIsNotNone(self._pick([pair[0], ask], video="聊天视频")[1])
+
+    def test_confirmation_promises_to_look_things_up_only_when_it_will(self):
+        isolate_keys(self, "OPENAI_API_KEY", initial='openai_api_key = "sk-test-key"\n')
+        row = self._row
+        hist = [row(1, 300, "乙：[链接] 潮汐发电入门 — 摘要（某刊） https://example.com/a"), row(9, 0, "甲：深度分析", quote_ref="s1")]
+        long_src = {"body": "字" * 3000}
+        for args, look_up in (({}, False), ({"focus": "重点讲成本"}, False),
+                              ({"focus": "结合原文延伸调研潮汐电站"}, True), ({"topic": "逐条查证"}, True)):
+            res, req = self._pick(hist, **args)
+            self.assertEqual(deep_analysis._should_use_web_search(req.settings, long_src, req), look_up, args)
+            self.assertEqual("再查查相关资料" in res["note"], look_up, args)
+            self.assertEqual("不要说要查背景" in res["note"], not look_up, args)
+            self.assertIn("仔细读完《潮汐发电入门》", res["note"])
+            self.assertIn(deep_analysis.confirmation(req), res["note"])
+            req.settings = {**req.settings, "web_search": False}  # 联网 off: no such promise
+            self.assertNotIn("查", deep_analysis.confirmation(req))
+        _, req = self._pick([row(9, 0, "甲：调研一下潮汐发电")], topic="潮汐发电")
+        self.assertIn("查查《潮汐发电》的资料", deep_analysis.confirmation(req))
+        req.settings = {**req.settings, "web_search": False}
+        self.assertNotIn("查", deep_analysis.confirmation(req))
+        # the standing instructions leave it to the note
+        self.assertNotIn("分析链接或文件时别说", deep_analysis.TOOL_INSTRUCTIONS)
+
+    def test_a_mismatched_transcript_of_a_link_is_made_anew(self):
+        cfg = load_config()
+        isolate_keys(self, "OPENAI_API_KEY", initial='openai_api_key = "sk-test-key"\n')
+        url, short = "https://www.youtube.com/watch?v=AAAAAAAAAAa", "https://youtu.be/AAAAAAAAAAa"
+        page = {"url": url, "title": "焯水的窍门", "text": "", "youtube": {"kind": "video", "duration": 60}}
+        made, answers = [], ["【内容不符】正文是财经演讲", SAMPLE_MD, SAMPLE_MD]
+        img = webrender.RenderedImage(png=SAMPLE_PNG, width=880, height=2000, title="t", sha256="x")
+
+        def transcribe(path, c, **kw):
+            made.append(1)
+            return "[00:00] 讲话", 60.0, 1
+
+        def run():
+            long_audio._TRANSCRIPT_CACHE.clear()  # as after a restart: only the disk cache is left
+            return deep_analysis.run_analysis(deep_analysis.AnalysisRequest(
+                chat=CHAT, url=short, settings=deep_analysis.settings(cfg)), cfg, cfg)
+
+        with tempfile.TemporaryDirectory() as td, patch.object(long_audio, "CACHE_DIR", td), \
+             patch.object(links, "fetch", return_value=page), patch.object(report, "render_report", return_value=[img]), \
+             patch.object(long_audio, "download_audio", return_value=("/nope", 60.0)), \
+             patch.object(long_audio, "transcribe_audio_file", side_effect=transcribe), \
+             patch.object(deep_analysis.ai, "generate",
+                          side_effect=lambda *a, **k: ai.Result(text=answers.pop(0), items=[], model=ai.resolve(cfg, a[1]))):
+            with self.assertRaisesRegex(deep_analysis.AnalysisError, "对不上"):
+                run()
+            self.assertEqual(os.listdir(td), [])
+            run()
+            self.assertEqual(len(made), 2)  # the bad one was not reused
+            run()
+            self.assertEqual(len(made), 2)  # a good one is
+        long_audio._TRANSCRIPT_CACHE.clear()
+
+    def test_a_text_that_is_not_the_titles_is_not_reported_on(self):
+        cfg = load_config()
+        media = {"kind": "finder", "handle": {"message_id": "m1", "nickname": "星河厨房"}, "video_path": "/nope.mp4",
+                 "title": "焯水的窍门", "summary": "讲三个焯水窍门。", "duration": 60}
+        prompts_seen, answers = [], []
+
+        def gen(lcfg, role, instructions, inp, **kw):
+            prompts_seen.append(inp[0]["content"][0]["text"])
+            return ai.Result(text=answers.pop(0), items=[], model=ai.resolve(cfg, role))
+
+        img = webrender.RenderedImage(png=SAMPLE_PNG, width=880, height=2000, title="t", sha256="x")
+        isolate_keys(self, "OPENAI_API_KEY", initial='openai_api_key = "sk-test-key"\n')
+        tr = {"transcript": "[00:00] 今天谈汇率和出口", "duration": 60, "chunks": 1}
+
+        def run(**kw):
+            req = deep_analysis.AnalysisRequest(chat=GROUP, settings=deep_analysis.settings(cfg), **kw)
+            return deep_analysis.run_analysis(req, cfg, cfg)
+
+        with patch.object(deep_analysis.ai, "generate", side_effect=gen), \
+             patch.object(report, "render_report", return_value=[img]), \
+             patch.object(long_audio, "cached_transcript", return_value=tr), \
+             patch.object(long_audio, "forget_transcript") as forget, \
+             patch.object(links, "fetch", return_value={"url": "https://example.com/a", "title": "潮汐发电", "text": "请先登录"}):
+            answers[:] = ["【内容不符】正文是一段宏观经济演讲", SAMPLE_MD]
+            self.assertTrue(run(media=media).images)
+            forget.assert_called_once_with("media:finder:m1")
+            self.assertIn("今天谈汇率", prompts_seen[0])
+            self.assertIn("动笔前先核对", prompts_seen[0])
+            self.assertNotIn("今天谈汇率", prompts_seen[1])  # the second draft goes by the 简介 alone
+            self.assertIn("讲三个焯水窍门", prompts_seen[1])
+            self.assertNotIn("动笔前先核对", prompts_seen[1])
+            # no 简介 to go by, or a web page: no report, and the chat hears why
+            for kw in ({"media": {**media, "summary": ""}}, {"url": "https://example.com/a"}):
+                answers[:] = ["【内容不符】正文是别的东西"]
+                with self.assertRaisesRegex(deep_analysis.AnalysisError, "对不上"):
+                    run(**kw)
+            # an ordinary draft is written once
+            n = len(prompts_seen)
+            answers[:] = [SAMPLE_MD]
+            run(media=media)
+            self.assertEqual(len(prompts_seen), n + 1)
+
+        # forgetting a transcript drops both caches
+        long_audio._TRANSCRIPT_CACHE.clear()
+        with tempfile.TemporaryDirectory() as td, patch.object(long_audio, "CACHE_DIR", td):
+            made = []
+            for _ in range(2):
+                long_audio.cached_transcript("media:x", lambda: made.append(1) or tr)
+            long_audio.forget_transcript("media:x")
+            self.assertEqual(os.listdir(td), [])
+            long_audio.cached_transcript("media:x", lambda: made.append(1) or tr)
+            self.assertEqual(len(made), 2)
+        long_audio._TRANSCRIPT_CACHE.clear()
+
+    def test_a_video_without_speech_is_summarised_from_its_brief(self):
+        req = deep_analysis.AnalysisRequest(chat=GROUP, settings=deep_analysis.settings(load_config()), media={
+            "kind": "finder", "handle": {"message_id": "m1", "biz_nickname": "某机构", "nickname": "小编"},
+            "video_path": "/nope.mp4", "title": "风景", "summary": "一段海边延时摄影，没有人说话。", "duration": 60})
+        req.download = lambda h, out, c: {"path": out, "duration": 60}
+        long_audio._TRANSCRIPT_CACHE.clear()
+        with patch.object(long_audio, "transcribe_media_file",
+                          side_effect=long_audio.LongAudioError("音轨转写失败：未识别出语音内容")), \
+             patch.object(long_audio, "_read_disk_cache", return_value=None):
+            steps = runtime.Steps(lambda p: None)
+            src = deep_analysis.load_source(req, load_config(), steps=steps)
+        long_audio._TRANSCRIPT_CACHE.clear()
+        self.assertEqual(src["body"], "一段海边延时摄影，没有人说话。")
+        self.assertIn("改用简介", steps.steps[-1].get("note", ""))  # the reason stays in the chat view
+        self.assertIn("未识别出语音内容", src["meta"])
+        self.assertIn("视频号：某机构", src["byline"])  # the account's name before the poster's
+
+    def test_older_quoted_picture_keeps_a_place(self):
+        from wxbot.features import svg as svg_feat
+        hist = [{"role": "user", "text": "旧图", "image_path": "/old.jpg", "quoted_old": True, "time": 1}]
+        hist += [{"role": "user", "text": f"新图{i}", "image_path": f"/n{i}.jpg", "time": 10 + i} for i in range(4)]
+        seen = []
+        with patch.object(prompts, "_image_part", side_effect=lambda p: seen.append(p) or None):
+            prompts.build_input(hist, 3)
+        self.assertEqual(seen, ["/old.jpg", "/n2.jpg", "/n3.jpg"])
+        # a quoted SVG from before the window also keeps its markup ahead of newer drawings
+        svg_hist = [
+            {"role": "assistant", "text": "[图片] 旧图稿", "svg": "<svg id='old'/>", "quoted_old": True, "time": 1},
+            {"role": "assistant", "text": "[图片] 新图1", "svg": "<svg id='n1'/>", "time": 10},
+            {"role": "assistant", "text": "[图片] 新图2", "svg": "<svg id='n2'/>", "time": 20},
+        ]
+        ctx = svg_feat._recent_svg_context(svg_hist, limit=2)
+        self.assertIn("<svg id='old'/>", ctx)
+        self.assertIn("<svg id='n2'/>", ctx)
+        self.assertNotIn("<svg id='n1'/>", ctx)
+        self.assertLess(ctx.index("old"), ctx.index("n2"))
+
+    def test_a_quoted_picture_is_named_from_the_history(self):
+        """WeChat gives a quote of a picture as "[图片]" only: six days later, "redraw it" must not mean tonight's."""
+        _, store = temp_store(self)
+        store.add(GROUP, "assistant", "[图片] 自行车车架改装示意图", at=time.time() - 6 * 86400, type="image",
+                  new_msg_id="500", svg="<svg/>")
+        store.add(GROUP, "assistant", "[图片] 【深度分析】今晚的报告", at=time.time() - 600, type="image", new_msg_id="600")
+        store.add(GROUP, "user", "甲：[文件] 计划书.pdf", at=time.time() - 500, type="app", server_id="601")
+        store.add(GROUP, "user", "甲：[图片]", at=time.time() - 400, type="image", server_id="602")
+        pipe = Pipeline(load_config(), store, fake_transport(can_send_images=True))
+        ev = {"chat": GROUP, "local_id": 9, "type": "app", "text": "画得不好，重新画", "time": time.time(),
+              "is_group": True, "sender": "u1", "sender_name": "甲", "reply": "mention", "server_id": "700",
+              "quote": {"sender": "小助", "text": "[图片]", "ref": "500", "from_bot": True}}
+        pipe._ingest(GROUP, ev)
+        row = store.history(GROUP, 0)[-1]
+        self.assertIn("（引用 小助：[图片] 自行车车架改装示意图）", row["text"])
+        self.assertEqual(row["quote_ref"], "500")
+        # "[链接/文件]" placeholder is named too
+        ev_lf = {**ev, "local_id": 11, "server_id": "702", "quote": {"sender": "甲", "text": "[链接/文件]", "ref": "601"}}
+        pipe._ingest(GROUP, ev_lf)
+        self.assertIn("（引用 甲：[文件] 计划书.pdf）", store.history(GROUP, 0)[-1]["text"])
+        # a bare user photo whose history text is still just "[图片]" adds no redundant `quoted` meta
+        ev_same = {**ev, "local_id": 12, "server_id": "703", "quote": {"sender": "甲", "text": "[图片]", "ref": "602"}}
+        self.assertEqual(pipe._name_bare_quote(GROUP, ev_same), {})
+        # a quote that carries its own text is left as WeChat gave it
+        ev2 = {**ev, "local_id": 10, "server_id": "701", "quote": {"sender": "乙", "text": "明天几点出发", "ref": "9"}}
+        pipe._ingest(GROUP, ev2)
+        self.assertIn("（引用 乙：明天几点出发）", store.history(GROUP, 0)[-1]["text"])
+
+    def test_asked_to_think_this_reply_runs_at_higher_effort(self):
+        from wxbot.app import pipeline as pl
+        for text, want in (("这张图不清楚，深度思考一下再改", True), ("仔细重画一张", True), ("认真想想再回答", True),
+                           ("think harder", True), ("认真的吗", False), ("重新画", False), ("今天天气", False)):
+            self.assertEqual(pl._asks_to_think([{"text": text}]), want, text)
+        self.assertFalse(pl._asks_to_think([{"text": "深度思考", "is_self": True}]))  # the bot's own words
+        # voice messages carry their transcript in _text (not text)
+        self.assertTrue(pl._asks_to_think([{"type": "voice", "_text": "[语音] 小助帮我深度思考一下"}]))
+        self.assertFalse(pl._asks_to_think([{"type": "voice", "_text": "[语音] 明天几点出发"}]))
+        # app quote replies still only check their own words (text), not the quoted text in _text
+        self.assertFalse(pl._asks_to_think([{"type": "app", "text": "同意", "_text": "同意\n（引用 甲：深度思考一下）"}]))
+
+        # thinking=False on a provider with a thinking switch is turned back on so effort is not dropped;
+        # an effort that is already higher (xhigh) is never lowered to high
+        off_cfg = {"models": {"reply": {"use": "deepseek/deepseek-flash", "effort": "low", "thinking": False}}}
+        raised = ai.resolve(pl._thinking_cfg(off_cfg, "high"), "reply")
+        self.assertEqual((raised.params.get("effort"), raised.params.get("thinking")), ("high", True))
+        self.assertFalse(ai.registry.effort_dropped(raised))
+        xhigh_cfg = {"models": {"reply": {"use": "openai/gpt-6.2-sol", "effort": "xhigh"}}}
+        self.assertEqual(ai.resolve(pl._thinking_cfg(xhigh_cfg, "high"), "reply").params.get("effort"), "xhigh")
+
+        _, store = temp_store(self)
+        cfg = load_config()
+        seen = []
+
+        def fake_reply(lcfg, history, **kw):
+            m = ai.resolve(lcfg, "reply")
+            seen.append((m.params.get("effort"), ai._timeout(lcfg, m, None)))
+            return "好"
+
+        tr = fake_transport(can_send_images=True)
+        tr.mode = {CHAT: "always"}
+        pipe = Pipeline(cfg, store, tr)
+        base = ai.resolve(pl.chat_llm_cfg(cfg, CHAT), "reply").params.get("effort")
+        for i, text in enumerate(("帮我深度思考一下这个方案", "今天吃什么")):
+            ev = {"chat": CHAT, "local_id": 300 + i, "type": "text", "text": text, "time": time.time(),
+                  "is_group": False, "reply": "always"}
+            pipe._ingest(CHAT, ev)
+            with patch("wxbot.app.prompts.reply", side_effect=fake_reply):
+                pipe._respond(CHAT, [ev])
+        self.assertEqual(seen[0][0], cfg["reply"]["think_effort"])
+        self.assertGreaterEqual(seen[0][1], pl.THINK_TIMEOUT)
+        self.assertEqual(seen[1][0], base)  # the next, ordinary message is back to the usual effort
+        # switched off: never raised
+        cfg["reply"]["think_effort"] = ""
+        ev = {"chat": CHAT, "local_id": 310, "type": "text", "text": "深度思考一下", "time": time.time(),
+              "is_group": False, "reply": "always"}
+        pipe._ingest(CHAT, ev)
+        with patch("wxbot.app.prompts.reply", side_effect=fake_reply):
+            pipe._respond(CHAT, [ev])
+        self.assertEqual(seen[-1][0], base)
+
+    def test_ingest_keeps_quote_ref_and_video_handle(self):
+        _, store = temp_store(self)
+        pipe = Pipeline(load_config(), store, fake_transport(can_send_images=True))
+        ev = {"chat": GROUP, "local_id": 7, "type": "app", "text": "[视频号] 讲座", "time": time.time(),
+              "is_group": True, "sender": "u1", "sender_name": "甲", "reply": "mention", "server_id": "77",
+              "finder": {"message_id": "m7", "nickname": "某频道", "desc": "讲座", "duration": 600, "media_type": 4},
+              "quote": {"sender": "乙", "text": "上次那个", "ref": "70"}}
+        with patch.object(pipe, "_describe_channel", return_value=None):
+            pipe._ingest(GROUP, ev)
+        row = store.history(GROUP, 0)[-1]
+        self.assertEqual(row["quote_ref"], "70")
+        # a 视频号 post of pictures has nothing to fetch: no handle
+        ev2 = {**ev, "local_id": 8, "server_id": "78", "finder": {**ev["finder"], "message_id": "m8", "media_type": 2}}
+        with patch.object(pipe, "_describe_channel", return_value=None):
+            pipe._ingest(GROUP, ev2)
+        self.assertNotIn("media", store.history(GROUP, 0)[-1])
+        self.assertEqual(row["media"], {"kind": "finder", "message_id": "m7", "nickname": "某频道", "desc": "讲座",
+                                        "duration": 600, "media_type": 4})
+
     def test_subtitleless_video_triggers_long_audio_fallback(self):
         cfg = load_config()
         s = deep_analysis.settings(cfg)
@@ -750,6 +1407,17 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
         with patch.object(pipe, "_summarize") as mock_sum:
             self.assertTrue(pipe._command(GROUP, [ev_voice], fresh=True))
             mock_sum.assert_called_once()
+
+        # Case 3: a 视频号 — quoted, just shared in the same batch, or shared right before — is no voice summary
+        ev_finder_q = {**ev_link_q, "local_id": 3, "quote": {"text": "[视频号] 星河厨房：家常菜的三个小窍门"}}
+        self.assertTrue(pipe._summary_targets_content(GROUP, [ev_finder_q], ev_finder_q))
+        card = {"chat": GROUP, "local_id": 4, "type": "app", "time": now, "finder": {"message_id": "m4"}}
+        ev_after = {**ev_voice, "local_id": 5}
+        self.assertTrue(pipe._summary_targets_content(GROUP, [card, ev_after], ev_after))
+        _, store2 = temp_store(self)
+        pipe2 = Pipeline(cfg, store2, tr)
+        store2.add(GROUP, "user", "李四：[视频（30秒）]", at=now - 30, type="video", media={"kind": "video", "message_id": "v"})
+        self.assertTrue(pipe2._summary_targets_content(GROUP, [ev_after], ev_after))
 
     def test_panel_discovery_for_deep_analysis_and_youtube(self):
         srcs = sources_api.all_sources()
