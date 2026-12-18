@@ -472,6 +472,16 @@ def _check_reply_after(val, label: str) -> None:
         raise ValueError(f"{label} 必须是 {' / '.join(repr(x) for x in REPLY_MODES)}")
 
 
+def thank_prompt(tk: dict, group: bool) -> str:
+    """Extra instruction for the optional brief thank-you reply after claiming a red packet."""
+    who = tk.get("sender_name") or "对方"
+    wish = f"（封面写着：{tk['wishing']}）" if tk.get("wishing") else ""
+    return (
+        f"你刚刚在{'群里' if group else '聊天中'}抢到了 {who} 发的红包，领到 {tk['yuan']} 元{wish}。"
+        "顺口简短自然地道个谢或接句吉利话（几个字到一句话就行，也可配个契合的表情包或直接只发表情包），别像客服播报金额。"
+    )
+
+
 def _check_delay_bounds(min_s, max_s, label: str) -> None:
     if float(min_s) > float(max_s):
         raise ValueError(f"{label}: 最短延迟（{min_s}s）不能大于最长延迟（{max_s}s）")

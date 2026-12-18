@@ -14,7 +14,8 @@ from ..infra import runtime
 from ..infra.reply_steps import label, short
 from ..media import svg as svg_media
 from ..media.svg import RenderedSvg, SvgError
-from . import ChatAttachable, chat_plugin_cfg, register_attachable
+from . import (ChatAttachable, TurnContext, TurnContribution, TurnOutcome, chat_plugin_cfg, register_attachable,
+               register_reply_feature)
 
 ID = "svg"
 NAME = "SVG 画图"
@@ -246,3 +247,38 @@ class SvgPlugin(ChatAttachable):
 
 
 register_attachable(SvgPlugin())
+
+
+class _SvgFeature:
+    id = ID
+
+    def prepare_turn(self, ctx: TurnContext) -> TurnContribution:
+        svg_on = enabled(ctx.cfg, ctx.chat, resolved=ctx.profiles, can_send=ctx.can_send_images)
+        s_tools, s_handlers, s_guide, s_ctx, planned_svgs = build_tools(
+            ctx.cfg, ctx.chat, resolved=ctx.profiles, can_send=ctx.can_send_images, history=ctx.history,
+        )
+
+        def finish(outcome: TurnOutcome, declined: bool) -> None:
+            if svg_on and (outcome.text or (planned_svgs and not ctx.unprompted and not declined)):
+                outcome.text, imgs = finish_reply(
+                    outcome.text or IMAGE_ONLY,
+                    planned_svgs,
+                    cfg=ctx.cfg,
+                    chat=ctx.chat,
+                    history=ctx.history,
+                    unprompted=ctx.unprompted,
+                )
+                outcome.images.extend(imgs)
+
+        return TurnContribution(
+            specs=s_tools,
+            handlers=s_handlers,
+            guide=s_guide,
+            context=s_ctx,
+            shown_in_steps=True,
+            allow_silent_marker=bool(s_tools),
+            finish=finish if svg_on else None,
+        )
+
+
+register_reply_feature(_SvgFeature())

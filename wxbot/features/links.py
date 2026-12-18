@@ -17,6 +17,7 @@ from ..core import schema
 from ..core.log import log
 from ..infra import llm, net, reply_steps, runtime
 from ..readers import sites, web
+from . import TurnContext, TurnContribution, register_reply_feature
 
 # URLs in a text message or a history line; stops at CJK, quotes, brackets and the full-width punctuation
 # that usually follows a pasted link
@@ -327,3 +328,16 @@ def ask_images(reader, res: dict, question: str, llm_cfg: dict, cfg=None) -> Non
         res["image_answer"] = answer
     else:
         res["image_error"] = "图片没能下载下来，图里的细节别猜"
+
+
+class _LinksFeature:
+    id = "links"
+
+    def prepare_turn(self, ctx: TurnContext) -> TurnContribution:
+        spec, read_link = tool([u for h in ctx.history for u in find_urls(h["text"])], ctx.cfg, ctx.lcfg)
+        if not spec:
+            return TurnContribution()
+        return TurnContribution(specs=[spec], handlers={"read_link": read_link}, guide=INSTRUCTIONS)
+
+
+register_reply_feature(_LinksFeature())

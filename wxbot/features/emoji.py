@@ -4,6 +4,9 @@ vision tags) are wxbot/media/emoticons.py."""
 import re
 import time
 
+from ..core.config import chat_emoji_cfg
+from . import TurnContext, TurnContribution, TurnOutcome, register_reply_feature
+
 EMOJI_ONLY = "[仅表情]"
 # a line copying how the bot's own sent stickers appear in the history ("[表情包] …"): never sent as text
 STICKER_ECHO = re.compile(r"^\[表情包\] .*\n?", re.M)
@@ -122,3 +125,37 @@ def build_tools(chat: str, store, ecfg: dict, live_batch: list[dict] | None = No
         handlers["search_stickers"] = _search_stickers
 
     return tools, handlers, SEND_INSTRUCTIONS, catalog_context, planned
+
+
+def chat_send_cfg(cfg, chat: str, *, resolved=None, can_send: bool = True) -> dict:
+    """The chat's [emoji] settings; sending is off where the transport cannot send stickers."""
+    ecfg = chat_emoji_cfg(cfg, chat, resolved=resolved)
+    return ecfg if can_send else {**ecfg, "send_enabled": False}
+
+
+class _EmojiFeature:
+    id = "emoji"
+
+    def prepare_turn(self, ctx: TurnContext) -> TurnContribution:
+        ecfg = chat_send_cfg(ctx.cfg, ctx.chat, resolved=ctx.profiles, can_send=ctx.can_send_stickers)
+        e_tools, e_handlers, e_guide, e_ctx, planned = (
+            build_tools(ctx.chat, ctx.store, ecfg, live_batch=ctx.live_batch, now=ctx.now)
+            if ctx.store is not None else ([], {}, "", "", [])
+        )
+
+        def finish(outcome: TurnOutcome, declined: bool) -> None:
+            if planned and not declined and (outcome.text or outcome.images):
+                outcome.stickers.extend(planned)
+            outcome.text = clean_reply(outcome.text)
+
+        return TurnContribution(
+            specs=e_tools,
+            handlers=e_handlers,
+            guide=e_guide,
+            context=e_ctx,
+            shown_in_steps=False,
+            finish=finish,
+        )
+
+
+register_reply_feature(_EmojiFeature())

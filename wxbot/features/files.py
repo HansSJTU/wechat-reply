@@ -20,6 +20,7 @@ from ..core import schema
 from ..core.log import log
 from ..infra import llm, reply_steps, runtime, textutil
 from ..media import docs
+from . import TurnContext, TurnContribution, register_reply_feature
 
 DEFAULTS = {
     "enabled": True,
@@ -670,3 +671,16 @@ CONFIG = schema.register_configurable(schema.Configurable(
                               "help": "仅缓存在内存中，不额外写盘"},
             "max_summary_chars": {"label": "摘要长度上限", "unit": "字", "advanced": True,
                                   "help": schema.ZERO_OFF, "when": {"files.summary": True}}}))
+
+
+class _FilesFeature:
+    id = "files"
+
+    def prepare_turn(self, ctx: TurnContext) -> TurnContribution:
+        fspec, read_file = tool([h["file"] for h in ctx.history if h.get("file")], ctx.cfg)
+        if not fspec:
+            return TurnContribution()
+        return TurnContribution(specs=[fspec], handlers={"read_file": read_file}, guide=INSTRUCTIONS)
+
+
+register_reply_feature(_FilesFeature())

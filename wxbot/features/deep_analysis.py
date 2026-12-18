@@ -43,7 +43,8 @@ from ..core.log import log
 from ..infra import net, reply_steps, runtime, textutil, webrender
 from ..media import long_audio, report
 from ..readers import sites, youtube
-from . import ChatAttachable, chat_plugin_cfg, files, links, register_attachable
+from . import (ChatAttachable, TurnContext, TurnContribution, TurnOutcome, chat_plugin_cfg, files, links,
+               register_attachable, register_reply_feature)
 
 ID = "deep_analysis"
 NAME = "深度分析"
@@ -998,6 +999,132 @@ def release_chat(chat: str) -> None:
         _ACTIVE_CHATS.discard(chat)
 
 
+class _ReportImg:
+    """Adapter exposing one rendered report page to Delivery.deliver_images."""
+
+    def __init__(self, img: webrender.RenderedImage, outcome: AnalysisOutcome, page: int, n_pages: int):
+        self.png = img.png
+        self.width = img.width
+        self.height = img.height
+        self.title = outcome.title
+        self.svg = ""
+        self.history_text = (outcome.history_text if page == 1
+                             else f"[图片] 【深度分析】{outcome.title}（第 {page}/{n_pages} 张）")
+        self.deep_analysis = True
+        self.in_set = n_pages > 1
+
+
+def _has_card_url(ev: dict) -> bool:
+    if ev.get("type") != "app" or ev.get("quote") or ev.get("finder"):
+        return False
+    url = (ev.get("url") or "").strip()
+    if not url.startswith(("http://", "https://")):
+        return False
+    at = ev.get("app_type")
+    return at in (4, 5) or (at in (33, 36) and net.readable(url))
+
+
+def summary_targets_content(
+    cfg: dict,
+    chat: str,
+    live: list[dict],
+    ev: dict,
+    *,
+    resolved=None,
+    can_send: bool = True,
+    store=None,
+    summary_since: float | None = None,
+) -> bool:
+    """True when a group '@bot 总结' clearly refers to a shared link / file / video / 视频号 rather than voice chat."""
+    if not enabled(cfg, chat, resolved=resolved, can_send=can_send):
+        return False
+    qtxt = str((ev.get("quote") or {}).get("text") or "")
+    if any(k in qtxt for k in ("[链接]", "[文件]", "[视频]", "[视频（", "[视频号", "http://", "https://")):
+        return True
+    for item in live:
+        if item is ev:
+            continue
+        if (_has_card_url(item) or item.get("file") or item.get("finder") or item.get("video")
+                or links.find_urls(item.get("_text") or "")):
+            return True
+    if store is None or summary_since is None:
+        return False
+    # No un-summarized voices, and a link, file or video arrived right before this message (within 5 min)
+    voices, _ = store.voices(chat, summary_since)
+    if voices > 0:
+        return False
+    recent = store.history(chat, max(ev["time"] - 300, store.history_floor(chat)))
+    live_ids = {x.get("_row_id") for x in live if x.get("_row_id") is not None}
+    for h in reversed(recent):
+        if h.get("id") in live_ids or h.get("role") != "user":
+            continue
+        if h.get("file") or h.get("media") or links.find_urls(h.get("text") or ""):
+            return True
+        break
+    return False
+
+
+def launch_analysis(
+    req: AnalysisRequest,
+    cfg: dict,
+    lcfg: dict,
+    *,
+    to=None,
+    tz=None,
+    deliver_images,
+    deliver_text,
+    is_stopped,
+    is_chat_on,
+) -> bool:
+    """Run a queued deep analysis in the background and deliver ONLY the resulting long image(s)."""
+    chat = req.chat
+    if not try_acquire_chat(chat):
+        log(f"[{chat}] deep_analysis skipped: another job is already active")
+        return False
+
+    def worker():
+        since = round(time.time(), 3)
+        set_live(chat, {
+            "since": since,
+            "at": since,
+            "label": "正在深度分析…",
+            "steps": [{"name": "准备深度分析", "start": since, "state": "run"}],
+        })
+        try:
+            try:
+                outcome = run_analysis(req, cfg, lcfg, tz=tz, live=True)
+            except AnalysisError as e:
+                log(f"[{chat}] deep_analysis error: {e}")
+                if not is_stopped() and is_chat_on(chat):
+                    deliver_text(chat, f"深度分析没能完成：{e}", to=to, memorize=False)
+                return
+            except Exception as e:
+                log(f"[{chat}] deep_analysis crashed: {type(e).__name__}: {e}")
+                if not is_stopped() and is_chat_on(chat):
+                    deliver_text(chat, "深度分析出了点意外，没能生成长图，稍后再试一次。", to=to, memorize=False)
+                return
+
+            if is_stopped():
+                log(f"[{chat}] deep_analysis finished while STOP present; not sending")
+                return
+            if not is_chat_on(chat):
+                log(f"[{chat}] deep_analysis finished after chat switched off; not sending")
+                return
+
+            n_pages = len(outcome.images)
+            # Deliver ONLY the image(s) (no extra text message); history_text is recorded in bot.db for follow-ups.
+            pages = [_ReportImg(img, outcome, n, n_pages) for n, img in enumerate(outcome.images, start=1)]
+            sent_n = deliver_images(chat, pages, to=to, progress=outcome.progress)
+            if sent_n == 0 and not is_stopped() and is_chat_on(chat):
+                deliver_text(chat, "深度分析长图生成好了，但微信发送图片失败，请稍后重试。", to=to, memorize=False)
+        finally:
+            set_live(chat, None)
+            release_chat(chat)
+
+    threading.Thread(target=worker, name=f"deep-analysis-{chat}", daemon=True).start()
+    return True
+
+
 def build_tools(
     cfg: dict,
     chat: str,
@@ -1306,3 +1433,53 @@ class DeepAnalysisPlugin(ChatAttachable):
 
 
 register_attachable(DeepAnalysisPlugin())
+
+
+class _DeepAnalysisFeature:
+    id = ID
+
+    def prepare_turn(self, ctx: TurnContext) -> TurnContribution:
+        da_tools, da_handlers, da_guide, planned_analyses = build_tools(
+            ctx.cfg,
+            ctx.chat,
+            resolved=ctx.profiles,
+            can_send=ctx.can_send_images,
+            history=ctx.history,
+            unprompted=ctx.unprompted,
+            media_downloader=ctx.media_downloader,
+            live_batch=ctx.live_batch,
+            tz=ctx.tz,
+        )
+        if not da_tools:
+            return TurnContribution()
+
+        def finish(outcome: TurnOutcome, declined: bool) -> None:
+            analyses = [] if (declined or ctx.unprompted) else list(planned_analyses)
+            if not analyses:
+                return
+            if not outcome.text:
+                outcome.text = confirmation(analyses[0])
+            hooks = ctx.delivery_hooks
+            for req in analyses:
+                outcome.after_send.append(lambda req=req: launch_analysis(
+                    req,
+                    ctx.cfg,
+                    ctx.lcfg,
+                    to=ctx.reply_to,
+                    tz=ctx.tz,
+                    deliver_images=hooks["deliver_images"],
+                    deliver_text=hooks["deliver_text"],
+                    is_stopped=hooks["is_stopped"],
+                    is_chat_on=hooks["is_chat_on"],
+                ))
+
+        return TurnContribution(
+            specs=da_tools,
+            handlers=da_handlers,
+            guide=da_guide,
+            shown_in_steps=True,
+            finish=finish,
+        )
+
+
+register_reply_feature(_DeepAnalysisFeature())

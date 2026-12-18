@@ -17,6 +17,7 @@ from ..core.log import log
 from ..core.lunar import (calendar_table, in_quiet_hours, next_trigger_at, parse_local_iso, parse_lunar_iso,
                           parse_lunar_parts, repeat_rule, solar_to_lunar)
 from ..infra import llm
+from . import TurnContext, TurnContribution
 
 EXTRACT_SCHEMA = {
     "type": "object",
@@ -327,6 +328,18 @@ class MemoryManager:
         parts = [p for p in (self.memory_data(chat, now=now),
                              self.tool_instructions(chat, now=now, allow_write_reminders=allow_write_reminders)) if p]
         return "\n\n".join(parts)
+
+    def prepare_turn(self, ctx: TurnContext) -> TurnContribution:
+        """Build this chat's memory/reminder tools, instructions, and background context for one reply turn."""
+        allow_write = ((not ctx.is_group) or ctx.addressed) and not ctx.dry_run
+        specs, handlers = self.build_tools(ctx.chat, allow_write_reminders=allow_write, now=ctx.now)
+        return TurnContribution(
+            specs=specs,
+            handlers=handlers,
+            guide=self.tool_instructions(ctx.chat, now=ctx.now, allow_write_reminders=allow_write),
+            context=self.memory_data(ctx.chat, now=ctx.now),
+            shown_in_steps=False,
+        )
 
     def build_tools(self, chat: str, allow_write_reminders: bool = False, now: float | None = None):
         """Return (tools_schema_list, handlers_dict) for OpenAI Responses API."""

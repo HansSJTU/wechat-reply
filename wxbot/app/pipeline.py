@@ -30,7 +30,7 @@ from ..core.config import (chat_emoji_cfg, chat_group_cfg, chat_llm_cfg, chat_me
                            chat_summary_cfg, chat_timezone, resolve_chat_profiles, switch_words)
 from ..core.log import log
 from ..core.paths import DATA, ROOT
-from ..features import deep_analysis, emoji, files, links, red_packet, svg
+from ..features import deep_analysis, files, links, red_packet
 from ..infra import llm, net, reply_steps, runtime
 from ..media import emoticons, stt, videos
 from ..readers import channels
@@ -126,20 +126,10 @@ class Pipeline:
         self.workers = {}
         self.lock = threading.Lock()
         self.activation_seed_at = 0.0  # when the first manual send after an attach (the seed) was captured
-        self.delivery = Delivery(
-            self.store,
-            self.transport,
-            lambda: self.r,
-            self._stopped,
-            self._memorize,
-            dry_run=self.dry_run,
-        )
+        self.delivery = Delivery(self.store, self.transport, lambda: self.r, self._stopped, self._memorize,
+                                 dry_run=self.dry_run)
         self.red_packets = red_packet.RedPacketManager(
-            lambda: self.cfg,
-            lambda: self.profiles,
-            self.store,
-            self.transport,
-            dry_run=self.dry_run,
+            lambda: self.cfg, lambda: self.profiles, self.store, self.transport, dry_run=self.dry_run,
             on_claimed=self._on_red_packet_claimed,
             on_result=lambda ev, result: self._red_packet_save(ev, red_packet=result),
             make_steps=lambda ev: runtime.Steps(lambda progress: self._red_packet_save(ev, progress=progress)),
@@ -299,13 +289,9 @@ class Pipeline:
         file_req = {**finfo, "time": ev.get("time"), "chat": chat, "local_id": ev.get("local_id")}
 
         def on_done(res, summary):
-            updated = {**file_req}
-            for k in ("pages", "slides", "sheets", "path", "size"):
-                if res.get(k):
-                    updated[k] = res[k]
+            updated = {**file_req, **{k: res[k] for k in ("pages", "slides", "sheets", "path", "size") if res.get(k)}}
             ev["file"] = updated
-            disp = format_file(updated, summary=summary)
-            ev["_text"] = disp
+            ev["_text"] = disp = format_file(updated, summary=summary)
             self.store.replace_text(row_id, prefix + disp, file=updated)
 
         done = files.describe(
@@ -615,90 +601,68 @@ class Pipeline:
         members = self._members(chat)
         if group and members:
             extra = llm.MEMBERS_HEAD + "\n" + members + ("\n" + extra if extra else "")
-        reply_kw = {"tz": chat_timezone(self.cfg, chat, resolved=profiles)}
-        guides, tools, handlers = [extra], [], {}
-        # the 正在回复 bubble and the chain of tool calls in the chat view (wxbot/reply_steps.py)
+        tz = chat_timezone(self.cfg, chat, resolved=profiles)
+        # whom a group reply answers (one sender's batch): their next message is a follow-up (_follows_bot)
+        to = senders.pop() if group and len(senders := {ev.get("sender") for ev in live}) == 1 else None
+        reply_cfg = lcfg
+        if not auto and (effort := str(self.r.get("think_effort", "high") or "")) and _asks_to_think(live):
+            reply_cfg = _thinking_cfg(lcfg, effort)  # asked to think: this turn only, same model
+            eff = reply_cfg["models"]["reply"].get("effort") or effort
+            log(f"[{chat}] deep think: reasoning effort {eff} for this reply")
+        providers = ([self.memory] if self.memory else []) + features.reply_features()
+        sent = self._run_turn(
+            chat, lcfg, profiles, history, live=live, group=group, addressed=addressed, auto=auto, now=now, tz=tz,
+            to=to, extra=extra, providers=providers, reply_cfg=reply_cfg,
+            usage_kw={"feature": "reply", "action": "auto" if auto else ("mention" if group else "direct"), "chat": chat},
+            typing=True, get_quote=(lambda: self._quote_for(chat, live, addressed, gcfg)) if group else None,
+            log_llm=True,
+        )
+        if not sent and auto:
+            self._record(chat, live, None, "reply model backed out")
+
+    def _run_turn(self, chat, lcfg, profiles, history, *, live=(), group=False, addressed=True, auto=None, now=0.0,
+                  tz=None, to=None, extra=None, providers=(), extra_contribs=(), reply_cfg=None, usage_kw=None,
+                  typing=False, get_quote=None, log_llm=False) -> bool:
+        """Run one reply-model turn through the TurnContext/TurnContribution protocol and deliver its outcome."""
+        ctx = features.TurnContext(
+            cfg=self.cfg, lcfg=lcfg, chat=chat, profiles=profiles, history=history, live_batch=list(live),
+            is_group=group, addressed=addressed, unprompted=bool(auto), now=now, tz=tz, dry_run=self.dry_run,
+            store=self.store, can_send_images=self.transport.can_send_images,
+            can_send_stickers=self.transport.can_send_stickers, media_downloader=self._media_downloader,
+            delivery_hooks={"deliver_images": self.delivery.deliver_images, "deliver_text": self.delivery.deliver,
+                            "is_stopped": self._stopped,
+                            "is_chat_on": lambda c: self.store.is_on(c, self.transport.mode.get(c))},
+            reply_to=to,
+        )
+        # the 正在回复 bubble and the chain of tool calls in the chat view (wxbot/infra/reply_steps.py)
         steps = reply_steps.ReplySteps(chat)
-
-        def offer(specs, fns, guide, shown=True):  # tools the reply model may call this time, and how to use them
-            guides.append(guide)  # shown: each call is a step in the chat view; internal ones (memory, stickers) aren't
-            tools.extend(specs)
-            handlers.update(steps.wrap(fns) if shown else fns)
-
-        if self.memory:  # each part is empty unless the chat has memory / proactive on
-            allow_write = ((not group) or addressed) and not self.dry_run
-            offer(*self.memory.build_tools(chat, allow_write_reminders=allow_write, now=now),
-                  self.memory.tool_instructions(chat, now=now, allow_write_reminders=allow_write), shown=False)
-            reply_kw["context"] = self.memory.memory_data(chat, now=now)
-        spec, read_link = links.tool([u for h in history for u in links.find_urls(h["text"])], self.cfg, lcfg)
-        if spec:  # someone shared a link in the window: the model may open it
-            offer([spec], {"read_link": read_link}, links.INSTRUCTIONS)
-        fspec, read_file = files.tool([h["file"] for h in history if h.get("file")], self.cfg)
-        if fspec:  # someone sent a file in the window: the model may read it
-            offer([fspec], {"read_file": read_file}, files.INSTRUCTIONS)
-        for tp in features.tool_providers():  # 高德 / Google 地图, the chat's skills: whatever the chat has on
-            t_specs, t_handlers, t_guide = tp.tools(self.cfg, chat, resolved=profiles)
-            offer(t_specs, t_handlers, t_guide)
-            if t_specs and tp.tool_rounds:  # opening a skill takes a tool round of its own
-                reply_kw["max_tool_rounds"] = max(reply_kw.get("max_tool_rounds", 0), tp.tool_rounds)
-        svg_on = svg.enabled(self.cfg, chat, resolved=profiles, can_send=self.transport.can_send_images)
-        s_tools, s_handlers, s_guide, s_ctx, planned_svgs = svg.build_tools(
-            self.cfg, chat, resolved=profiles, can_send=self.transport.can_send_images, history=history)
-        if s_tools:
-            offer(s_tools, s_handlers, s_guide)
-            reply_kw["silent"] = prompts.SILENT  # an empty answer may still be a drawing; [不回] is not
-        da_tools, da_handlers, da_guide, planned_analyses = deep_analysis.build_tools(
-            self.cfg, chat, resolved=profiles, can_send=self.transport.can_send_images,
-            history=history, unprompted=bool(auto), media_downloader=self._media_downloader, live_batch=live,
-            tz=reply_kw["tz"])
-        if da_tools:
-            offer(da_tools, da_handlers, da_guide)
-        e_tools, e_handlers, e_guide, e_ctx, planned = emoji.build_tools(
-            chat, self.store, self._emoji_cfg(chat, profiles), live_batch=live, now=now)
-        offer(e_tools, e_handlers, e_guide, shown=False)
-        reply_kw["context"] = "\n\n".join(p for p in (reply_kw.get("context"), s_ctx, e_ctx) if p) or None
-        extra = "\n\n".join(g for g in guides if g) or None
+        contribs = list(extra_contribs) + [p.prepare_turn(ctx) for p in providers]
+        assembled = features.assemble_turn(contribs, base_guide=extra, wrap_handlers=steps.wrap)
+        reply_kw = {"tz": tz, "context": assembled.context or None,
+                    **({"tools": assembled.specs, "tool_handlers": assembled.handlers} if assembled.specs else {}),
+                    **({"max_tool_rounds": assembled.tool_rounds} if assembled.tool_rounds else {}),
+                    **({"silent": prompts.SILENT} if assembled.allow_silent_marker else {})}
         try:
-            if tools:
-                reply_kw.update(tools=tools, tool_handlers=handlers)
             t = time.monotonic()
-            reply_action = "auto" if auto else ("mention" if group else "direct")
-            reply_cfg = lcfg
-            if not auto and (effort := str(self.r.get("think_effort", "high") or "")) and _asks_to_think(live):
-                reply_cfg = _thinking_cfg(lcfg, effort)  # asked to think: this turn only, same model
-                eff = reply_cfg["models"]["reply"].get("effort") or effort
-                log(f"[{chat}] deep think: reasoning effort {eff} for this reply")
-            with usage.scope(feature="reply", action=reply_action, chat=chat), self._typing(chat, group):
-                text = prompts.reply(reply_cfg, history, group=group, extra=extra, trace=steps, **reply_kw)
-                if declined := text == prompts.SILENT:
-                    text = ""
-                analyses = [] if (declined or auto) else list(planned_analyses)
-                if analyses and not text:
-                    text = deep_analysis.confirmation(analyses[0])
-                stickers = planned if text else []  # [不回] cancels the planned stickers and drawings too
-                if svg_on and (text or (planned_svgs and not auto and not declined)):
-                    text, images = svg.finish_reply(text or svg.IMAGE_ONLY, planned_svgs, cfg=self.cfg, chat=chat,
-                                                    history=history, unprompted=bool(auto))
-                else:
-                    images = []
-            log(f"[{chat}] llm {time.monotonic() - t:.1f}s -> {text[:80]!r}"
-                + (f" +{len(images)} image(s)" if images else "")
-                + (f" +{len(analyses)} deep_analysis" if analyses else "")
-                + (f" +{len(stickers)} sticker(s)" if stickers else "") + (f" (unprompted, {auto})" if auto else ""))
-            text = emoji.clean_reply(text)
-            # whom a group reply answers (one sender's batch): their next message is a follow-up (_follows_bot)
-            to = senders.pop() if group and len(senders := {ev.get("sender") for ev in live}) == 1 else None
-            if text:
-                self.delivery.deliver(chat, text, auto=auto, images=images, stickers=stickers, to=to, progress=steps.progress(),
-                                      quote=self._quote_for(chat, live, addressed, gcfg) if group else None)
-            elif images:
-                self.delivery.deliver_images(chat, images, auto=auto, stickers=stickers, to=to, progress=steps.progress())
-            elif stickers:
-                self.delivery.deliver_stickers(chat, stickers, auto=auto, to=to, progress=steps.progress())
-            elif auto:
-                self._record(chat, live, None, "reply model backed out")
-            for req in analyses:
-                self._launch_deep_analysis(req, lcfg, to=to, tz=reply_kw["tz"])
+            with usage.scope(**(usage_kw or {})), (self._typing(chat, group) if typing else contextlib.nullcontext()):
+                raw_text = prompts.reply(reply_cfg or lcfg, history, group=group, extra=assembled.guide or None,
+                                         trace=steps, **reply_kw)
+                declined = raw_text == prompts.SILENT
+                outcome = features.finish_turn(contribs, features.TurnOutcome(text="" if declined else raw_text), declined)
+            if log_llm:
+                log(f"[{chat}] llm {time.monotonic() - t:.1f}s -> {outcome.text[:80]!r}"
+                    + (f" +{len(outcome.images)} image(s)" if outcome.images else "")
+                    + (f" +{len(outcome.after_send)} task(s)" if outcome.after_send else "")
+                    + (f" +{len(outcome.stickers)} sticker(s)" if outcome.stickers else "")
+                    + (f" (unprompted, {auto})" if auto else ""))
+            sent = bool(outcome.text or outcome.images or outcome.stickers)
+            if sent:
+                quote = get_quote() if (outcome.text and get_quote) else None
+                self.delivery.deliver(chat, outcome.text, auto=auto, images=outcome.images, stickers=outcome.stickers,
+                                      to=to, progress=steps.progress(), quote=quote)
+            for cb in outcome.after_send:
+                cb()
+            return sent
         finally:
             steps.close()
 
@@ -750,11 +714,6 @@ class Pipeline:
         return {"message_id": target["message_id"], "server_id": target["server_id"],
                 "sender": "" if who == target.get("sender") else who, "text": text if len(text) <= 100 else text[:100] + "…"}
 
-    def _emoji_cfg(self, chat, profiles):
-        """The chat's [emoji] settings; sending is off where the transport cannot send stickers."""
-        ecfg = chat_emoji_cfg(self.cfg, chat, resolved=profiles)
-        return ecfg if self.transport.can_send_stickers else {**ecfg, "send_enabled": False}
-
     def _stt_terms(self, chat):
         """Names the speech step should write this chat's way: the bot's [group] names (in 1:1 chats too; with
         no note: "机器人的名字" made deepseek write 机器人 in place of the name), then chat-specific terms."""
@@ -787,17 +746,9 @@ class Pipeline:
             with self.lock:
                 w = self.workers.get(chat)
             if w is not None:
-                w.put({
-                    "_kind": "red_packet_thank",
-                    "chat": chat,
-                    "is_group": ev.get("is_group", False),
-                    "sender": ev.get("sender") or "",
-                    "sender_name": ev.get("sender_name") or ev.get("sender") or "",
-                    "yuan": yuan,
-                    "wishing": wishing,
-                    "time": time.time(),
-                    "reply": ev.get("reply"),
-                })
+                w.put({"_kind": "red_packet_thank", "chat": chat, "is_group": ev.get("is_group", False),
+                       "sender": ev.get("sender") or "", "sender_name": ev.get("sender_name") or ev.get("sender") or "",
+                       "yuan": yuan, "wishing": wishing, "time": time.time(), "reply": ev.get("reply")})
 
     def _thank_red_packet(self, chat: str, tk: dict):
         """Optional brief in-character thank-you after claiming a red packet (`reply_after = 'llm'`)."""
@@ -806,47 +757,19 @@ class Pipeline:
         now = time.time()
         if self.store.replies_since(chat, now - 60) >= int(self.r.get("max_per_minute", 6)):
             return
-        profiles = self.profiles
-        group = bool(tk.get("is_group"))
+        profiles, group = self.profiles, bool(tk.get("is_group"))
         since = max(now - float(self.r.get("history_hours", 12)) * 3600, self.store.history_floor(chat))
         history = self.store.history(chat, since)
-        lcfg = chat_llm_cfg(self.cfg, chat, resolved=profiles)
-        who = tk.get("sender_name") or "对方"
-        wish = f"（封面写着：{tk['wishing']}）" if tk.get("wishing") else ""
-        extra = (
-            f"你刚刚在{'群里' if group else '聊天中'}抢到了 {who} 发的红包，领到 {tk['yuan']} 元{wish}。"
-            "顺口简短自然地道个谢或接句吉利话（几个字到一句话就行，也可配个契合的表情包或直接只发表情包），别像客服播报金额。"
-        )
-        members = self._members(chat)
-        if group and members:
+        lcfg, tz = chat_llm_cfg(self.cfg, chat, resolved=profiles), chat_timezone(self.cfg, chat, resolved=profiles)
+        extra = red_packet.thank_prompt(tk, group)
+        if group and (members := self._members(chat)):
             extra = llm.MEMBERS_HEAD + "\n" + members + "\n" + extra
-        reply_kw = {"tz": chat_timezone(self.cfg, chat, resolved=profiles)}
-        steps = reply_steps.ReplySteps(chat)
-        e_tools, e_handlers, e_guide, e_ctx, planned = emoji.build_tools(
-            chat, self.store, self._emoji_cfg(chat, profiles), now=now)
-        if e_tools:
-            reply_kw.update(tools=e_tools, tool_handlers=e_handlers)
-        if e_guide:
-            extra = extra + "\n\n" + e_guide
-        if self.memory:
-            mem_ctx = self.memory.memory_data(chat, now=now)
-            reply_kw["context"] = "\n\n".join(p for p in (mem_ctx, e_ctx) if p) or None
-        elif e_ctx:
-            reply_kw["context"] = e_ctx
-        try:
-            with usage.scope(feature="red_packet", action="thank", chat=chat):
-                text = prompts.reply(lcfg, history, group=group, extra=extra, trace=steps, **reply_kw)
-            if text == prompts.SILENT:
-                text = ""
-            stickers = planned if text else []
-            text = emoji.clean_reply(text)
-            to = tk.get("sender") if group and tk.get("sender") else None
-            if text:
-                self.delivery.deliver(chat, text, stickers=stickers, to=to, progress=steps.progress())
-            elif stickers:
-                self.delivery.deliver_stickers(chat, stickers, to=to, progress=steps.progress())
-        finally:
-            steps.close()
+        to = tk.get("sender") if group and tk.get("sender") else None
+        extra_contribs = [features.TurnContribution(context=self.memory.memory_data(chat, now=now))] if self.memory else []
+        providers = [ef] if (ef := features.reply_feature("emoji")) else []
+        self._run_turn(chat, lcfg, profiles, history, group=group, now=now, tz=tz, to=to, extra=extra,
+                       providers=providers, extra_contribs=extra_contribs,
+                       usage_kw={"feature": "red_packet", "action": "thank", "chat": chat})
 
     # ---- voice chat summaries ----------------------------------------------
     def _summary_since(self, chat, now, scfg):
@@ -924,20 +847,15 @@ class Pipeline:
     @staticmethod
     def _eligible(ev):
         """Could this message, on its own, be worth an unprompted word? Free filter before the judge."""
-        kind, text = ev.get("type"), ev.get("_text") or ""  # what understand() made of it, no "name：" prefix
         if ev.get("at_others"):
             return False
+        kind, text = ev.get("type"), ev.get("_text") or ""  # what understand() made of it, no "name：" prefix
         if kind == "text":
             return bool(text.strip())
         if kind == "voice":  # transcribed only: "[语音] …", not "[语音]" / "[语音，无法识别]"
             return text.startswith("[语音] ") and bool(text[len("[语音] "):].strip())
-        if kind == "image":
-            return True
-        if kind == "video":
-            return bool(ev.get("_video_ok"))
-        if kind == "emoji":
-            return bool(ev.get("_emoji_ok"))
-        return False  # unrecognized emoji, links, files, unseen video, quoted replies to someone else, …
+        return (kind == "image" or (kind == "video" and bool(ev.get("_video_ok")))
+                or (kind == "emoji" and bool(ev.get("_emoji_ok"))))
 
     def _judge(self, chat, live, history, now):
         """Nobody @-ed the bot: speak up only if (1) some new message isn't noise or aimed at someone else
@@ -1009,119 +927,29 @@ class Pipeline:
         """Return 'on' / 'off' / 'summary' if `ev` is a control command, else None."""
         if ev.get("_skip"):
             return None
-        chat = ev.get("chat") or ""
-        profiles = self.profiles
-        g = chat_group_cfg(self.cfg, chat, resolved=profiles)
-        s = chat_summary_cfg(self.cfg, chat, resolved=profiles)
+        chat, profiles = ev.get("chat") or "", self.profiles
+        names = chat_group_cfg(self.cfg, chat, resolved=profiles).get("names") or []
+        summary_words = chat_summary_cfg(self.cfg, chat, resolved=profiles).get("words", ["总结", "总结一下"])
         on_words, off_words = switch_words(self.cfg)
-        names = g.get("names") or []
-        summary_words = s.get("words", ["总结", "总结一下"])
         heard = ev.get("_heard") or ev.get("_text") or ""  # a voice: "[语音] <what was heard>"
-        return command(ev, heard[len("[语音] "):] if heard.startswith("[语音] ") else None, on_words, off_words,
-                       names, summary_words)
+        return command(ev, heard[len("[语音] "):] if heard.startswith("[语音] ") else None,
+                       on_words, off_words, names, summary_words)
 
     def _summary_targets_content(self, chat, live, ev) -> bool:
-        """True when a group '@bot 总结' clearly refers to a shared link / file / video / 视频号 rather than voice chat."""
-        if not deep_analysis.enabled(self.cfg, chat, resolved=self.profiles, can_send=self.transport.can_send_images):
-            return False
-        qtxt = str((ev.get("quote") or {}).get("text") or "")
-        if any(k in qtxt for k in ("[链接]", "[文件]", "[视频]", "[视频（", "[视频号", "http://", "https://")):
-            return True
-        for item in live:
-            if item is ev:
-                continue
-            if (card_url(item) or item.get("file") or item.get("finder") or item.get("video")
-                    or links.find_urls(item.get("_text") or "")):
-                return True
-        # No un-summarized voices, and a link, file or video arrived right before this message (within 5 min)
         scfg = chat_summary_cfg(self.cfg, chat, resolved=self.profiles)
-        since_sum = self._summary_since(chat, ev["time"], scfg)
-        voices, _ = self.store.voices(chat, since_sum)
-        if voices > 0:
-            return False
-        recent = self.store.history(chat, max(ev["time"] - 300, self.store.history_floor(chat)))
-        live_ids = {x.get("_row_id") for x in live if x.get("_row_id") is not None}
-        for h in reversed(recent):
-            if h.get("id") in live_ids or h.get("role") != "user":
-                continue
-            if h.get("file") or h.get("media") or links.find_urls(h.get("text") or ""):
-                return True
-            break
-        return False
-
-    def _launch_deep_analysis(self, req: deep_analysis.AnalysisRequest, lcfg: dict, *, to=None, tz=None):
-        """Run a queued deep analysis in the background and deliver ONLY the resulting long image."""
-        chat = req.chat
-        if not deep_analysis.try_acquire_chat(chat):
-            log(f"[{chat}] deep_analysis skipped: another job is already active")
-            return
-
-        def worker():
-            since = round(time.time(), 3)
-            deep_analysis.set_live(chat, {
-                "since": since,
-                "at": since,
-                "label": "正在深度分析…",
-                "steps": [{"name": "准备深度分析", "start": since, "state": "run"}],
-            })
-            try:
-                try:
-                    outcome = deep_analysis.run_analysis(req, self.cfg, lcfg, tz=tz, live=True)
-                except deep_analysis.AnalysisError as e:
-                    log(f"[{chat}] deep_analysis error: {e}")
-                    if not self._stopped() and self.store.is_on(chat, self.transport.mode.get(chat)):
-                        self.delivery.deliver(chat, f"深度分析没能完成：{e}", to=to, memorize=False)
-                    return
-                except Exception as e:
-                    log(f"[{chat}] deep_analysis crashed: {type(e).__name__}: {e}")
-                    if not self._stopped() and self.store.is_on(chat, self.transport.mode.get(chat)):
-                        self.delivery.deliver(chat, "深度分析出了点意外，没能生成长图，稍后再试一次。", to=to, memorize=False)
-                    return
-
-                if self._stopped():
-                    log(f"[{chat}] deep_analysis finished while STOP present; not sending")
-                    return
-                if not self.store.is_on(chat, self.transport.mode.get(chat)):
-                    log(f"[{chat}] deep_analysis finished after chat switched off; not sending")
-                    return
-
-                n_pages = len(outcome.images)
-
-                class _ReportImg:
-                    def __init__(self, img, page: int):
-                        self.png = img.png
-                        self.width = img.width
-                        self.height = img.height
-                        self.title = outcome.title
-                        self.svg = ""
-                        self.history_text = (outcome.history_text if page == 1
-                                             else f"[图片] 【深度分析】{outcome.title}（第 {page}/{n_pages} 张）")
-                        self.deep_analysis = True
-                        self.in_set = n_pages > 1
-
-                # Deliver ONLY the image(s) (no extra text message); history_text is recorded in bot.db for follow-ups.
-                pages = [_ReportImg(img, n) for n, img in enumerate(outcome.images, start=1)]
-                sent_n = self.delivery.deliver_images(chat, pages, to=to, progress=outcome.progress)
-                if sent_n == 0 and not self._stopped() and self.store.is_on(chat, self.transport.mode.get(chat)):
-                    self.delivery.deliver(chat, "深度分析长图生成好了，但微信发送图片失败，请稍后重试。", to=to, memorize=False)
-            finally:
-                deep_analysis.set_live(chat, None)
-                deep_analysis.release_chat(chat)
-
-        threading.Thread(target=worker, name=f"deep-analysis-{chat}", daemon=True).start()
+        return deep_analysis.summary_targets_content(
+            self.cfg, chat, live, ev, resolved=self.profiles, can_send=self.transport.can_send_images,
+            store=self.store, summary_since=self._summary_since(chat, ev["time"], scfg),
+        )
 
     def _command(self, chat, live, fresh):
         """开启 / 关闭: a whole text message in a 1:1 chat, "@<me> 开启" in a group, or the same said in a voice
         ("小助手 开启"; while off, heard only with [stt] offline — see spot_offline). Persistent (survives a
         restart); the confirmation is a fixed text, not the LLM. Returns True when the batch's last
         command was handled."""
-        cmd = None
         g = chat_group_cfg(self.cfg, chat, resolved=self.profiles)
         names = g.get("names") or []
-        for ev in live:
-            kind = self._parse_command(ev)
-            if kind:
-                cmd = (kind, ev)
+        cmd = next(((k, ev) for ev in reversed(live) if (k := self._parse_command(ev))), None)
         if not cmd:
             return False
         kind, ev = cmd

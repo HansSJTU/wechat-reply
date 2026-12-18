@@ -4,16 +4,20 @@
                   [chat_profiles.<chat>.plugins.<id>]; what the panel shows of it (descriptor)
   Pusher          says things unprompted: the scheduler polls it (`check`) or drafts its reminders; a chat
                   needs 主动消息 on for it
-  ToolProvider    gives the reply model tools while a chat has it on (the maps, the skills)
+  ToolProvider    simple reply-model tools for a chat (`tools(cfg, chat, resolved=)`); transparently adapted
+                  into a ReplyFeature when registered
+  ReplyFeature    participates in a reply turn (`prepare_turn(ctx: TurnContext) -> TurnContribution`), owning
+                  its tools, instructions, background context, and post-LLM `finish(outcome, declined)` hook
 
 A feature registers each slice it has under one id (the weather: attachable and pusher; 高德地图: attachable,
 with the maps' tools and its Configurable in core/schema.py). This module defines the slices and their
 registries and imports no feature: wxbot/app/bootstrap.py loads them. Who reads a slice reads only that one: the
-scheduler the pushers, the reply the tool providers, the panel's 插件 page the attachables.
+scheduler the pushers, the reply the reply features / tool providers, the panel's 插件 page the attachables.
 """
 import copy
 from collections.abc import Callable
-from typing import Protocol
+from dataclasses import dataclass, field
+from typing import Any, Protocol
 
 from ..core import schema
 from ..core.config import _merge, chat_profile
@@ -95,10 +99,129 @@ class ToolProvider(Protocol):
     def tools(self, cfg, chat: str, resolved=None) -> tuple[list, dict, str]: ...
 
 
+@dataclass
+class TurnContext:
+    """Per-turn context passed to reply features when preparing tools, prompts and post-LLM hooks."""
+    cfg: dict
+    lcfg: dict
+    chat: str
+    profiles: dict[str, dict]
+    history: list[dict]
+    live_batch: list[dict] = field(default_factory=list)
+    is_group: bool = False
+    addressed: bool = True
+    unprompted: bool = False
+    now: float = 0.0
+    tz: Any = None
+    dry_run: bool = False
+    store: Any = None
+    can_send_images: bool = False
+    can_send_stickers: bool = False
+    media_downloader: Callable[[str, dict], Any] | None = None
+    delivery_hooks: dict[str, Any] = field(default_factory=dict)
+    reply_to: str | None = None
+
+
+@dataclass
+class TurnOutcome:
+    """Reply payload produced by the LLM and refined by each contribution's `finish(outcome, declined)`."""
+    text: str = ""
+    images: list[Any] = field(default_factory=list)
+    stickers: list[Any] = field(default_factory=list)
+    after_send: list[Callable[[], Any]] = field(default_factory=list)
+
+
+@dataclass
+class TurnContribution:
+    """One feature's contribution to a reply turn."""
+    specs: list[dict] = field(default_factory=list)
+    handlers: dict[str, Callable] = field(default_factory=dict)
+    guide: str = ""
+    context: str = ""
+    shown_in_steps: bool = True
+    tool_rounds: int = 0
+    allow_silent_marker: bool = False
+    finish: Callable[[TurnOutcome, bool], None] | None = None
+
+
+class ReplyFeature(Protocol):
+    """A feature participating in a reply turn via `prepare_turn(ctx) -> TurnContribution`."""
+    id: str
+
+    def prepare_turn(self, ctx: TurnContext) -> TurnContribution: ...
+
+
+class _ToolProviderAdapter:
+    """Transparent adapter exposing a `ToolProvider` through the `ReplyFeature` turn protocol."""
+
+    def __init__(self, provider: ToolProvider):
+        self.provider = provider
+        self.id = provider.id
+
+    def prepare_turn(self, ctx: TurnContext) -> TurnContribution:
+        specs, handlers, guide = self.provider.tools(ctx.cfg, ctx.chat, resolved=ctx.profiles)
+        return TurnContribution(
+            specs=list(specs),
+            handlers=dict(handlers),
+            guide=guide,
+            shown_in_steps=True,
+            tool_rounds=self.provider.tool_rounds if specs else 0,
+        )
+
+
+def _adapt_tool_provider(tp: ToolProvider) -> ReplyFeature:
+    return tp if hasattr(tp, "prepare_turn") else _ToolProviderAdapter(tp)
+
+
+def assemble_turn(
+    contributions: list[TurnContribution],
+    *,
+    base_guide: str | None = None,
+    wrap_handlers: Callable[[dict], dict] | None = None,
+) -> TurnContribution:
+    """Merge per-feature contributions into one combined TurnContribution for the reply model call."""
+    guides = [base_guide] if base_guide else []
+    contexts: list[str] = []
+    specs: list[dict] = []
+    handlers: dict[str, Callable] = {}
+    tool_rounds = 0
+    allow_silent = False
+    for c in contributions:
+        if c.guide:
+            guides.append(c.guide)
+        if c.context:
+            contexts.append(c.context)
+        if c.specs:
+            specs.extend(c.specs)
+        if c.handlers:
+            handlers.update(wrap_handlers(c.handlers) if (wrap_handlers and c.shown_in_steps) else c.handlers)
+        if c.tool_rounds:
+            tool_rounds = max(tool_rounds, c.tool_rounds)
+        if c.allow_silent_marker:
+            allow_silent = True
+    return TurnContribution(
+        specs=specs,
+        handlers=handlers,
+        guide="\n\n".join(guides),
+        context="\n\n".join(contexts),
+        tool_rounds=tool_rounds,
+        allow_silent_marker=allow_silent,
+    )
+
+
+def finish_turn(contributions: list[TurnContribution], outcome: TurnOutcome, declined: bool) -> TurnOutcome:
+    """Run each contribution's `finish(outcome, declined)` hook in order and return `outcome`."""
+    for c in contributions:
+        if c.finish is not None:
+            c.finish(outcome, declined)
+    return outcome
+
+
 _ATTACHABLE: dict[str, ChatAttachable] = {}
 _MORE_ATTACHABLE: list[Callable[[], dict[str, ChatAttachable]]] = []  # sets that change (the skills in data/skills)
 _PUSHERS: dict[str, Pusher] = {}
 _TOOLS: dict[str, ToolProvider] = {}
+_REPLY_FEATURES: dict[str, ReplyFeature] = {}
 
 
 def register_attachable(a: ChatAttachable) -> ChatAttachable:
@@ -119,7 +242,13 @@ def register_pusher(p: Pusher) -> Pusher:
 
 def register_tools(t: ToolProvider) -> ToolProvider:
     _TOOLS[t.id] = t
+    _REPLY_FEATURES[t.id] = _adapt_tool_provider(t)
     return t
+
+
+def register_reply_feature(f: ReplyFeature) -> ReplyFeature:
+    _REPLY_FEATURES[f.id] = f
+    return f
 
 
 def attachables() -> dict[str, ChatAttachable]:
@@ -148,6 +277,36 @@ def is_pusher(pid: str) -> bool:
 
 def tool_providers() -> list[ToolProvider]:
     return list(_TOOLS.values())
+
+
+def reply_features() -> list[ReplyFeature]:
+    """Registered reply features in registration order, including ToolProviders adapted transparently."""
+    out: list[ReplyFeature] = []
+    seen: set[str] = set()
+    for fid, feat in _REPLY_FEATURES.items():
+        if isinstance(feat, _ToolProviderAdapter):
+            if fid not in _TOOLS:
+                continue
+            out.append(_adapt_tool_provider(_TOOLS[fid]))
+        else:
+            out.append(feat)
+        seen.add(fid)
+    for pid, tp in _TOOLS.items():
+        if pid not in seen:
+            out.append(_adapt_tool_provider(tp))
+    return out
+
+
+def reply_feature(fid: str) -> ReplyFeature | None:
+    """Look up one registered reply feature (or adapted ToolProvider) by id."""
+    feat = _REPLY_FEATURES.get(fid)
+    if isinstance(feat, _ToolProviderAdapter):
+        tp = _TOOLS.get(fid)
+        return None if tp is None else _adapt_tool_provider(tp)
+    if feat is not None:
+        return feat
+    tp = _TOOLS.get(fid)
+    return None if tp is None else _adapt_tool_provider(tp)
 
 
 def check_slices() -> None:
