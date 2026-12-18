@@ -1512,6 +1512,146 @@ for (const f of process.argv.slice(1)) vm.runInContext(fs.readFileSync(f, "utf8"
             found = memory_api.search_chat_memory(chat, query="医院", cfg=cfg)
             self.assertEqual(found["messages"][0]["time_local"], host_fmt)
 
+    def test_chat_cards_escape_untrusted_html_and_block_javascript_urls(self):
+        script = r"""
+const P = '<img src=x onerror=alert(1)><script>bad()</script>" onload="alert(1)" \'&';
+const now = 1766000000;
+const c = {
+  chat: "g1@chatroom",
+  name: P,
+  bot_name: P,
+  is_group: true,
+  on: true,
+  group_auto: true,
+  threshold: 0.75,
+  voice_threshold: 0.94,
+  fact_thresholds: {},
+  periods: [{ from: now - 3600, to: null, on: true }],
+  items: [
+    {
+      kind: "switch", time: now - 100, on: true, by: P,
+    },
+    {
+      kind: "msg", time: now - 90, type: "text", sender: P, text: P + " https://example.com/?a=1",
+      quote: { sender: P, text: P },
+      briefs: [P],
+      progress: {
+        state: "failed", note: P,
+        steps: [{ name: P, tag: P, kind: P, note: P, state: "bad", start: 0, end: 1.2 }],
+      },
+      decision: {
+        reply: true, to: P, kind: P, rule: P, reason: P, skipped: P,
+        facts: {}, conf: {}, need: [], n: 2,
+      },
+    },
+    {
+      kind: "msg", time: now - 85, type: "text", sender: P, text: "scored decision",
+      decision: {
+        reply: true, to: P, kind: P, rule: P, reason: P, skipped: "",
+        facts: { needs_response: 0.9 }, conf: { to: 0.9, kind: 0.9 },
+        need: ["needs_response"], p: 0.9, th: 0.75, n: 1,
+      },
+    },
+    {
+      kind: "msg", time: now - 82, type: "text", sender: P, text: "failed judge",
+      decision: { error: P, n: 2 },
+    },
+    {
+      kind: "msg", time: now - 80, type: "app", sender: P,
+      link: { url: "https://example.com/p?x=1", title: P, description: P, source: P },
+    },
+    {
+      kind: "msg", time: now - 75, type: "app", sender: P,
+      link: { url: "javascript:alert(1)", title: "点我 " + P, description: P, source: P },
+    },
+    {
+      kind: "msg", time: now - 74, type: "app", sender: P, video: "v.mp4",
+      link: { url: "JaVaScRiPt:alert(2)", title: "视频链接 " + P, description: P, source: P },
+    },
+    {
+      kind: "msg", time: now - 73, type: "app", sender: P,
+      link: { url: "data:text/html,<script>alert(3)</script>", title: "数据链接 " + P, source: P },
+    },
+    {
+      kind: "msg", time: now - 70, type: "app", sender: P,
+      red_packet: { wishing: P, state: "failed", why: P },
+    },
+    {
+      kind: "msg", time: now - 60, type: "voice", sender: P, key: "v.wav", seconds: P,
+      mandarin: P, stt_error: P,
+      candidates: { [P]: P },
+      stt_meta: { summary: P, title: P, scores: [{ label: P, value: 0.8 }] },
+    },
+    {
+      kind: "msg", time: now - 50, type: "app", sender: P,
+      finder: { author: P, desc: P, duration: 15 },
+    },
+    {
+      kind: "msg", time: now - 40, type: "image", bot: true, image: "r.png",
+      deep_analysis: true, report_title: P, text: P,
+    },
+    {
+      kind: "msg", time: now - 30, type: "emoji", sender: P, emoji_img: "e.gif", emoji_desc: P,
+    },
+    {
+      kind: "msg", time: now - 20, type: "text", bot: true, pending: true, pending_kind: "deep_analysis", text: P,
+    },
+  ],
+};
+
+state.sel = c.chat;
+cv.data = c;
+cv.search = { chat: c.chat, open: true, raw: "alert", terms: ["alert"], hits: [], idx: -1, curKey: "", listOpen: true, loading: false };
+recomputeChatSearch(c, "input");
+
+const chunks = [
+  chatStatusHtml(c),
+  chatSearchHtml(),
+  chatSearchPopHtml(cv.search),
+  ...c.items.map((it, idx) => it.kind === "switch"
+    ? `<div class="sw">${esc(switchText(it))}</div>`
+    : msgHtml(it, c, idx > 0 ? c.items[idx - 1] : null, { terms: ["alert"], itemIdx: idx })),
+  ivThumbHtml({ who: P, time: now, src: '/media/r.png" onload="alert(1)' }, 0, true, 0),
+];
+const html = chunks.join("\n");
+
+must(html.includes("&lt;img src=x onerror="), "payload should be present in escaped form");
+must(html.includes("&quot; onload=&quot;"), "attribute quotes should be entity-escaped");
+must(html.includes('href="https://example.com/p?x=1"'), "valid https linkCard should stay clickable");
+must(!html.includes("<img src=x"), "raw injected <img> tag leaked into HTML");
+must(!html.includes("<script>"), "raw injected <script> tag leaked into HTML");
+
+const tagRe = /<([a-zA-Z][a-zA-Z0-9-]*)(\s[^>]*)?\/?>/g;
+const attrRe = /\s*([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/gy;
+let tm, tagCount = 0;
+while ((tm = tagRe.exec(html)) !== null) {
+  tagCount++;
+  const tagName = tm[1].toLowerCase();
+  const rawAttrs = (tm[2] || "").replace(/\/\s*$/, "").trim();
+  must(!["script", "iframe", "object", "embed"].includes(tagName), "forbidden tag injected: <" + tagName + ">");
+  attrRe.lastIndex = 0;
+  while (attrRe.lastIndex < rawAttrs.length) {
+    const start = attrRe.lastIndex;
+    const am = attrRe.exec(rawAttrs);
+    must(am && attrRe.lastIndex > start, "malformed attribute syntax in <" + tagName + ">: " + rawAttrs.slice(start));
+    const name = am[1].toLowerCase();
+    const val = am[2] ?? am[3] ?? am[4] ?? "";
+    must(name !== "onload", "injected onload attribute on <" + tagName + ">: " + tm[0]);
+    if (name === "onerror") {
+      must(val === "this.classList.add('broken')", "unexpected onerror handler on <" + tagName + ">: " + val);
+    }
+    if (name === "href") {
+      must(!/^\s*(?:javascript|data|vbscript):/i.test(val), "unsafe href scheme on <" + tagName + ">: " + val);
+    }
+    if (tagName === "img" && name === "src") {
+      must(val !== "x", "injected <img src=x> tag leaked");
+    }
+  }
+}
+must(tagCount > 50, "expected rendered HTML tags to be inspected, saw " + tagCount);
+"""
+        run_ui_js(self, script)
+
 
 class SettingsWhenTest(unittest.TestCase):
     def test_rows_show_only_in_the_modes_that_use_them(self):
