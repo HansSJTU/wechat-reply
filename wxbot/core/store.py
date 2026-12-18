@@ -228,15 +228,148 @@ def _history_row(r) -> dict | None:
     return row
 
 
+_CREATE_TABLE_RE = re.compile(r"create\s+(?:virtual\s+)?table\b", re.I)
+
+
+def _strip_sql_comments(sql: str) -> str:
+    s = sql.lstrip()
+    while s.startswith(("--", "/*")):
+        if s.startswith("--"):
+            s = s.partition("\n")[2]
+        else:
+            _, sep, rest = s[2:].partition("*/")
+            s = rest if sep else ""
+        s = s.lstrip()
+    return s
+
+
+def _split_sql(sql: str) -> list[str]:
+    """Split a DDL script into single statements so it can run inside BEGIN IMMEDIATE
+    (unlike Connection.executescript, which implicitly commits any open transaction)."""
+    stmts: list[str] = []
+    buf = ""
+    for chunk in sql.split(";"):
+        if not buf and not chunk.strip():
+            continue
+        buf = f"{buf}{chunk};"
+        if sqlite3.complete_statement(buf):
+            if _strip_sql_comments(buf).strip("; \t\r\n"):
+                stmts.append(buf)
+            buf = ""
+    if _strip_sql_comments(buf).strip("; \t\r\n"):
+        stmts.append(buf)
+    return stmts
+
+
+def _migrate_v1(db: sqlite3.Connection) -> None:
+    """Baseline v1 anchor for pre-versioning (user_version == 0) databases.
+
+    To evolve the schema later, update `SCHEMA` to the latest layout and append
+    `_migrate_vN(db)` to `MIGRATIONS`. Migrations run inside a `BEGIN IMMEDIATE`
+    transaction; use `db.execute(...)` only (never `db.executescript(...)`).
+    """
+
+
+MIGRATIONS = (_migrate_v1,)
+SCHEMA_VERSION = len(MIGRATIONS)
+
+
+class _LockedConnection(sqlite3.Connection):
+    """Connection whose close() serializes with Store.lock so a background thread executing a
+    query cannot race close() and segfault CPython's _sqlite3 extension."""
+
+    _store_lock = None
+
+    def close(self) -> None:
+        lock = self._store_lock
+        if lock is None:
+            super().close()
+            return
+        with lock:
+            super().close()
+
+
 class Store:
     def __init__(self, path):
         if path != ":memory:":  # a fresh checkout has no data/ yet
             os.makedirs(os.path.dirname(os.path.abspath(path)), mode=0o700, exist_ok=True)
-        self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None, timeout=10.0)
-        self.db.execute("pragma journal_mode=wal")
-        self.db.execute("pragma busy_timeout=5000")
-        self.db.executescript(SCHEMA)
         self.lock = threading.RLock()
+        self.db = sqlite3.connect(
+            path, check_same_thread=False, isolation_level=None, timeout=10.0, factory=_LockedConnection
+        )
+        self.db._store_lock = self.lock
+        try:
+            self.db.execute("pragma busy_timeout=5000")
+            self._check_version(self._user_version(), len(MIGRATIONS))
+            self._enable_wal()
+            self._apply_migrations()
+        except BaseException:
+            self.db.close()
+            raise
+
+    def _enable_wal(self) -> None:
+        # Switching a fresh DB from rollback journal to WAL upgrades SHARED -> EXCLUSIVE, which can
+        # return SQLITE_BUSY immediately (bypassing busy_timeout) if two processes open at once.
+        for attempt in range(8):
+            try:
+                self.db.execute("pragma journal_mode=wal")
+                return
+            except sqlite3.OperationalError as e:
+                if "locked" not in str(e).lower() or attempt == 7:
+                    raise
+                time.sleep(0.02 * (attempt + 1))
+
+    def _user_version(self) -> int:
+        return int(self.db.execute("pragma user_version").fetchone()[0])
+
+    def _has_table(self, name: str) -> bool:
+        return self.db.execute(
+            "select 1 from sqlite_master where type = 'table' and name = ?", (name,)
+        ).fetchone() is not None
+
+    @staticmethod
+    def _check_version(ver: int, target: int) -> None:
+        if ver > target:
+            raise RuntimeError(
+                f"Database schema version {ver} is newer than supported version {target}; "
+                "upgrade wxbot before opening this database."
+            )
+        if ver < 0:
+            raise RuntimeError(f"Invalid database schema version {ver} (expected 0..{target}).")
+
+    def _apply_migrations(self, migrations=None, schema: str | None = None) -> None:
+        """Bring the database up to `len(migrations)` via PRAGMA user_version (multi-process safe)."""
+        steps = MIGRATIONS if migrations is None else tuple(migrations)
+        ddl = SCHEMA if schema is None else schema
+        target = len(steps)
+        with self.lock:
+            ver = self._user_version()
+            self._check_version(ver, target)
+            if ver == target:
+                return
+            with self.transaction():
+                # Re-read under BEGIN IMMEDIATE in case another process already upgraded the DB.
+                ver = self._user_version()
+                self._check_version(ver, target)
+                if ver == target:
+                    return
+                stmts = _split_sql(ddl)
+                if ver == 0 and not self._has_table("messages"):
+                    # Path 1: fresh empty database -> build latest schema directly.
+                    for stmt in stmts:
+                        self.db.execute(stmt)
+                    self.db.execute(f"pragma user_version = {target}")
+                    return
+                # Path 2: existing database -> ensure new tables exist, run pending migrations, then indexes.
+                tables = [s for s in stmts if _CREATE_TABLE_RE.match(_strip_sql_comments(s))]
+                others = [s for s in stmts if not _CREATE_TABLE_RE.match(_strip_sql_comments(s))]
+                for stmt in tables:
+                    self.db.execute(stmt)
+                for step, fn in enumerate(steps[ver:], start=ver + 1):
+                    fn(self.db)
+                    self.db.execute(f"pragma user_version = {step}")
+                for stmt in others:
+                    self.db.execute(stmt)
 
     REMINDER_COLS = ("id, chat, kind, title, target_who, trigger_at, calendar_type, repeat_rule, pre_check, "
                      "allow_quiet_hours, status, source_msg_id, context_note, created_at, updated_at, "
