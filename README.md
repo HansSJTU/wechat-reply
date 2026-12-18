@@ -137,7 +137,7 @@ curl -fsSL https://raw.githubusercontent.com/HansSJTU/wechat-reply/main/install.
 ```bash
 brew install uv ffmpeg node yt-dlp
 git clone https://github.com/HansSJTU/wechat-reply.git && cd wechat-reply
-npm install -g @agent-wechat/cli@4.9.0
+npm install -g @agent-wechat/cli@4.11.0
 scripts/install.sh wx             # agent-wechat 守护进程（127.0.0.1:6174），开机自启
 mkdir -p -m 700 secrets && cp examples/keys.toml secrets/keys.toml && chmod 600 secrets/keys.toml
 cp examples/config.local.toml config.local.toml
