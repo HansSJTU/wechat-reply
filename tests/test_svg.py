@@ -29,11 +29,11 @@ from wxbot.transport.local.transport import LocalTransport
 
 CHAT = "wxid_designer"
 OTHER = "wxid_plain"
-SHOULDER_SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="720" height="425" viewBox="0 0 720 425">
+FRAME_SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="720" height="425" viewBox="0 0 720 425">
   <rect width="720" height="425" fill="#faf8f3"/>
   <g font-family="sans-serif" fill="#25343c" text-anchor="middle">
-    <text x="360" y="32" font-size="22">女士输液长袖上衣 · 双肩开口结构草图</text>
-    <text x="205" y="70" font-size="16">正面｜双肩闭合</text>
+    <text x="360" y="32" font-size="22">自行车车架 · 双横梁改装结构草图</text>
+    <text x="205" y="70" font-size="16">侧面｜双横梁</text>
   </g>
   <path id="p1" d="M174 103 Q205 133 236 103 L286 122 L280 347 L130 347 Z" fill="#dbe4e8" stroke="#25343c"/>
   <use href="#p1" x="260"/>
@@ -42,11 +42,11 @@ SHOULDER_SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="720" height="42
 
 class TestSvgMedia(unittest.TestCase):
     def test_render_svg_2x_retina_and_title(self):
-        r = svg_media.render_svg(SHOULDER_SVG)
+        r = svg_media.render_svg(FRAME_SVG)
         self.assertTrue(r.png.startswith(PNG_MAGIC))
         self.assertEqual((r.width, r.height), (1440, 850))
-        self.assertEqual(r.title, "女士输液长袖上衣 · 双肩开口结构草图")
-        r_custom = svg_media.render_svg(SHOULDER_SVG, title="自定义草图", scale=1.0)
+        self.assertEqual(r.title, "自行车车架 · 双横梁改装结构草图")
+        r_custom = svg_media.render_svg(FRAME_SVG, title="自定义草图", scale=1.0)
         self.assertEqual((r_custom.width, r_custom.height, r_custom.title), (720, 425, "自定义草图"))
 
     def test_normalize_repairs_common_llm_quirks_and_clamps_size(self):
@@ -97,7 +97,7 @@ class TestSvgMedia(unittest.TestCase):
         self.assertNotIn("<svg", rem_trunc.lower())
 
     def test_links_find_urls_ignores_svg_xml_namespaces(self):
-        msg = f'草图如下 {SHOULDER_SVG} 参考 https://example.com/spec'
+        msg = f'草图如下 {FRAME_SVG} 参考 https://example.com/spec'
         self.assertEqual(links.find_urls(msg), ["https://example.com/spec"])
 
     def test_prompts_finish_preserves_emoji_inside_svg_while_converting_prose(self):
@@ -118,21 +118,21 @@ class TestSvgMedia(unittest.TestCase):
         # ...and gets the usual cleanup, plugin or not
         self.assertEqual(prompts.finish({}, "用 <svg> 标签，**重点**😂"), "用 <svg> 标签，重点[破涕为笑]")
         # a mention in front of a real drawing
-        rem, found = svg_media.extract_svgs(f"用 <svg> 标签画：\n{SHOULDER_SVG}\n就这样")
-        self.assertEqual((rem, found), ("用 <svg> 标签画：\n\n就这样", [SHOULDER_SVG]))
+        rem, found = svg_media.extract_svgs(f"用 <svg> 标签画：\n{FRAME_SVG}\n就这样")
+        self.assertEqual((rem, found), ("用 <svg> 标签画：\n\n就这样", [FRAME_SVG]))
         # a self-closing <svg/> inside a drawing
         inner = "<svg width='9' height='9'><svg/><rect width='9' height='9'/></svg>"
         self.assertEqual(svg_media.extract_svgs(inner + "\n后文"), ("后文", [inner]))
 
     def test_closing_fence_before_a_drawing_is_not_an_opening_one(self):
         code = "```python\nprint(1)\n```"
-        rem, found = svg_media.extract_svgs(f"{code}\n{SHOULDER_SVG}\n后面的重要说明")
-        self.assertEqual((rem, found), (f"{code}\n\n后面的重要说明", [SHOULDER_SVG]))
-        rem, found = svg_media.extract_svgs(f"{code}\n\n```svg\n{SHOULDER_SVG}\n```\n后文")
-        self.assertEqual((rem, found), (f"{code}\n\n后文", [SHOULDER_SVG]))
+        rem, found = svg_media.extract_svgs(f"{code}\n{FRAME_SVG}\n后面的重要说明")
+        self.assertEqual((rem, found), (f"{code}\n\n后面的重要说明", [FRAME_SVG]))
+        rem, found = svg_media.extract_svgs(f"{code}\n\n```svg\n{FRAME_SVG}\n```\n后文")
+        self.assertEqual((rem, found), (f"{code}\n\n后文", [FRAME_SVG]))
 
     def test_text_around_a_drawing_keeps_its_line_breaks(self):
-        for drawing in (SHOULDER_SVG, f"```svg\n{SHOULDER_SVG}\n```"):
+        for drawing in (FRAME_SVG, f"```svg\n{FRAME_SVG}\n```"):
             raw = f"第一段说明。\n\n{drawing}\n\n第二段说明。"
             self.assertEqual(prompts.finish({}, raw), raw)
             text, images = svg.finish_reply(prompts.finish({}, raw), [])
@@ -154,7 +154,7 @@ class TestSvgMedia(unittest.TestCase):
         self.assertEqual(svg.finish_reply(own, [])[0], own)
         history = [{"role": "assistant", "text": "[图片] 旧草图", "image_path": "/x.png"},
                    {"role": "user", "text": "[图片] 我拍的", "image_path": "/y.jpg"}]
-        planned = [svg_media.render_svg(SHOULDER_SVG, title="新草图")]
+        planned = [svg_media.render_svg(FRAME_SVG, title="新草图")]
         text, _ = svg.finish_reply("[图片] 旧草图\n[图片] 新草图\n[图片]\n[图片] 我拍的\n改好了", planned, history=history)
         self.assertEqual(text, "[图片] 我拍的\n改好了")
 
@@ -170,7 +170,7 @@ class TestSvgMedia(unittest.TestCase):
         td, _ = temp_store(self)
         photo = os.path.join(td, "a.png")
         with open(photo, "wb") as f:
-            f.write(svg_media.render_svg(SHOULDER_SVG).png)
+            f.write(svg_media.render_svg(FRAME_SVG).png)
         hist = [{"role": "user", "text": "[图片]", "image_path": photo}] + [
             {"role": "assistant", "text": f"[图片] 草图{i}", "image_path": photo} for i in range(3)]
         inp = prompts.build_input(hist, 3)
@@ -206,7 +206,7 @@ class TestSvgPipeline(unittest.TestCase):
         tr = fake_transport(**tr_args)
         return Pipeline(cfg, st, tr, profiles=profiles), texts, imgs
 
-    def _ev(self, chat, text="画张双肩开口结构图", lid=1):
+    def _ev(self, chat, text="画张双横梁结构图", lid=1):
         return {"chat": chat, "time": time.time(), "type": "text", "text": text, "local_id": lid,
                 "is_group": False, "sender": chat, "sender_name": "甲", "reply": "always", "is_self": False}
 
@@ -219,17 +219,17 @@ class TestSvgPipeline(unittest.TestCase):
             chat_id = OTHER if any("普通会话" in h["text"] for h in hist) else CHAT
             seen_tools[chat_id] = [t["name"] for t in kw.get("tools") or ()]
             if chat_id == OTHER:
-                return f"未开插件原样返回 {SHOULDER_SVG}"
+                return f"未开插件原样返回 {FRAME_SVG}"
             handler = kw["tool_handlers"]["send_svg"]
             # 1st attempt: invalid XML -> returns structured error instead of raising
             bad = handler(svg="<svg><g></svg>", title="坏图")
             self.assertFalse(bad["ok"])
             self.assertIn("语法错误", bad["error"])
             # 2nd attempt: valid SVG -> queued; model also accidentally pastes <svg> in text (must be stripped!)
-            ok = handler(svg=SHOULDER_SVG, title="双肩开口草图")
+            ok = handler(svg=FRAME_SVG, title="双横梁草图")
             self.assertTrue(ok["ok"])
             self.assertEqual((ok["width"], ok["height"]), (1440, 850))
-            return f"橙色虚线是双肩开口。\n\n```svg\n{SHOULDER_SVG}\n```"
+            return f"橙色虚线是双横梁。\n\n```svg\n{FRAME_SVG}\n```"
 
         with patch("wxbot.app.pipeline.prompts.reply", side_effect=fake_reply), \
              patch("wxbot.media.svg.DATA", td):
@@ -242,7 +242,7 @@ class TestSvgPipeline(unittest.TestCase):
         self.assertNotIn("send_svg", seen_tools[OTHER])
         # Enabled chat: text has ZERO <svg> code, and 1 deduplicated PNG image was sent
         chat_texts = [t for c, t in texts if c == CHAT]
-        self.assertEqual(chat_texts, ["橙色虚线是双肩开口。"])
+        self.assertEqual(chat_texts, ["橙色虚线是双横梁。"])
         self.assertEqual(len(imgs), 1)
         self.assertEqual(imgs[0][0], CHAT)
         self.assertTrue(imgs[0][1].startswith(PNG_MAGIC))
@@ -251,11 +251,11 @@ class TestSvgPipeline(unittest.TestCase):
         hist = st.history(CHAT, 0)
         img_rows = [h for h in hist if h["role"] == "assistant" and h.get("image_path")]
         self.assertEqual(len(img_rows), 1)
-        self.assertEqual(img_rows[0]["text"], "[图片] 双肩开口草图")
+        self.assertEqual(img_rows[0]["text"], "[图片] 双横梁草图")
         self.assertIn("<svg", img_rows[0]["svg"])
         # Next turn gets recent SVG in background context for iterative edits
         _, _, _, ctx, _ = svg.build_tools(pipe.cfg, CHAT, resolved=pipe.profiles, history=hist)
-        self.assertIn("双肩开口草图", ctx)
+        self.assertIn("双横梁草图", ctx)
         # Disabled chat: no image sent, text untouched
         other_texts = [t for c, t in texts if c == OTHER]
         self.assertEqual(len(other_texts), 1)
@@ -267,19 +267,19 @@ class TestSvgPipeline(unittest.TestCase):
 
         # Case 1: model forgot to call send_svg and dumped prose + raw <svg>
         with patch("wxbot.app.pipeline.prompts.reply",
-                   return_value=f"双肩拉链从领边到袖山。\n\n{SHOULDER_SVG}"), \
+                   return_value=f"双横梁从车头到座管。\n\n{FRAME_SVG}"), \
              patch("wxbot.media.svg.DATA", td):
             pipe._ingest(CHAT, e1 := self._ev(CHAT, lid=10))
             pipe._respond(CHAT, [e1])
 
-        self.assertEqual(texts, [(CHAT, "双肩拉链从领边到袖山。")])
+        self.assertEqual(texts, [(CHAT, "双横梁从车头到座管。")])
         self.assertNotIn("<svg", texts[0][1].lower())
         self.assertEqual(len(imgs), 1)
 
         # Case 2: model outputs ONLY <svg>...</svg> (no accompanying prose) -> sends image only, no empty text
         texts.clear()
         imgs.clear()
-        with patch("wxbot.app.pipeline.prompts.reply", return_value=SHOULDER_SVG), \
+        with patch("wxbot.app.pipeline.prompts.reply", return_value=FRAME_SVG), \
              patch("wxbot.media.svg.DATA", td):
             pipe._ingest(CHAT, e2 := self._ev(CHAT, lid=11))
             pipe._respond(CHAT, [e2])
@@ -299,7 +299,7 @@ class TestSvgPipeline(unittest.TestCase):
             return {"client_msg_id": "i1", "new_msg_id": "s1", "detail": "ok"}
 
         pipe, texts, _ = self._make_pipeline(td, st, {CHAT: {"plugins": {"svg": True}}}, send_image=_send_img)
-        with patch("wxbot.app.pipeline.prompts.reply", return_value=SHOULDER_SVG), \
+        with patch("wxbot.app.pipeline.prompts.reply", return_value=FRAME_SVG), \
              patch("wxbot.app.pipeline.notice"), \
              patch("wxbot.media.svg.DATA", td):
             pipe._ingest(CHAT, e1 := self._ev(CHAT, lid=20))
@@ -323,7 +323,7 @@ class TestSvgPipeline(unittest.TestCase):
             return {"client_msg_id": f"i{len(sent)}", "new_msg_id": len(sent), "detail": "ok"}
 
         pipe, texts, _ = self._make_pipeline(td, st, {CHAT: {"plugins": {"svg": True}}}, send_image=_send_img)
-        with patch("wxbot.app.pipeline.prompts.reply", return_value=f"画好了。\n\n{SHOULDER_SVG}"), \
+        with patch("wxbot.app.pipeline.prompts.reply", return_value=f"画好了。\n\n{FRAME_SVG}"), \
              patch("wxbot.app.pipeline.notice"), patch("wxbot.media.svg.DATA", td):
             pipe._ingest(CHAT, e1 := self._ev(CHAT, lid=30))
             pipe._respond(CHAT, [e1])
@@ -340,7 +340,7 @@ class TestSvgPipeline(unittest.TestCase):
         pipe, _, imgs = self._make_pipeline(
             td, st, {CHAT: {"plugins": {"svg": True}}},
             send_text=lambda to, text: {"client_msg_id": "t", "detail": "queued", "uncertain": True})
-        with patch("wxbot.app.pipeline.prompts.reply", return_value=f"画好了。\n\n{SHOULDER_SVG}"), \
+        with patch("wxbot.app.pipeline.prompts.reply", return_value=f"画好了。\n\n{FRAME_SVG}"), \
              patch("wxbot.media.svg.DATA", td):
             pipe._ingest(CHAT, e1 := self._ev(CHAT, lid=31))
             pipe._respond(CHAT, [e1])
@@ -352,7 +352,7 @@ class TestSvgPipeline(unittest.TestCase):
             pipe, texts, imgs = self._make_pipeline(td, st, {CHAT: {"plugins": {"svg": True}}})
 
             def fake_reply(lcfg, hist, **kw):
-                self.assertTrue(kw["tool_handlers"]["send_svg"](svg=SHOULDER_SVG, title="草图")["ok"])
+                self.assertTrue(kw["tool_handlers"]["send_svg"](svg=FRAME_SVG, title="草图")["ok"])
                 self.assertEqual(kw["silent"], prompts.SILENT)
                 return answer
 
@@ -472,9 +472,9 @@ must(!amapPage.includes("两个地图都加了"), "enabling SVG 画图 does not 
                 f.write(json.dumps({"chat": CHAT, "chat_name": "设计群", "is_group": True, "is_self": False,
                                     "time": 100.0, "type": "text", "text": "画张图", "sender": "u1",
                                     "sender_name": "甲", "local_id": 1, "reply": "mention"}) + "\n")
-            rendered = svg_media.render_svg(SHOULDER_SVG)
+            rendered = svg_media.render_svg(FRAME_SVG)
             png_path = svg_media.save_svg_png(rendered.png)
-            st.add(CHAT, "assistant", "[图片] 双肩开口草图", png_path, at=102.0, type="image", client_msg_id="img1")
+            st.add(CHAT, "assistant", "[图片] 双横梁草图", png_path, at=102.0, type="image", client_msg_id="img1")
             with patch.object(chat_view, "load_config", lambda: {"reply": {}, "group": {}}):
                 view = chat_view.chat(CHAT)
 

@@ -155,7 +155,7 @@ def build_tools(
                 },
                 "title": {
                     "type": "string",
-                    "description": "图片简短标题（如“女士输液上衣双肩开口草图”），用于聊天记录摘要",
+                    "description": "图片简短标题（如“自行车车架改装示意图”），用于聊天记录摘要",
                 },
             },
         },
