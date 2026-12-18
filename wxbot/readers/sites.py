@@ -26,6 +26,7 @@ SITE_DEFAULTS = {
     "xhs": {"enabled": True, "video": True, **_IMAGES},
     "douyin": {"enabled": True, "video": True, **_IMAGES},
     "bili": {"enabled": True, "short_video": True, "short_video_max_seconds": 300, "subtitle_max_chars": 24000},
+    "youtube": {"enabled": True, "subtitle_max_chars": 24000},
     "weibo": {"enabled": True, "video": True, **_IMAGES},
     "zhihu": {"enabled": True, "question_answers": 3, **_IMAGES},
     "douban": {"enabled": True, "topic_replies": 5},

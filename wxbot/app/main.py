@@ -14,6 +14,7 @@ from .. import __version__
 from ..core.config import MOVED, load_config, local_config_path, validate_config
 from ..core.log import log
 from ..core.paths import DATA, ROOT
+from ..features import deep_analysis
 from ..infra import runtime
 from ..readers import sites
 from . import bootstrap
@@ -319,6 +320,7 @@ def run(cfg, dry_run, config_path: str = os.path.join(ROOT, "config.toml")):
         scheduler.start()
     from ..infra.reply_steps import clear
     clear()  # no reply in flight yet: a 正在回复 left by a bot killed mid-reply goes
+    deep_analysis.clear_live()
     if hasattr(wechat, "start_background"):
         wechat.start_background(lambda: live_cfg[0], is_chat_on)
     log(f"bot running on {kind}" + (" (dry run: replies are logged, not sent)" if dry_run else ""))

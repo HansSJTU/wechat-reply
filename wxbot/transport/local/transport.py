@@ -127,6 +127,9 @@ class LocalTransport:
     def send_image(self, chat, data: bytes, *, mime: str = "image/png", filename: str = "image.png") -> dict:
         raise Unsupported("local transport cannot send images")
 
+    def send_images(self, chat, images: list[bytes], *, mime: str = "image/png", as_set: bool = False) -> list[dict]:
+        raise Unsupported("local transport cannot send images")
+
     def inspect_red_packet(self, message_id: str) -> dict:
         raise Unsupported("local transport cannot inspect red packets")
 

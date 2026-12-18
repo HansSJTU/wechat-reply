@@ -25,6 +25,8 @@ from wxbot.core.paths import DATA
 from wxbot.core.store import PROFILE_IDS_KEY
 from wxbot.features.red_packet import LIVE as RED_PACKET_LIVE
 from wxbot.features.red_packet import clean_wishing, format_red_packet_text
+from wxbot.features.deep_analysis import LIVE_FILE as DEEP_ANALYSIS_LIVE
+from wxbot.features.deep_analysis import LIVE_KEEP as DEEP_ANALYSIS_KEEP
 from wxbot.infra.reply_steps import LIVE_KEEP, REPLY_LIVE
 from wxbot.infra.runtime import media_name, read_live
 
@@ -243,11 +245,26 @@ def reply_pending(chat_id: str, bot_sender: str) -> dict | None:
             "pending": True, "text": "", "progress": {"state": "running", "at": e["at"], "steps": e.get("steps") or []}}
 
 
+def deep_analysis_pending(chat_id: str, bot_sender: str) -> dict | None:
+    """A background deep-analysis report currently running for `chat_id`, shown as a live 深度分析 bubble."""
+    e = read_live(DEEP_ANALYSIS_LIVE).get(chat_id)
+    if not e or time.time() - (e.get("at") or 0) > DEEP_ANALYSIS_KEEP:
+        return None
+    steps = [dict(s) for s in (e.get("steps") or ())]
+    if steps and not steps[0].get("tag"):
+        steps[0]["tag"] = "深度分析"
+        steps[0]["kind"] = "skill"
+    return {"kind": "msg", "time": e.get("since") or e["at"], "type": "text", "sender": bot_sender, "bot": True,
+            "pending": True, "pending_kind": "deep_analysis",
+            "text": e.get("label") or "正在深度分析…",
+            "progress": {"state": "running", "at": e["at"], "steps": steps}}
+
+
 def stamp() -> str:
     """Moves whenever a file the chat view shows messages, voices or verdicts from does: the panel asks for it
     every second and reloads the open chat only when it moved."""
     out = []
-    for p in (os.path.join(DATA, "messages.jsonl"), VOICE_STT, VOICE_LIVE, REPLY_LIVE,
+    for p in (os.path.join(DATA, "messages.jsonl"), VOICE_STT, VOICE_LIVE, REPLY_LIVE, DEEP_ANALYSIS_LIVE,
               os.path.join(DATA, "group_decisions.jsonl"), RED_PACKET_LIVE):
         try:
             st = os.stat(p)
@@ -278,6 +295,12 @@ def _decisions(chat_id, msgs):
                     "voice": v.get("voice", False), "reply": v.get("reply"), "reason": v.get("reason"),
                     "skipped": r.get("skipped"), "n": len(ids), "at": r["at"]}
     return out
+
+
+def report_title(text: str) -> str:
+    """The title of a deep-analysis image row ("[图片] 【深度分析】标题（第 2/4 张）" → "标题（第 2/4 张）")."""
+    first_line = (text or "").splitlines()[0].strip() if text else ""
+    return re.sub(r"^(?:\[图片\]\s*)?【深度分析】\s*", "", first_line)
 
 
 def chat(chat_id: str) -> dict:
@@ -455,9 +478,19 @@ def chat(chat_id: str) -> dict:
         if isinstance(mm.get("quote"), dict):
             bi["quote"] = mm["quote"]
         if mm.get("progress"):  # the reply's tool steps (wxbot/reply_steps.py)
-            bi["progress"] = mm["progress"]
+            prog = mm["progress"]
+            if mm.get("deep_analysis") and isinstance(prog, dict) and prog.get("steps"):
+                st0 = dict(prog["steps"][0])
+                if not st0.get("tag"):
+                    st0["tag"] = "深度分析"
+                    st0["kind"] = "skill"
+                prog = {**prog, "steps": [st0, *prog["steps"][1:]]}
+            bi["progress"] = prog
         if mtype == "image" and img_path and os.path.isfile(img_path):
             bi["image"] = os.path.basename(img_path)
+            if mm.get("deep_analysis"):
+                bi["deep_analysis"] = True
+                bi["report_title"] = report_title(text)
         if mtype == "emoji":
             st_row = stickers.get((mm.get("emoji_md5") or "").lower()) or {}
             epath = mm.get("emoji_path") or st_row.get("media_path") or ""
@@ -467,12 +500,18 @@ def chat(chat_id: str) -> dict:
             if desc or uncertain:
                 bi["emoji_desc"] = ("[发送状态未确认] " if uncertain else "") + desc if desc else "[发送状态未确认]"
         items.append(bi)
-    if (pend := reply_pending(chat_id, bot_sender)):
-        items.append(pend)
     if switch_row and not any(abs(s["time"] - switch_row[1]) < 5 for s in switches):  # set outside a chat command
         # no member sent it: the panel's 启用机器人 switch (panel/api/chats.py set_chat_switch); the UI words it
         switches.append({"kind": "switch", "time": switch_row[1], "on": bool(switch_row[0]), "by": ""})
     switches.sort(key=lambda s: s["time"])
+    last_t = max([i["time"] for i in items] + [s["time"] for s in switches], default=0)
+    if (pend := reply_pending(chat_id, bot_sender)):
+        pend["time"] = max(pend["time"], last_t + 0.001)
+        last_t = pend["time"]
+        items.append(pend)
+    if (da_pend := deep_analysis_pending(chat_id, bot_sender)):
+        da_pend["time"] = max(da_pend["time"], last_t + 0.001)
+        items.append(da_pend)
     # state periods for the strip: from the first message, initial state, then each switch
     start = min([i["time"] for i in items] + [s["time"] for s in switches], default=0)
     state = first_on

@@ -22,7 +22,7 @@ import tomllib
 
 import tomlkit
 
-SITES = ("mp", "xhs", "douyin", "bili", "weibo", "zhihu", "douban", "toutiao", "tencent")
+SITES = ("mp", "xhs", "douyin", "bili", "youtube", "weibo", "zhihu", "douban", "toutiao", "tencent")
 REWRITTEN = ("links", "video", "channels")  # the tables a conversion touches
 # [channels] keys that went to [models.video] / [providers.ark] before (wxbot/core/config.py MOVED)
 MODEL_KEYS = ("provider", "openrouter_model", "model", "thinking", "base_url")

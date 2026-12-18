@@ -35,6 +35,7 @@ ACTION_LABELS = {
     "draft_event": "即时推送文案", "draft_reminders": "定时推送文案", "test": "试运行",
     "transcribe": "语音转写",
     "article_summary": "文章摘要", "file_summary": "文件简介", "bili_subtitle": "B站字幕摘要", "bili_video": "B站短视频",
+    "youtube_subtitle": "YouTube字幕摘要", "analyze": "深度分析撰写",
     "xhs_images": "小红书图文", "xhs_video": "小红书视频",
     "douyin_images": "抖音图文", "douyin_video": "抖音视频",
     "weibo_images": "微博图文", "weibo_video": "微博视频", "zhihu_images": "知乎图文", "toutiao_images": "今日头条图文",

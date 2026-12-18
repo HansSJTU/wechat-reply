@@ -855,6 +855,76 @@ class TestRun(Base):
         t.send_image("wxid_mom", b"\x89PNG\r\n\x1a\nfake")
         self.assertEqual(self.fake.posted(f"/accounts/{A}/sends")[0]["json"]["imageQuality"], "original")
 
+    def test_report_pages_go_out_as_one_media_batch(self):
+        # agent-wechat 4.9 `media_batch` (shape as a live send returned it): one parent job of kind "send_batch"
+        # whose result.items[] fill in page by page; asSet merges 3+ into one set
+        def item(i, state, **kw):
+            return {"index": i, "kind": "image", "jobId": kw.get("job"), "state": state, "reason": kw.get("reason"),
+                    "serverMessageId": kw.get("sid"), "messageId": kw.get("mid"), "retryable": False,
+                    "sourceId": f"src{i + 1}"}
+
+        def batch(state, items):
+            return {"id": "b1", "kind": "send_batch", "state": state, "threadId": "wxid_mom",
+                    "result": {"items": items, "mediaGroup": {"count": 3, "id": "g1"}, "messageIds": []}}
+
+        ups = [Resp(201, {"id": f"src{i}"}) for i in (1, 2, 3)]
+        routes = base_routes({
+            ("POST", f"/accounts/{A}/uploads"): ups,
+            ("POST", f"/accounts/{A}/sends"): Resp(202, batch("queued", [item(i, "pending") for i in range(3)])),
+            ("GET", f"/accounts/{A}/jobs/b1"): [
+                Resp(body=batch("running", [item(0, "accepted", job="j1", sid="s1", mid="m1"),
+                                            item(1, "sending", job="j2"), item(2, "pending")])),
+                Resp(body=batch("accepted", [item(0, "accepted", job="j1", sid="s1", mid="m1"),
+                                             item(1, "failed", job="j2", reason="cdn_upload_failed"),
+                                             item(2, "accepted", job="j3", sid="s3", mid="m3")])),
+            ],
+            **{("DELETE", f"/accounts/{A}/uploads/src{i}"): Resp(204, {}) for i in (1, 2, 3)},
+        })
+        t = self.make(routes)
+        out = t.send_images("wxid_mom", [b"\x89PNG\r\n\x1a\np1", b"\x89PNG\r\n\x1a\np2", b"\x89PNG\r\n\x1a\np3"],
+                            as_set=True)
+        body = self.fake.posted(f"/accounts/{A}/sends")[0]["json"]
+        self.assertEqual(body["kind"], "media_batch")
+        self.assertEqual(body["threadId"], "wxid_mom")
+        self.assertTrue(body["asSet"])
+        self.assertEqual([(i["kind"], i["sourceId"], i["imageQuality"]) for i in body["items"]],
+                         [("image", "src1", "original"), ("image", "src2", "original"), ("image", "src3", "original")])
+        self.assertEqual(len(self.fake.posted(f"/accounts/{A}/uploads")), 3)
+        # results follow the pages' order; a failed page says so, the rest are sent
+        self.assertEqual((out[0]["client_msg_id"], out[0]["server_id"], out[0]["uncertain"]), ("j1", "s1", False))
+        self.assertIn("cdn_upload_failed", out[1]["error"])
+        self.assertEqual((out[2]["client_msg_id"], out[2]["server_id"], out[2]["local_message_id"]), ("j3", "s3", "m3"))
+        # both sent pages are tracked so their echoes are dropped from the event stream
+        self.assertTrue(t._is_echo({"id": "m1", "threadId": "wxid_mom", "type": 3}))
+        self.assertTrue(t._is_echo({"serverId": "s3", "threadId": "wxid_mom", "type": 3}))
+        # the failed page left nothing behind to wait for
+        self.assertEqual(t._sent, [])
+        # finished: the uploads are cleaned up
+        deleted = {p for m, p, _ in self.fake.calls if m == "DELETE"}
+        self.assertEqual(deleted, {f"/accounts/{A}/uploads/src{i}" for i in (1, 2, 3)})
+
+    def test_a_page_still_sending_at_the_deadline_is_uncertain(self):
+        pending = {"id": "b2", "kind": "send_batch", "state": "running", "result": {"items": [
+            {"index": 0, "jobId": "j1", "state": "accepted", "serverMessageId": "s1", "messageId": "m1"},
+            {"index": 1, "jobId": "j2", "state": "sending"}, {"index": 2, "jobId": None, "state": "pending"}]}}
+        routes = base_routes({
+            ("POST", f"/accounts/{A}/uploads"): [Resp(201, {"id": f"src{i}"}) for i in (1, 2, 3)],
+            ("POST", f"/accounts/{A}/sends"): Resp(202, pending),
+            ("GET", f"/accounts/{A}/jobs/b2"): Resp(body=pending),
+        })
+        t = self.make(routes)
+        clock = iter(range(0, 10_000, 50))
+        with patch.object(aw_send.time, "monotonic", lambda: next(clock)):
+            out = t.send_images("wxid_mom", [b"a1", b"a2", b"a3"], as_set=True)
+        self.assertEqual([r.get("uncertain") for r in out], [False, True, True])
+        # still in flight: the uploads stay for the daemon to finish reading
+        self.assertFalse([p for m, p, _ in self.fake.calls if m == "DELETE"])
+
+    def test_a_set_needs_three_images(self):
+        t = self.make(base_routes())
+        with self.assertRaises(ValueError):
+            t.send_images("wxid_mom", [b"a", b"b"], as_set=True)
+
     def test_waits_for_sign_in_and_fails_fast_on_bad_account(self):
         status = []
         empty = Resp(body={"items": []})

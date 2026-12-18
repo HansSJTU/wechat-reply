@@ -445,7 +445,7 @@ const SOURCE_GROUPS = [
   ["通用解析引擎", "", ["web", "files", "video"]],
   ["内容平台与登录", "关掉某个平台后完全不打开它的链接；需要登录的网站点进去登录。", [
     "mp", "finder",                       // 微信自家
-    "douyin", "bili",                     // 视频
+    "douyin", "bili", "youtube",          // 视频
     "xhs", "weibo", "zhihu", "douban",    // 社区
     "toutiao", "tencent",                 // 资讯
   ]],

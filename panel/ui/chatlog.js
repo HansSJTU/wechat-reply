@@ -437,6 +437,7 @@ function linkCard(l, video, terms) {
     : hasHost("douyin.com", "iesdouyin.com") ? "抖音"
     : hasHost("zhihu.com") ? "知乎"
     : hasHost("bilibili.com", "b23.tv", "acg.tv") ? "哔哩哔哩"
+    : hasHost("youtube.com", "youtu.be", "youtube-nocookie.com") ? "YouTube"
     : hasHost("weibo.com", "weibo.cn", "t.cn") ? "微博"
     : hasHost("douban.com") ? "豆瓣"
     : hasHost("toutiao.com") ? "今日头条"
@@ -563,15 +564,22 @@ function msgHtml(i, c, previous, { terms = null, itemIdx = null } = {}) {
   const continued = continuesRun(i, previous);
   const label = !continued && (c.is_group || right) && who ? `<div class="who">${hlEsc(who, terms)}</div>` : "";
   let inner;
-  if (i.pending) {  // a reply still being written: its steps so far (panel/chat_view.py reply_pending)
-    inner = `<div class="bub pend">正在回复…</div>`;
+  if (i.pending) {  // a reply or deep-analysis job still running: its steps so far (panel/chat_view.py)
+    if (i.pending_kind === "deep_analysis") {
+      inner = `<div class="bub pend da"><span class="da-tag">深度分析</span><span>${esc(i.text || "正在深度分析…")}</span></div>`;
+    } else {
+      inner = `<div class="bub pend">${esc(i.text || "正在回复…")}</div>`;
+    }
   } else if (i.type === "voice") {
     const w = Math.min(260, 70 + (i.seconds || 0) * 6);
     // how the bot transcribed it (stt_chain, panel/chat_view.py), then what came out
     inner = `<div class="bub voice" data-key="${esc(i.key)}" style="width:${w}px"><span class="ic">▶</span>${i.seconds || ""}″</div>`
       + chainHtml(i.stt_chain) + sttCard(i, c, terms);
   } else if (i.type === "image" && i.image) {
-    inner = `<div class="bub"><img class="cv-img" loading="lazy" decoding="async" data-image="${esc(i.image)}" src="/media/${encodeURIComponent(i.image)}" alt="${esc(i.text || "图片")}" role="button" tabindex="0" aria-label="点击放大查看图片"></div>`;
+    const imgTag = `<img class="cv-img" loading="lazy" decoding="async" data-image="${esc(i.image)}" src="/media/${encodeURIComponent(i.image)}" alt="${esc(i.report_title || i.text || "图片")}" role="button" tabindex="0" aria-label="点击放大查看图片">`;
+    inner = i.deep_analysis
+      ? `<div class="bub da-img"><div class="da-hd"><span class="da-tag">深度分析</span>${i.report_title ? `<span class="da-title" title="${esc(i.report_title)}">${hlEsc(i.report_title, terms)}</span>` : ""}</div>${imgTag}</div>`
+      : `<div class="bub">${imgTag}</div>`;
   } else if (i.type === "emoji" && i.emoji_img) {
     inner = `<div class="bub"><img loading="lazy" decoding="async" src="/media/${encodeURIComponent(i.emoji_img)}" alt="表情包" style="max-width:140px;max-height:140px;border-radius:6px"></div>`;
   } else if (i.finder) {

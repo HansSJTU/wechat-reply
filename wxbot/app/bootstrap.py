@@ -18,8 +18,9 @@ BUILTIN = (
     *(f"wxbot.features.{m}" for m in ("weather", "market", "news", "path")),  # the pushers, in the 插件 page's order
     "wxbot.features.maps",      # 高德 / Google 地图: Configurables, chat attachables, their tools; [amap], [google_maps]
     "wxbot.features.svg",       # SVG 画图: Configurable, chat attachable, send_svg tool; [svg]
+    "wxbot.features.deep_analysis",  # 深度分析: Configurable, chat attachable, deep_analyze tool; [deep_analysis]
     "wxbot.features.skills",    # each skill in data/skills as a chat attachable, and their tools
-    *(f"wxbot.readers.{m}" for m in ("xhs", "douyin", "bili", "weibo", "zhihu", "douban", "toutiao",
+    *(f"wxbot.readers.{m}" for m in ("xhs", "douyin", "bili", "youtube", "weibo", "zhihu", "douban", "toutiao",
                                      "tencent_news", "channels")),  # the sites and 视频号, each with its reader
     "wxbot.media.videos",       # 视频理解; [video]
     "wxbot.features",           # the chat slices' registries; checks [plugins] and each chat's plugins table

@@ -19,6 +19,8 @@ def fake_transport(**kw):
              send_text=lambda chat, text: {"client_msg_id": 1, "task_id": 1, "detail": "ok"},
              send_emoji=lambda chat, st: {"client_msg_id": "em", "new_msg_id": 1},
              send_image=lambda chat, data, **ikw: {"client_msg_id": "img", "new_msg_id": 1, "detail": "ok"},
+             send_images=lambda chat, images, **ikw: [{"client_msg_id": f"img{i}", "new_msg_id": i, "detail": "ok"}
+                                                      for i, _ in enumerate(images, start=1)],
              inspect_red_packet=lambda mid: {}, open_red_packet=lambda mid: {},
              video_downloader=lambda video: None, finder_downloader=lambda finder: None,
              fetch_file=lambda file_info, max_bytes, timeout: None)

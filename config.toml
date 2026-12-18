@@ -157,6 +157,10 @@ short_video = true          # short Bilibili videos (<= short_video_max_seconds)
 short_video_max_seconds = 300  # hard cap above which Bilibili videos are treated as long (subtitles only, never downloaded)
 subtitle_max_chars = 24000  # subtitle transcript budget passed to the summary LLM (read_link still clips to max_chars)
 
+[links.youtube]             # YouTube
+enabled = true              # YouTube videos & shorts: metadata, chapters & subtitles (subtitle-less speeches can fall back to audio STT in deep_analysis)
+subtitle_max_chars = 24000  # subtitle transcript budget passed to the summary LLM (read_link still clips to max_chars)
+
 [links.weibo]               # 微博
 enabled = true              # 微博 (works anonymously; optional 扫码登录 in /agent)
 video = true                # short Weibo videos (<= [video] max_duration_seconds) -> the [video] model
@@ -236,6 +240,21 @@ enabled = true              # /agent 提醒与插件 → 回复工具 → SVG �
 max_per_turn = 2            # max rendered SVG images sent per reply (1–5)
 scale = 2                   # DPI multiplier over the SVG's base width/height (1–4)
 max_side = 2400             # rendered PNG long-edge cap in px (400–4096)
+
+[deep_analysis]             # 深度分析 (wxbot/features/deep_analysis.py): when a chat adds the 深度分析 plugin
+                            # ([chat_profiles.<chat>.plugins] deep_analysis = true, agent-wechat transport), the reply
+                            # model gets deep_analyze: a background high-thinking model writes a detailed Markdown
+                            # summary, rendered as an editorial long image (native macOS WKWebView PNG, original quality)
+enabled = true              # /agent 提醒与插件 → 回复工具 → 深度分析; off: no chat gets it
+model = "openai/gpt-6.2-sol"  # "provider/model" (empty = follow [models.reply], keeping effort below)
+effort = "high"             # reasoning effort of the Markdown write-up ("", "minimal", "low", "medium", "high")
+web_search = true           # allow web search: used only for thin sources, open topics or a fact-check focus
+timeout_seconds = 300       # API timeout of the high-thinking write-up (30–600)
+max_source_chars = 80000    # unclipped article / document / transcript budget handed to the analyst model
+audio_fallback = true       # Bilibili / YouTube videos without subtitles: yt-dlp audio + adaptive chunked [stt]
+max_audio_minutes = 90      # skip audio-track fallback above this duration (5–240 minutes)
+width = 440                 # mobile logical width in px (320–800)
+scale = 2                   # Retina DPI multiplier (1–3; 440 × 2 = 880 px wide PNG)
 
 [video]                     # video summaries (wxbot/media/videos.py): 视频号, chat videos, and the 小红书 / 微博 /
                             # 哔哩哔哩 videos of [links]. /agent 媒体与内容 shows it as 视频理解 and 视频号; the model
@@ -484,3 +503,4 @@ max_per_day = 6             # hard daily cap per chat
 # path = true               # or { enabled = true, lines = ["NWK-WTC", "JSQ-33"] }
 # amap = true               # 高德地图 in replies (China); a reply tool: needs the key, not proactive
 # google_maps = true        # Google 地图 in replies (abroad); with both, the model picks by where the place is
+# deep_analysis = true      # 深度分析研报长图 (articles, PDFs, Bilibili/YouTube speeches -> editorial PNG)

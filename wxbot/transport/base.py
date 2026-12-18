@@ -85,6 +85,11 @@ class Transport(Protocol):
         """{"client_msg_id", "new_msg_id", "detail"?}; raises NotReady when nothing was submitted, Unsupported where
         it can't."""
 
+    def send_images(self, chat: str, images: list[bytes], *, mime: str = "image/png", as_set: bool = False) -> list[dict]:
+        """Several images in one go, in order (`as_set`: 3+ shown merged as one set): one send_image-shaped result
+        per image, {"error"} for one that did not go out; raises NotReady when nothing was submitted, Unsupported
+        where it can't."""
+
     def inspect_red_packet(self, message_id: str) -> dict:
         """Cover status / wishing of a red packet without opening it; raises Unsupported where unavailable."""
 

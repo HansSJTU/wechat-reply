@@ -64,11 +64,12 @@ def _wait_seconds(url, s) -> float:
     return (r.requests if r else 1) * float(s["timeout_seconds"]) + 5
 
 
-def fetch(url, cfg=None, *, max_wait=None, article=None) -> dict:
+def fetch(url, cfg=None, *, max_wait=None, article=None, clip: bool = True) -> dict:
     """{url, title, source, date, description, text, truncated} or {url, error}; cached (not an error, nor a
     reader's result marked `retry`: less than the post has, for a reason that may pass).
     max_wait caps how long to wait for someone else's fetch of `url` (read_link waits less than a prefetch).
-    article() -> {title, source, date, description, text} or None: another way to a 公众号 article whose page has no text."""
+    article() -> {title, source, date, description, text} or None: another way to a 公众号 article whose page has no text.
+    clip=False returns the full unclipped text (used by deep_analysis)."""
     s = sites.settings(cfg)
     if not net.readable(url):
         return {"url": url, "error": "不是可以打开的网页链接"}
@@ -79,7 +80,7 @@ def fetch(url, cfg=None, *, max_wait=None, article=None) -> dict:
                              take_over=True)
     if hit is not None:  # read before its site was switched off (a short link: where it landed)
         off = sites.blocked(hit.get("url") or url, cfg)
-        return {"url": url, "error": off} if off else _clip(hit, s)
+        return {"url": url, "error": off} if off else (_clip(hit, s) if clip else dict(hit))
     t = time.monotonic()
     landed = url  # where the link leads: 系统插件 switches and bookkeeping go by it, not by a short link
     try:
@@ -133,7 +134,7 @@ def fetch(url, cfg=None, *, max_wait=None, article=None) -> dict:
     runtime.record((sites.for_url(landed) or schema.configurable("web")).id, res.get("error") or site_err, landed)
     if site and site.on_read_error:
         site.on_read_error()
-    return _clip(res, s)
+    return _clip(res, s) if clip else dict(res)
 
 
 def _clip(res, s):
@@ -233,7 +234,7 @@ def describe(urls, llm_cfg, cfg, on_summary, *, chat="", local_id=None, allow_vi
     return done
 
 
-INSTRUCTIONS = ("聊天里有人分享了链接、公众号文章、小红书、抖音、知乎、B站、微博、豆瓣、今日头条或腾讯新闻（[链接] 开头的消息，或消息里的网址）时，"
+INSTRUCTIONS = ("聊天里有人分享了链接、公众号文章、小红书、抖音、知乎、B站、YouTube、微博、豆瓣、今日头条或腾讯新闻（[链接] 开头的消息，或消息里的网址）时，"
                 "要谈它的内容就先看已附带的简介，需要原文细节再调用 read_link 工具读原文，不要只凭标题猜；"
                 "读不到就照实说，必要时再上网搜索。"
                 "图文笔记（小红书、抖音图文、微博配图等）的内容在图片里，简介只是概括：要谈简介里没有的图中细节，"
@@ -290,7 +291,7 @@ def tool(urls, cfg=None, llm_cfg=None):
         return res
 
     spec = {"type": "function", "name": "read_link",
-            "description": "打开聊天里有人分享的链接（公众号文章、小红书、抖音、知乎、B站视频字幕/专栏、微博博文/文章、豆瓣、今日头条、腾讯新闻、新闻等），返回标题、来源、发布时间和正文。只能打开聊天中出现过的网址。",
+            "description": "打开聊天里有人分享的链接（公众号文章、小红书、抖音、知乎、B站/YouTube视频字幕、微博博文/文章、豆瓣、今日头条、腾讯新闻、新闻等），返回标题、来源、发布时间和正文。只能打开聊天中出现过的网址。",
             "parameters": {"type": "object", "additionalProperties": False, "required": ["url", "question"],
                            "properties": {"url": {"type": "string", "description": "聊天里出现的完整网址"},
                                           "question": {"type": ["string", "null"], "description":

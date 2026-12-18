@@ -29,8 +29,8 @@ from ..core.config import (chat_emoji_cfg, chat_group_cfg, chat_llm_cfg, chat_me
 from ..core.log import log
 from ..core.notify import notice
 from ..core.paths import DATA, ROOT
-from ..features import emoji, files, links, red_packet, svg
-from ..infra import llm, net, reply_steps, runtime
+from ..features import deep_analysis, emoji, files, links, red_packet, svg
+from ..infra import llm, net, reply_steps, runtime, webrender
 from ..media import emoticons, stt, videos
 from ..media import svg as svg_media
 from ..readers import channels
@@ -543,6 +543,11 @@ class Pipeline:
         if s_tools:
             offer(s_tools, s_handlers, s_guide)
             reply_kw["silent"] = prompts.SILENT  # an empty answer may still be a drawing; [不回] is not
+        da_tools, da_handlers, da_guide, planned_analyses = deep_analysis.build_tools(
+            self.cfg, chat, resolved=profiles, can_send=self.transport.can_send_images,
+            history=history, unprompted=bool(auto))
+        if da_tools:
+            offer(da_tools, da_handlers, da_guide)
         e_tools, e_handlers, e_guide, e_ctx, planned = emoji.build_tools(
             chat, self.store, self._emoji_cfg(chat, profiles), live_batch=live, now=now)
         offer(e_tools, e_handlers, e_guide, shown=False)
@@ -557,6 +562,10 @@ class Pipeline:
                 text = prompts.reply(lcfg, history, group=group, extra=extra, trace=steps, **reply_kw)
                 if declined := text == prompts.SILENT:
                     text = ""
+                analyses = [] if (declined or auto) else list(planned_analyses)
+                if analyses and not text:
+                    text = ("收到，我仔细读完整理成研报长图发你，稍等一两分钟。" if analyses[0].url or analyses[0].file_info
+                            else "收到，我查查资料，整理成研报长图发你，稍等一两分钟。")
                 stickers = planned if text else []  # [不回] cancels the planned stickers and drawings too
                 if svg_on and (text or (planned_svgs and not auto and not declined)):
                     text, images = svg.finish_reply(text or svg.IMAGE_ONLY, planned_svgs, cfg=self.cfg, chat=chat,
@@ -565,6 +574,7 @@ class Pipeline:
                     images = []
             log(f"[{chat}] llm {time.monotonic() - t:.1f}s -> {text[:80]!r}"
                 + (f" +{len(images)} image(s)" if images else "")
+                + (f" +{len(analyses)} deep_analysis" if analyses else "")
                 + (f" +{len(stickers)} sticker(s)" if stickers else "") + (f" (unprompted, {auto})" if auto else ""))
             text = emoji.clean_reply(text)
             # whom a group reply answers (one sender's batch): their next message is a follow-up (_follows_bot)
@@ -578,6 +588,8 @@ class Pipeline:
                 self._deliver_stickers(chat, stickers, auto=auto, to=to, progress=steps.progress())
             elif auto:
                 self._record(chat, live, None, "reply model backed out")
+            for req in analyses:
+                self._launch_deep_analysis(req, lcfg, to=to, tz=reply_kw["tz"])
         finally:
             steps.close()
 
@@ -899,6 +911,95 @@ class Pipeline:
         return command(ev, heard[len("[语音] "):] if heard.startswith("[语音] ") else None, on_words, off_words,
                        names, summary_words)
 
+    def _summary_targets_content(self, chat, live, ev) -> bool:
+        """True when a group '@bot 总结' clearly refers to a shared link / file / video rather than voice chat."""
+        if not deep_analysis.enabled(self.cfg, chat, resolved=self.profiles, can_send=self.transport.can_send_images):
+            return False
+        qtxt = str((ev.get("quote") or {}).get("text") or "")
+        if any(k in qtxt for k in ("[链接]", "[文件]", "[视频]", "http://", "https://")):
+            return True
+        for item in live:
+            if item is ev:
+                continue
+            if card_url(item) or item.get("file") or links.find_urls(item.get("_text") or ""):
+                return True
+        # No un-summarized voices, and a link or file arrived right before this message (within 5 min)
+        scfg = chat_summary_cfg(self.cfg, chat, resolved=self.profiles)
+        since_sum = self._summary_since(chat, ev["time"], scfg)
+        voices, _ = self.store.voices(chat, since_sum)
+        if voices > 0:
+            return False
+        recent = self.store.history(chat, max(ev["time"] - 300, self.store.history_floor(chat)))
+        live_ids = {x.get("_row_id") for x in live if x.get("_row_id") is not None}
+        for h in reversed(recent):
+            if h.get("id") in live_ids or h.get("role") != "user":
+                continue
+            if h.get("file") or links.find_urls(h.get("text") or ""):
+                return True
+            break
+        return False
+
+    def _launch_deep_analysis(self, req: deep_analysis.AnalysisRequest, lcfg: dict, *, to=None, tz=None):
+        """Run a queued deep analysis in the background and deliver ONLY the resulting long image."""
+        chat = req.chat
+        if not deep_analysis.try_acquire_chat(chat):
+            log(f"[{chat}] deep_analysis skipped: another job is already active")
+            return
+
+        def worker():
+            since = round(time.time(), 3)
+            deep_analysis.set_live(chat, {
+                "since": since,
+                "at": since,
+                "label": "正在深度分析…",
+                "steps": [{"name": "准备深度分析", "start": since, "state": "run"}],
+            })
+            try:
+                try:
+                    outcome = deep_analysis.run_analysis(req, self.cfg, lcfg, tz=tz, live=True)
+                except deep_analysis.AnalysisError as e:
+                    log(f"[{chat}] deep_analysis error: {e}")
+                    if not self._stopped() and self.store.is_on(chat, self.transport.mode.get(chat)):
+                        self._deliver(chat, f"深度分析没能完成：{e}", to=to, memorize=False)
+                    return
+                except Exception as e:
+                    log(f"[{chat}] deep_analysis crashed: {type(e).__name__}: {e}")
+                    if not self._stopped() and self.store.is_on(chat, self.transport.mode.get(chat)):
+                        self._deliver(chat, "深度分析出了点意外，没能生成长图，稍后再试一次。", to=to, memorize=False)
+                    return
+
+                if self._stopped():
+                    log(f"[{chat}] deep_analysis finished while STOP present; not sending")
+                    return
+                if not self.store.is_on(chat, self.transport.mode.get(chat)):
+                    log(f"[{chat}] deep_analysis finished after chat switched off; not sending")
+                    return
+
+                n_pages = len(outcome.images)
+
+                class _ReportImg:
+                    def __init__(self, img, page: int):
+                        self.png = img.png
+                        self.width = img.width
+                        self.height = img.height
+                        self.title = outcome.title
+                        self.svg = ""
+                        self.history_text = (outcome.history_text if page == 1
+                                             else f"[图片] 【深度分析】{outcome.title}（第 {page}/{n_pages} 张）")
+                        self.deep_analysis = True
+                        self.in_set = n_pages > 1
+
+                # Deliver ONLY the image(s) (no extra text message); history_text is recorded in bot.db for follow-ups.
+                pages = [_ReportImg(img, n) for n, img in enumerate(outcome.images, start=1)]
+                sent_n = self._deliver_images(chat, pages, to=to, progress=outcome.progress)
+                if sent_n == 0 and not self._stopped() and self.store.is_on(chat, self.transport.mode.get(chat)):
+                    self._deliver(chat, "深度分析长图生成好了，但微信发送图片失败，请稍后重试。", to=to, memorize=False)
+            finally:
+                deep_analysis.set_live(chat, None)
+                deep_analysis.release_chat(chat)
+
+        threading.Thread(target=worker, name=f"deep-analysis-{chat}", daemon=True).start()
+
     def _command(self, chat, live, fresh):
         """开启 / 关闭: a whole text message in a 1:1 chat, "@<me> 开启" in a group, or the same said in a voice
         ("小助手 开启"; while off, heard only with [stt] offline — see spot_offline). Persistent (survives a
@@ -915,6 +1016,8 @@ class Pipeline:
             return False
         kind, ev = cmd
         if kind == "summary":
+            if self._summary_targets_content(chat, live, ev):
+                return False
             log(f"[{chat}] summary asked by {ev.get('sender_name') or ev.get('sender')}")
             if not fresh or self._stopped():
                 return True
@@ -996,18 +1099,32 @@ class Pipeline:
             self._deliver_stickers(chat, stickers, auto=auto, memorize=memorize, to=meta.get("to"))
 
     def _deliver_images(self, chat, images, auto=None, memorize=True, stickers=None, to=None, progress=None,
-                        paired=False, held_at=None, allow_off=False, **_extra):
-        """Send rendered SVG images; each is saved under data/media/ and recorded in bot.db as '[图片] …'. When the
-        transport can't send now, this image and the rest are held. paired: their text was sent already."""
+                        paired=False, held_at=None, allow_off=False, **_extra) -> int:
+        """Send rendered images (SVG drawings or deep-analysis long reports); each is saved under data/media/
+        and recorded in bot.db. Images marked `in_set` (the pages of one long report) go out in one batch,
+        merged as one set from three on, where the transport can. When the transport can't send now, this image
+        and the rest are held."""
+        images = list(images)
+        if len(images) > 1 and all(getattr(i, "in_set", False) for i in images) and not self.dry_run:
+            done = self._deliver_image_set(chat, images, auto=auto, memorize=memorize, to=to, progress=progress,
+                                           paired=paired, held_at=held_at, allow_off=allow_off)
+            if done is not None:
+                if stickers:
+                    self._deliver_stickers(chat, stickers, auto=auto, memorize=memorize, to=to)
+                return done
+        sent_count = 0
         for idx, img in enumerate(images):
-            desc = svg.image_desc(img.title)
+            is_report = bool(getattr(img, "deep_analysis", False))
+            desc = getattr(img, "history_text", "") or svg.image_desc(img.title)
+            tag = "report image" if is_report else "svg image"
             if self.dry_run:
-                log(f"[{chat}] (dry run) would send svg image {img.width}x{img.height} ({desc})")
+                log(f"[{chat}] (dry run) would send {tag} {img.width}x{img.height} ({desc[:80]})")
+                sent_count += 1
                 continue
             try:
-                path = svg_media.save_svg_png(img.png)
+                path = webrender.save_report_png(img.png) if is_report else svg_media.save_svg_png(img.png)
             except OSError as e:
-                log(f"[{chat}] save svg image failed: {type(e).__name__}: {e}")
+                log(f"[{chat}] save {tag} failed: {type(e).__name__}: {e}")
                 continue
             try:
                 r = self.transport.send_image(chat, img.png, mime="image/png", filename=os.path.basename(path))
@@ -1016,50 +1133,115 @@ class Pipeline:
                     os.unlink(path)
                 except OSError:
                     pass
-                created = held_at if held_at is not None else time.time()
-                with self.lock:
-                    cur = self.pending.get(chat)
-                    if cur is None or created >= cur[0]:
-                        self.pending[chat] = (created, "",
-                                              {"auto": auto, "memorize": memorize, "images": list(images[idx:]),
-                                               "stickers": stickers, "allow_off": allow_off, "to": to,
-                                               "progress": progress, "paired": paired or idx > 0})
-                log(f"[{chat}] held svg image: {e}")
-                notice(self.transport.held_notice)
-                return
+                self._hold_images(chat, images[idx:], e, auto=auto, memorize=memorize, stickers=stickers, to=to,
+                                  progress=progress, paired=paired or idx > 0, held_at=held_at, allow_off=allow_off)
+                return sent_count + 1
             except Unsupported as e:
                 try:
                     os.unlink(path)
                 except OSError:
                     pass
-                log(f"[{chat}] svg image not sent: {e}")
-                return
+                log(f"[{chat}] {tag} not sent: {e}")
+                return sent_count
             except Exception as e:  # never retried, like a failed text
-                try:
-                    os.unlink(path)
-                except OSError:
-                    pass
-                log(f"[{chat}] send svg image failed: {type(e).__name__}: {e}")
+                if not is_report:
+                    try:
+                        os.unlink(path)
+                    except OSError:
+                        pass
+                kept = f" (kept {os.path.basename(path)})" if is_report else ""
+                log(f"[{chat}] send {tag} failed{kept}: {type(e).__name__}: {e}")
                 continue
-            at = time.time()
-            uncertain = bool(r.get("uncertain"))
-            row_id = self.store.add(
-                chat, "assistant", desc, path, at=at, type="image",
-                client_msg_id=r["client_msg_id"], new_msg_id=r.get("new_msg_id"),
-                width=img.width, height=img.height,
-                **({"svg": img.svg} if img.svg and len(img.svg) <= 32000 else {}),
-                **({"paired": True} if (paired or idx > 0) else {}),
-                **({"auto": auto} if auto else {}),
-                **({"to": to} if to else {}),
-                **({"progress": progress} if progress else {}),
-                **({"uncertain": True} if uncertain else {}),
-            )
+            self._record_image(chat, img, path, r, auto=auto, memorize=memorize, to=to, progress=progress,
+                               paired=paired or idx > 0)
             progress = None
-            self._memorize(chat, row_id, at, "assistant", desc, is_on=memorize and not uncertain)
-            log(f"[{chat}] -> svg image {img.width}x{img.height} {'uncertain' if uncertain else 'sent'} "
-                f"({r.get('detail') or r.get('new_msg_id') or r['client_msg_id']})")
+            sent_count += 1
         if stickers:
             self._deliver_stickers(chat, stickers, auto=auto, memorize=memorize, to=to, progress=progress)
+        return sent_count
+
+    def _hold_images(self, chat, images, err, *, held_at=None, **meta):
+        """Keep images for the next ready moment (NotReady: nothing went out)."""
+        created = held_at if held_at is not None else time.time()
+        with self.lock:
+            cur = self.pending.get(chat)
+            if cur is None or created >= cur[0]:
+                self.pending[chat] = (created, "", {**meta, "images": list(images)})
+        log(f"[{chat}] held {len(images)} image(s): {err}")
+        notice(self.transport.held_notice)
+
+    MAX_SET = 9  # WeChat sends (and merges) at most nine pictures at a time
+
+    def _deliver_image_set(self, chat, images, *, auto, memorize, to, progress, paired, held_at, allow_off):
+        """The pages of one long report in batch sends of at most MAX_SET, evenly sized (10 pages → 5 + 5), each
+        merged as one set from three pages on. Returns how many were sent, or None when the transport has no batch
+        send (the caller then sends them one by one)."""
+        n_sets = -(-len(images) // self.MAX_SET)
+        size = -(-len(images) // n_sets)
+        sets = [images[i:i + size] for i in range(0, len(images), size)]
+        sent = 0
+        for k, chunk in enumerate(sets):
+            try:
+                paths = [webrender.save_report_png(img.png) for img in chunk]
+            except OSError as e:
+                log(f"[{chat}] save report pages failed: {type(e).__name__}: {e}")
+                return sent
+            try:
+                results = self.transport.send_images(chat, [img.png for img in chunk], mime="image/png",
+                                                     as_set=len(chunk) >= 3)
+            except NotReady as e:
+                for p in paths:
+                    with contextlib.suppress(OSError):
+                        os.unlink(p)
+                rest = [img for c in sets[k:] for img in c]
+                self._hold_images(chat, rest, e, auto=auto, memorize=memorize, to=to, progress=progress,
+                                  paired=paired or sent > 0, held_at=held_at, allow_off=allow_off)
+                return sent + len(rest)
+            except Unsupported as e:
+                for p in paths:
+                    with contextlib.suppress(OSError):
+                        os.unlink(p)
+                if k == 0:
+                    log(f"[{chat}] report pages not sent as one set ({e}); sending them one by one")
+                    return None
+                log(f"[{chat}] report pages {sent + 1}… not sent: {e}")
+                return sent
+            except Exception as e:  # never retried, like a failed text
+                log(f"[{chat}] send report pages failed (kept {len(paths)} file(s)): {type(e).__name__}: {e}")
+                return sent
+            for img, path, r in zip(chunk, paths, results):
+                idx = images.index(img)
+                if not isinstance(r, dict) or r.get("error"):
+                    log(f"[{chat}] report page {idx + 1}/{len(images)} not sent (kept {os.path.basename(path)}): "
+                        f"{(r or {}).get('error') if isinstance(r, dict) else r}")
+                    continue
+                self._record_image(chat, img, path, r, auto=auto, memorize=memorize, to=to, progress=progress,
+                                   paired=paired or idx > 0)
+                progress = None
+                sent += 1
+        return sent
+
+    def _record_image(self, chat, img, path, r, *, auto, memorize, to, progress, paired):
+        is_report = bool(getattr(img, "deep_analysis", False))
+        desc = getattr(img, "history_text", "") or svg.image_desc(img.title)
+        tag = "report image" if is_report else "svg image"
+        at = time.time()
+        uncertain = bool(r.get("uncertain"))
+        row_id = self.store.add(
+            chat, "assistant", desc, path, at=at, type="image",
+            client_msg_id=r["client_msg_id"], new_msg_id=r.get("new_msg_id"),
+            width=img.width, height=img.height,
+            **({"svg": img.svg} if getattr(img, "svg", "") and len(img.svg) <= 32000 else {}),
+            **({"deep_analysis": True} if is_report else {}),
+            **({"paired": True} if paired else {}),
+            **({"auto": auto} if auto else {}),
+            **({"to": to} if to else {}),
+            **({"progress": progress} if progress else {}),
+            **({"uncertain": True} if uncertain else {}),
+        )
+        self._memorize(chat, row_id, at, "assistant", desc, is_on=memorize and not uncertain)
+        log(f"[{chat}] -> {tag} {img.width}x{img.height} {'uncertain' if uncertain else 'sent'} "
+            f"({r.get('detail') or r.get('new_msg_id') or r['client_msg_id']})")
 
     def _deliver_stickers(self, chat, stickers, auto=None, memorize=True, to=None, progress=None):
         """Send stickers (type 47, seedless CGI 175); each is kept in the history as "[表情包] …". `progress`

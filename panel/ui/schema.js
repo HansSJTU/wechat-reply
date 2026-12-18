@@ -90,7 +90,7 @@ const SYS_PAGES = {
     sections: [
       { title: "群聊主动发言", footer: "被 @ 或引用时一定会回；每个群可以在自己的「配置」里单独调整阈值。", fields: [
         f("group.auto", "主动发言", { help: "关掉后只在被 @ 或引用时回复" }),
-        f("group.quote_reply", "被插话时引用原消息", { when: AGENT_WECHAT, help: "回复发出前又有别人说话，就引用要回的那条，看得清在回谁" }),
+        f("group.quote_reply", "被插话时引用原消息", { when: AGENT_WECHAT, help: "要回的那条后面又有别人或机器人自己的消息时，就引用它，看得清在回谁" }),
         f("group.judge_api", "判断模式", { seg: true, when: GROUP_AUTO, enum: { decisions: "打分", responses: "模型判断" } }),
         f("group.reply_threshold", "发言阈值", { step: 0.05, when: GROUP_SCORED, help: "0～1，越高越安静" }),
         f("group.voice_reply_threshold", "语音消息阈值", { step: 0.01, when: GROUP_SCORED,

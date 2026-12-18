@@ -208,6 +208,56 @@ class _NullTracker:
         pass
 
 
+def _await_job(client, account: str, job: dict, kind_label: str, deadline: float, on_auth_error=None,
+               on_update=None) -> tuple[dict, str]:
+    """Poll an admitted media job until it leaves JOB_PENDING or `deadline` (monotonic) passes: `(job, state)`;
+    "unknown" when the last poll failed while it was still pending. `on_update(job)` sees every polled state."""
+    jid, state = job.get("id"), job.get("state")
+    last_poll_failed = False
+    job_path = f"/accounts/{account}/jobs/{quote(str(jid), safe='')}" if jid else ""
+    while state in JOB_PENDING and jid and (rem := deadline - time.monotonic()) > 0:
+        time.sleep(min(0.3, rem))
+        try:
+            jr = poll_get(client, job_path, deadline, on_auth_error)
+            if jr is None:
+                break
+            job = unwrap(jr, "job")
+            state = job.get("state")
+            last_poll_failed = False
+            if on_update is not None:
+                on_update(job)
+        except Exception as e:
+            log(f"agent-wechat: {kind_label} send {jid}: poll failed ({type(e).__name__}: {e}); retrying until deadline")
+            last_poll_failed = True
+            if (rem := deadline - time.monotonic()) <= 0:
+                break
+            time.sleep(min(0.6, rem))
+    if last_poll_failed and state in JOB_PENDING:
+        state = "unknown"
+    return job, state
+
+
+def _job_outcome(job: dict, state: str, kind_label: str, chat: str) -> dict:
+    """The send result of a finished (or timed-out) media job; raises TerminalSendError when nothing went out."""
+    # Unlike text SendIntent, upstream cancel_media_job sets cancel_requested=1 even on running jobs
+    # (wechat-store/src/media.rs:682), so an admitted media job is never cancelled on timeout: it stays uncertain.
+    jid = job.get("id")
+    res = job.get("result") if isinstance(job.get("result"), dict) else {}
+    code = job.get("reason") or ""
+    server_acc = res.get("serverAcceptance") or ""
+    server_id = job.get("serverMessageId") or res.get("serverMessageId")
+    local_mid = res.get("messageId") or job.get("messageId")
+    if state in JOB_TERMINAL_BAD and server_acc not in ("accepted", "uncertain") and not server_id:
+        raise TerminalSendError(f"agent-wechat {kind_label} send {jid} {state}"
+                                + (f" ({code})" if code else ""), code=code)
+    accepted = state in JOB_OK or server_acc == "accepted"
+    if not accepted:
+        log(f"agent-wechat: {kind_label} send {jid} to {chat} is {state}" + (f" ({code})" if code else "")
+            + ": status uncertain; check the chat")
+    return {"client_msg_id": jid, "new_msg_id": server_id, "local_message_id": local_mid, "server_id": server_id,
+            "uncertain": not accepted, "detail": f"{kind_label} {jid} {state}" + (f" {code}" if code else "")}
+
+
 def _submit_media_send(client, account: str, chat: str, kind_label: str, payload: dict, *, wait_seconds: float,
                        on_auth_error=None, idempotency_key=None, track_send=None) -> dict:
     """POST /sends once for a media job (`sticker` / `image`) and wait for completion; never resends or cancels
@@ -216,44 +266,9 @@ def _submit_media_send(client, account: str, chat: str, kind_label: str, payload
     cm = track_send(kind_label, chat) if track_send is not None else contextlib.nullcontext(_NullTracker())
     with cm as tracker:
         job = unwrap(_post_send_admitted(client, account, payload, key, on_auth_error=on_auth_error), "job")
-        jid, state = job.get("id"), job.get("state")
-        tracker.admitted(jid)
-        deadline = time.monotonic() + wait_seconds
-        last_poll_failed = False
-        job_path = f"/accounts/{account}/jobs/{quote(str(jid), safe='')}" if jid else ""
-        while state in JOB_PENDING and jid and (rem := deadline - time.monotonic()) > 0:
-            time.sleep(min(0.3, rem))
-            try:
-                jr = poll_get(client, job_path, deadline, on_auth_error)
-                if jr is None:
-                    break
-                job = unwrap(jr, "job")
-                state = job.get("state")
-                last_poll_failed = False
-            except Exception as e:
-                log(f"agent-wechat: {kind_label} send {jid}: poll failed ({type(e).__name__}: {e}); retrying until deadline")
-                last_poll_failed = True
-                if (rem := deadline - time.monotonic()) <= 0:
-                    break
-                time.sleep(min(0.6, rem))
-        if last_poll_failed and state in JOB_PENDING:
-            state = "unknown"
-        # Unlike text SendIntent, upstream cancel_media_job sets cancel_requested=1 even on running jobs
-        # (wechat-store/src/media.rs:682), so an admitted media job is never cancelled on timeout: it stays uncertain.
-        res = job.get("result") if isinstance(job.get("result"), dict) else {}
-        code = job.get("reason") or ""
-        server_acc = res.get("serverAcceptance") or ""
-        server_id = job.get("serverMessageId") or res.get("serverMessageId")
-        local_mid = res.get("messageId")
-        if state in JOB_TERMINAL_BAD and server_acc not in ("accepted", "uncertain") and not server_id:
-            raise TerminalSendError(f"agent-wechat {kind_label} send {jid} {state}"
-                                    + (f" ({code})" if code else ""), code=code)
-        accepted = state in JOB_OK or server_acc == "accepted"
-        if not accepted:
-            log(f"agent-wechat: {kind_label} send {jid} to {chat} is {state}" + (f" ({code})" if code else "")
-                + ": status uncertain; check the chat")
-        out = {"client_msg_id": jid, "new_msg_id": server_id, "local_message_id": local_mid, "server_id": server_id,
-               "uncertain": not accepted, "detail": f"{kind_label} {jid} {state}" + (f" {code}" if code else "")}
+        tracker.admitted(job.get("id"))
+        job, state = _await_job(client, account, job, kind_label, time.monotonic() + wait_seconds, on_auth_error)
+        out = _job_outcome(job, state, kind_label, chat)
         tracker.finish(out)
         return out
 
@@ -299,6 +314,106 @@ def send_image(client, account: str, chat: str, data: bytes, *, mime: str = "ima
         if not keep_upload:
             with contextlib.suppress(Exception):
                 client.delete(f"/accounts/{account}/uploads/{quote(str(source_id), safe='')}")
+
+
+_ITEM_OK = ("accepted", "completed", "succeeded")
+_ITEM_BAD = ("failed", "cancelled", "expired", "unsupported", "skipped")
+
+
+def _item_outcome(item: dict, batch_id: str, chat: str) -> dict:
+    """One page's result from a `send_batch` job's `result.items[]` ({index, jobId, state, serverMessageId,
+    messageId, reason}): sent, uncertain (still pending / sending at the deadline) or {"error"}."""
+    idx, state, code = int(item.get("index") or 0), item.get("state") or "unknown", item.get("reason") or ""
+    server_id, local_mid = item.get("serverMessageId"), item.get("messageId")
+    jid = item.get("jobId") or f"{batch_id}#{idx}"
+    if state in _ITEM_BAD and not server_id:
+        return {"error": f"agent-wechat image {jid} {state}" + (f" ({code})" if code else "")}
+    ok = state in _ITEM_OK
+    if not ok:
+        log(f"agent-wechat: image {jid} of batch {batch_id} to {chat} is {state}" + (f" ({code})" if code else "")
+            + ": status uncertain; check the chat")
+    return {"client_msg_id": jid, "new_msg_id": server_id, "local_message_id": local_mid, "server_id": server_id,
+            "uncertain": not ok, "detail": f"image {jid} {state}" + (f" {code}" if code else "")}
+
+
+def send_images(client, account: str, chat: str, images: list[bytes], *, mime: str = "image/png",
+                quality: str = "standard", as_set: bool = False, on_auth_error=None, idempotency_key=None,
+                track_send=None) -> list[dict]:
+    """Upload every image and POST /sends once as `kind='media_batch'` (in order; `as_set` shows 3+ merged as one
+    set, as WeChat's 合并显示 does). Returns one result per image, `{"error": ...}` for an item that did not go out."""
+    if not images or not all(images):
+        raise ValueError("image bytes required")
+    if mime not in _IMAGE_MIME:
+        raise ValueError(f"unsupported image mime {mime!r}")
+    if quality not in ("standard", "original"):
+        raise ValueError(f"unsupported image quality {quality!r}")
+    if as_set and len(images) < 3:
+        raise ValueError("a merged set needs at least three images")
+    ext = mime.split("/")[-1].replace("jpeg", "jpg")
+    source_ids: list[str] = []
+    keep_uploads = True
+    try:
+        for n, data in enumerate(images, start=1):
+            with map_daemon_errors():
+                up = call_with_auth(lambda d=data, n=n: client.post_file(f"/accounts/{account}/uploads", f"page{n}.{ext}", d, mime),
+                                    on_auth_error)
+            if not up.get("id"):
+                raise TerminalSendError("agent-wechat upload returned no source id")
+            source_ids.append(up["id"])
+        payload = {"kind": "media_batch", "threadId": chat, "asSet": bool(as_set),
+                   "items": [{"kind": "image", "sourceId": sid, "imageQuality": quality} for sid in source_ids]}
+        key = idempotency_key or uuid.uuid4().hex
+        n = len(images)
+        with contextlib.ExitStack() as stack:
+            trackers = [stack.enter_context(track_send("image", chat)) if track_send is not None else _NullTracker()
+                        for _ in images]
+            # The daemon answers with one parent job (kind "send_batch") whose result.items[] fill in as each page
+            # goes out (pending -> sending -> accepted, jobId / messageId / serverMessageId appearing on the way).
+            job = unwrap(_post_send_admitted(client, account, payload, key, on_auth_error=on_auth_error), "job")
+            batch_id = str(job.get("id") or "")
+            admitted: set[int] = set()
+            results: dict[int, dict] = {}
+
+            def observe(j: dict) -> None:
+                # register each page as soon as it is known, so its echo in the event stream is matched
+                res = j.get("result") if isinstance(j.get("result"), dict) else {}
+                for it in res.get("items") or ():
+                    if not isinstance(it, dict) or not 0 <= (i := int(it.get("index") or 0)) < n:
+                        continue
+                    if it.get("jobId") and i not in admitted:
+                        trackers[i].admitted(it["jobId"])
+                        admitted.add(i)
+                    if i not in results and (it.get("state") in _ITEM_OK or it.get("state") in _ITEM_BAD):
+                        results[i] = _item_outcome(it, batch_id, chat)
+                        trackers[i].finish(results[i])
+
+            observe(job)
+            deadline = time.monotonic() + IMAGE_SEND_WAIT_SECONDS + 20 * (n - 1)
+            job, state = _await_job(client, account, job, "image batch", deadline, on_auth_error, on_update=observe)
+            if state in JOB_TERMINAL_BAD and not results:
+                code = job.get("reason") or ""
+                raise TerminalSendError(f"agent-wechat image batch {batch_id} {state}" + (f" ({code})" if code else ""),
+                                        code=code)
+            items = {int(it.get("index") or 0): it for it in ((job.get("result") or {}).get("items") or ())
+                     if isinstance(it, dict)}
+            out: list[dict] = []
+            uncertain = False
+            for i in range(n):
+                r = results.get(i) or _item_outcome(items.get(i) or {"index": i, "state": state}, batch_id, chat)
+                if i not in results:
+                    trackers[i].finish(r)
+                uncertain = uncertain or bool(r.get("uncertain"))
+                out.append(r)
+        keep_uploads = uncertain  # still in flight on timeout: let the worker finish reading them
+        return out
+    except (NotReady, TerminalSendError, Unsupported, ApiError):
+        keep_uploads = False
+        raise
+    finally:
+        if not keep_uploads:
+            for sid in source_ids:
+                with contextlib.suppress(Exception):
+                    client.delete(f"/accounts/{account}/uploads/{quote(str(sid), safe='')}")
 
 
 def _try_pack_send(client, account: str, chat: str, pid: str, md5: str, *, local, on_auth_error=None,

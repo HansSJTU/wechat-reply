@@ -622,7 +622,11 @@ class AgentWeChat(Watch):
 
             def finish(self_t, r: dict):
                 with self._sent_lock:
-                    entry["ids"].update(str(i) for i in (r.get("local_message_id"), r.get("server_id")) if i)
+                    if r.get("error"):  # this one (a page of a batch) never went out: no echo will come
+                        if entry in self._sent:
+                            self._sent.remove(entry)
+                    else:
+                        entry["ids"].update(str(i) for i in (r.get("local_message_id"), r.get("server_id")) if i)
                 entry["done"].set()
 
         try:
@@ -748,6 +752,16 @@ class AgentWeChat(Watch):
             return send.send_image(self.client, self.account, chat, data, mime=mime, filename=filename,
                                    quality="original",  # standard is a q60 JPEG, hard on a drawing's small text
                                    on_auth_error=self._reload_token, track_send=self._track_sent)
+        except NotReady:
+            self._watch_ready()
+            raise
+
+    def send_images(self, chat, images: list[bytes], *, mime: str = "image/png", as_set: bool = False) -> list[dict]:
+        if self._identity_mismatch:
+            raise NotReady("agent-wechat account identity mismatch")
+        try:
+            return send.send_images(self.client, self.account, chat, images, mime=mime, quality="original",
+                                    as_set=as_set, on_auth_error=self._reload_token, track_send=self._track_sent)
         except NotReady:
             self._watch_ready()
             raise
