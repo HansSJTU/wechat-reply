@@ -514,6 +514,7 @@ schema.register(schema.Section(
     check=_check_table,
     per_chat=SECTION,
     per_chat_bool=True,
+    per_chat_switch="enabled",
 ))
 schema.register_check(_check_merged)
 del F

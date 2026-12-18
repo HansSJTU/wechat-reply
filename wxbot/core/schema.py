@@ -33,7 +33,8 @@ class Section(NamedTuple):
     defaults: dict = {}
     check: Callable[[dict, str], None] | None = None   # (table, label)
     per_chat: str = ""
-    per_chat_bool: bool = False   # a chat may also write just true / false there (a switch, the defaults kept)
+    per_chat_bool: bool = False       # a chat may also write just true / false there (a switch, the defaults kept)
+    per_chat_switch: str = "enabled"  # when per_chat_bool: the key toggled by a plain bool (and collapsed back to bool)
 
 
 @dataclass
@@ -148,6 +149,12 @@ def defaults(path: str) -> dict:
 
 def sections() -> dict[str, Section]:
     return dict(_SECTIONS)
+
+
+def per_chat_sections() -> dict[str, Section]:
+    """Every registered Section a chat profile may override, keyed by its `per_chat` name."""
+    require_loaded()
+    return {sec.per_chat: sec for sec in _SECTIONS.values() if sec.per_chat}
 
 
 def bounds() -> dict[str, dict]:

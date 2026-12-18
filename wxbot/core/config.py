@@ -188,30 +188,35 @@ def chat_summary_cfg(cfg, chat: str, resolved=None) -> dict:
     return out
 
 
+def chat_section_cfg(cfg, chat: str, name: str, resolved=None) -> dict:
+    """Effective per-chat section `name`: registered defaults + global table + chat's bool/dict override."""
+    sec = schema.per_chat_sections().get(name)
+    path = sec.path if sec else name
+    out = copy.deepcopy(sec.defaults) if sec else schema.defaults(name)
+    tbl = cfg or {}
+    for part in path.split("."):
+        tbl = tbl.get(part) if isinstance(tbl, dict) else None
+    if isinstance(tbl, dict):
+        _merge(out, copy.deepcopy(tbl))
+    prof = chat_profile(cfg, chat, resolved=resolved)
+    val = prof.get(name)
+    if isinstance(val, bool) and sec and sec.per_chat_bool:
+        out[sec.per_chat_switch] = val
+    elif isinstance(val, dict):
+        _merge(out, copy.deepcopy(val))
+    return out
+
+
 def chat_emoji_cfg(cfg, chat: str, resolved=None) -> dict:
     """Effective [emoji] config for `chat`: global [emoji] (with defaults) overridden by
     [chat_profiles.<chat>.emoji] (bool toggles `send_enabled`; dict overrides keys)."""
-    out = {**schema.defaults("emoji"), **copy.deepcopy(cfg.get("emoji") or {})}
-    prof = chat_profile(cfg, chat, resolved=resolved)
-    val = prof.get("emoji")
-    if isinstance(val, bool):
-        out["send_enabled"] = val
-    elif isinstance(val, dict):
-        _merge(out, val)
-    return out
+    return chat_section_cfg(cfg, chat, "emoji", resolved=resolved)
 
 
 def chat_red_packet_cfg(cfg, chat: str, resolved=None) -> dict:
     """Effective [red_packet] config for `chat`: global [red_packet] (with defaults) overridden by
     [chat_profiles.<chat>.red_packet] (bool toggles `enabled`; dict overrides keys)."""
-    out = {**schema.defaults("red_packet"), **copy.deepcopy(cfg.get("red_packet") or {})}
-    prof = chat_profile(cfg, chat, resolved=resolved)
-    val = prof.get("red_packet")
-    if isinstance(val, bool):
-        out["enabled"] = val
-    elif isinstance(val, dict):
-        _merge(out, val)
-    return out
+    return chat_section_cfg(cfg, chat, "red_packet", resolved=resolved)
 
 
 def chat_members(cfg, chat: str, resolved=None) -> str:

@@ -20,7 +20,7 @@ from wxbot.app import main
 from wxbot.app.main import ConfigReloader
 from wxbot.app.pipeline import Pipeline
 from wxbot.app.scheduler import ProactiveScheduler
-from wxbot.core import config
+from wxbot.core import config, schema
 from wxbot.core.paths import ROOT
 from wxbot.core.store import CONFIG_APPLIED_KEY, PROFILE_IDS_KEY, Store
 from wxbot.features.memory import MemoryManager
@@ -554,6 +554,68 @@ class TestWebConfigEditing(unittest.TestCase):
                 # list_chats includes top-level watch-list chats too
                 ids = {c["chat"] for c in chats_api.list_chats(cfg=config.load_config(base_p), db_path=dbp)}
                 self.assertIn("wxid_bob", ids)
+
+    def test_dynamic_per_chat_bool_section_expand_override_reset_and_collapse(self):
+        """A newly registered `per_chat_bool=True` section works end-to-end in `save_chat_config`
+        with zero hardcoded special cases: collapse on switch-only write, expand on sub-key edit,
+        override switch while preserving sub-keys, collapse back on sub-key reset, and delete on switch reset."""
+        custom = schema.Section(
+            "custom_alert",
+            (schema.Field("active", "bool"), schema.Field("cooldown", "num", lo=0)),
+            defaults={"active": False, "cooldown": 10.0},
+            per_chat="custom_alert",
+            per_chat_bool=True,
+            per_chat_switch="active",
+        )
+        with tempfile.TemporaryDirectory() as d, \
+             patch.dict(schema._SECTIONS, {**schema._SECTIONS, custom.path: custom}, clear=True):
+            base_p, local_p, dbp = self._setup_dir(d)
+            known = {"wxid_alice": {"chat": "wxid_alice", "name": "Alice", "is_group": False, "on": True}}
+
+            def prof():
+                return tomllib.loads(open(local_p, encoding="utf-8").read())["chat_profiles"]["wxid_alice"]
+
+            with patch("panel.api.shared.chat_name_map", return_value=known):
+                # 1) Setting only the switch key collapses to a plain bool
+                config_api.save_chat_config(
+                    {"chat": "wxid_alice", "updates": {"custom_alert.active": True}}, root=d, db_path=dbp)
+                self.assertIs(prof()["custom_alert"], True)
+                self.assertEqual(config.chat_section_cfg(config.load_config(base_p), "wxid_alice", "custom_alert"),
+                                 {"active": True, "cooldown": 10.0})
+
+                # 2) Setting another key expands the bool shorthand into a table (and coerces int -> float via Section.defaults)
+                config_api.save_chat_config(
+                    {"chat": "wxid_alice", "updates": {"custom_alert.cooldown": 5}}, root=d, db_path=dbp)
+                self.assertEqual(prof()["custom_alert"], {"active": True, "cooldown": 5.0})
+                self.assertIsInstance(prof()["custom_alert"]["cooldown"], float)
+
+                # 3) Overriding the switch key preserves other overrides
+                config_api.save_chat_config(
+                    {"chat": "wxid_alice", "updates": {"custom_alert.active": False}}, root=d, db_path=dbp)
+                self.assertEqual(prof()["custom_alert"], {"active": False, "cooldown": 5.0})
+
+                # 4) Resetting the extra key collapses the remaining single-switch table back to plain bool
+                config_api.save_chat_config(
+                    {"chat": "wxid_alice", "resets": ["custom_alert.cooldown"]}, root=d, db_path=dbp)
+                self.assertIs(prof()["custom_alert"], False)
+
+                # 5) Resetting the switch key removes the bool shorthand completely
+                config_api.save_chat_config(
+                    {"chat": "wxid_alice", "resets": ["custom_alert.active"]}, root=d, db_path=dbp)
+                self.assertNotIn("custom_alert", prof())
+
+                # 6) Direct bool write -> expand -> reset switch leaves only extra key -> reset extra key removes table
+                config_api.save_chat_config(
+                    {"chat": "wxid_alice", "updates": {"custom_alert": True}}, root=d, db_path=dbp)
+                config_api.save_chat_config(
+                    {"chat": "wxid_alice", "updates": {"custom_alert.cooldown": 3}}, root=d, db_path=dbp)
+                self.assertEqual(prof()["custom_alert"], {"active": True, "cooldown": 3.0})
+                config_api.save_chat_config(
+                    {"chat": "wxid_alice", "resets": ["custom_alert.active"]}, root=d, db_path=dbp)
+                self.assertEqual(prof()["custom_alert"], {"cooldown": 3.0})
+                config_api.save_chat_config(
+                    {"chat": "wxid_alice", "resets": ["custom_alert.cooldown"]}, root=d, db_path=dbp)
+                self.assertNotIn("custom_alert", prof())
 
     def test_list_chats_plugins_active_skips_paused_and_non_proactive(self):
         """plugins_active (what 概览's 缺凭据 todo counts): attached, not paused, and the chat is proactive."""

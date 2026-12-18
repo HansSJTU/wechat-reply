@@ -136,6 +136,14 @@ def _simplify_feature_val(val):
     return val
 
 
+def _collapse_per_chat_bool(prof: dict, key: str, sec: schema.Section) -> None:
+    """Collapse a `per_chat_bool` table holding only its boolean switch key back to a plain bool."""
+    val = prof.get(key)
+    if (sec.per_chat_bool and isinstance(val, dict) and set(val) == {sec.per_chat_switch}
+            and isinstance(val[sec.per_chat_switch], bool)):
+        prof[key] = val[sec.per_chat_switch]
+
+
 def save_chat_config(body: dict, root: str = ROOT, db_path: str | None = None) -> dict:
     """Apply structured edits (`watch_list`, `updates`, `resets`) to one chat's profile in `config.local.toml`."""
     chat = (body.get("chat") or "").strip()
@@ -190,10 +198,13 @@ def save_chat_config(body: dict, root: str = ROOT, db_path: str | None = None) -
                     cur_list.append(chat)
                 new_local[wl] = cur_list
 
+        per_chat = schema.per_chat_sections()
+
         # Resets within this chat's profile
         for path in resets:
             segs = toml_edit.split_dotted(path)
             _check_scope(segs)
+            sec = per_chat.get(segs[0])
             if len(segs) == 1 and segs[0] in _FLAT_SHADOWS:
                 prof.pop(segs[0], None)
                 sub_t, sub_k = _FLAT_SHADOWS[segs[0]]
@@ -207,15 +218,12 @@ def save_chat_config(body: dict, root: str = ROOT, db_path: str | None = None) -
                     ptbl[segs[1]] = _simplify_feature_val(ptbl[segs[1]])
                 if not ptbl:
                     prof.pop("plugins", None)
-            elif segs == ["emoji", "send_enabled"] and isinstance(prof.get("emoji"), bool):
-                prof.pop("emoji", None)
-            elif segs == ["red_packet", "enabled"] and isinstance(prof.get("red_packet"), bool):
-                prof.pop("red_packet", None)
+            elif sec and sec.per_chat_bool and segs == [segs[0], sec.per_chat_switch] and isinstance(prof.get(segs[0]), bool):
+                prof.pop(segs[0], None)
             else:
                 toml_edit.nested_del(prof, segs)
-                if segs[0] == "red_packet" and isinstance(prof.get("red_packet"), dict):
-                    if set(prof["red_packet"]) == {"enabled"}:
-                        prof["red_packet"] = bool(prof["red_packet"]["enabled"])
+                if sec:
+                    _collapse_per_chat_bool(prof, segs[0], sec)
 
         # Updates within this chat's profile
         for path, val in updates.items():
@@ -278,22 +286,30 @@ def save_chat_config(body: dict, root: str = ROOT, db_path: str | None = None) -
                 else:
                     raise ValueError(f"plugins.{pid} 必须是布尔值或表")
                 ptbl[pid] = _simplify_feature_val(nxt)
-            elif len(segs) >= 2 and k0 in ("llm", "group", "summary", "emoji", "red_packet", "models"):
-                if k0 == "emoji" and isinstance(prof.get("emoji"), bool):  # `emoji = true/false` is short for its send_enabled
-                    prof["emoji"] = {"send_enabled": prof["emoji"]}
-                elif k0 == "red_packet" and isinstance(prof.get("red_packet"), bool):
-                    prof["red_packet"] = {"enabled": prof["red_packet"]}
-                def_v = toml_edit.nested_get(defaults, segs)
+            elif len(segs) >= 2 and (k0 in per_chat or k0 == "models"):
+                sec = per_chat.get(k0)
+                if sec and sec.per_chat_bool and isinstance(prof.get(k0), bool):
+                    prof[k0] = {sec.per_chat_switch: prof[k0]}
+                def_v = (toml_edit.nested_get(defaults, [*sec.path.split("."), *segs[1:]]) if sec
+                         else toml_edit.nested_get(defaults, segs))
+                if def_v is None and sec:
+                    def_v = toml_edit.nested_get(sec.defaults, segs[1:])
                 coerced = toml_edit.coerce_value(val, def_v)
                 toml_edit.nested_set(prof, segs, coerced)
-                if k0 == "red_packet" and isinstance(prof.get("red_packet"), dict) and set(prof["red_packet"]) == {"enabled"}:
-                    prof["red_packet"] = bool(prof["red_packet"]["enabled"])
+                if sec:
+                    _collapse_per_chat_bool(prof, k0, sec)
             else:
+                sec = per_chat.get(k0) if len(segs) == 1 else None
                 def_v = None
                 if len(segs) == 1 and k0 in ("timezone", "quiet_hours"):
                     def_v = toml_edit.nested_get(defaults, ["proactive", k0])
+                elif sec and isinstance(val, dict):
+                    base_tbl = toml_edit.nested_get(defaults, sec.path.split("."))
+                    def_v = {**sec.defaults, **(base_tbl if isinstance(base_tbl, dict) else {})}
                 coerced = toml_edit.coerce_value(val, def_v)
                 toml_edit.nested_set(prof, segs, coerced)
+                if sec:
+                    _collapse_per_chat_bool(prof, k0, sec)
 
         if prof:
             prof_table[prof_key] = prof

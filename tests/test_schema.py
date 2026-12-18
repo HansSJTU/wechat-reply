@@ -78,6 +78,49 @@ class TestSchema(unittest.TestCase):
                 config.validate_config({})
             with self.assertRaisesRegex(RuntimeError, "bootstrap.load_all"):
                 schema.defaults("emoji")
+            with self.assertRaisesRegex(RuntimeError, "bootstrap.load_all"):
+                schema.per_chat_sections()
+
+    def test_per_chat_sections_and_dynamic_per_chat_bool_switch(self):
+        pcs = schema.per_chat_sections()
+        self.assertTrue({"llm", "group", "summary", "emoji", "red_packet"} <= set(pcs))
+        self.assertEqual((pcs["emoji"].per_chat_bool, pcs["emoji"].per_chat_switch), (True, "send_enabled"))
+        self.assertEqual((pcs["red_packet"].per_chat_bool, pcs["red_packet"].per_chat_switch), (True, "enabled"))
+        self.assertFalse(pcs["llm"].per_chat_bool)
+
+        custom = schema.Section(
+            "custom_toggle",
+            (schema.Field("active", "bool"), schema.Field("cooldown", "num", lo=0)),
+            defaults={"active": False, "cooldown": 10.0, "tags": ["a"]},
+            per_chat="custom_toggle",
+            per_chat_bool=True,
+            per_chat_switch="active",
+        )
+        with patch.dict(schema._SECTIONS, {**schema._SECTIONS, custom.path: custom}, clear=True):
+            got = schema.per_chat_sections()["custom_toggle"]
+            self.assertEqual((got.per_chat_bool, got.per_chat_switch), (True, "active"))
+            config.validate_config({"chat_profiles": {"c1": {"custom_toggle": True}}})
+            config.validate_config({"chat_profiles": {"c1": {"custom_toggle": {"active": False, "cooldown": 2.5}}}})
+            with self.assertRaisesRegex(ValueError, "chat_profiles.c1.custom_toggle 必须是布尔值或表"):
+                config.validate_config({"chat_profiles": {"c1": {"custom_toggle": "yes"}}})
+            with self.assertRaisesRegex(ValueError, "chat_profiles.c1.custom_toggle.cooldown 不能小于 0"):
+                config.validate_config({"chat_profiles": {"c1": {"custom_toggle": {"cooldown": -1}}}})
+
+            cfg = {
+                "custom_toggle": {"cooldown": 20.0},
+                "chat_profiles": {
+                    "c_bool": {"custom_toggle": True},
+                    "c_dict": {"custom_toggle": {"cooldown": 5.0}},
+                },
+            }
+            eff_default = config.chat_section_cfg(cfg, "c_none", "custom_toggle")
+            eff_bool = config.chat_section_cfg(cfg, "c_bool", "custom_toggle")
+            eff_dict = config.chat_section_cfg(cfg, "c_dict", "custom_toggle")
+            self.assertEqual(eff_default, {"active": False, "cooldown": 20.0, "tags": ["a"]})
+            self.assertEqual(eff_bool, {"active": True, "cooldown": 20.0, "tags": ["a"]})
+            self.assertEqual(eff_dict, {"active": False, "cooldown": 5.0, "tags": ["a"]})
+            eff_bool["tags"].append("mutated")
+            self.assertEqual(custom.defaults["tags"], ["a"])
 
     def test_the_panel_reads_a_chats_flat_keys_from_the_server(self):
         """A chat's `system_prompt = …` is its llm.system_prompt: the page asks config_view (config.FLAT_KEYS)
