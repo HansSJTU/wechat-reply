@@ -603,8 +603,9 @@ class Pipeline:
             done.set()
 
     def _quote_for(self, chat, live, addressed, gcfg):
-        """The message a group reply should quote ([group] quote_reply): the one it answers, when somebody else has
-        spoken since, so it's clear who the reply is for. None: nobody has, or it answers several people."""
+        """The message a group reply should quote ([group] quote_reply): the one it answers, when something got in
+        between, so it's clear who the reply is for: somebody else's message, or the bot's last one, sent after it (it
+        came while the bot was still writing that). None: nothing did, or the reply answers several people."""
         if not (self.transport.can_quote and gcfg.get("quote_reply", True)):
             return None
         at = [i for i, ev in enumerate(live) if not addressed or self._addressed(ev)]
@@ -619,7 +620,8 @@ class Pipeline:
         if w is not None:
             with w.mutex:  # came in while the model was writing
                 waiting = [ev for ev in w.queue if not (ev.get("_kind") or ev.get("is_self") or ev.get("type") == "system")]
-        if all(ev.get("sender") == target.get("sender") for ev in live[at[-1] + 1:] + waiting):
+        if (all(ev.get("sender") == target.get("sender") for ev in live[at[-1] + 1:] + waiting)
+                and not self.store.bot_spoke_after(chat, target["time"])):
             return None
         # a quote reply's own words, without the line for what it quotes in turn
         text = " ".join(((target.get("text") if target.get("quote") else "") or target.get("_text") or "").split())

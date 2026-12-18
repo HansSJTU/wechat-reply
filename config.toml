@@ -281,7 +281,8 @@ names = []                  # what people call the bot besides its WeChat nickna
 #  4. cooldowns: cooldown_minutes between unprompted replies, share_cooldown_minutes between replies by the
 #     share way; skipped for the bot way (the message was aimed at the bot)
 #  5. the reply model may still back out ([不回]) if it can't answer for sure
-quote_reply = true          # a reply quotes the message it answers when others have spoken since (agent-wechat only)
+quote_reply = true          # a reply quotes the message it answers when others, or the bot itself, have spoken since
+                            # (agent-wechat only)
 wait_seconds = 20
 cooldown_minutes = 10        # 0 = off. Replies to messages aimed at the bot neither wait for it nor start it
 share_cooldown_minutes = 0  # 0 = off

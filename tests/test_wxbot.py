@@ -440,9 +440,11 @@ class TestPipeline(unittest.TestCase):
                 self.assertEqual(st.said(chat, "901"), "@小助 几点")
                 self.assertEqual(reply([ev("u1", "@小助 在吗", me=True)], [ev("u2", "我在")])["text"], "@小助 在吗")
                 # nobody else spoke; several people asked; someone else spoke before it; switched off
-                self.assertIsNone(reply([ev("u1", "@小助 几点", me=True), ev("u1", "急")], [ev("u1", "人呢")]))
-                self.assertIsNone(reply([ev("u1", "@小助 几点", me=True), ev("u2", "@小助 几号", me=True)]))
-                self.assertIsNone(reply([ev("u2", "哈哈"), ev("u1", "@小助 几点", me=True)]))
+                for batch, meanwhile in (([ev("u1", "@小助 几点", me=True), ev("u1", "急")], [ev("u1", "人呢")]),
+                                         ([ev("u1", "@小助 几点", me=True), ev("u2", "@小助 几号", me=True)], []),
+                                         ([ev("u2", "哈哈"), ev("u1", "@小助 几点", me=True)], [])):
+                    st.db.execute("delete from messages")  # the bot's replies above were sent after these
+                    self.assertIsNone(reply(batch, meanwhile))
                 st.db.execute("delete from messages")  # not the rate limit's business here
                 nested = ev("u1", "", me=True, quote={"sender": "乙", "text": "几点"})
                 nested.update(type="app", text="那明天呢")
@@ -453,6 +455,39 @@ class TestPipeline(unittest.TestCase):
                 self.assertIsNone(reply([ev("u1", "@小助 几点", me=True, server_id=None), ev("u2", "哈哈")]))
                 pipe.cfg["group"]["quote_reply"] = False
                 self.assertIsNone(reply([ev("u1", "@小助 几点", me=True), ev("u2", "哈哈")]))
+            finally:
+                st.db.close()
+
+    def test_a_group_reply_quotes_a_message_that_crossed_the_bots_last_one(self):
+        """Two people ask 5 s apart: the second question comes while the bot writes its first reply, so that reply
+        stands between it and its own answer."""
+        with tempfile.TemporaryDirectory() as d:
+            st = Store(os.path.join(d, "bot.db"))
+            try:
+                pipe, t0, sent = self._make_pipe(st, [], auto=False), int(time.time()) - 60, []
+                pipe.transport.can_quote = True
+
+                def send(to, text, quote=None):
+                    sent.append(quote and quote["text"])
+                    return {"client_msg_id": len(sent), "detail": "ok", "quoted": bool(quote)}
+                pipe.transport.send_text = send
+
+                def ask(i, chat, sender, text, at, sent_at):
+                    group = chat.endswith("@chatroom")
+                    ev = {"chat": chat, "local_id": i, "message_id": f"m{i}", "server_id": str(i), "time": t0 + at,
+                          "type": "text", "text": text, "is_group": group, "sender": sender, "sender_name": sender,
+                          "reply": "mention" if group else "always", "is_self": False, "mentions_me": group}
+                    pipe._ingest(chat, ev)
+                    with patch("wxbot.app.pipeline.prompts.reply", return_value=f"答{i}"):
+                        pipe._respond(chat, [ev])
+                    st.db.execute("update messages set time = ? where text = ?", (t0 + sent_at, f"答{i}"))
+                    return sent[-1]
+                g = "g8@chatroom"
+                self.assertIsNone(ask(1, g, "u1", "上海天气", 0, 8.2))
+                self.assertEqual(ask(2, g, "u2", "北京天气", 5, 16), "北京天气")
+                self.assertIsNone(ask(3, g, "u1", "谢谢", 20, 22))  # after the bot's last reply: in order
+                self.assertIsNone(ask(4, "wxid_mom", "wxid_mom", "1+1=", 0, 7.2))
+                self.assertIsNone(ask(5, "wxid_mom", "wxid_mom", "3+3=", 6, 13))  # a 1:1 chat never quotes
             finally:
                 st.db.close()
 

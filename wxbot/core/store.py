@@ -375,6 +375,11 @@ class Store:
             self.db.execute("insert into history_floor values (?, ?) on conflict(chat) do update set "
                             "since = excluded.since", (chat, since))
 
+    def bot_spoke_after(self, chat, at) -> bool:
+        with self.lock:
+            return self.db.execute("select 1 from messages where chat = ? and role = 'assistant' and time > ? limit 1",
+                                   (chat, at)).fetchone() is not None
+
     def replies_since(self, chat, since):
         with self.lock:
             return self.db.execute("select count(*) from messages where chat = ? and role = 'assistant' "
