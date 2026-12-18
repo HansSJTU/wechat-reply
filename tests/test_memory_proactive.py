@@ -1427,7 +1427,7 @@ class TestWeather(unittest.TestCase):
         sh = lambda *a: datetime.datetime(*a, tzinfo=TZ_SH).timestamp()
         day = lambda date, lo, hi: {"fxDate": date, "tempMin": lo, "tempMax": hi, "textDay": "晴", "textNight": "晴",
                                     "windScaleDay": "1-3", "windScaleNight": "1-3"}
-        evs, _ = weather.evaluate_weather("g", "宁波", {"daily": [day("2026-12-06", "19", "29"), day("2026-12-07", "11", "30")]},
+        evs, _ = weather.evaluate_weather("g", "杭州", {"daily": [day("2026-12-06", "19", "29"), day("2026-12-07", "11", "30")]},
                                           {"temp_drop_threshold": 7.0}, {}, TZ_SH, sh(2026, 12, 6, 12, 0))
         p = evs[0]["payload"]
         self.assertEqual((p["drop_min"], p["drop_max"]), (8.0, -1.0))

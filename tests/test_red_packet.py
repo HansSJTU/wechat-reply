@@ -461,15 +461,15 @@ class TestRedPacketPanelConfigAndUI(unittest.TestCase):
             db_path = os.path.join(root, "bot.db")
 
             with patch("panel.api.shared.chat_name_map", return_value={
-                "fam@chatroom": {"chat": "fam@chatroom", "name": "青林湾1号", "is_group": True, "on": True},
+                "fam@chatroom": {"chat": "fam@chatroom", "name": "翠湖苑1号", "is_group": True, "on": True},
                 "lurk@chatroom": {"chat": "lurk@chatroom", "name": "潜水大群", "is_group": True, "on": False},
                 "wxid_alice": {"chat": "wxid_alice", "name": "Alice", "is_group": False, "on": True},
             }), patch("panel.api.shared.wait_for_bot_sync", return_value={"bot_running": False, "applied_live": False,
                                                                            "reload_error": "", "sync_pending": False}):
-                # Watch the three chats + give 青林湾1号 a location
+                # Watch the three chats + give 翠湖苑1号 a location
                 config_api.save_chat_config({
                     "chat": "fam@chatroom", "watch_list": "mention",
-                    "updates": {"location": {"name": "宁波青林湾", "lat": 29.89, "lon": 121.52}},
+                    "updates": {"location": {"name": "苏州翠湖苑", "lat": 31.30, "lon": 120.62}},
                 }, root=root, db_path=db_path)
                 config_api.save_chat_config({"chat": "lurk@chatroom", "watch_list": "listen"}, root=root, db_path=db_path)
                 config_api.save_chat_config({"chat": "wxid_alice", "watch_list": "chats"}, root=root, db_path=db_path)
@@ -480,7 +480,7 @@ class TestRedPacketPanelConfigAndUI(unittest.TestCase):
                 self.assertFalse(rows0["fam@chatroom"]["red_packet"])
                 self.assertFalse(rows0["wxid_alice"]["red_packet"])
 
-                # Enable only on 青林湾1号 -> writes `red_packet = true` bool shorthand
+                # Enable only on 翠湖苑1号 -> writes `red_packet = true` bool shorthand
                 config_api.save_chat_config({
                     "chat": "fam@chatroom", "updates": {"red_packet.enabled": True},
                 }, root=root, db_path=db_path)
@@ -530,12 +530,12 @@ class TestRedPacketPanelConfigAndUI(unittest.TestCase):
             # Verify UI rendering in Node:
             # 1. 系统设定 → 提醒与插件 includes 抢红包 and 高级抢红包设置
             # 2. Group & 1:1 配置 both include 抢红包 with tri-state inheritance
-            # 3. Contact sidebar formats "插件 X · 待办 Y · 抢红包 · 宁波青林湾" when red_packet is on
+            # 3. Contact sidebar formats "插件 X · 待办 Y · 抢红包 · 苏州翠湖苑" when red_packet is on
             run_ui_js(self, f"""
 state.config = {json.dumps(view, ensure_ascii=False)};
 state.chats = {json.dumps(chats_list, ensure_ascii=False)};
 state.recent = [
-  {{ chat: "fam@chatroom", name: "青林湾1号", is_group: true, on: true, last_time: 200, last_preview: "[语音]" }},
+  {{ chat: "fam@chatroom", name: "翠湖苑1号", is_group: true, on: true, last_time: 200, last_preview: "[语音]" }},
   {{ chat: "wxid_alice", name: "Alice", is_group: false, on: true, last_time: 100, last_preview: "你好" }},
 ];
 state.view = "system";
@@ -581,7 +581,7 @@ const origQS = document.querySelector;
 document.querySelector = sel => sel === "#chatList" ? sbList : sel === "#sysBar" ? sysBar : origQS(sel);
 renderSidebar();
 const normalized = sbList.innerHTML.replace(/\\s+/g, " ");
-must(normalized.includes("插件 0 · 待办 0 · 抢红包 · 宁波青林湾"), "active red_packet shows between 待办 and 位置: " + normalized);
+must(normalized.includes("插件 0 · 待办 0 · 抢红包 · 苏州翠湖苑"), "active red_packet shows between 待办 and 位置: " + normalized);
 must(!normalized.includes("Alice</span> </span> <span class=\\"row\\">") || !sbList.innerHTML.split("Alice")[1].includes("抢红包"), "disabled chat Alice does not show 抢红包");
 """)
 

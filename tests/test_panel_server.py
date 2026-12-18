@@ -97,7 +97,7 @@ class PanelPageTest(unittest.TestCase):
 const c = { is_group: true, bot_name: "小助", on: true, periods: [], threshold: 0.75, voice_threshold: 0.94, fact_thresholds: {} };
 const v = x => msgHtml({ kind: "msg", sender: "甲", time: 100, type: "voice", key: "1.wav", seconds: 3, ...x }, c);
 must(v({ mandarin: "你好" }).includes('<div class="stt">'), "transcribed voice uses default stt bar");
-must(v({ mandarin: "你好", stt_meta: { error: "未能判断语言，按余姚话转写" } }).includes('<div class="stt">'), "fallback transcript is not marked bad");
+must(v({ mandarin: "你好", stt_meta: { error: "未能判断语言，按方言转写" } }).includes('<div class="stt">'), "fallback transcript is not marked bad");
 must(v({}).includes('<div class="stt">'), "untranscribed voice uses default stt bar");
 must(v({ stt_error: "timeout" }).includes('<div class="stt bad">'), "stt_error turns stt bar red");
 must(v({ stt_chain: { state: "failed", steps: [] } }).includes('<div class="stt bad">'), "failed stt_chain turns stt bar red");
