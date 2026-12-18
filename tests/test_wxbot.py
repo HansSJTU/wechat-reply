@@ -629,19 +629,19 @@ class TestPipeline(unittest.TestCase):
                 last = max(r["id"] for r in st.history(chat, 0))
                 self.assertEqual(st.previous(chat, last + 1)["role"], "user")
 
-                pipe._record_sent(chat, "好的", {"client_msg_id": 9}, at=now, to="u1")
+                pipe.delivery._record_sent(chat, "好的", {"client_msg_id": 9}, at=now, to="u1")
                 self.assertEqual(wait(ev("u2", "我也去")), 0.15)  # someone else
-                pipe._record_sent(chat, "好的", {"client_msg_id": 10}, at=now, to="u1")
+                pipe.delivery._record_sent(chat, "好的", {"client_msg_id": 10}, at=now, to="u1")
                 self.assertEqual(wait(ev("u1", "a"), ev("u2", "b")), 0.15)  # a burst of two senders
-                pipe._record_sent(chat, "好的", {"client_msg_id": 11}, at=now - 200, to="u1")
+                pipe.delivery._record_sent(chat, "好的", {"client_msg_id": 11}, at=now - 200, to="u1")
                 self.assertEqual(wait(ev("u1", "c")), 0.15)  # too long after the reply
-                pipe._record_sent(chat, "好的", {"client_msg_id": 12}, at=now, to="u1", uncertain=True)
+                pipe.delivery._record_sent(chat, "好的", {"client_msg_id": 12}, at=now, to="u1", uncertain=True)
                 self.assertEqual(wait(ev("u1", "d")), 0.15)  # the reply may not have gone out
                 # sent after the reply, in whole seconds: one sent while the reply was being written (recorded after
                 # it, sent 10 s before) still waits; the same second (the bot's time has a fraction) is a follow-up
                 base = now - 130
                 for gap, want in ((-10, 0.15), (0, 0), (120, 0), (121, 0.15)):
-                    pipe._record_sent(chat, "好的", {"client_msg_id": 20 + gap}, at=base + 0.6, to="u1")
+                    pipe.delivery._record_sent(chat, "好的", {"client_msg_id": 20 + gap}, at=base + 0.6, to="u1")
                     self.assertEqual(wait(ev("u1", f"gap {gap}", t=base + gap)), want, gap)
             finally:
                 st.db.close()

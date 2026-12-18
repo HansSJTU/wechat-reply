@@ -716,7 +716,7 @@ class TestPipelineMemory(unittest.TestCase):
         # Proactive delivery when NotReady must drop immediately and NEVER populate pending
         status = pipe.deliver_proactive(chat, "明天降温注意保暖", source="weather")
         self.assertEqual(status, "skipped_no_seed")
-        self.assertEqual(pipe.pending, {})
+        self.assertEqual(pipe.delivery.pending, {})
 
     def test_off_ack_not_memorized_and_activation_seed_window(self):
         d, st = temp_store(self)
@@ -724,8 +724,8 @@ class TestPipelineMemory(unittest.TestCase):
         cfg = _base_cfg(chat, stop_file=os.path.join(d, "STOP"))
         mem = MemoryManager(cfg, st, is_chat_on=lambda c: True)
         pipe = Pipeline(cfg, st, fake_transport(), dry_run=False, memory=mem)
-        pipe._deliver(chat, "好的，已关闭", memorize=False)
-        pipe._deliver(chat, "正常回复")
+        pipe.delivery.deliver(chat, "好的，已关闭", memorize=False)
+        pipe.delivery.deliver(chat, "正常回复")
         self.assertEqual([r["text"] for r in st.unextracted_raw(chat)], ["正常回复"])
 
         st.set_enabled(chat, True, 1000.0)

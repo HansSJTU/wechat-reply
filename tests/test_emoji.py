@@ -312,10 +312,10 @@ class TestPipelineEmojiFlow(unittest.TestCase):
         send_text = MagicMock(side_effect=[NotReady("no seed"), {"client_msg_id": 33, "task_id": 3, "detail": "ok"}])
         send_emoji = MagicMock(return_value={"client_msg_id": "em2", "new_msg_id": 888})
         pipe = Pipeline(self._cfg(), st, fake_transport(send_text=send_text, send_emoji=send_emoji))
-        with patch("wxbot.app.pipeline.notice"):
-            pipe._deliver("wxid_u", "你好", stickers=[st.get_sticker(MD5_GIF)])
+        with patch("wxbot.app.delivery.notice"):
+            pipe.delivery.deliver("wxid_u", "你好", stickers=[st.get_sticker(MD5_GIF)])
         send_emoji.assert_not_called()
-        pipe._flush_pending()
+        pipe.delivery.flush_pending()
         send_emoji.assert_called_once()
 
 

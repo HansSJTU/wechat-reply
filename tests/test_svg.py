@@ -299,14 +299,14 @@ class TestSvgPipeline(unittest.TestCase):
 
         pipe, texts, _ = self._make_pipeline(td, st, {CHAT: {"plugins": {"svg": True}}}, send_image=_send_img)
         with patch("wxbot.app.pipeline.prompts.reply", return_value=FRAME_SVG), \
-             patch("wxbot.app.pipeline.notice"), \
+             patch("wxbot.app.delivery.notice"), \
              patch("wxbot.media.svg.DATA", td):
             pipe._ingest(CHAT, e1 := self._ev(CHAT, lid=20))
             pipe._respond(CHAT, [e1])
             self.assertEqual(sent_imgs, [])
-            self.assertIn(CHAT, pipe.pending)
+            self.assertIn(CHAT, pipe.delivery.pending)
             ready[0] = True
-            pipe._flush_pending()
+            pipe.delivery.flush_pending()
 
         self.assertEqual(texts, [])
         self.assertEqual(len(sent_imgs), 1)
@@ -323,15 +323,15 @@ class TestSvgPipeline(unittest.TestCase):
 
         pipe, texts, _ = self._make_pipeline(td, st, {CHAT: {"plugins": {"svg": True}}}, send_image=_send_img)
         with patch("wxbot.app.pipeline.prompts.reply", return_value=f"画好了。\n\n{FRAME_SVG}"), \
-             patch("wxbot.app.pipeline.notice"), patch("wxbot.media.svg.DATA", td):
+             patch("wxbot.app.delivery.notice"), patch("wxbot.media.svg.DATA", td):
             pipe._ingest(CHAT, e1 := self._ev(CHAT, lid=30))
             pipe._respond(CHAT, [e1])
             self.assertEqual((texts, sent), ([(CHAT, "画好了。")], []))
-            pipe._flush_pending()  # still down: held again
-            self.assertIn(CHAT, pipe.pending)
+            pipe.delivery.flush_pending()  # still down: held again
+            self.assertIn(CHAT, pipe.delivery.pending)
             down[0] = False
-            pipe._flush_pending()
-        self.assertEqual((texts, sent, pipe.pending), ([(CHAT, "画好了。")], [CHAT], {}))
+            pipe.delivery.flush_pending()
+        self.assertEqual((texts, sent, pipe.delivery.pending), ([(CHAT, "画好了。")], [CHAT], {}))
         self.assertEqual(st.replies_since(CHAT, 0), 1)  # one reply, though its image came later
 
     def test_image_still_goes_out_when_the_text_is_uncertain(self):

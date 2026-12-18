@@ -700,7 +700,7 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
                                      else f"[图片] 【深度分析】长报告（第 {i}/{n_pages} 张）")
                 self.deep_analysis, self.in_set = True, True
 
-        pipe._deliver_images(CHAT, [Page(i) for i in range(1, n_pages + 1)])
+        pipe.delivery.deliver_images(CHAT, [Page(i) for i in range(1, n_pages + 1)])
         for h in store.history(CHAT, 0):
             if h.get("image_path") and os.path.isfile(h["image_path"]):
                 os.unlink(h["image_path"])

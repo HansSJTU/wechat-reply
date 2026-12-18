@@ -1519,7 +1519,7 @@ class TestCrossCutting(unittest.TestCase):
                 stop_path = os.path.join(d, "STOP")
                 p = Pipeline({"chats": ["wxid_mom"], "reply": {"stop_file": stop_path}}, st, tr)
                 p.memory = SimpleNamespace(on_message=lambda *a, **kw: mem_calls.append((a, kw)))
-                p._deliver("wxid_mom", "回复文本", stickers=[{"md5": "abc", "media_path": ""}])
+                p.delivery.deliver("wxid_mom", "回复文本", stickers=[{"md5": "abc", "media_path": ""}])
                 self.assertEqual(len(mem_calls), 1)
                 self.assertFalse(mem_calls[0][1]["is_on"])  # uncertain reply not memorized
                 self.assertEqual(st.history("wxid_mom", 0), [])
@@ -1530,53 +1530,53 @@ class TestCrossCutting(unittest.TestCase):
                 self.assertTrue(st.has_proactive_dedup("wxid_mom", "reminder", "k1"))
                 self.assertEqual(st.proactive_count_since("wxid_mom", "reminder", 0), 1)
 
-                # _flush_pending respects STOP, chat switch-off (except allow_off), empty watch list, and newer pending
+                # flush_pending respects STOP, chat switch-off (except allow_off), empty watch list, and newer pending
                 sent_log.clear()
                 fail_flag[0] = True
-                p._deliver("wxid_mom", "被暂存的回复")
+                p.delivery.deliver("wxid_mom", "被暂存的回复")
                 fail_flag[0] = False
                 with open(stop_path, "w") as f:
                     f.write("stop")
-                p._flush_pending()
+                p.delivery.flush_pending()
                 self.assertEqual(sent_log, [])
                 os.remove(stop_path)
 
                 fail_flag[0] = True
-                p._deliver("wxid_mom", "关掉前的回复")
+                p.delivery.deliver("wxid_mom", "关掉前的回复")
                 st.set_enabled("wxid_mom", False, 100)
                 fail_flag[0] = False
-                p._flush_pending()
+                p.delivery.flush_pending()
                 self.assertEqual(sent_log, [])
 
                 fail_flag[0] = True
-                p._deliver("wxid_mom", "好的，已关闭", memorize=False, allow_off=True)
+                p.delivery.deliver("wxid_mom", "好的，已关闭", memorize=False, allow_off=True)
                 fail_flag[0] = False
-                p._flush_pending()
+                p.delivery.flush_pending()
                 self.assertEqual(len(sent_log), 1)
 
                 sent_log.clear()
                 st.set_enabled("wxid_mom", True, 200)
                 fail_flag[0] = True
-                p._deliver("wxid_mom", "移除前暂存")
+                p.delivery.deliver("wxid_mom", "移除前暂存")
                 tr.mode = {}
                 fail_flag[0] = False
-                p._flush_pending()
+                p.delivery.flush_pending()
                 self.assertEqual(sent_log, [])
 
                 # Older flush retry failing with NotReady never overwrites a newer pending reply
                 tr.mode = {"wxid_mom": "always"}
                 t_old = time.time() - 10
                 meta = {"auto": None, "at": None, "memorize": True, "stickers": None, "allow_off": False}
-                p.pending["wxid_mom"] = (t_old, "old reply", meta)
+                p.delivery.pending["wxid_mom"] = (t_old, "old reply", meta)
                 def _race_send(chat, text, **kw):
                     if text == "old reply":
-                        with p.lock:
-                            p.pending[chat] = (t_old + 5, "new reply", meta)
+                        with p.delivery.lock:
+                            p.delivery.pending[chat] = (t_old + 5, "new reply", meta)
                     raise NotReady("still down")
                 tr.send_text = _race_send
-                with patch("wxbot.app.pipeline.notice"):
-                    p._flush_pending()
-                self.assertEqual(p.pending["wxid_mom"][1], "new reply")
+                with patch("wxbot.app.delivery.notice"):
+                    p.delivery.flush_pending()
+                self.assertEqual(p.delivery.pending["wxid_mom"][1], "new reply")
             finally:
                 st.db.close()
 
@@ -2068,7 +2068,7 @@ class TestParityAndStickers(Base):
         # 2. needs_review -> uncertain=True, excluded from Pipeline confirmed history & marked uncertain in panel
         p = Pipeline(cfg(), self.store, t)
         self.store.upsert_sticker(md5=md5_pack, source="wechat_fav", file_len=10, summary="笑死")
-        p._deliver_stickers("wxid_mom", [self.store.get_sticker(md5_pack)])
+        p.delivery.deliver_stickers("wxid_mom", [self.store.get_sticker(md5_pack)])
         self.assertEqual(self.store.history("wxid_mom", 0), [])  # uncertain excluded from LLM history
         self.assertEqual(self.store.sticker_sends("wxid_mom", 0)[0], 1)  # still counts toward cooldown
         from panel import chat_view
