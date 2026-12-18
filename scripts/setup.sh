@@ -48,7 +48,7 @@ BREW="$(command -v brew || echo /opt/homebrew/bin/brew)"
 [ -x "$BREW" ] || die "需要先安装 Homebrew（见 https://brew.sh），完成后重新运行本脚本。"
 eval "$("$BREW" shellenv)"
 missing=""
-for tool in uv ffmpeg node; do
+for tool in uv ffmpeg node yt-dlp; do  # yt-dlp: YouTube subtitles, audio of subtitle-less talks
   command -v "$tool" >/dev/null || missing="$missing $tool"
 done
 if [ -n "$missing" ]; then

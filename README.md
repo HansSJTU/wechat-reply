@@ -102,7 +102,7 @@ curl -fsSL https://raw.githubusercontent.com/HansSJTU/wechat-reply/main/install.
 
 脚本把最新发行版下载到 `~/wechat-reply`（可用 `WECHAT_REPLY_DIR` 指定其他位置），然后：
 
-- 用 Homebrew 补装缺少的 `uv`、`ffmpeg`、`node`，并安装经过测试的 `@agent-wechat/cli`。
+- 用 Homebrew 补装缺少的 `uv`、`ffmpeg`、`node`、`yt-dlp`，并安装经过测试的 `@agent-wechat/cli`。
 - 创建 `secrets/keys.toml` 与 `config.local.toml`（已有则不动）。
 - 把 `agent-wechat` 守护进程、机器人和管理面板装成开机自启的后台服务，最后打开管理面板。
 
@@ -135,7 +135,7 @@ curl -fsSL https://raw.githubusercontent.com/HansSJTU/wechat-reply/main/install.
 <summary><b>手动安装</b></summary>
 
 ```bash
-brew install uv ffmpeg node
+brew install uv ffmpeg node yt-dlp
 git clone https://github.com/HansSJTU/wechat-reply.git && cd wechat-reply
 npm install -g @agent-wechat/cli@4.9.0
 scripts/install.sh wx             # agent-wechat 守护进程（127.0.0.1:6174），开机自启
