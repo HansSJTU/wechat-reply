@@ -17,7 +17,6 @@ from fake_transport import fake_transport
 from helpers import run_ui_js, temp_store
 
 from panel.api import config as config_api
-from panel.api import plugins as plugins_api
 from panel.api import shared
 from panel.api import skills as skills_api
 from wxbot import features
@@ -315,10 +314,10 @@ class TestSkillsPanel(SkillCase):
         self.assertEqual(r["skill"]["id"], "skill-home-recipes")
         self.assertEqual([s["name"] for s in r["config"]["skills"]], ["home-recipes"])
         self.assertIn("skill-home-recipes", [p["id"] for p in r["config"]["available_plugins"]])
-        r = self.call(plugins_api.mutate_chat_plugin, action="add", chat=CHAT, plugin="skill-home-recipes")
+        r = self.call(config_api.mutate_chat_plugin, action="add", chat=CHAT, plugin="skill-home-recipes")
         self.assertTrue(r["detail"]["plugins"]["skill-home-recipes"]["enabled"])
         self.assertFalse(r["detail"]["proactive_enabled"])
-        self.call(plugins_api.mutate_chat_plugin, action="add", chat="wxid_b", plugin="skill-home-recipes")
+        self.call(config_api.mutate_chat_plugin, action="add", chat="wxid_b", plugin="skill-home-recipes")
         self.call(config_api.save_chat_config, chat="wxid_b", updates={"plugins.amap": True})
         r = self.call(skills_api.mutate_skill, action="write_file", name="home-recipes", path="a.md", text="资料")
         self.assertEqual(r["skill"]["files"], [{"path": "a.md", "size": 6}])

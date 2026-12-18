@@ -1,10 +1,8 @@
 """The per-chat plugins in /agent (wxbot/features ChatAttachable): the list, a chat's attached ones with
-their settings, adding / pausing / removing one, and a plugin's dry-run test."""
+their settings, and a plugin's dry-run test."""
 from ai import usage
-from panel.api import config as config_api
 from panel.api import shared
 from wxbot import features
-from wxbot.core.paths import ROOT
 from wxbot.core.store import Store
 from wxbot.features import chat_attached_plugins, chat_plugin_cfg, plugin_global_cfg
 
@@ -57,33 +55,10 @@ def test_plugin(chat: str, plugin_id: str, cfg: dict | None = None, db_path: str
         return plug.test_chat(cfg, st, chat, profiles)
 
 
-def mutate_chat_plugin(body: dict, root: str = ROOT, db_path: str | None = None) -> dict:
-    """Add, remove, or pause / resume (`toggle`) a plugin on one chat: shorthand for `save_chat_config`."""
-    action, chat, pid = (str(body.get(k) or "").strip() for k in ("action", "chat", "plugin"))
-    if not chat or not pid:
-        raise ValueError("chat 和 plugin 不能为空")
-    if action == "add":
-        if not features.attachable(pid):
-            raise ValueError(f"未知插件：{pid!r}")
-        init = body.get("config")
-        updates = {f"plugins.{pid}": {**init, "enabled": True} if isinstance(init, dict) and init else True}
-        if body.get("enable_proactive"):
-            updates["proactive"] = True
-        edit = {"updates": updates}
-    elif action == "remove":
-        edit = {"resets": [f"plugins.{pid}"]}
-    elif action == "toggle":
-        edit = {"updates": {f"plugins.{pid}": bool(body.get("enabled", True))}}
-    else:
-        raise ValueError(f"不支持的插件操作：{action!r}")
-    return config_api.save_chat_config({"chat": chat, **edit}, root=root, db_path=db_path)
-
-
 # ---- routes (panel/server.py): GET handlers take the query, POST handlers the JSON body
 GET = {
     "/api/agent/plugins": lambda q: {"plugins": list_plugins()},
 }
 POST = {
     "/api/agent/plugin/test": lambda r: test_plugin(r.get("chat", ""), r.get("plugin", "")),
-    "/api/agent/config/chat/plugin": mutate_chat_plugin,
 }

@@ -124,6 +124,89 @@ must(failed.includes('<div class="dec bad" ') && failed.includes("判断失败")
                 got = chat_view._decisions("g@chatroom", [])
         self.assertEqual(got, {2: {"error": "TimeoutError: slow", "n": 2, "at": "2026-12-13 10:00:00"}})
 
+    def test_chat_view_caches_jsonl_files_and_invalidates_on_update(self):
+        from panel import chat_view
+        with tempfile.TemporaryDirectory() as d:
+            msgs_p = os.path.join(d, "messages.jsonl")
+            stt_p = os.path.join(d, "voice_stt.jsonl")
+            dec_p = os.path.join(d, "group_decisions.jsonl")
+            with open(msgs_p, "w", encoding="utf-8") as f:
+                f.write(json.dumps({"chat": "g@chatroom", "chat_name": "测试群", "is_group": True, "type": "voice",
+                                    "sender": "u1", "sender_name": "张三", "time": 1000, "local_id": 1,
+                                    "reply": "mention", "voice_path": "/tmp/v1.wav", "voice_ms": 2000},
+                                   ensure_ascii=False) + "\n")
+                f.write(json.dumps({"chat": "g@chatroom", "chat_name": "测试群", "is_group": True, "type": "text",
+                                    "sender": "u1", "sender_name": "张三", "time": 1005, "local_id": 2,
+                                    "reply": "mention", "text": "大家好"}, ensure_ascii=False) + "\n")
+            with open(stt_p, "w", encoding="utf-8") as f:
+                f.write(json.dumps({"chat": "g@chatroom", "key": "v1.wav", "text": "第一版转写"},
+                                   ensure_ascii=False) + "\n")
+            with open(dec_p, "w", encoding="utf-8") as f:
+                f.write(json.dumps({"at": "2026-12-13 10:00:00", "chat": "g@chatroom", "ids": [2],
+                                    "verdict": {"to": "none", "kind": "chat", "reply": False, "reason": "v1"}},
+                                   ensure_ascii=False) + "\n")
+
+            with patch.object(chat_view, "DATA", d), \
+                 patch.object(chat_view, "VOICE_STT", stt_p), \
+                 patch.object(chat_view, "VOICE_LIVE", os.path.join(d, "voice_stt_live.json")), \
+                 patch.object(chat_view, "REPLY_LIVE", os.path.join(d, "reply_live.json")), \
+                 patch.object(chat_view, "DEEP_ANALYSIS_LIVE", os.path.join(d, "deep_analysis_live.json")), \
+                 patch.object(chat_view, "load_config", return_value={"group": {"names": ["小助"]}}), \
+                 patch.object(chat_view, "_jsonl", wraps=chat_view._jsonl) as spy:
+                first = chat_view.chat("g@chatroom")
+                self.assertEqual([c.args[0] for c in spy.call_args_list], [msgs_p, stt_p, dec_p])
+                self.assertEqual(first["items"][0]["mandarin"], "第一版转写")
+                self.assertEqual(first["items"][1]["decision"]["reason"], "v1")
+
+                # Shallow copy: mutating caller's list does not corrupt the cache
+                copied = chat_view._cached_jsonl(stt_p)
+                copied.clear()
+                self.assertEqual(len(chat_view._cached_jsonl(stt_p)), 1)
+
+                # Second read hits cache for all three JSONL files
+                spy.reset_mock()
+                second = chat_view.chat("g@chatroom")
+                self.assertEqual(spy.call_count, 0)
+                self.assertEqual(second["items"][0]["mandarin"], "第一版转写")
+
+                # Appending to voice_stt.jsonl invalidates only voice_stt.jsonl
+                with open(stt_p, "a", encoding="utf-8") as f:
+                    f.write(json.dumps({"chat": "g@chatroom", "key": "v1.wav", "text": "第二版转写更新"},
+                                       ensure_ascii=False) + "\n")
+                spy.reset_mock()
+                third = chat_view.chat("g@chatroom")
+                self.assertEqual([c.args[0] for c in spy.call_args_list], [stt_p])
+                self.assertEqual(third["items"][0]["mandarin"], "第二版转写更新")
+
+                # Appending to group_decisions.jsonl invalidates only group_decisions.jsonl
+                with open(dec_p, "a", encoding="utf-8") as f:
+                    f.write(json.dumps({"at": "2026-12-13 10:01:00", "chat": "g@chatroom", "ids": [2],
+                                        "verdict": {"to": "bot", "kind": "question", "reply": True, "reason": "v2"}},
+                                       ensure_ascii=False) + "\n")
+                spy.reset_mock()
+                fourth = chat_view.chat("g@chatroom")
+                self.assertEqual([c.args[0] for c in spy.call_args_list], [dec_p])
+                self.assertEqual(fourth["items"][1]["decision"]["reason"], "v2")
+
+                # Atomic replacement with identical size and mtime_ns still invalidates via inode
+                st_before = os.stat(dec_p)
+                tmp_p = dec_p + ".tmp"
+                with open(dec_p, encoding="utf-8") as f:
+                    content = f.read().replace('"v2"', '"v3"')
+                with open(tmp_p, "w", encoding="utf-8") as f:
+                    f.write(content)
+                os.utime(tmp_p, ns=(st_before.st_atime_ns, st_before.st_mtime_ns))
+                os.replace(tmp_p, dec_p)
+                spy.reset_mock()
+                fifth = chat_view.chat("g@chatroom")
+                self.assertEqual([c.args[0] for c in spy.call_args_list], [dec_p])
+                self.assertEqual(fifth["items"][1]["decision"]["reason"], "v3")
+
+                # Removing a file returns [] and evicts its cache entry
+                os.unlink(stt_p)
+                self.assertEqual(chat_view._cached_jsonl(stt_p), [])
+                self.assertNotIn(stt_p, chat_view._JSONL_CACHE)
+
     def test_chat_view_and_ui_render_quoted_messages(self):
         from panel import chat_view
         with tempfile.TemporaryDirectory() as d:

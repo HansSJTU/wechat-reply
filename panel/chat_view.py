@@ -52,23 +52,32 @@ def _jsonl(path: str) -> list[dict]:
 
 
 
-_MESSAGES: list = [None, []]  # [(mtime_ns, size) read, its messages]
-_MESSAGES_LOCK = threading.Lock()
+_JSONL_CACHE: dict[str, tuple[tuple[str, int, int, int], list[dict]]] = {}
+_JSONL_LOCK = threading.Lock()
+
+
+def _cached_jsonl(path: str) -> list[dict]:
+    """Read a JSONL file, reparsing only once its (path, inode, mtime_ns, size) changes.
+    Returns a shallow list copy; the row dicts are shared — read them, never mutate them."""
+    try:
+        st = os.stat(path)
+        sig = (path, st.st_ino, st.st_mtime_ns, st.st_size)
+    except OSError:
+        with _JSONL_LOCK:
+            _JSONL_CACHE.pop(path, None)
+        return []
+    with _JSONL_LOCK:
+        cached = _JSONL_CACHE.get(path)
+        if cached is None or cached[0] != sig:
+            cached = (sig, _jsonl(path))
+            _JSONL_CACHE[path] = cached
+        return list(cached[1])
 
 
 def _messages() -> list[dict]:
     """data/messages.jsonl, parsed again only once the file changed (every panel request names chats by it).
     The dicts are shared: read them, never change them."""
-    path = os.path.join(DATA, "messages.jsonl")
-    try:
-        st = os.stat(path)
-        sig = (path, st.st_mtime_ns, st.st_size)
-    except OSError:
-        return []
-    with _MESSAGES_LOCK:
-        if _MESSAGES[0] != sig:
-            _MESSAGES[:] = [sig, _jsonl(path)]
-        return list(_MESSAGES[1])
+    return _cached_jsonl(os.path.join(DATA, "messages.jsonl"))
 
 
 BRIEF = re.compile(r"\n简介(?:（[^）]*）)?：([^\n]+)")  # appended by wxbot/features/links.py
@@ -278,7 +287,7 @@ def _decisions(chat_id, msgs):
     """The judge's verdicts for this chat, keyed by the local_id of the burst's last message. The `responses`
     judge gives no facts, need or conf (wxbot/app/prompts.py judge); a failed judge gives only `error`."""
     out = {}
-    for r in _jsonl(os.path.join(DATA, "group_decisions.jsonl")):
+    for r in _cached_jsonl(os.path.join(DATA, "group_decisions.jsonl")):
         if r.get("chat") != chat_id or not r.get("ids"):
             continue
         ids = r["ids"]
@@ -307,7 +316,7 @@ def chat(chat_id: str) -> dict:
     cfg = load_config()
     on_words, off_words = switch_words(cfg)
     msgs = [m for m in _messages() if m["chat"] == chat_id]
-    stt = {r["key"]: r for r in _jsonl(VOICE_STT) if r.get("chat") == chat_id}
+    stt = {r["key"]: r for r in _cached_jsonl(VOICE_STT) if r.get("chat") == chat_id}
     live = read_live(VOICE_LIVE)
     bot_msgs, switch_row, briefs, video_paths, emoji_meta, file_meta, stickers, progress = [], None, {}, {}, {}, {}, {}, {}
     quoted = {}  # local_id -> what a photo or sticker answers, found after messages.jsonl was written

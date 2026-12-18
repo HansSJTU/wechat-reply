@@ -17,7 +17,6 @@ from ai import keys
 from panel import toml_edit
 from panel.api import config as config_api
 from panel.api import credentials, shared, sources
-from panel.api import plugins as plugins_api
 from wxbot import features
 from wxbot.app.pipeline import Pipeline
 from wxbot.core.config import validate_config
@@ -456,7 +455,7 @@ class TestMapsPanel(unittest.TestCase):
             self.assertEqual(keys.get(k), "")
 
     def test_map_plugins_are_added_without_proactive_and_places_saved(self):
-        res = self.call(plugins_api.mutate_chat_plugin, action="add", chat=CHAT, plugin="google_maps")
+        res = self.call(config_api.mutate_chat_plugin, action="add", chat=CHAT, plugin="google_maps")
         self.assertTrue(res["detail"]["plugins"]["google_maps"]["enabled"])
         self.assertFalse(res["detail"]["proactive_enabled"])
         self.call(config_api.save_chat_config, chat=CHAT, updates={"places": " 家 = XX市 \n"})

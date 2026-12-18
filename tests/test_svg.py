@@ -13,7 +13,6 @@ from helpers import isolate_keys, run_ui_js, temp_store
 
 from panel import chat_view
 from panel.api import config as config_api
-from panel.api import plugins as plugins_api
 from panel.api import shared
 from wxbot.app.pipeline import Pipeline
 from wxbot.app import prompts
@@ -440,7 +439,7 @@ class TestSvgPanelAndChatView(unittest.TestCase):
 
         with patch("panel.api.shared.chat_name_map", return_value={CHAT: {"name": "设计群", "is_group": True}}), \
              patch.object(shared, "get_store", return_value=st):
-            added = plugins_api.mutate_chat_plugin({"action": "add", "chat": CHAT, "plugin": "svg"}, root=root)
+            added = config_api.mutate_chat_plugin({"action": "add", "chat": CHAT, "plugin": "svg"}, root=root)
             self.assertTrue(added["detail"]["plugins"]["svg"]["enabled"])
             self.assertFalse(added["detail"]["proactive_enabled"])
             cfg = config_api.config_view(root=root)

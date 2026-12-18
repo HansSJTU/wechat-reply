@@ -572,7 +572,7 @@ market = { enabled = true, symbols = ["VOO"] }
                                  ["weather", "market"])
 
                 # 1) Add PATH plugin to commute@chatroom (with enable_proactive=True)
-                r_add = plugins_api.mutate_chat_plugin({
+                r_add = config_api.mutate_chat_plugin({
                     "action": "add", "chat": "commute@chatroom", "plugin": "path", "enable_proactive": True,
                 }, root=d, db_path=dbp)
                 self.assertTrue(r_add["ok"] and r_add["detail"]["proactive_enabled"])
@@ -602,7 +602,7 @@ market = { enabled = true, symbols = ["VOO"] }
                     ["Grove Street", "Newport"], ["NWK-WTC", "JSQ-33"]))
 
                 # 3) Pause (toggle false) keeps custom params & keeps plugin attached
-                r_tog = plugins_api.mutate_chat_plugin({
+                r_tog = config_api.mutate_chat_plugin({
                     "action": "toggle", "chat": "commute@chatroom", "plugin": "path", "enabled": False,
                 }, root=d, db_path=dbp)
                 self.assertTrue(r_tog["ok"] and not r_tog["detail"]["plugins"]["path"]["enabled"])
@@ -611,14 +611,14 @@ market = { enabled = true, symbols = ["VOO"] }
                 self.assertIn("# Personal config", open(local_p, encoding="utf-8").read())
 
                 # 4) Remove PATH plugin from commute@chatroom
-                r_rm = plugins_api.mutate_chat_plugin({
+                r_rm = config_api.mutate_chat_plugin({
                     "action": "remove", "chat": "commute@chatroom", "plugin": "path",
                 }, root=d, db_path=dbp)
                 self.assertTrue(r_rm["ok"] and list(r_rm["detail"]["plugins"]) == [])
                 self.assertNotIn("plugins", tomllib.loads(open(local_p, encoding="utf-8").read())["chat_profiles"]["commute@chatroom"])
 
                 # 5) Removing a plain `weather = true` leaves the other plugins
-                r_rm_leg = plugins_api.mutate_chat_plugin({
+                r_rm_leg = config_api.mutate_chat_plugin({
                     "action": "remove", "chat": "family@chatroom", "plugin": "weather",
                 }, root=d, db_path=dbp)
                 self.assertEqual(list(r_rm_leg["detail"]["plugins"]), ["market"])
@@ -771,10 +771,10 @@ must(headerStatusHtml({{ ...live, bot_reload_error: "x" }}).includes("加载失�
 
         with tempfile.TemporaryDirectory() as d:
             base_p, _, dbp = self._setup(d)
-            orig_mut = plugins_api.mutate_chat_plugin
+            orig_mut = config_api.mutate_chat_plugin
             orig_test = plugins_api.test_plugin
             with patch("panel.api.shared.chat_name_map", return_value={}), \
-                 patch.object(plugins_api, "mutate_chat_plugin", lambda r: orig_mut(r, root=d, db_path=dbp)), \
+                 patch.object(config_api, "mutate_chat_plugin", lambda r: orig_mut(r, root=d, db_path=dbp)), \
                  patch.object(plugins_api, "test_plugin", lambda c, p: orig_test(c, p, cfg=config.load_config(base_p), db_path=dbp)):
                 code, raw, _ = _invoke("GET", "/api/agent/plugins")
                 self.assertEqual((code, [p["id"] for p in json.loads(raw)["plugins"]][:4]),

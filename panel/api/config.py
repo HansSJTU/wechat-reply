@@ -1,5 +1,5 @@
 """/agent 系统设定 and a chat's 设置: what the panel shows (`config_view`) and saving edits to
-config.local.toml (`save_system_config`, `save_chat_config`). The running bot hot-reloads the file."""
+config.local.toml (`save_system_config`, `save_chat_config`, `mutate_chat_plugin`). The running bot hot-reloads the file."""
 import copy
 import os
 import tomllib
@@ -319,6 +319,28 @@ def save_chat_config(body: dict, root: str = ROOT, db_path: str | None = None) -
     }
 
 
+def mutate_chat_plugin(body: dict, root: str = ROOT, db_path: str | None = None) -> dict:
+    """Add, remove, or pause / resume (`toggle`) a plugin on one chat: shorthand for `save_chat_config`."""
+    action, chat, pid = (str(body.get(k) or "").strip() for k in ("action", "chat", "plugin"))
+    if not chat or not pid:
+        raise ValueError("chat 和 plugin 不能为空")
+    if action == "add":
+        if not features.attachable(pid):
+            raise ValueError(f"未知插件：{pid!r}")
+        init = body.get("config")
+        updates = {f"plugins.{pid}": {**init, "enabled": True} if isinstance(init, dict) and init else True}
+        if body.get("enable_proactive"):
+            updates["proactive"] = True
+        edit = {"updates": updates}
+    elif action == "remove":
+        edit = {"resets": [f"plugins.{pid}"]}
+    elif action == "toggle":
+        edit = {"updates": {f"plugins.{pid}": bool(body.get("enabled", True))}}
+    else:
+        raise ValueError(f"不支持的插件操作：{action!r}")
+    return save_chat_config({"chat": chat, **edit}, root=root, db_path=db_path)
+
+
 # ---- routes (panel/server.py): GET handlers take the query, POST handlers the JSON body
 GET = {
     "/api/agent/config": lambda q: config_view(),
@@ -326,4 +348,5 @@ GET = {
 POST = {
     "/api/agent/config/system": save_system_config,
     "/api/agent/config/chat": save_chat_config,
+    "/api/agent/config/chat/plugin": mutate_chat_plugin,
 }

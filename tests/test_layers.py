@@ -118,6 +118,48 @@ class TestLayers(unittest.TestCase):
                 src = open(os.path.join(ROOT, rel), encoding="utf-8").read()
                 self.assertNotRegex(src, r"(?m)^\s*(from|import) panel\b", mod)
 
+    def test_no_import_cycles_anywhere(self):
+        """The whole module import graph (including same-layer modules) must be a DAG."""
+        mods = _modules()
+        graph: dict[str, set[str]] = {m: set() for m in mods}
+        for src, dst, _ in _edges():
+            graph[src].add(dst)
+
+        index = 0
+        stack: list[str] = []
+        on_stack: set[str] = set()
+        indices: dict[str, int] = {}
+        lowlink: dict[str, int] = {}
+        cycles: list[list[str]] = []
+
+        def strongconnect(v: str):
+            nonlocal index
+            indices[v] = lowlink[v] = index
+            index += 1
+            stack.append(v)
+            on_stack.add(v)
+            for w in sorted(graph[v]):
+                if w not in indices:
+                    strongconnect(w)
+                    lowlink[v] = min(lowlink[v], lowlink[w])
+                elif w in on_stack:
+                    lowlink[v] = min(lowlink[v], indices[w])
+            if lowlink[v] == indices[v]:
+                scc = []
+                while True:
+                    w = stack.pop()
+                    on_stack.remove(w)
+                    scc.append(w)
+                    if w == v:
+                        break
+                if len(scc) >= 2:
+                    cycles.append(sorted(scc))
+
+        for v in sorted(mods):
+            if v not in indices:
+                strongconnect(v)
+        self.assertEqual(cycles, [], "import cycles found; break them so the module graph stays a DAG")
+
 
 if __name__ == "__main__":
     unittest.main()

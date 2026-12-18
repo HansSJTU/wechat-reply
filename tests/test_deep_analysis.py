@@ -16,7 +16,6 @@ from helpers import isolate_keys, run_ui_js, temp_store
 
 from panel import chat_view
 from panel.api import config as config_api
-from panel.api import plugins as plugins_api
 from panel.api import shared
 from panel.api import sources as sources_api
 from wxbot.app import prompts
@@ -1459,7 +1458,7 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
 
         with patch("panel.api.shared.chat_name_map", return_value={CHAT: {"name": "研报助手", "is_group": False}}), \
              patch.object(shared, "get_store", return_value=st):
-            added = plugins_api.mutate_chat_plugin({"action": "add", "chat": CHAT, "plugin": "deep_analysis"}, root=root)
+            added = config_api.mutate_chat_plugin({"action": "add", "chat": CHAT, "plugin": "deep_analysis"}, root=root)
             self.assertTrue(added["detail"]["plugins"]["deep_analysis"]["enabled"])
             self.assertFalse(added["detail"]["proactive_enabled"])
             cfg_view = config_api.config_view(root=root)
