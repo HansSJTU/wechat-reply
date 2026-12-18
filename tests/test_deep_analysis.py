@@ -1277,8 +1277,38 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
 
     def test_asked_to_think_this_reply_runs_at_higher_effort(self):
         from wxbot.app import pipeline as pl
-        for text, want in (("这张图不清楚，深度思考一下再改", True), ("仔细重画一张", True), ("认真想想再回答", True),
-                           ("think harder", True), ("认真的吗", False), ("重新画", False), ("今天天气", False)):
+        for text, want in (
+            ("这张图不清楚，深度思考一下再改", True),
+            ("仔细重画一张", True),
+            ("认真重新画一张", True),
+            ("认真想想再回答", True),
+            ("认真地算一下税后到手多少", True),
+            ("仔细的核对一下这几个数字", True),
+            ("好好分析一下利弊", True),
+            ("你仔细看看这张图哪里不对", True),
+            ("不对，重新算一下", True),
+            ("重新分析一下这个方案", True),
+            ("重新梳理一下逻辑", True),
+            ("重算一遍", True),
+            ("动动脑子多想想", True),
+            ("别敷衍，严谨一点回答", True),
+            ("think harder", True),
+            ("please think step by step", True),
+            ("deep think about this", True),
+            ("ultrathink", True),
+            ("认真的吗", False),
+            ("重新画", False),
+            ("重画一张", False),
+            ("重新发一下", False),
+            ("重新查一下天气", False),
+            ("今天天气", False),
+            ("好好吃饭好好休息", False),
+            ("认真看书", False),
+            ("好好做饭", False),
+            ("深度分析一下这篇文章", False),  # handled by deep_analyze's own model, not a slow ack turn
+            ("先不买了，我再想想", False),
+            ("详细说说", False),
+        ):
             self.assertEqual(pl._asks_to_think([{"text": text}]), want, text)
         self.assertFalse(pl._asks_to_think([{"text": "深度思考", "is_self": True}]))  # the bot's own words
         # voice messages carry their transcript in _text (not text)

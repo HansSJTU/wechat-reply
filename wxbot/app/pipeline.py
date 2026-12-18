@@ -72,8 +72,21 @@ def _refs(ev) -> dict:
 
 
 # a message that explicitly asks the bot to think harder ("深度思考一下再改"): its reply runs at [reply] think_effort
-THINK_RE = re.compile(r"深度思考|深入思考|深思|认真(?:想|思考|画|做|写|答|回答)|仔细(?:想|思考|画|做|写|答|回答|重画)"
-                      r"|好好(?:想|思考)|想清楚|三思|think (?:harder|deeply|carefully)", re.I)
+_THINK_VERBS = (
+    r"想|思考|分析|推(?:理|导|算|敲)|算|查|检查|核对|研究|琢磨|考虑|考量|对比|比较|复盘|审(?:查|核|视|题)"
+    r"|画|重新?画|改|写|答|回答|规划|看(?:看|一下|清)"
+)
+THINK_RE = re.compile(
+    rf"深度(?:思考|推理)|深入(?:思考|推理|分析|研究)|深思|深挖"
+    rf"|(?:认真|仔细)[地的]?(?:{_THINK_VERBS}|做)"
+    rf"|好好[地的]?(?:{_THINK_VERBS})"
+    rf"|重新(?:想|思考|分析|推(?:理|导|算|敲)|算|核对|检查|审(?:查|核|视|题)|规划|整理|梳理)|重(?:想|算)"
+    rf"|多(?:想想|思考)|细细?想|慢慢想|想(?:清楚|明白|透)|三思"
+    rf"|动动?脑(?:子|筋)|开动脑筋|别(?:敷衍|糊弄)|严谨(?:一点|点|些)"
+    rf"|\b(?:think\s+(?:harder|deeply|carefully|thoroughly|(?:it\s+)?through|step\s+by\s+step)"
+    rf"|deep(?:ly)?\s+think(?:ing)?|ultra\s*think|reason\s+(?:carefully|deeply|harder|through))\b",
+    re.I,
+)
 THINK_TIMEOUT = 240  # seconds: a high-effort answer with tools takes far longer than a chat line
 
 
