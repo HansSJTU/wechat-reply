@@ -6,8 +6,34 @@ on:
       - 'v*'
 
 jobs:
-  release:
+  test:
+    name: Offline tests (macOS)
     if: github.event.created && !github.event.deleted
+    runs-on: macos-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: '3.12'
+      - name: Ensure ffmpeg is installed
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ffmpeg
+          fi
+      - name: Install dependencies
+        run: uv sync --frozen
+      - name: Run offline test suite
+        run: uv run --frozen tests/run.py
+
+  release:
+    needs: [test]
+    if: success() && github.event.created && !github.event.deleted
     runs-on: ubuntu-latest
     permissions:
       contents: write
