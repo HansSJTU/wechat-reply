@@ -10,7 +10,8 @@ from ai import usage
 from ..core.log import log
 from ..core.paths import DATA
 from ..features import red_packet
-from ..infra import net, runtime, textutil
+from ..infra import runtime, textutil
+from ..infra.net import card_url
 from ..media import emoticons, stt
 
 # Every transcribed voice: final text, steps, optional candidates / meta (shown in the /agent chat view)
@@ -76,19 +77,6 @@ def command(ev, voice_text: str | None, on_words, off_words, names=(), summary_w
     if word in summary_words and ev.get("is_group"):
         return "summary"
     return None
-
-
-def card_url(ev) -> str:
-    """Canonical http(s) URL of a link share card (app_type 4/5 or resolved Mini Program 33/36), else ''."""
-    if ev.get("type") != "app" or ev.get("quote") or ev.get("finder"):
-        return ""
-    url = (ev.get("url") or "").strip()
-    if not url.startswith(("http://", "https://")):
-        return ""
-    at = ev.get("app_type")
-    if at in (4, 5) or (at in (33, 36) and net.readable(url)):  # a Mini Program may point at a placeholder page
-        return url
-    return ""
 
 
 VOICE_META = ("chat", "chat_name", "sender", "sender_name", "time", "voice_ms", "local_id")  # sent with the clip

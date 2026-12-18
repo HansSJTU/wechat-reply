@@ -187,6 +187,7 @@ class MapPlugin(ChatAttachable):
 
 class _MapTools:
     id = "maps"
+    order = 30
     tool_rounds = 0
 
     def tools(self, cfg, chat: str, resolved=None):

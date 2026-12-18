@@ -264,9 +264,17 @@ def _split_sql(sql: str) -> list[str]:
 def _migrate_v1(db: sqlite3.Connection) -> None:
     """Baseline v1 anchor for pre-versioning (user_version == 0) databases.
 
-    To evolve the schema later, update `SCHEMA` to the latest layout and append
-    `_migrate_vN(db)` to `MIGRATIONS`. Migrations run inside a `BEGIN IMMEDIATE`
-    transaction; use `db.execute(...)` only (never `db.executescript(...)`).
+    To evolve the schema later, update `SCHEMA` to the latest layout, append `_migrate_vN(db)`
+    to `MIGRATIONS` (which bumps `SCHEMA_VERSION`), and update the schema digest test in
+    `tests/test_store_migrations.py`.
+
+    Invariants for future migrations:
+    - Migrations run inside a `BEGIN IMMEDIATE` transaction; use `db.execute(...)` only (never
+      `db.executescript(...)`, which implicitly commits).
+    - Path 2 creates any missing tables from the latest `SCHEMA` BEFORE running `MIGRATIONS[ver:]`,
+      then creates indexes AFTER. Therefore, a migration that `ALTER TABLE ... ADD COLUMN` on a
+      table introduced after v1 must tolerate that column already existing (e.g. check
+      `PRAGMA table_info(<table>)` first) so multi-step upgrades from v1 stay idempotent.
     """
 
 

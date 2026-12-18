@@ -115,6 +115,19 @@ def readable(url) -> bool:
     return not (host == "mp.weixin.qq.com" and (p.path or "").startswith("/mp/waerrpage"))
 
 
+def card_url(ev: dict) -> str:
+    """Canonical http(s) URL of a link share card (app_type 4/5 or resolved Mini Program 33/36), else ''."""
+    if ev.get("type") != "app" or ev.get("quote") or ev.get("finder"):
+        return ""
+    url = (ev.get("url") or "").strip()
+    if not url.startswith(("http://", "https://")):
+        return ""
+    at = ev.get("app_type")
+    if at in (4, 5) or (at in (33, 36) and readable(url)):  # a Mini Program may point at a placeholder page
+        return url
+    return ""
+
+
 def download_mp4(urls, max_bytes: int, timeout: float, ua: str, headers: dict | None = None) -> tuple[bytes, str]:
     """(MP4 bytes, the URL that worked) from the first candidate that gives a valid MP4 (SSRF-checked).
     The candidates are mirrors or compact-first, so one over `max_bytes` ends the search (TooBig)."""

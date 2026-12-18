@@ -332,6 +332,7 @@ def ask_images(reader, res: dict, question: str, llm_cfg: dict, cfg=None) -> Non
 
 class _LinksFeature:
     id = "links"
+    order = 10
 
     def prepare_turn(self, ctx: TurnContext) -> TurnContribution:
         spec, read_link = tool([u for h in ctx.history for u in find_urls(h["text"])], ctx.cfg, ctx.lcfg)

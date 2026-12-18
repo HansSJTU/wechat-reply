@@ -99,6 +99,15 @@ class ToolProvider(Protocol):
     def tools(self, cfg, chat: str, resolved=None) -> tuple[list, dict, str]: ...
 
 
+@dataclass(frozen=True)
+class DeliveryHooks:
+    """Callbacks passed to background turn tasks so L4 features deliver without importing L5 app/delivery."""
+    deliver_images: Callable[..., int]
+    deliver_text: Callable[..., None]
+    is_stopped: Callable[[], bool]
+    is_chat_on: Callable[[str], bool]
+
+
 @dataclass
 class TurnContext:
     """Per-turn context passed to reply features when preparing tools, prompts and post-LLM hooks."""
@@ -118,7 +127,7 @@ class TurnContext:
     can_send_images: bool = False
     can_send_stickers: bool = False
     media_downloader: Callable[[str, dict], Any] | None = None
-    delivery_hooks: dict[str, Any] = field(default_factory=dict)
+    delivery: DeliveryHooks | None = None
     reply_to: str | None = None
 
 
@@ -142,10 +151,13 @@ class TurnContribution:
     tool_rounds: int = 0
     allow_silent_marker: bool = False
     finish: Callable[[TurnOutcome, bool], None] | None = None
+    finish_order: int = 50
+    clean_text: Callable[[str], str] | None = None
 
 
 class ReplyFeature(Protocol):
-    """A feature participating in a reply turn via `prepare_turn(ctx) -> TurnContribution`."""
+    """A feature participating in a reply turn via `prepare_turn(ctx) -> TurnContribution`.
+    `order` determines deterministic prompt/tool assembly order (independent of module import order)."""
     id: str
 
     def prepare_turn(self, ctx: TurnContext) -> TurnContribution: ...
@@ -157,6 +169,7 @@ class _ToolProviderAdapter:
     def __init__(self, provider: ToolProvider):
         self.provider = provider
         self.id = provider.id
+        self.order = getattr(provider, "order", 50)
 
     def prepare_turn(self, ctx: TurnContext) -> TurnContribution:
         specs, handlers, guide = self.provider.tools(ctx.cfg, ctx.chat, resolved=ctx.profiles)
@@ -210,10 +223,14 @@ def assemble_turn(
 
 
 def finish_turn(contributions: list[TurnContribution], outcome: TurnOutcome, declined: bool) -> TurnOutcome:
-    """Run each contribution's `finish(outcome, declined)` hook in order and return `outcome`."""
+    """Run each contribution's `finish(outcome, declined)` hook in `finish_order` (stable), then any `clean_text`."""
+    ordered = sorted(((c.finish_order, idx, c.finish) for idx, c in enumerate(contributions) if c.finish is not None),
+                     key=lambda x: (x[0], x[1]))
+    for _, _, fn in ordered:
+        fn(outcome, declined)
     for c in contributions:
-        if c.finish is not None:
-            c.finish(outcome, declined)
+        if c.clean_text is not None:
+            outcome.text = c.clean_text(outcome.text)
     return outcome
 
 
@@ -280,33 +297,22 @@ def tool_providers() -> list[ToolProvider]:
 
 
 def reply_features() -> list[ReplyFeature]:
-    """Registered reply features in registration order, including ToolProviders adapted transparently."""
-    out: list[ReplyFeature] = []
-    seen: set[str] = set()
-    for fid, feat in _REPLY_FEATURES.items():
-        if isinstance(feat, _ToolProviderAdapter):
-            if fid not in _TOOLS:
-                continue
-            out.append(_adapt_tool_provider(_TOOLS[fid]))
-        else:
-            out.append(feat)
-        seen.add(fid)
+    """Registered reply features in explicit `order` (ties broken by registration order), including ToolProviders."""
+    merged: dict[str, ReplyFeature] = {
+        fid: feat for fid, feat in _REPLY_FEATURES.items()
+        if not isinstance(feat, _ToolProviderAdapter) or fid in _TOOLS
+    }
     for pid, tp in _TOOLS.items():
-        if pid not in seen:
-            out.append(_adapt_tool_provider(tp))
-    return out
+        merged[pid] = _adapt_tool_provider(tp)
+    return [feat for _, feat in sorted(enumerate(merged.values()), key=lambda x: (getattr(x[1], "order", 50), x[0]))]
 
 
 def reply_feature(fid: str) -> ReplyFeature | None:
     """Look up one registered reply feature (or adapted ToolProvider) by id."""
+    if fid in _TOOLS:
+        return _adapt_tool_provider(_TOOLS[fid])
     feat = _REPLY_FEATURES.get(fid)
-    if isinstance(feat, _ToolProviderAdapter):
-        tp = _TOOLS.get(fid)
-        return None if tp is None else _adapt_tool_provider(tp)
-    if feat is not None:
-        return feat
-    tp = _TOOLS.get(fid)
-    return None if tp is None else _adapt_tool_provider(tp)
+    return None if isinstance(feat, _ToolProviderAdapter) else feat
 
 
 def check_slices() -> None:

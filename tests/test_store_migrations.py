@@ -1,4 +1,5 @@
 """Tests for Store's PRAGMA user_version schema migration runner (wxbot/core/store.py)."""
+import hashlib
 import os
 import sqlite3
 import tempfile
@@ -507,6 +508,17 @@ class TestStoreMigrations(unittest.TestCase):
             self.assertIn("idx_a", _index_names(con))
         finally:
             con.close()
+
+    def test_schema_hash_matches_schema_version(self):
+        # Store skips re-running SCHEMA once user_version == SCHEMA_VERSION, so any edit to SCHEMA
+        # must also append a migration to store.MIGRATIONS (bumping SCHEMA_VERSION) and update this pin.
+        digest = hashlib.sha256(SCHEMA.encode()).hexdigest()[:16]
+        self.assertEqual(
+            (SCHEMA_VERSION, digest),
+            (1, "557b5d78ab3acefa"),
+            "SCHEMA changed: append a migration to wxbot/core/store.py MIGRATIONS (bumping SCHEMA_VERSION) "
+            "and update this expected (SCHEMA_VERSION, digest) pin.",
+        )
 
 
 if __name__ == "__main__":

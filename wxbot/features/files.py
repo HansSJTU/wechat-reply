@@ -675,6 +675,7 @@ CONFIG = schema.register_configurable(schema.Configurable(
 
 class _FilesFeature:
     id = "files"
+    order = 20
 
     def prepare_turn(self, ctx: TurnContext) -> TurnContribution:
         fspec, read_file = tool([h["file"] for h in ctx.history if h.get("file")], ctx.cfg)

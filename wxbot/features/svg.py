@@ -251,6 +251,7 @@ register_attachable(SvgPlugin())
 
 class _SvgFeature:
     id = ID
+    order = 50
 
     def prepare_turn(self, ctx: TurnContext) -> TurnContribution:
         svg_on = enabled(ctx.cfg, ctx.chat, resolved=ctx.profiles, can_send=ctx.can_send_images)
@@ -278,6 +279,7 @@ class _SvgFeature:
             shown_in_steps=True,
             allow_silent_marker=bool(s_tools),
             finish=finish if svg_on else None,
+            finish_order=30,
         )
 
 

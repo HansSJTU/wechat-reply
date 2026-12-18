@@ -135,6 +135,7 @@ def chat_send_cfg(cfg, chat: str, *, resolved=None, can_send: bool = True) -> di
 
 class _EmojiFeature:
     id = "emoji"
+    order = 70
 
     def prepare_turn(self, ctx: TurnContext) -> TurnContribution:
         ecfg = chat_send_cfg(ctx.cfg, ctx.chat, resolved=ctx.profiles, can_send=ctx.can_send_stickers)
@@ -144,9 +145,8 @@ class _EmojiFeature:
         )
 
         def finish(outcome: TurnOutcome, declined: bool) -> None:
-            if planned and not declined and (outcome.text or outcome.images):
+            if planned and not declined and outcome.text:
                 outcome.stickers.extend(planned)
-            outcome.text = clean_reply(outcome.text)
 
         return TurnContribution(
             specs=e_tools,
@@ -155,6 +155,8 @@ class _EmojiFeature:
             context=e_ctx,
             shown_in_steps=False,
             finish=finish,
+            finish_order=20,
+            clean_text=clean_reply,
         )
 
 

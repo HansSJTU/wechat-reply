@@ -18,13 +18,11 @@ from helpers import close_panel_store, run_ui_js, temp_store
 from panel import chat_view
 from panel.api import chats as chats_api
 from panel.api import config as config_api
-from panel.api import shared
 from wxbot.app.pipeline import Pipeline
 from wxbot.app.understand import understand
 from wxbot.core import config
 from wxbot.core.paths import ROOT
 from wxbot.features import red_packet
-from wxbot.transport import Unsupported
 from wxbot.transport.agent_wechat import messages as aw_messages
 from wxbot.transport.agent_wechat import send as aw_send
 from wxbot.transport.agent_wechat.client import ApiError
@@ -503,8 +501,8 @@ class TestRedPacketPanelConfigAndUI(unittest.TestCase):
                 self.assertIs(local3["chat_profiles"]["fam@chatroom"]["red_packet"], True)
 
                 # Turn on global red_packet, turn off Alice, check lurk@chatroom needs when_chat_off
-                res_sys = config_api.save_system_config({"updates": {"red_packet.enabled": True}},
-                                                        root=root, db_path=db_path)
+                config_api.save_system_config({"updates": {"red_packet.enabled": True}},
+                                              root=root, db_path=db_path)
                 config_api.save_chat_config({"chat": "wxid_alice", "updates": {"red_packet.enabled": False}},
                                             root=root, db_path=db_path)
                 cfg4 = config.load_config(os.path.join(root, "config.toml"))

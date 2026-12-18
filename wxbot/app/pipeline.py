@@ -32,11 +32,12 @@ from ..core.log import log
 from ..core.paths import DATA, ROOT
 from ..features import deep_analysis, files, links, red_packet
 from ..infra import llm, net, reply_steps, runtime
+from ..infra.net import card_url
 from ..media import emoticons, stt, videos
 from ..readers import channels
 from . import prompts
-from .delivery import Delivery, _server_id
-from .understand import card_url, command, format_file, media_quote_note, spot_offline, understand, voice_waiting
+from .delivery import Delivery, server_id
+from .understand import command, format_file, media_quote_note, spot_offline, understand, voice_waiting
 
 # what the reply model is told about why it is speaking up unasked (the Decisions API gives no reason text)
 AUTO_HINT = {"bot": "有人没 @ 你但在跟你说话，回应他。",
@@ -491,7 +492,7 @@ class Pipeline:
         quoted = {**named, **self._look_up_quote(chat, ev)}
         text += media_quote_note(ev)  # not read for links: the quoted message's own are its own
         row_id = self.store.add(chat, "assistant", text, image, at=at, local_id=ev.get("local_id"),
-                                type=ev.get("type"), manual=True, **_server_id(ev), **quoted, **({"file": fmeta} if fmeta else {}),
+                                type=ev.get("type"), manual=True, **server_id(ev), **quoted, **({"file": fmeta} if fmeta else {}),
                                 **_refs(ev))
         self._memorize(chat, row_id, at, "assistant", text, is_on=True)
         log(f"[{chat}] (self) -> {text[:80]!r}")
@@ -522,7 +523,7 @@ class Pipeline:
         fmeta = ({**ev["file"], "time": ev.get("time"), "chat": chat, "local_id": ev.get("local_id")}
                  if isinstance(ev.get("file"), dict) else None)
         rid = self.store.add(chat, "user", text, image, at=at, local_id=ev["local_id"], type=ev["type"],
-                             **_server_id(ev), **quoted, **({"file": fmeta} if fmeta else {}), **_refs(ev))
+                             **server_id(ev), **quoted, **({"file": fmeta} if fmeta else {}), **_refs(ev))
         self._memorize(chat, rid, at, "user", text, is_on=on)
         with ev.setdefault("_rp_lock", threading.Lock()):  # what a red packet's worker saved before the row
             ev["_row_id"] = rid
@@ -629,9 +630,12 @@ class Pipeline:
             is_group=group, addressed=addressed, unprompted=bool(auto), now=now, tz=tz, dry_run=self.dry_run,
             store=self.store, can_send_images=self.transport.can_send_images,
             can_send_stickers=self.transport.can_send_stickers, media_downloader=self._media_downloader,
-            delivery_hooks={"deliver_images": self.delivery.deliver_images, "deliver_text": self.delivery.deliver,
-                            "is_stopped": self._stopped,
-                            "is_chat_on": lambda c: self.store.is_on(c, self.transport.mode.get(c))},
+            delivery=features.DeliveryHooks(
+                deliver_images=self.delivery.deliver_images,
+                deliver_text=self.delivery.deliver,
+                is_stopped=self._stopped,
+                is_chat_on=lambda c: self.store.is_on(c, self.transport.mode.get(c)),
+            ),
             reply_to=to,
         )
         # the 正在回复 bubble and the chain of tool calls in the chat view (wxbot/infra/reply_steps.py)
@@ -936,10 +940,10 @@ class Pipeline:
                        on_words, off_words, names, summary_words)
 
     def _summary_targets_content(self, chat, live, ev) -> bool:
-        scfg = chat_summary_cfg(self.cfg, chat, resolved=self.profiles)
         return deep_analysis.summary_targets_content(
             self.cfg, chat, live, ev, resolved=self.profiles, can_send=self.transport.can_send_images,
-            store=self.store, summary_since=self._summary_since(chat, ev["time"], scfg),
+            store=self.store,
+            summary_since=lambda: self._summary_since(chat, ev["time"], chat_summary_cfg(self.cfg, chat, resolved=self.profiles)),
         )
 
     def _command(self, chat, live, fresh):

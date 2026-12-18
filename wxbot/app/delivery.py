@@ -13,7 +13,7 @@ from ..media import svg as svg_media
 from ..transport import NotReady, Unsupported
 
 
-def _server_id(d: dict) -> dict:
+def server_id(d: dict) -> dict:
     """WeChat's ID of a message, kept with it: a photo or sticker sent as a reply names what it answers by this."""
     return {"server_id": str(d["server_id"])} if d.get("server_id") else {}
 
@@ -254,7 +254,7 @@ class Delivery:
         memorize=False. Meta that is None is left out."""
         at = at or time.time()
         row_id = self.store.add(chat, "assistant", text, at=at, client_msg_id=r["client_msg_id"],
-                                task_id=r.get("task_id"), **_server_id(r), **{k: v for k, v in meta.items() if v is not None})
+                                task_id=r.get("task_id"), **server_id(r), **{k: v for k, v in meta.items() if v is not None})
         self.memorize(chat, row_id, at, "assistant", text, is_on=memorize)
 
     def deliver_proactive(self, chat, text, source="proactive", **meta) -> str:

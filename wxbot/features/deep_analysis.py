@@ -1014,16 +1014,6 @@ class _ReportImg:
         self.in_set = n_pages > 1
 
 
-def _has_card_url(ev: dict) -> bool:
-    if ev.get("type") != "app" or ev.get("quote") or ev.get("finder"):
-        return False
-    url = (ev.get("url") or "").strip()
-    if not url.startswith(("http://", "https://")):
-        return False
-    at = ev.get("app_type")
-    return at in (4, 5) or (at in (33, 36) and net.readable(url))
-
-
 def summary_targets_content(
     cfg: dict,
     chat: str,
@@ -1033,7 +1023,7 @@ def summary_targets_content(
     resolved=None,
     can_send: bool = True,
     store=None,
-    summary_since: float | None = None,
+    summary_since=None,
 ) -> bool:
     """True when a group '@bot 总结' clearly refers to a shared link / file / video / 视频号 rather than voice chat."""
     if not enabled(cfg, chat, resolved=resolved, can_send=can_send):
@@ -1044,13 +1034,16 @@ def summary_targets_content(
     for item in live:
         if item is ev:
             continue
-        if (_has_card_url(item) or item.get("file") or item.get("finder") or item.get("video")
+        if (net.card_url(item) or item.get("file") or item.get("finder") or item.get("video")
                 or links.find_urls(item.get("_text") or "")):
             return True
     if store is None or summary_since is None:
         return False
+    since = summary_since() if callable(summary_since) else summary_since
+    if since is None:
+        return False
     # No un-summarized voices, and a link, file or video arrived right before this message (within 5 min)
-    voices, _ = store.voices(chat, summary_since)
+    voices, _ = store.voices(chat, since)
     if voices > 0:
         return False
     recent = store.history(chat, max(ev["time"] - 300, store.history_floor(chat)))
@@ -1437,6 +1430,7 @@ register_attachable(DeepAnalysisPlugin())
 
 class _DeepAnalysisFeature:
     id = ID
+    order = 60
 
     def prepare_turn(self, ctx: TurnContext) -> TurnContribution:
         da_tools, da_handlers, da_guide, planned_analyses = build_tools(
@@ -1455,11 +1449,11 @@ class _DeepAnalysisFeature:
 
         def finish(outcome: TurnOutcome, declined: bool) -> None:
             analyses = [] if (declined or ctx.unprompted) else list(planned_analyses)
-            if not analyses:
+            hooks = ctx.delivery
+            if not analyses or hooks is None:
                 return
             if not outcome.text:
                 outcome.text = confirmation(analyses[0])
-            hooks = ctx.delivery_hooks
             for req in analyses:
                 outcome.after_send.append(lambda req=req: launch_analysis(
                     req,
@@ -1467,10 +1461,10 @@ class _DeepAnalysisFeature:
                     ctx.lcfg,
                     to=ctx.reply_to,
                     tz=ctx.tz,
-                    deliver_images=hooks["deliver_images"],
-                    deliver_text=hooks["deliver_text"],
-                    is_stopped=hooks["is_stopped"],
-                    is_chat_on=hooks["is_chat_on"],
+                    deliver_images=hooks.deliver_images,
+                    deliver_text=hooks.deliver_text,
+                    is_stopped=hooks.is_stopped,
+                    is_chat_on=hooks.is_chat_on,
                 ))
 
         return TurnContribution(
@@ -1479,6 +1473,7 @@ class _DeepAnalysisFeature:
             guide=da_guide,
             shown_in_steps=True,
             finish=finish,
+            finish_order=10,
         )
 
 

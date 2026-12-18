@@ -472,6 +472,7 @@ def skill_plugins() -> dict[str, SkillPlugin]:
 
 class _SkillTools:
     id = "skills"
+    order = 40
     tool_rounds = TOOL_ROUNDS  # opening a skill takes a tool round of its own
 
     def tools(self, cfg, chat: str, resolved=None):

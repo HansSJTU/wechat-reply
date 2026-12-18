@@ -20,13 +20,39 @@ class TestReplyTurnProtocol(unittest.TestCase):
     def test_builtin_reply_features_and_tool_provider_compatibility(self):
         self.assertEqual(
             [f.id for f in features.reply_features()],
-            ["links", "files", "maps", "svg", "deep_analysis", "skills", "emoji"],
+            ["links", "files", "maps", "skills", "svg", "deep_analysis", "emoji"],
         )
         self.assertEqual([tp.id for tp in features.tool_providers()], ["maps", "skills"])
         self.assertIsNotNone(features.reply_feature("svg"))
         self.assertIsNotNone(features.reply_feature("maps"))
         self.assertIsNotNone(features.reply_feature("skills"))
         self.assertIsNone(features.reply_feature("nonexistent_feature"))
+
+    def test_reply_features_order_is_explicit_and_finish_obeys_finish_order(self):
+        class _Late:
+            id = "late_feat"
+            order = 90
+
+            def prepare_turn(self, ctx):
+                return features.TurnContribution()
+
+        class _Early:
+            id = "early_feat"
+            order = 5
+
+            def prepare_turn(self, ctx):
+                return features.TurnContribution()
+
+        with patch.dict(features._REPLY_FEATURES, {"late_feat": _Late(), "early_feat": _Early()}):
+            ids = [f.id for f in features.reply_features()]
+        self.assertLess(ids.index("early_feat"), ids.index("links"))
+        self.assertGreater(ids.index("late_feat"), ids.index("emoji"))
+
+        seen = []
+        c_second = features.TurnContribution(finish=lambda o, d: seen.append("second"), finish_order=30)
+        c_first = features.TurnContribution(finish=lambda o, d: seen.append("first"), finish_order=10)
+        features.finish_turn([c_second, c_first], features.TurnOutcome(text="ok"), declined=False)
+        self.assertEqual(seen, ["first", "second"])
 
     def test_tool_provider_is_transparently_adapted(self):
         class CustomToolProvider:
@@ -214,8 +240,7 @@ class TestReplyTurnProtocol(unittest.TestCase):
             store=st, can_send_stickers=False, now=now,
         ))
         self.assertEqual(c_emo.specs, [])
-        out = features.TurnOutcome(text="[表情包] 捂脸\n好嘞 " + emoji.EMOJI_ONLY)
-        c_emo.finish(out, False)
+        out = features.finish_turn([c_emo], features.TurnOutcome(text="[表情包] 捂脸\n好嘞 " + emoji.EMOJI_ONLY), False)
         self.assertEqual(out.text, "好嘞")
         self.assertEqual(out.stickers, [])
 
@@ -256,6 +281,60 @@ class TestReplyTurnProtocol(unittest.TestCase):
 
         self.assertEqual(delivered_imgs, [("wxid_da", 1, True, False, "[图片] 【深度分析】测试研报")])
         self.assertEqual(delivered_txt, [])
+
+    def test_finish_order_preserves_svg_emoji_and_deep_analysis_edge_cases(self):
+        _, st = temp_store(self)
+        now = time.time()
+        st.upsert_sticker("a" * 32, source="wechat_fav", summary="大笑", tags="开心", file_len=1234, sendable=1)
+        cfg = {
+            **load_config(),
+            "emoji": {**load_config().get("emoji", {}), "enabled": True, "send_enabled": True, "min_gap_seconds": 0},
+            "chat_profiles": {"wxid_edge": {"plugins": {"svg": True, "deep_analysis": True}}},
+        }
+        simple_svg = '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80"><rect width="120" height="80" fill="#fff"/><text x="10" y="40">ok</text></svg>'
+
+        def run_case(raw_text: str, *, call_svg: bool, call_sticker: bool, call_da: bool, unprompted: bool = False):
+            hooks = features.DeliveryHooks(
+                deliver_images=lambda *a, **kw: 1,
+                deliver_text=lambda *a, **kw: None,
+                is_stopped=lambda: False,
+                is_chat_on=lambda c: True,
+            )
+            ctx = features.TurnContext(
+                cfg=cfg, lcfg=cfg["llm"], chat="wxid_edge", profiles=cfg["chat_profiles"],
+                history=[], live_batch=[], is_group=unprompted, addressed=not unprompted, unprompted=unprompted,
+                now=now, store=st, can_send_images=True, can_send_stickers=True, delivery=hooks,
+            )
+            contribs = [f.prepare_turn(ctx) for f in features.reply_features()]
+            assembled = features.assemble_turn(contribs)
+            if call_svg:
+                self.assertTrue(assembled.handlers["send_svg"](svg=simple_svg, title="草图")["ok"])
+            if call_sticker:
+                self.assertTrue(assembled.handlers["send_sticker"](sticker_id="a" * 8, reason="开心")["ok"])
+            if call_da:
+                with patch.object(deep_analysis, "_check_model_ready", return_value=(type("M", (), {"label": "m"})(), "", "")):
+                    self.assertTrue(assembled.handlers["deep_analyze"](
+                        url=None, file_name=None, video=None, topic="AI 架构对比", focus=None,
+                    )["queued"])
+            return features.finish_turn(contribs, features.TurnOutcome(text=raw_text), declined=False)
+
+        # Case (b): empty text + send_svg + send_sticker -> SVG image sent, sticker skipped (matches pre-refactor)
+        out_b = run_case("", call_svg=True, call_sticker=True, call_da=False)
+        self.assertEqual(out_b.text, "")
+        self.assertEqual(len(out_b.images), 1)
+        self.assertEqual(out_b.stickers, [])
+
+        # Case (c): [仅图片] + send_svg + deep_analyze -> SVG image sent without extra confirmation text, job queued
+        out_c = run_case("[仅图片]", call_svg=True, call_sticker=False, call_da=True)
+        self.assertEqual(out_c.text, "")
+        self.assertEqual(len(out_c.images), 1)
+        self.assertEqual(len(out_c.after_send), 1)
+
+        # Unprompted edge case: [仅表情] + send_svg + send_sticker -> SVG kept (clean_text runs after finish hooks)
+        out_u = run_case(emoji.EMOJI_ONLY, call_svg=True, call_sticker=True, call_da=False, unprompted=True)
+        self.assertEqual(out_u.text, "")
+        self.assertEqual(len(out_u.images), 1)
+        self.assertEqual(len(out_u.stickers), 1)
 
 
 if __name__ == "__main__":
