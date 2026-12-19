@@ -7,6 +7,7 @@ import threading
 import time
 import unittest
 import wave
+from types import SimpleNamespace
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
@@ -174,6 +175,57 @@ class TestYouTubeReader(unittest.TestCase):
         self.assertIsNotNone(got)
         self.assertEqual(got["title"], "Test Talk")
         self.assertEqual(got["transcript"], "[00:01] 欢迎收听")
+
+    def test_subtitles_come_from_yt_dlp_when_the_watch_page_urls_answer_empty(self):
+        def sub(lang, *, ext="json3", tlang=""):
+            return [{"ext": "srv1", "url": f"https://yt/{lang}/srv1"},
+                    {"ext": ext, "url": f"https://yt/{lang}?fmt={ext}" + (f"&tlang={tlang}" if tlang else "")}]
+
+        auto = {"ja-orig": sub("ja"), "zh-Hans": sub("en", tlang="zh-Hans"), "en": sub("en", tlang="en"), "en-orig": sub("en")}
+        info = {"title": "Test Talk", "channel": "Speaker", "duration": 600, "upload_date": "20261201", "language": "en-US",
+                "description": "", "subtitles": {"live_chat": [{"ext": "json", "url": "https://yt/chat"}]},
+                "automatic_captions": auto}
+        body = json.dumps({"events": [{"tStartMs": 1000, "segs": [{"utf8": "welcome"}]}]})
+        page = {"videoDetails": {"title": "Test Talk"}, "captions": {"playerCaptionsTracklistRenderer": {"captionTracks": [
+            {"languageCode": "en", "kind": "asr", "baseUrl": "https://www.youtube.com/api/timedtext?v=x"}]}}}
+        asked, cmds, down = [], [], set()
+
+        def fake_req(url, **kw):
+            asked.append(url)
+            if "watch?v=" in url:
+                return url, 200, "text/html", f"<script>var ytInitialPlayerResponse = {json.dumps(page)};</script>"
+            if any(d in url for d in down):
+                raise RuntimeError("HTTP 429")
+            if url.endswith("fmt=vtt"):
+                return url, 200, "text/vtt", "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n欢迎\n"
+            return url, 200, "application/json", body if url.startswith("https://yt/") else ""
+
+        def fake_run(cmd, **kw):
+            cmds.append(cmd)
+            return SimpleNamespace(stdout=json.dumps(info), returncode=0)
+
+        with patch("wxbot.infra.net.request_text", side_effect=fake_req), \
+             patch.object(youtube.shutil, "which", return_value="/fake/yt-dlp"), \
+             patch.object(youtube.subprocess, "run", side_effect=fake_run):
+            # the spoken language's own captions: no dub, and never a machine translation
+            got = youtube.fetch("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+            self.assertEqual((got["text"], got["youtube"]["subtitle_lan"]), ("[00:01] welcome", "en (auto)"))
+            self.assertEqual([u for u in asked if u.startswith("https://yt/")], ["https://yt/en?fmt=json3"])
+            # --dump-single-json only simulates: subtitle files would never be written
+            self.assertFalse([a for a in cmds[0] if a.startswith("--write")])
+
+            # uploaded subtitles beat automatic ones, whatever format they come in
+            info["subtitles"]["zh-CN"] = sub("zh", ext="vtt")
+            got = youtube.fetch("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+            self.assertEqual((got["text"], got["youtube"]["subtitle_lan"]), ("[00:01] 欢迎", "zh-CN"))
+
+            # a track that can't be read gives way to the next one; with none left the video's details still come
+            down.add("yt/zh")
+            got = youtube.fetch("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+            self.assertEqual(got["youtube"]["subtitle_lan"], "en (auto)")
+            down.add("yt/")
+            got = youtube.fetch("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+            self.assertEqual((got["title"], got["text"], got["youtube"]["has_subtitles"]), ("Test Talk", "", False))
 
 
 class TestLongAudioAdaptiveSTT(unittest.TestCase):

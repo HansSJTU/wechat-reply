@@ -3,10 +3,11 @@
 Metadata & subtitles:
   1. Fast path: fetch the watch page over HTTPS and parse `ytInitialPlayerResponse` for title, channel,
      duration, publish date, description/chapters, and `captionTracks` (fetching `fmt=json3` or XML).
-  2. Automatic fallback: when the watch page omits or blocks `captionTracks` (e.g. consent wall / PO-token),
-     use local `yt-dlp --skip-download --dump-single-json --write-subs --write-auto-subs` when available.
+  2. Automatic fallback: the watch page's caption URLs mostly answer empty without a PO token (or it has none, e.g.
+     a consent wall); then local `yt-dlp --dump-single-json` lists the tracks and the best one's own URL is read.
   3. Track priority: manual Chinese (`zh-Hans` / `zh-CN` / `zh` / `zh-Hant`) > manual English (`en*`) >
-     other manual > auto Chinese > auto English > other auto.
+     other manual > auto Chinese > auto English > other auto. yt-dlp also lists machine translations of the auto
+     captions: never asked for (YouTube answers 429), and there the spoken language's own auto captions go first.
   4. Never downloads audio/video during casual link prefetch; subtitle-less speech videos can be transcribed
      on demand by the `deep_analysis` reply tool via `wxbot/media/long_audio.py`.
 """
@@ -14,11 +15,9 @@ from __future__ import annotations
 
 import html
 import json
-import os
 import re
 import shutil
 import subprocess
-import tempfile
 import time
 import xml.etree.ElementTree as ET
 from urllib.parse import parse_qs, urlsplit
@@ -308,96 +307,72 @@ def _fetch_via_watch_page(video_id: str, timeout: float) -> dict | None:
     }
 
 
+_SUB_PARSERS = {"json3": parse_json3_subtitles, "vtt": parse_vtt_subtitles, "srt": parse_vtt_subtitles}
+
+
+def _ytdlp_tracks(info: dict) -> list[tuple[str, bool, str, str]]:
+    """(language, is_auto, format, URL) of the subtitles in yt-dlp's `info`, best first, machine translations left
+    out (their URL has `tlang`)."""
+    spoken = str(info.get("language") or "").lower().split("-")[0]
+    out = []
+    for key, is_auto in (("subtitles", False), ("automatic_captions", True)):
+        for lang, formats in (info.get(key) or {}).items():
+            urls = {f.get("ext"): str(f.get("url") or "") for f in formats or () if isinstance(f, dict)}
+            ext = next((e for e in _SUB_PARSERS if urls.get(e)), "")
+            if not ext or "tlang" in parse_qs(urlsplit(urls[ext]).query):
+                continue
+            lang = lang.removesuffix("-orig")
+            dubbed = is_auto and bool(spoken) and lang.lower().split("-")[0] != spoken
+            out.append(((is_auto, dubbed, _lang_rank(lang, is_auto)), lang, is_auto, ext, urls[ext]))
+    out.sort(key=lambda t: t[0])
+    return [t[1:] for t in out]
+
+
 def _fetch_via_ytdlp(video_id: str, timeout: float) -> dict | None:
     ytdlp = shutil.which("yt-dlp")
     if not ytdlp:
         return None
-    url = canonical_url(video_id)
-    with tempfile.TemporaryDirectory(prefix="wxbot_yt_sub_") as td:
-        cmd = [
-            ytdlp, "--skip-download", "--no-playlist", "--no-exec", "--no-warnings",
-            "--write-subs", "--write-auto-subs",
-            "--sub-langs", "zh-Hans,zh-CN,zh,zh-Hant,en,en-US,en-GB,en-orig",
-            "--sub-format", "json3/vtt/srt/best",
-            "--dump-single-json",
-            "-o", os.path.join(td, "%(id)s.%(ext)s"),
-            url,
-        ]
+    cmd = [ytdlp, "--skip-download", "--no-playlist", "--no-exec", "--no-warnings", "--dump-single-json",
+           canonical_url(video_id)]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=max(20.0, timeout * 2), check=False)
+        info = json.loads(r.stdout or "null")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if not isinstance(info, dict) or not info.get("title"):
+        return None
+
+    udate = str(info.get("upload_date") or "").strip()
+    vdesc = str(info.get("description") or "").strip()
+    chapters = [
+        {"time": format_time(c.get("start_time") or 0),
+         "seconds": int(float(c.get("start_time") or 0)),
+         "title": str(c.get("title") or "").strip()}
+        for c in info.get("chapters") or [] if isinstance(c, dict) and str(c.get("title") or "").strip()
+    ] or extract_chapters(vdesc)
+
+    transcript, sub_lan = "", ""
+    for lang, is_auto, ext, url in _ytdlp_tracks(info)[:3]:
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=max(20.0, timeout * 2), check=False)
-        except (OSError, subprocess.SubprocessError):
-            return None
-        info = None
-        for line in reversed((r.stdout or "").splitlines()):
-            s = line.strip()
-            if s.startswith("{"):
-                try:
-                    obj = json.loads(s)
-                    if isinstance(obj, dict) and obj.get("title"):
-                        info = obj
-                        break
-                except ValueError:
-                    pass
-        if not info:
-            return None
+            _, _, _, raw = net.request_text(url, max_bytes=4_000_000, timeout=timeout, ua=UA_DESKTOP)
+            transcript = _SUB_PARSERS[ext](raw)
+        except Exception as e:
+            log(f"youtube: {lang} subtitles of {video_id} not read: {type(e).__name__}: {e}")
+        if transcript:
+            sub_lan = f"{lang} (auto)" if is_auto else lang
+            break
 
-        title = str(info.get("title") or "").strip()
-        author = str(info.get("channel") or info.get("uploader") or "").strip()
-        duration = int(float(info.get("duration") or 0))
-        udate = str(info.get("upload_date") or "").strip()
-        date = f"{udate[:4]}-{udate[4:6]}-{udate[6:8]}" if len(udate) == 8 and udate.isdigit() else ""
-        vdesc = str(info.get("description") or "").strip()
-        raw_ch = info.get("chapters") or []
-        chapters = [
-            {"time": format_time(c.get("start_time") or 0),
-             "seconds": int(float(c.get("start_time") or 0)),
-             "title": str(c.get("title") or "").strip()}
-            for c in raw_ch if isinstance(c, dict) and str(c.get("title") or "").strip()
-        ] or extract_chapters(vdesc)
-
-        manual_langs = set((info.get("subtitles") or {}).keys())
-        sub_files = []
-        for fname in os.listdir(td):
-            if not fname.startswith(f"{video_id}."):
-                continue
-            parts = fname.split(".")
-            if len(parts) < 3:
-                continue
-            ext = parts[-1].lower()
-            if ext not in ("json3", "vtt", "srt", "ttml", "srv3", "xml"):
-                continue
-            lang = ".".join(parts[1:-1])
-            is_auto = lang not in manual_langs
-            sub_files.append((_lang_rank(lang, is_auto), 0 if ext == "json3" else 1, lang, is_auto, ext, os.path.join(td, fname)))
-        sub_files.sort()
-
-        transcript, sub_lan = "", ""
-        for _, _, lang, is_auto, ext, path in sub_files:
-            try:
-                raw = open(path, encoding="utf-8", errors="replace").read()
-            except OSError:
-                continue
-            if ext == "json3":
-                transcript = parse_json3_subtitles(raw)
-            elif ext in ("vtt", "srt"):
-                transcript = parse_vtt_subtitles(raw)
-            else:
-                transcript = parse_xml_subtitles(raw)
-            if transcript:
-                sub_lan = f"{lang} (auto)" if is_auto else lang
-                break
-
-        return {
-            "video_id": video_id,
-            "title": title,
-            "author": author,
-            "duration": duration,
-            "date": date,
-            "vdesc": vdesc,
-            "chapters": chapters,
-            "transcript": transcript,
-            "subtitle_lan": sub_lan,
-        }
+    return {
+        "video_id": video_id,
+        "title": str(info["title"]).strip(),
+        "author": str(info.get("channel") or info.get("uploader") or "").strip(),
+        "duration": int(float(info.get("duration") or 0)),
+        "date": f"{udate[:4]}-{udate[4:6]}-{udate[6:8]}" if len(udate) == 8 and udate.isdigit() else "",
+        "vdesc": vdesc,
+        "chapters": chapters,
+        "transcript": transcript,
+        "subtitle_lan": sub_lan,
+    }
 
 
 def fetch(url: str, cfg=None) -> dict:
