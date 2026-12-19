@@ -56,17 +56,16 @@ setInterval(() => {
   if (!document.hidden) pollChatLog();
 }, 60000);
 // the open chat follows the bot within a second (a voice's chain step by step): a cheap stamp of the files,
-// bot.db and config it reads every second, the whole chat only when the stamp moved
+// bot.db and config it reads every second, the whole chat only when the stamp moved or an update was missed
 const stampPoll = { last: "", busy: false };
 setInterval(async () => {
   if (document.hidden || stampPoll.busy || state.view !== "chat" || state.tab !== "chat" || !state.sel) return;
   stampPoll.busy = true;
   try {
     const { stamp } = await api("/api/chat/stamp");
-    if (stamp !== stampPoll.last) {
-      if (stampPoll.last) pollChatLog();
-      stampPoll.last = stamp;
-    }
+    const moved = stampPoll.last && stamp !== stampPoll.last;
+    stampPoll.last = stamp;
+    if (moved || chatLogDue()) pollChatLog();
   } catch {} finally { stampPoll.busy = false; }
 }, 1000);
 // running steps and messages count up every second between refreshes

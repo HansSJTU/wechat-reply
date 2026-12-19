@@ -457,10 +457,21 @@ loadChats = () => {{}};
   await tStamp.fn();  // stamp moved -> triggers pollChatLog
   must(apiUrls.length === 3 && calls.join(",") === "pollChatLog", "changed stamp triggers pollChatLog");
 
+  // an update the log missed is asked for again with the stamp unchanged
+  calls.length = 0;
+  stamps.push("s2", "s2");
+  let due = true;
+  chatLogDue = () => due;
+  await tStamp.fn();
+  must(calls.join(",") === "pollChatLog", "a missed update is polled again");
+  due = false;
+  await tStamp.fn();
+  must(calls.length === 1, "and no more once it is drawn");
+
   // hidden document skips stamp poll
   document.hidden = true;
   await tStamp.fn();
-  must(apiUrls.length === 3, "hidden document skips stamp poll");
+  must(apiUrls.length === 5, "hidden document skips stamp poll");
 
   // 4) 1s .ptick timer updates running step durations
   pticks = [{{ dataset: {{ t0: String(Date.now() / 1000 - 5) }}, textContent: "" }}];
@@ -469,6 +480,57 @@ loadChats = () => {{}};
 }})().catch(e => {{ console.error(e); process.exit(1); }});
 """
         run_ui_js(self, script)
+
+    def test_update_missed_by_a_playing_video_or_a_failed_load_is_drawn_later(self):
+        run_ui_js(self, r"""
+(async () => {
+  let now = 1000, fail = false, drawn = 0;
+  Object.defineProperty(globalThis, "performance", { value: { now: () => now }, configurable: true });
+  const video = { paused: true, ended: false };
+  const log = { scrollTop: 0, scrollHeight: 0, clientHeight: 0, querySelectorAll: s => s === "video" ? [video] : [] };
+  document.querySelector = s => s === "#log" ? log : null;
+  toast = () => {};
+  updateChatRows = () => { drawn++; return false; };
+  syncChatStatus = renderChatStatusInfo = markChatSeen = syncChatJumpBtn = () => {};
+  api = async () => { if (fail) throw new Error("down"); return { chat: "c", items: [], periods: [] }; };
+  Object.assign(state, { view: "chat", tab: "chat", sel: "c" });
+
+  await loadChatLog(false);
+  must(drawn === 1 && !chatLogDue(), "an ordinary load leaves nothing due");
+
+  // a background refresh never redraws under a playing video, and is due as soon as it stops
+  video.paused = false;
+  await loadChatLog(false);
+  must(drawn === 1 && !chatLogDue(), "not redrawn, and not due, while the video plays");
+  video.paused = true;
+  must(chatLogDue(), "due once paused");
+  video.paused = false; video.ended = true;
+  must(chatLogDue(), "due once ended");
+  await loadChatLog(false);
+  must(drawn === 2 && !chatLogDue(), "drawn, nothing due");
+
+  // a failed load is tried again, but not at once (each failure shows a toast)
+  fail = true;
+  await loadChatLog(false);
+  must(!chatLogDue(), "not retried at once");
+  now += CHAT_RETRY_MS;
+  must(chatLogDue(), "retried later");
+  fail = false;
+  await loadChatLog(false);
+  must(drawn === 3 && !chatLogDue(), "drawn after the retry");
+
+  // an older load failing after a newer one landed has missed nothing
+  let reject;
+  api = () => new Promise((_, no) => { reject = no; });
+  const older = loadChatLog(false);
+  api = async () => ({ chat: "c", items: [], periods: [] });
+  await loadChatLog(false);
+  reject(new Error("late"));
+  await older;
+  now += CHAT_RETRY_MS;
+  must(!chatLogDue(), "a newer load already landed");
+})().catch(e => { console.error(e); process.exit(1); });
+""")
 
     def test_chat_view_and_ui_render_quoted_messages(self):
         from panel import chat_view

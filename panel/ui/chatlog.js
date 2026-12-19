@@ -6,6 +6,7 @@ const f2 = x => x == null ? "–" : Number(x).toFixed(2);
 const cv = {
   last: "", stick: true, lastTop: 0, seq: 0, shown: 0, status: null, scrollingUntil: 0,
   data: null, dataAt: 0, fetchP: null, refreshing: false,
+  stale: 0,  // the log misses an update (a load failed, or a video was playing): when to try again, 0 = up to date
   seenChat: "", seen: new Set(), unread: 0, jumping: false, jumpTimer: null,
   search: { chat: "", open: false, raw: "", terms: [], hits: [], idx: -1, curKey: "", listOpen: false, loading: false },
 };
@@ -672,13 +673,25 @@ function updateChatRows(log, c) {
   return changed;
 }
 
+const CHAT_RETRY_MS = 10000;  // after a failed load
+const videoPlaying = log => [...log.querySelectorAll("video")].some(v => !v.paused && !v.ended);
+// a missed update can be drawn now; main.js asks every second
+function chatLogDue() {
+  const log = $("#log");
+  return Boolean(cv.stale && log && performance.now() >= cv.stale && !videoPlaying(log));
+}
+
 async function loadChatLog(scroll) {
   const chat = state.sel;
   const live = () => state.view === "chat" && state.tab === "chat" && state.sel === chat && $("#log");
   if (!chat || !live()) return;
   const seq = ++cv.seq;
+  cv.stale = 0;
   let c;
-  try { c = await api("/api/chat?c=" + encodeURIComponent(chat)); } catch (e) { return toast("加载聊天失败: " + e.message); }
+  try { c = await api("/api/chat?c=" + encodeURIComponent(chat)); } catch (e) {
+    if (live() && seq > cv.shown) cv.stale = performance.now() + CHAT_RETRY_MS;
+    return toast("加载聊天失败: " + e.message);
+  }
   if (!live() || seq < cv.shown) return;  // another chat or tab was picked while loading, or a newer load landed
   cv.shown = seq;
   cv.data = c; cv.dataAt = performance.now();
@@ -692,7 +705,7 @@ async function loadChatLog(scroll) {
   if (c.items.some(i => progressRunning(i.progress) || progressRunning(i.stt_chain)))
     cv.fast = setTimeout(pollChatLog, 2000);
   const log = $("#log");
-  if (!scroll && [...log.querySelectorAll("video")].some(v => !v.paused && !v.ended)) return;
+  if (!scroll && videoPlaying(log)) { cv.stale = performance.now(); return; }  // drawn once it stops
   const changed = updateChatRows(log, c);
   const sig = JSON.stringify([chat, c.on, c.group_auto, c.bot_name, c.periods]);
   if (!changed && sig === cv.last && !scroll) return;
