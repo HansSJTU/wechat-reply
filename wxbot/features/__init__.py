@@ -91,9 +91,10 @@ class Pusher:
 
 class ToolProvider(Protocol):
     """Reply-model tools for a chat: `tools(cfg, chat, resolved=)` -> (specs, handlers, instructions), or
-    ([], {}, "") when the chat has none of them on. `tool_rounds`: tool rounds a reply may need with them (0: as
-    usual)."""
+    ([], {}, "") when the chat has none of them on. `order`: explicit prompt/tool assembly order;
+    `tool_rounds`: tool rounds a reply may need with them (0: as usual)."""
     id: str
+    order: int
     tool_rounds: int
 
     def tools(self, cfg, chat: str, resolved=None) -> tuple[list, dict, str]: ...
@@ -159,8 +160,20 @@ class ReplyFeature(Protocol):
     """A feature participating in a reply turn via `prepare_turn(ctx) -> TurnContribution`.
     `order` determines deterministic prompt/tool assembly order (independent of module import order)."""
     id: str
+    order: int
 
     def prepare_turn(self, ctx: TurnContext) -> TurnContribution: ...
+
+
+def _require_order(obj: Any) -> int:
+    """Validate that a ReplyFeature / ToolProvider explicitly declares an `int` (non-bool) `order`."""
+    fid = getattr(obj, "id", type(obj).__name__)
+    if not hasattr(obj, "order"):
+        raise TypeError(f"{fid!r}: must declare an explicit int 'order'")
+    order = obj.order
+    if isinstance(order, bool) or not isinstance(order, int):
+        raise TypeError(f"{fid!r}: 'order' must be an int, got {type(order).__name__} ({order!r})")
+    return order
 
 
 class _ToolProviderAdapter:
@@ -169,7 +182,7 @@ class _ToolProviderAdapter:
     def __init__(self, provider: ToolProvider):
         self.provider = provider
         self.id = provider.id
-        self.order = getattr(provider, "order", 50)
+        self.order = _require_order(provider)
 
     def prepare_turn(self, ctx: TurnContext) -> TurnContribution:
         specs, handlers, guide = self.provider.tools(ctx.cfg, ctx.chat, resolved=ctx.profiles)
@@ -258,12 +271,15 @@ def register_pusher(p: Pusher) -> Pusher:
 
 
 def register_tools(t: ToolProvider) -> ToolProvider:
+    adapted = _adapt_tool_provider(t)
+    _require_order(adapted)
     _TOOLS[t.id] = t
-    _REPLY_FEATURES[t.id] = _adapt_tool_provider(t)
+    _REPLY_FEATURES[t.id] = adapted
     return t
 
 
 def register_reply_feature(f: ReplyFeature) -> ReplyFeature:
+    _require_order(f)
     _REPLY_FEATURES[f.id] = f
     return f
 
@@ -298,21 +314,12 @@ def tool_providers() -> list[ToolProvider]:
 
 def reply_features() -> list[ReplyFeature]:
     """Registered reply features in explicit `order` (ties broken by registration order), including ToolProviders."""
-    merged: dict[str, ReplyFeature] = {
-        fid: feat for fid, feat in _REPLY_FEATURES.items()
-        if not isinstance(feat, _ToolProviderAdapter) or fid in _TOOLS
-    }
-    for pid, tp in _TOOLS.items():
-        merged[pid] = _adapt_tool_provider(tp)
-    return [feat for _, feat in sorted(enumerate(merged.values()), key=lambda x: (getattr(x[1], "order", 50), x[0]))]
+    return [feat for _, feat in sorted(enumerate(_REPLY_FEATURES.values()), key=lambda x: (x[1].order, x[0]))]
 
 
 def reply_feature(fid: str) -> ReplyFeature | None:
     """Look up one registered reply feature (or adapted ToolProvider) by id."""
-    if fid in _TOOLS:
-        return _adapt_tool_provider(_TOOLS[fid])
-    feat = _REPLY_FEATURES.get(fid)
-    return None if isinstance(feat, _ToolProviderAdapter) else feat
+    return _REPLY_FEATURES.get(fid)
 
 
 def check_slices() -> None:

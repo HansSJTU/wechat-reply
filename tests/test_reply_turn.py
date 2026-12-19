@@ -18,13 +18,20 @@ from wxbot.infra import webrender
 
 class TestReplyTurnProtocol(unittest.TestCase):
     def test_builtin_reply_features_and_tool_provider_compatibility(self):
+        registered = features.reply_features()
         self.assertEqual(
-            [f.id for f in features.reply_features()],
+            [f.id for f in registered],
             ["links", "files", "maps", "skills", "svg", "deep_analysis", "emoji"],
         )
+        for feat in registered:
+            self.assertIs(type(feat.order), int, f"{feat.id} must declare an explicit int order")
+        self.assertIs(type(MemoryManager.order), int)
         self.assertEqual([tp.id for tp in features.tool_providers()], ["maps", "skills"])
         self.assertIsNotNone(features.reply_feature("svg"))
-        self.assertIsNotNone(features.reply_feature("maps"))
+        maps_feat = features.reply_feature("maps")
+        self.assertIsNotNone(maps_feat)
+        self.assertIs(features.reply_feature("maps"), maps_feat)
+        self.assertIn(maps_feat, registered)
         self.assertIsNotNone(features.reply_feature("skills"))
         self.assertIsNone(features.reply_feature("nonexistent_feature"))
 
@@ -43,7 +50,9 @@ class TestReplyTurnProtocol(unittest.TestCase):
             def prepare_turn(self, ctx):
                 return features.TurnContribution()
 
-        with patch.dict(features._REPLY_FEATURES, {"late_feat": _Late(), "early_feat": _Early()}):
+        with patch.dict(features._REPLY_FEATURES):
+            features.register_reply_feature(_Late())
+            features.register_reply_feature(_Early())
             ids = [f.id for f in features.reply_features()]
         self.assertLess(ids.index("early_feat"), ids.index("links"))
         self.assertGreater(ids.index("late_feat"), ids.index("emoji"))
@@ -57,6 +66,7 @@ class TestReplyTurnProtocol(unittest.TestCase):
     def test_tool_provider_is_transparently_adapted(self):
         class CustomToolProvider:
             id = "custom_tp"
+            order = 35
             tool_rounds = 6
 
             def __init__(self, active: bool):
@@ -72,10 +82,17 @@ class TestReplyTurnProtocol(unittest.TestCase):
                 )
 
         ctx = features.TurnContext(cfg={}, lcfg={}, chat="c1", profiles={}, history=[])
-        with patch.dict(features._TOOLS, {"custom_tp": CustomToolProvider(True)}):
+        with patch.dict(features._TOOLS), patch.dict(features._REPLY_FEATURES):
+            features.register_tools(CustomToolProvider(True))
             feat = features.reply_feature("custom_tp")
             self.assertIsNotNone(feat)
-            self.assertIn("custom_tp", [f.id for f in features.reply_features()])
+            self.assertIs(features.reply_feature("custom_tp"), feat)
+            self.assertEqual(feat.order, 35)
+            all_feats = features.reply_features()
+            self.assertIn(feat, all_feats)
+            ids = [f.id for f in all_feats]
+            self.assertLess(ids.index("maps"), ids.index("custom_tp"))
+            self.assertLess(ids.index("custom_tp"), ids.index("skills"))
             c = feat.prepare_turn(ctx)
             self.assertEqual([s["name"] for s in c.specs], ["ping"])
             self.assertIn("ping", c.handlers)
@@ -83,10 +100,82 @@ class TestReplyTurnProtocol(unittest.TestCase):
             self.assertTrue(c.shown_in_steps)
             self.assertEqual(c.tool_rounds, 6)
 
-        with patch.dict(features._TOOLS, {"custom_tp": CustomToolProvider(False)}):
+        with patch.dict(features._TOOLS), patch.dict(features._REPLY_FEATURES):
+            features.register_tools(CustomToolProvider(False))
             c_off = features.reply_feature("custom_tp").prepare_turn(ctx)
             self.assertEqual(c_off.specs, [])
             self.assertEqual(c_off.tool_rounds, 0)
+
+        self.assertNotIn("custom_tp", features._TOOLS)
+        self.assertIsNone(features.reply_feature("custom_tp"))
+
+    def test_register_requires_explicit_int_order(self):
+        class _MissingFeatureOrder:
+            id = "missing_feat_order"
+
+            def prepare_turn(self, ctx):
+                return features.TurnContribution()
+
+        class _MissingToolOrder:
+            id = "missing_tool_order"
+            tool_rounds = 0
+
+            def tools(self, cfg, chat: str, resolved=None):
+                return [], {}, ""
+
+        class _MissingHybridToolOrder:
+            id = "missing_hybrid_order"
+            tool_rounds = 0
+
+            def tools(self, cfg, chat: str, resolved=None):
+                return [], {}, ""
+
+            def prepare_turn(self, ctx):
+                return features.TurnContribution()
+
+        with patch.dict(features._TOOLS), patch.dict(features._REPLY_FEATURES):
+            with self.assertRaises(TypeError):
+                features.register_reply_feature(_MissingFeatureOrder())
+            self.assertNotIn("missing_feat_order", features._REPLY_FEATURES)
+
+            with self.assertRaises(TypeError):
+                features.register_tools(_MissingToolOrder())
+            self.assertNotIn("missing_tool_order", features._TOOLS)
+            self.assertNotIn("missing_tool_order", features._REPLY_FEATURES)
+
+            with self.assertRaises(TypeError):
+                features.register_tools(_MissingHybridToolOrder())
+            self.assertNotIn("missing_hybrid_order", features._TOOLS)
+            self.assertNotIn("missing_hybrid_order", features._REPLY_FEATURES)
+
+            with self.assertRaises(TypeError):
+                features._ToolProviderAdapter(_MissingToolOrder())
+
+            for bad_order in (True, False, "50", 1.5, None):
+                bad_feat = type("_BadFeature", (), {
+                    "id": "bad_feat", "order": bad_order,
+                    "prepare_turn": lambda self, ctx: features.TurnContribution(),
+                })()
+                with self.assertRaises(TypeError, msg=f"ReplyFeature order={bad_order!r} should fail"):
+                    features.register_reply_feature(bad_feat)
+                self.assertNotIn("bad_feat", features._REPLY_FEATURES)
+
+                bad_tp = type("_BadToolProvider", (), {
+                    "id": "bad_tp", "order": bad_order, "tool_rounds": 0,
+                    "tools": lambda self, cfg, chat, resolved=None: ([], {}, ""),
+                })()
+                with self.assertRaises(TypeError, msg=f"ToolProvider order={bad_order!r} should fail"):
+                    features.register_tools(bad_tp)
+                self.assertNotIn("bad_tp", features._TOOLS)
+                self.assertNotIn("bad_tp", features._REPLY_FEATURES)
+
+                with self.assertRaises(TypeError, msg=f"_ToolProviderAdapter order={bad_order!r} should fail"):
+                    features._ToolProviderAdapter(bad_tp)
+
+        # reply_features() also refuses to silently default a missing order to 50
+        with patch.dict(features._REPLY_FEATURES, {"missing_feat_order": _MissingFeatureOrder()}):
+            with self.assertRaises(AttributeError):
+                features.reply_features()
 
     def test_assemble_and_finish_turn_semantics(self):
         wrapped_names = []
@@ -148,6 +237,7 @@ class TestReplyTurnProtocol(unittest.TestCase):
 
         class CustomReplyFeature:
             id = "custom_reply"
+            order = 80
 
             def prepare_turn(self, ctx: features.TurnContext) -> features.TurnContribution:
                 called = []
@@ -187,8 +277,9 @@ class TestReplyTurnProtocol(unittest.TestCase):
 
         ev = {"chat": "wxid_c", "local_id": 1, "time": time.time(), "type": "text", "text": "测试",
               "is_group": False, "sender": "wxid_c", "sender_name": "测试", "reply": "always", "is_self": False}
-        with patch.dict(features._REPLY_FEATURES, {"custom_reply": CustomReplyFeature()}), \
+        with patch.dict(features._REPLY_FEATURES), \
              patch("wxbot.app.pipeline.prompts.reply", side_effect=fake_reply):
+            features.register_reply_feature(CustomReplyFeature())
             pipe._ingest("wxid_c", ev)
             pipe._respond("wxid_c", [ev])
 
@@ -203,8 +294,9 @@ class TestReplyTurnProtocol(unittest.TestCase):
         sent.clear()
         events.clear()
         ev2 = {**ev, "local_id": 2}
-        with patch.dict(features._REPLY_FEATURES, {"custom_reply": CustomReplyFeature()}), \
+        with patch.dict(features._REPLY_FEATURES), \
              patch("wxbot.app.pipeline.prompts.reply", return_value=prompts.SILENT):
+            features.register_reply_feature(CustomReplyFeature())
             pipe._ingest("wxid_c", ev2)
             pipe._respond("wxid_c", [ev2])
         self.assertEqual(sent, [])

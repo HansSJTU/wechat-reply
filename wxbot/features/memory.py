@@ -176,6 +176,9 @@ def _address_ok(category: str, subject: str, content: str) -> bool:
 
 
 class MemoryManager:
+    id = "memory"
+    order = 0
+
     def __init__(self, cfg, store, profiles: dict[str, dict] | None = None, is_chat_on=None):
         self.cfg = cfg
         self.store = store

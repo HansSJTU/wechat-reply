@@ -635,7 +635,7 @@ wxbot/
 
 **结果**
 
-- `wxbot/` 的依赖图没有环（`panel/api/` 同层有一个：`config` → `chats` → `plugins` → `config`，都只引用模块名，不影响运行）；函数内 import 仍只有 `app/main.py` 按命令组装和 transport 按模式选实现，分层测试的白名单只是改了模块名。
+- `wxbot/` 的依赖图没有环（当时 `panel/api/` 同层有一个：`config` → `chats` → `plugins` → `config`，都只引用模块名，不影响运行；后续已将 `mutate_chat_plugin` 迁入 `panel/api/config.py` 解开该环，且 `tests/test_layers.py` 已强制全仓 DAG 无环）；函数内 import 仍只有 `app/main.py` 按命令组装和 transport 按模式选实现，分层测试的白名单只是改了模块名。
 - 581 个测试全过。`monitor.py --version`、`monitor.py transport`、`panel/server.py --help` 都正常。
 - 上线步骤和第 7 步相同，这一步不改配置、不改数据。
 
@@ -658,7 +658,7 @@ wxbot/
 
 - **`[media]`、`[housekeeping]` 补了校验**（`transport/base.py`、`app/housekeeping.py`），面板的数字框随之有了下限。原来 `log_max_mb` 写成字符串能通过校验，却会让清理线程一启动就退出，B站登录的自动续期（挂在同一个线程上）也跟着停。现在除了校验会拦，线程本身遇到坏值也只跳过那一项。`config.toml` 里以后再加没登记的表，`test_every_owner_registered_its_table` 会失败。
 - 注释、文档和报错里残留的旧路径（`wxbot/web_login.m`、`wxbot.config`、`agent_panel` 等）改成了新路径。
-- `panel/api/` 的同层环没有动：只挪 `plugin_defaults` 解不开，要解得把 `mutate_chat_plugin` 挪进 `config.py`。
+- 当时 `panel/api/` 的同层环没有动：只挪 `plugin_defaults` 解不开，要解得把 `mutate_chat_plugin` 挪进 `config.py`。（后续已按此方案将 `mutate_chat_plugin` 迁入 `panel/api/config.py` 解开该环，并在 `tests/test_layers.py` 新增 `test_no_import_cycles_anywhere` 强制全仓 DAG 无环。）
 
 586 个测试全过（新增 1 个）。
 
