@@ -10,20 +10,18 @@ import json
 import os
 import re
 import secrets
-import shutil
 import subprocess
-import sys
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from ..core import paths
-from . import net
+from . import native_helper, net
 
 DEFAULT_TIMEOUT = 300
 _TOKEN_RE = re.compile(r"^[0-9A-Za-z_-]{8,128}$")
 _HELPER_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web_login.m")
+_FRAMEWORKS = ("Cocoa", "WebKit")
 
 
 @dataclass
@@ -44,67 +42,16 @@ _active: _Session | None = None
 
 def ensure_helper() -> str:
     """Compile `wxbot/infra/web_login.m` into `data/bin/web-login` on demand (macOS only)."""
-    if sys.platform != "darwin":
-        raise RuntimeError("弹窗扫码登录仅支持 macOS")
-    if not os.path.isfile(_HELPER_SRC):
-        raise RuntimeError("缺少登录窗口源码（wxbot/infra/web_login.m）")
-    with _build_lock:
-        dst = os.path.join(paths.DATA, "bin", "web-login")
-        with contextlib.suppress(OSError):
-            if (os.path.isfile(dst) and os.access(dst, os.X_OK)
-                    and os.path.getmtime(dst) >= os.path.getmtime(_HELPER_SRC)):
-                return dst
-        clang = shutil.which("clang")
-        if not clang:
-            raise RuntimeError("未找到 clang，请先安装 Xcode Command Line Tools")
-        os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
-        tmp = f"{dst}.{os.getpid()}.tmp"
-        try:
-            res = subprocess.run(
-                [clang, "-O2", "-fobjc-arc", "-framework", "Cocoa", "-framework", "WebKit",
-                 "-o", tmp, _HELPER_SRC],
-                check=False, capture_output=True, text=True, timeout=60,
-            )
-            if res.returncode != 0:
-                err = (res.stderr or res.stdout or f"exit {res.returncode}").strip().splitlines()[-1]
-                raise RuntimeError(f"编译登录窗口失败：{err[:160]}")
-            os.chmod(tmp, 0o700)
-            os.replace(tmp, dst)
-        finally:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp)
-        return dst
-
-
-def _parse_output(raw: str, returncode: int, name: str) -> dict:
-    """Parse the final JSON status line emitted by `web-login`."""
-    for line in reversed((raw or "").splitlines()):
-        s = line.strip()
-        if not s.startswith("{"):
-            continue
-        try:
-            obj = json.loads(s)
-        except ValueError:
-            continue
-        if isinstance(obj, dict) and isinstance(obj.get("status"), str):
-            return obj
-    if returncode == 0:
-        return {"status": "canceled"}
-    return {"status": "error", "detail": f"{name}登录窗口异常退出 (code={returncode})"}
-
-
-def _terminate(proc: subprocess.Popen) -> None:
-    if proc.stdin is not None:
-        with contextlib.suppress(OSError):
-            proc.stdin.close()
-    with contextlib.suppress(OSError):
-        if proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=1.5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=1.0)
+    return native_helper.ensure_helper(
+        _HELPER_SRC,
+        "web-login",
+        frameworks=_FRAMEWORKS,
+        lock=_build_lock,
+        non_macos_error="弹窗扫码登录仅支持 macOS",
+        missing_src_error="缺少登录窗口源码（wxbot/infra/web_login.m）",
+        compile_error_prefix="编译登录窗口失败",
+        warm=False,
+    )
 
 
 def _watch(sess: _Session) -> None:
@@ -116,14 +63,19 @@ def _watch(sess: _Session) -> None:
     except Exception as e:
         if not raw:
             raw = json.dumps({"status": "error", "detail": f"{type(e).__name__}: {e}"})
-        _terminate(sess.proc)
+        native_helper.terminate_process(sess.proc)
         rc = sess.proc.returncode if sess.proc.returncode is not None else -1
     finally:
         for stream in (sess.proc.stdin, sess.proc.stdout):
             if stream is not None:
                 with contextlib.suppress(OSError):
                     stream.close()
-    parsed = _parse_output(raw, rc, sess.site)
+    parsed = native_helper.parse_json_output(
+        raw,
+        rc,
+        default_detail=f"{sess.site}登录窗口异常退出 (code={rc})",
+        zero_exit_status="canceled",
+    )
     with _lock:
         sess.result = parsed
         sess.done = True
@@ -135,7 +87,7 @@ def cancel_all() -> None:
     with _lock:
         sess, _active = _active, None
     if sess is not None:
-        _terminate(sess.proc)
+        native_helper.terminate_process(sess.proc)
 
 
 atexit.register(cancel_all)
@@ -189,7 +141,7 @@ class WindowLogin:
         with _lock:
             prev, _active = _active, sess
         if prev is not None:
-            _terminate(prev.proc)
+            native_helper.terminate_process(prev.proc)
         threading.Thread(target=_watch, args=(sess,), name="web-login-watch", daemon=True).start()
         return {
             "token": token,
@@ -221,7 +173,7 @@ class WindowLogin:
                 result = sess.result or {}
 
         if to_stop is not None:
-            _terminate(to_stop)
+            native_helper.terminate_process(to_stop)
             return {"state": "expired", "detail": "登录窗口已超时，请重新打开"}
 
         status = str((result or {}).get("status") or "")
@@ -250,4 +202,4 @@ class WindowLogin:
             if _active and _active.site == self.name and (not tok or _active.token == tok):
                 to_stop, _active = _active.proc, None
         if to_stop is not None:
-            _terminate(to_stop)
+            native_helper.terminate_process(to_stop)

@@ -2,6 +2,7 @@
 WebKit aweme/detail fallback, compact H.264 video summarization, image note vision summarization, and webfetch."""
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -16,7 +17,7 @@ from helpers import JPEG_BYTES, MP4_BYTES, isolate_keys
 from ai import keys
 from wxbot.core import paths
 from wxbot.features import links
-from wxbot.infra import net, runtime, webfetch
+from wxbot.infra import native_helper, net, runtime, webfetch
 from wxbot.media import videos
 from wxbot.readers import douyin
 
@@ -566,7 +567,7 @@ class TestWebFetchHelper(unittest.TestCase):
 
         with patch.object(net, "public_host", return_value="www.douyin.com"), \
              patch.object(webfetch, "ensure_helper", return_value="/fake/web-fetch"), \
-             patch.object(webfetch.subprocess, "Popen", side_effect=fake_popen):
+             patch.object(native_helper.subprocess, "Popen", side_effect=fake_popen):
             out = webfetch.fetch_api_json(
                 "https://www.douyin.com/video/1", api_match="/aweme/", allow_hosts=("douyin.com",), timeout=5.0,
                 body_match="770",
@@ -628,7 +629,7 @@ class TestWebFetchHelper(unittest.TestCase):
 
 
 def shutil_which_clang() -> bool:
-    return bool(webfetch.shutil.which("clang"))
+    return bool(shutil.which("clang"))
 
 
 if __name__ == "__main__":

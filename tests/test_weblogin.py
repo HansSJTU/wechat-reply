@@ -1,6 +1,7 @@
 """Unit tests for the shared native macOS WKWebView login helper (`wxbot/infra/weblogin.py` + `web_login.m`)."""
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -11,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from wxbot.core import paths
-from wxbot.infra import weblogin
+from wxbot.infra import native_helper, weblogin
 
 
 class FakeLoginProc:
@@ -90,16 +91,16 @@ class TestWebLogin(unittest.TestCase):
 
         with patch.object(sys, "platform", "darwin"), \
              patch.object(paths, "DATA", self.tmp.name), \
-             patch.object(weblogin.shutil, "which", return_value=None), \
+             patch.object(native_helper.shutil, "which", return_value=None), \
              self.assertRaisesRegex(RuntimeError, "clang"):
             weblogin.ensure_helper()
 
-        if sys.platform == "darwin" and weblogin.shutil.which("clang"):
+        if sys.platform == "darwin" and shutil.which("clang"):
             with patch.object(paths, "DATA", self.tmp.name):
                 bin_path = weblogin.ensure_helper()
                 self.assertTrue(os.path.isfile(bin_path))
                 self.assertEqual(stat.S_IMODE(os.stat(bin_path).st_mode), 0o700)
-                with patch.object(weblogin.subprocess, "run", side_effect=AssertionError("should reuse cached bin")):
+                with patch.object(native_helper.subprocess, "run", side_effect=AssertionError("should reuse cached bin")):
                     self.assertEqual(weblogin.ensure_helper(), bin_path)
                 # Real compiled binary validates required CLI args before creating a GUI window
                 bad = subprocess.run([bin_path], capture_output=True, text=True, timeout=10)

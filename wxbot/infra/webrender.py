@@ -1,30 +1,25 @@
 """Offscreen macOS WKWebView HTML -> single long PNG renderer (`wxbot/infra/web_render.m` -> `data/bin/web-render`),
 plus a measure-only pass (`measure_html`) that reports block positions so long reports can be paginated.
 
-Compiles the tiny Objective-C helper on demand via `clang` (same pattern as `wxbot/infra/webfetch.py`),
-renders self-contained local HTML strictly offline with native CoreText PingFang SC / Songti SC typography,
-and returns high-DPI PNG bytes.
+Compiles the tiny Objective-C helper on demand via `wxbot/infra/native_helper.py`, renders self-contained local
+HTML strictly offline with native CoreText PingFang SC / Songti SC typography, and returns high-DPI PNG bytes.
 """
 from __future__ import annotations
 
-import contextlib
 import dataclasses
 import hashlib
-import json
 import os
-import shutil
 import struct
-import subprocess
-import sys
 import tempfile
 import threading
 import time
 
 from ..core import paths
-from . import runtime
+from . import native_helper, runtime
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 _HELPER_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web_render.m")
+_FRAMEWORKS = ("Cocoa", "WebKit", "ImageIO", "UniformTypeIdentifiers")
 _build_lock = threading.Lock()
 _concurrency = threading.Semaphore(2)
 
@@ -47,69 +42,17 @@ class RenderedImage:
 
 def ensure_helper() -> str:
     """Compile `wxbot/infra/web_render.m` into `data/bin/web-render` on demand (macOS only)."""
-    if sys.platform != "darwin":
-        raise RenderError("WKWebView 长图渲染仅支持 macOS")
-    if not os.path.isfile(_HELPER_SRC):
-        raise RenderError("缺少长图渲染器源码（wxbot/infra/web_render.m）")
-    with _build_lock:
-        dst = os.path.join(paths.DATA, "bin", "web-render")
-        with contextlib.suppress(OSError):
-            if (os.path.isfile(dst) and os.access(dst, os.X_OK)
-                    and os.path.getmtime(dst) >= os.path.getmtime(_HELPER_SRC)):
-                return dst
-        clang = shutil.which("clang")
-        if not clang:
-            raise RenderError("未找到 clang，请先安装 Xcode Command Line Tools")
-        os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
-        tmp = f"{dst}.{os.getpid()}.tmp"
-        try:
-            res = subprocess.run(
-                [clang, "-O2", "-fobjc-arc", "-Wall", "-Wextra",
-                 "-framework", "Cocoa", "-framework", "WebKit",
-                 "-framework", "ImageIO", "-framework", "UniformTypeIdentifiers",
-                 "-o", tmp, _HELPER_SRC],
-                check=False, capture_output=True, text=True, timeout=60,
-            )
-            if res.returncode != 0:
-                err = (res.stderr or res.stdout or f"exit {res.returncode}").strip().splitlines()[-1]
-                raise RenderError(f"编译长图渲染器失败：{err[:160]}")
-            os.chmod(tmp, 0o700)
-            os.replace(tmp, dst)
-            # Warm macOS AMFI / XProtect check once upfront
-            with contextlib.suppress(OSError, subprocess.SubprocessError):
-                subprocess.run([dst], capture_output=True, timeout=30)
-        finally:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp)
-        return dst
-
-
-def _terminate(proc: subprocess.Popen) -> None:
-    if proc.stdin is not None:
-        with contextlib.suppress(OSError):
-            proc.stdin.close()
-    with contextlib.suppress(OSError):
-        if proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=1.5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=1.0)
-
-
-def _parse_output(raw: str, returncode: int) -> dict:
-    for line in reversed((raw or "").splitlines()):
-        s = line.strip()
-        if not s.startswith("{"):
-            continue
-        try:
-            obj = json.loads(s)
-        except ValueError:
-            continue
-        if isinstance(obj, dict) and isinstance(obj.get("status"), str):
-            return obj
-    return {"status": "error", "detail": f"web-render exited (code={returncode})"}
+    return native_helper.ensure_helper(
+        _HELPER_SRC,
+        "web-render",
+        frameworks=_FRAMEWORKS,
+        lock=_build_lock,
+        error_cls=RenderError,
+        non_macos_error="WKWebView 长图渲染仅支持 macOS",
+        missing_src_error="缺少长图渲染器源码（wxbot/infra/web_render.m）",
+        compile_error_prefix="编译长图渲染器失败",
+        warm=True,
+    )
 
 
 def _run_helper(args: list[str], timeout: float) -> dict:
@@ -117,51 +60,23 @@ def _run_helper(args: list[str], timeout: float) -> dict:
     bin_path = ensure_helper()
     to = max(5.0, min(120.0, float(timeout)))
     cmd = [bin_path, *args, "--timeout", f"{to:g}", "--watch-stdin"]
-    if not _concurrency.acquire(timeout=to):
+    res = native_helper.run_helper(
+        cmd,
+        timeout=to,
+        grace_seconds=5.0,
+        concurrency=_concurrency,
+    )
+    if res.busy:
         raise RenderError("长图渲染器繁忙，请稍后再试")
-    proc: subprocess.Popen | None = None
-    timed_out = False
-    try:
-        proc = subprocess.Popen(
-            cmd,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-
-        def _kill_on_timeout() -> None:
-            nonlocal timed_out
-            timed_out = True
-            if proc is not None:
-                _terminate(proc)
-
-        timer = threading.Timer(to + 5.0, _kill_on_timeout)
-        timer.daemon = True
-        timer.start()
-        try:
-            stdout = (proc.stdout.read() if proc.stdout is not None else "") or ""
-            rc = proc.wait(timeout=2.0)
-        except subprocess.SubprocessError:
-            _terminate(proc)
-            rc = proc.returncode if proc.returncode is not None else -1
-        finally:
-            timer.cancel()
-    finally:
-        if proc is not None:
-            _terminate(proc)
-            if proc.stdout is not None:
-                with contextlib.suppress(OSError):
-                    proc.stdout.close()
-        _concurrency.release()
-
-    if timed_out and not stdout.strip():
+    if res.timed_out and not res.stdout.strip():
         raise RenderError(f"长图渲染超时（超过 {int(to)} 秒）")
-    payload = _parse_output(stdout, rc)
+    payload = native_helper.parse_json_output(
+        res.stdout,
+        res.returncode,
+        default_detail=f"web-render exited (code={res.returncode})",
+    )
     if payload.get("status") != "ok":
-        detail = payload.get("detail") or payload.get("status") or f"exit {rc}"
+        detail = payload.get("detail") or payload.get("status") or f"exit {res.returncode}"
         raise RenderError(f"长图渲染失败：{detail}")
     return payload
 
