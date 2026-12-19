@@ -237,8 +237,6 @@ def launch_analysis(
     deliver_text,
     is_stopped,
     is_chat_on,
-    _run=None,
-    _set_live=None,
 ) -> bool:
     """Run a queued deep analysis in the background and deliver ONLY the resulting long image(s)."""
     chat = req.chat
@@ -246,12 +244,9 @@ def launch_analysis(
         log(f"[{chat}] deep_analysis skipped: another job is already active")
         return False
 
-    run_fn = run_analysis if _run is None else _run
-    set_live_fn = set_live if _set_live is None else _set_live
-
     def worker():
         since = round(time.time(), 3)
-        set_live_fn(chat, {
+        set_live(chat, {
             "since": since,
             "at": since,
             "label": "正在深度分析…",
@@ -259,7 +254,7 @@ def launch_analysis(
         })
         try:
             try:
-                outcome = run_fn(req, cfg, lcfg, tz=tz, live=True)
+                outcome = run_analysis(req, cfg, lcfg, tz=tz, live=True)
             except AnalysisError as e:
                 log(f"[{chat}] deep_analysis error: {e}")
                 if not is_stopped() and is_chat_on(chat):
@@ -285,7 +280,7 @@ def launch_analysis(
             if sent_n == 0 and not is_stopped() and is_chat_on(chat):
                 deliver_text(chat, "深度分析长图生成好了，但微信发送图片失败，请稍后重试。", to=to, memorize=False)
         finally:
-            set_live_fn(chat, None)
+            set_live(chat, None)
             release_chat(chat)
 
     threading.Thread(target=worker, name=f"deep-analysis-{chat}", daemon=True).start()

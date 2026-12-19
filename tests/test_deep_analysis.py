@@ -23,7 +23,8 @@ from wxbot.app.pipeline import Pipeline
 from wxbot.core.config import load_config, validate_config
 from wxbot.core.paths import ROOT
 from wxbot.features import deep_analysis, links
-from wxbot.features.deep_analysis import report
+from wxbot.features.deep_analysis import common, report, source, targets
+from wxbot.features.deep_analysis import run as da_run
 from wxbot.infra import runtime, webrender
 from wxbot.media import long_audio, stt
 from wxbot.readers import youtube
@@ -463,15 +464,15 @@ class TestEditorialReportBuilder(unittest.TestCase):
 
 class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
     def setUp(self):
-        deep_analysis._ACTIVE_CHATS.clear()
+        common._ACTIVE_CHATS.clear()
 
     def tearDown(self):
-        deep_analysis._ACTIVE_CHATS.clear()
+        common._ACTIVE_CHATS.clear()
 
     def test_config_validation_and_defaults(self):
         cfg = load_config()
         validate_config(cfg)
-        s = deep_analysis.settings(cfg)
+        s = common.settings(cfg)
         self.assertEqual(s["model"], "openai/gpt-6.2-sol")
         self.assertEqual(s["effort"], "high")
         self.assertTrue(s["web_search"])
@@ -490,25 +491,25 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
             {"role": "assistant", "text": "[图片] 【深度分析】旧报告标题\n总览：旧报告摘要"},
             {"role": "user", "text": "帮我看看这篇"},
         ]
-        ex = deep_analysis._recent_excerpt(history)
+        ex = targets._recent_excerpt(history)
         self.assertNotIn("【深度分析】", ex)
         self.assertNotIn("分析已经启动", ex)
 
-        req_full = deep_analysis.AnalysisRequest(
+        req_full = common.AnalysisRequest(
             chat=CHAT, url="https://example.com/a", focus="", context_excerpt=ex, settings={"web_search": True},
         )
         src_full = {"kind": "video", "title": "T", "meta": "标题：T", "body": "长文内容" * 700}
-        prompt_full = deep_analysis._build_user_prompt(src_full, req_full, None)
+        prompt_full = da_run._build_user_prompt(src_full, req_full, None)
         self.assertNotIn("【相关聊天背景", prompt_full)
-        self.assertFalse(deep_analysis._should_use_web_search({"web_search": True}, src_full, req_full))
+        self.assertFalse(da_run._should_use_web_search({"web_search": True}, src_full, req_full))
 
-        req_verify = deep_analysis.AnalysisRequest(
+        req_verify = common.AnalysisRequest(
             chat=CHAT, url="https://example.com/a", focus="顺便联网核实最新数据", context_excerpt=ex, settings={"web_search": True},
         )
-        self.assertTrue(deep_analysis._should_use_web_search({"web_search": True}, src_full, req_verify))
+        self.assertTrue(da_run._should_use_web_search({"web_search": True}, src_full, req_verify))
 
         src_topic = {"kind": "topic", "title": "Topic", "meta": "调研主题：X", "body": ""}
-        self.assertTrue(deep_analysis._should_use_web_search({"web_search": True}, src_topic, req_full))
+        self.assertTrue(da_run._should_use_web_search({"web_search": True}, src_topic, req_full))
 
     def test_tool_guards_and_end_to_end_background_image_only_delivery(self):
         _, store = temp_store(self)
@@ -620,7 +621,7 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
         self.assertEqual(write["params"], {"effort": "high"})
         self.assertEqual(write["web_search"]["type"], "web_search")
         self.assertIsNone(write["schema"])
-        self.assertIs(write["instructions"], deep_analysis.WRITER_SYSTEM_PROMPT)
+        self.assertIs(write["instructions"], da_run.WRITER_SYSTEM_PROMPT)
         self.assertIn("Full speech transcript", write["text"])
         self.assertEqual(len(render_calls), 1)
         rc = render_calls[0]
@@ -777,7 +778,7 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
                           return_value={"transcript": "[00:00] 第一个是先焯水……", "duration": 246, "chunks": 2}) as tr, \
              patch.object(long_audio, "_read_disk_cache", return_value=None), \
              patch.object(long_audio, "_write_disk_cache"):
-            src = deep_analysis.load_source(req, cfg)
+            src = source.load_source(req, cfg)
         tr.assert_called_once()
         self.assertGreaterEqual(got["vcfg"]["max_duration_seconds"], 90 * 60)
         self.assertGreater(got["vcfg"]["max_bytes"], 100_000_000)
@@ -795,7 +796,7 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
                               return_value={"transcript": "讲话", "duration": 246, "chunks": 1}) as tr, \
                  patch.object(long_audio, "_read_disk_cache", return_value=None), \
                  patch.object(long_audio, "_write_disk_cache"):
-                deep_analysis.load_source(req, cfg)
+                source.load_source(req, cfg)
             self.assertEqual(tr.call_args.args[0], f.name)
         long_audio._TRANSCRIPT_CACHE.clear()
 
@@ -853,8 +854,8 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
             self.assertTrue(run(url=None, file_name=None, video=None, topic=mixed_topic, focus=None)["ok"])
             req = planned[0]
             self.assertEqual((req.media["title"], req.topic, req.focus), ("家常菜的三个小窍门", "", mixed_topic))
-            self.assertTrue(deep_analysis._should_use_web_search({"web_search": True}, long_src, req))
-            user_prompt = deep_analysis._build_user_prompt(long_src, req, None)
+            self.assertTrue(da_run._should_use_web_search({"web_search": True}, long_src, req))
+            user_prompt = da_run._build_user_prompt(long_src, req, None)
             self.assertIn(mixed_topic, user_prompt)
             self.assertIn("在报告最后单列一节", user_prompt)
 
@@ -919,8 +920,8 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
         # a chat video that itself quotes something: its title is no line of the quote
         v = {"id": 5, "time": now, "role": "user", "text": "甲：[视频（30秒）]\n（引用 乙：[图片] 流程图）\n简介：跑步",
              "media": {"kind": "video", "message_id": "v5"}}
-        self.assertEqual(deep_analysis._media_of(v)["title"], "聊天视频")
-        self.assertEqual(deep_analysis._media_of(v)["summary"], "跑步")
+        self.assertEqual(targets._media_of(v)["title"], "聊天视频")
+        self.assertEqual(targets._media_of(v)["summary"], "跑步")
         # two untitled chat videos are told apart by their 简介 when listed; the placeholder word "聊天视频" alone
         # must not match an unrelated query, while copying the listed label picks the right one
         v2 = {**v, "id": 6, "text": "甲：[视频（20秒）]\n简介：游泳池里蝶泳训练",
@@ -966,12 +967,12 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
             ("http://example.com/a/", ["https://www.example.com/a?from=timeline"], "https://www.example.com/a?from=timeline"),
             ("https://example.com/a/b", ["https://example.com/a"], None),
         ):
-            self.assertEqual(deep_analysis._pick_url(raw, urls), want, raw)
+            self.assertEqual(targets._pick_url(raw, urls), want, raw)
         # the only link of its kind: an address that names no video or article still isn't it
         for raw, known in (("https://www.youtube.com/watch", yt[0]), ("https://m.youtube.com/watch?t=3", yt[0]),
                            ("https://mp.weixin.qq.com/s", mp[0]), ("https://mp.weixin.qq.com/s?__biz=X", mp[0])):
-            self.assertIsNone(deep_analysis._pick_url(raw, [known]), raw)
-        self.assertEqual(deep_analysis._pick_url("https://mp.weixin.qq.com/s/abc", ["https://mp.weixin.qq.com/s/abc?from=x"]),
+            self.assertIsNone(targets._pick_url(raw, [known]), raw)
+        self.assertEqual(targets._pick_url("https://mp.weixin.qq.com/s/abc", ["https://mp.weixin.qq.com/s/abc?from=x"]),
                          "https://mp.weixin.qq.com/s/abc?from=x")
 
     def test_what_the_request_quotes_is_what_is_analysed(self):
@@ -989,7 +990,7 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
             res, req = self._pick([card_a, link_b, ask("s1")], **args)
             self.assertEqual(req.url, a, args)
         self.assertIn("《潮汐发电入门》", res["note"])  # the confirmation names it
-        self.assertIn("《潮汐发电入门》", deep_analysis.confirmation(req))
+        self.assertIn("《潮汐发电入门》", common.confirmation(req))
         # unless the request itself spells out the other one, or the requester sent another right after
         _, req = self._pick([card_a, link_b, ask("s1", text=f"甲：别看这个，分析 {b}")], url=b)
         self.assertEqual(req.url, b)
@@ -1093,13 +1094,13 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
         # who and when, the time as the model reads it in the history
         tz = ZoneInfo("America/New_York")
         pair = [clip(1, 300, "乙"), clip(2, 200, "丙")]
-        labels = deep_analysis._Shares(pair, True, tz)
+        labels = targets._Shares(pair, True, tz)
         for r, who in zip(pair, "乙丙", strict=True):
             stamp = prompts._stamp(r["time"], tz).strip("[] ")
             self.assertEqual(labels.label(r), f"聊天视频（{who}，{stamp}，300秒）")
         # one and the same, sent twice, is no choice; a lone one keeps its plain name
         self.assertEqual(self._pick([pdf(1, 300, "乙", md5="x"), pdf(2, 200, "丙", md5="x"), ask])[1].file_info["name"], "合同.pdf")
-        self.assertEqual(deep_analysis._Shares(pair[:1], True).label(pair[0]), "聊天视频")
+        self.assertEqual(targets._Shares(pair[:1], True).label(pair[0]), "聊天视频")
         self.assertIsNotNone(self._pick([pair[0], ask], video="聊天视频")[1])
 
     def test_confirmation_promises_to_look_things_up_only_when_it_will(self):
@@ -1110,17 +1111,17 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
         for args, look_up in (({}, False), ({"focus": "重点讲成本"}, False),
                               ({"focus": "结合原文延伸调研潮汐电站"}, True), ({"topic": "逐条查证"}, True)):
             res, req = self._pick(hist, **args)
-            self.assertEqual(deep_analysis._should_use_web_search(req.settings, long_src, req), look_up, args)
+            self.assertEqual(da_run._should_use_web_search(req.settings, long_src, req), look_up, args)
             self.assertEqual("再查查相关资料" in res["note"], look_up, args)
             self.assertEqual("不要说要查背景" in res["note"], not look_up, args)
             self.assertIn("仔细读完《潮汐发电入门》", res["note"])
-            self.assertIn(deep_analysis.confirmation(req), res["note"])
+            self.assertIn(common.confirmation(req), res["note"])
             req.settings = {**req.settings, "web_search": False}  # 联网 off: no such promise
-            self.assertNotIn("查", deep_analysis.confirmation(req))
+            self.assertNotIn("查", common.confirmation(req))
         _, req = self._pick([row(9, 0, "甲：调研一下潮汐发电")], topic="潮汐发电")
-        self.assertIn("查查《潮汐发电》的资料", deep_analysis.confirmation(req))
+        self.assertIn("查查《潮汐发电》的资料", common.confirmation(req))
         req.settings = {**req.settings, "web_search": False}
-        self.assertNotIn("查", deep_analysis.confirmation(req))
+        self.assertNotIn("查", common.confirmation(req))
         # the standing instructions leave it to the note
         self.assertNotIn("分析链接或文件时别说", deep_analysis.TOOL_INSTRUCTIONS)
 
@@ -1138,8 +1139,8 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
 
         def run():
             long_audio._TRANSCRIPT_CACHE.clear()  # as after a restart: only the disk cache is left
-            return deep_analysis.run_analysis(deep_analysis.AnalysisRequest(
-                chat=CHAT, url=short, settings=deep_analysis.settings(cfg)), cfg, cfg)
+            return da_run.run_analysis(common.AnalysisRequest(
+                chat=CHAT, url=short, settings=common.settings(cfg)), cfg, cfg)
 
         with tempfile.TemporaryDirectory() as td, patch.object(long_audio, "CACHE_DIR", td), \
              patch.object(links, "fetch", return_value=page), patch.object(report, "render_report", return_value=[img]), \
@@ -1147,7 +1148,7 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
              patch.object(long_audio, "transcribe_audio_file", side_effect=transcribe), \
              patch.object(ai, "generate",
                           side_effect=lambda *a, **k: ai.Result(text=answers.pop(0), items=[], model=ai.resolve(cfg, a[1]))):
-            with self.assertRaisesRegex(deep_analysis.AnalysisError, "对不上"):
+            with self.assertRaisesRegex(common.AnalysisError, "对不上"):
                 run()
             self.assertEqual(os.listdir(td), [])
             run()
@@ -1171,8 +1172,8 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
         tr = {"transcript": "[00:00] 今天谈汇率和出口", "duration": 60, "chunks": 1}
 
         def run(**kw):
-            req = deep_analysis.AnalysisRequest(chat=GROUP, settings=deep_analysis.settings(cfg), **kw)
-            return deep_analysis.run_analysis(req, cfg, cfg)
+            req = common.AnalysisRequest(chat=GROUP, settings=common.settings(cfg), **kw)
+            return da_run.run_analysis(req, cfg, cfg)
 
         with patch.object(ai, "generate", side_effect=gen), \
              patch.object(report, "render_report", return_value=[img]), \
@@ -1190,7 +1191,7 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
             # no 简介 to go by, or a web page: no report, and the chat hears why
             for kw in ({"media": {**media, "summary": ""}}, {"url": "https://example.com/a"}):
                 answers[:] = ["【内容不符】正文是别的东西"]
-                with self.assertRaisesRegex(deep_analysis.AnalysisError, "对不上"):
+                with self.assertRaisesRegex(common.AnalysisError, "对不上"):
                     run(**kw)
             # an ordinary draft is written once
             n = len(prompts_seen)
@@ -1211,7 +1212,7 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
         long_audio._TRANSCRIPT_CACHE.clear()
 
     def test_a_video_without_speech_is_summarised_from_its_brief(self):
-        req = deep_analysis.AnalysisRequest(chat=GROUP, settings=deep_analysis.settings(load_config()), media={
+        req = common.AnalysisRequest(chat=GROUP, settings=common.settings(load_config()), media={
             "kind": "finder", "handle": {"message_id": "m1", "biz_nickname": "某机构", "nickname": "小编"},
             "video_path": "/nope.mp4", "title": "风景", "summary": "一段海边延时摄影，没有人说话。", "duration": 60})
         req.download = lambda h, out, c: {"path": out, "duration": 60}
@@ -1220,7 +1221,7 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
                           side_effect=long_audio.LongAudioError("音轨转写失败：未识别出语音内容")), \
              patch.object(long_audio, "_read_disk_cache", return_value=None):
             steps = runtime.Steps(lambda p: None)
-            src = deep_analysis.load_source(req, load_config(), steps=steps)
+            src = source.load_source(req, load_config(), steps=steps)
         long_audio._TRANSCRIPT_CACHE.clear()
         self.assertEqual(src["body"], "一段海边延时摄影，没有人说话。")
         self.assertIn("改用简介", steps.steps[-1].get("note", ""))  # the reason stays in the chat view
@@ -1378,7 +1379,7 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
 
     def test_subtitleless_video_triggers_long_audio_fallback(self):
         cfg = load_config()
-        s = deep_analysis.settings(cfg)
+        s = common.settings(cfg)
         bili_url = "https://www.bilibili.com/video/BV1xx411c7mD"
         no_sub_res = {
             "url": bili_url,
@@ -1397,7 +1398,7 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
                 "full_transcript": "",
             },
         }
-        req = deep_analysis.AnalysisRequest(chat=CHAT, url=bili_url, settings=s)
+        req = common.AnalysisRequest(chat=CHAT, url=bili_url, settings=s)
         with (
             patch("wxbot.features.links.fetch", return_value=no_sub_res),
             patch(
@@ -1405,7 +1406,7 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
                 return_value={"transcript": "[00:00] 音轨转写完整演讲正文。", "duration": 1800, "chunks": 4, "cached": False},
             ) as mock_stt,
         ):
-            src = deep_analysis.load_source(req, cfg)
+            src = source.load_source(req, cfg)
         mock_stt.assert_called_once()
         self.assertEqual(src["kind"], "video")
         self.assertIn("音轨转写完整演讲正文", src["body"])
@@ -1486,8 +1487,8 @@ must(Boolean(PLUGIN_STYLE.deep_analysis && SOURCE_STYLE.deep_analysis), "deep_an
         td, _ = temp_store(self)
         live_path = os.path.join(td, "deep_analysis_live.json")
         now = round(time.time(), 1)
-        with patch.object(deep_analysis, "LIVE_FILE", live_path), patch.object(chat_view, "DEEP_ANALYSIS_LIVE", live_path):
-            deep_analysis.set_live(CHAT, {
+        with patch.object(common, "LIVE_FILE", live_path), patch.object(chat_view, "DEEP_ANALYSIS_LIVE", live_path):
+            common.set_live(CHAT, {
                 "since": now - 12,
                 "at": now,
                 "label": "正在深度分析…",
@@ -1525,5 +1526,5 @@ must(html.includes("高思考深度调研与撰写"), "renders running deep anal
 const doneHtml = msgHtml({json.dumps(done_item, ensure_ascii=False)}, {{ name: "Hans", is_group: false, bot_name: "莫名其妙", periods: [] }}, null);
 must(doneHtml.includes("bub da-img") && doneHtml.includes("AI 算力周期拆解"), "renders completed deep analysis image callout");
 """)
-            deep_analysis.set_live(CHAT, None)
+            common.set_live(CHAT, None)
             self.assertIsNone(chat_view.deep_analysis_pending(CHAT, "莫名其妙"))

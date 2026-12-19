@@ -49,22 +49,20 @@ LIVE_FILE = os.path.join(paths.DATA, "deep_analysis_live.json")
 LIVE_KEEP = 900  # drop stale entry if the bot crashed mid-analysis
 
 
-def clear_live(live_file: str | None = None) -> None:
+def clear_live() -> None:
     """Clear any stale live deep-analysis entries when the bot starts."""
-    path = LIVE_FILE if live_file is None else live_file
     try:
-        os.remove(path)
+        os.remove(LIVE_FILE)
     except FileNotFoundError:
         pass
     except OSError as e:
         log(f"deep_analysis live file not cleared: {type(e).__name__}: {e}")
 
 
-def set_live(chat: str, entry: dict | None, live_file: str | None = None) -> None:
+def set_live(chat: str, entry: dict | None) -> None:
     """Update (`entry`) or remove (`None`) `chat`'s live deep-analysis progress for `/agent`."""
-    path = LIVE_FILE if live_file is None else live_file
     try:
-        runtime.update_live(path, chat, entry, LIVE_KEEP)
+        runtime.update_live(LIVE_FILE, chat, entry, LIVE_KEEP)
     except Exception as e:
         log(f"[{chat}] deep_analysis live progress not kept: {type(e).__name__}: {e}")
 

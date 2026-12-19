@@ -28,15 +28,12 @@ from ...core import schema
 from ...infra import reply_steps
 from .. import (ChatAttachable, TurnContext, TurnContribution, TurnOutcome,
                 register_attachable, register_reply_feature)
-from . import common, run
-from . import report as report
 from .common import (
     _ACTIVE_CHATS,
     _ACTIVE_LOCK,
     DEFAULTS,
     EFFORT_VALUES,
     ID,
-    LIVE_FILE,
     NAME,
     SECTION,
     AnalysisError,
@@ -47,34 +44,11 @@ from .common import (
     enabled,
     settings,
 )
+from .common import LIVE_FILE as LIVE_FILE  # LIVE_*, clear_live and summary_targets_content: for the app and the panel
 from .common import LIVE_KEEP as LIVE_KEEP
-from .common import AnalysisOutcome as AnalysisOutcome
-from .common import _short_title as _short_title
-from .common import release_chat as release_chat
-from .common import resolve_model_spec as resolve_model_spec
-from .common import try_acquire_chat as try_acquire_chat
-from .run import MISMATCH as MISMATCH
-from .run import MISMATCH_RULE as MISMATCH_RULE
-from .run import WRITER_SYSTEM_PROMPT as WRITER_SYSTEM_PROMPT
-from .run import _build_user_prompt as _build_user_prompt
-from .run import _should_use_web_search as _should_use_web_search
-from .run import run_analysis as run_analysis
-from .source import MEDIA_DOWNLOAD_MAX_BYTES as MEDIA_DOWNLOAD_MAX_BYTES
-from .source import _load_media as _load_media
-from .source import load_source as load_source
-from .targets import COMMENT_SECONDS as COMMENT_SECONDS
-from .targets import DIRECT_QUOTE_SECONDS as DIRECT_QUOTE_SECONDS
-from .targets import FALLBACK_SECONDS as FALLBACK_SECONDS
-from .targets import JUST_SHARED_SECONDS as JUST_SHARED_SECONDS
-from .targets import QUOTE_LOOKBACK_SECONDS as QUOTE_LOOKBACK_SECONDS
-from .targets import QUOTE_NOTE as QUOTE_NOTE
+from .common import clear_live as clear_live
+from .run import launch_analysis
 from .targets import TargetPicker
-from .targets import _media_of as _media_of
-from .targets import _names_page as _names_page
-from .targets import _pick_url as _pick_url
-from .targets import _recent_excerpt as _recent_excerpt
-from .targets import _same_url as _same_url
-from .targets import _Shares as _Shares
 from .targets import summary_targets_content as summary_targets_content
 
 LABELS = {
@@ -140,38 +114,6 @@ TOOL_INSTRUCTIONS = (
     "注意：平时闲聊、一句话能答完的简单事实查询，或对方只是随口问一句“这讲啥的”，不要调用 deep_analyze，直接简短回复即可。"
     "若决定不回复（输出 [不回]），绝不要调用 deep_analyze。"
 )
-
-
-def clear_live() -> None:
-    """Clear any stale live deep-analysis entries when the bot starts."""
-    common.clear_live(LIVE_FILE)
-
-
-def set_live(chat: str, entry: dict | None) -> None:
-    """Update (`entry`) or remove (`None`) `chat`'s live deep-analysis progress for `/agent`."""
-    common.set_live(chat, entry, LIVE_FILE)
-
-
-def launch_analysis(
-    req: AnalysisRequest,
-    cfg: dict,
-    lcfg: dict,
-    *,
-    to=None,
-    tz=None,
-    deliver_images,
-    deliver_text,
-    is_stopped,
-    is_chat_on,
-) -> bool:
-    """Run a queued deep analysis in the background and deliver ONLY the resulting long image(s)."""
-    return run.launch_analysis(
-        req, cfg, lcfg,
-        to=to, tz=tz,
-        deliver_images=deliver_images, deliver_text=deliver_text,
-        is_stopped=is_stopped, is_chat_on=is_chat_on,
-        _run=run_analysis, _set_live=set_live,
-    )
 
 
 def build_tools(

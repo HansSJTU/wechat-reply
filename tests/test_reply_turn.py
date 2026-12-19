@@ -12,6 +12,8 @@ from wxbot.app import prompts
 from wxbot.app.pipeline import Pipeline
 from wxbot.core.config import load_config
 from wxbot.features import deep_analysis, emoji
+from wxbot.features.deep_analysis import common
+from wxbot.features.deep_analysis import run as da_run
 from wxbot.features.memory import MemoryManager
 from wxbot.infra import webrender
 
@@ -158,6 +160,19 @@ class TestReplyTurnProtocol(unittest.TestCase):
                 })()
                 with self.assertRaises(TypeError, msg=f"ReplyFeature order={bad_order!r} should fail"):
                     features.register_reply_feature(bad_feat)
+                self.assertNotIn("bad_feat", features._REPLY_FEATURES)
+
+                bad_tp = type("_BadToolProvider", (), {
+                    "id": "bad_tp", "order": bad_order, "tool_rounds": 0,
+                    "tools": lambda self, cfg, chat, resolved=None: ([], {}, ""),
+                })()
+                with self.assertRaises(TypeError, msg=f"ToolProvider order={bad_order!r} should fail"):
+                    features.register_tools(bad_tp)
+                self.assertNotIn("bad_tp", features._TOOLS)
+                self.assertNotIn("bad_tp", features._REPLY_FEATURES)
+
+                with self.assertRaises(TypeError, msg=f"_ToolProviderAdapter order={bad_order!r} should fail"):
+                    features._ToolProviderAdapter(bad_tp)
 
             # Cross-type ID collisions between register_tools and register_reply_feature are rejected
             clash_feat = type("_ClashFeat", (), {
@@ -173,19 +188,6 @@ class TestReplyTurnProtocol(unittest.TestCase):
             })()
             with self.assertRaises(ValueError):
                 features.register_tools(clash_tp)
-                self.assertNotIn("bad_feat", features._REPLY_FEATURES)
-
-                bad_tp = type("_BadToolProvider", (), {
-                    "id": "bad_tp", "order": bad_order, "tool_rounds": 0,
-                    "tools": lambda self, cfg, chat, resolved=None: ([], {}, ""),
-                })()
-                with self.assertRaises(TypeError, msg=f"ToolProvider order={bad_order!r} should fail"):
-                    features.register_tools(bad_tp)
-                self.assertNotIn("bad_tp", features._TOOLS)
-                self.assertNotIn("bad_tp", features._REPLY_FEATURES)
-
-                with self.assertRaises(TypeError, msg=f"_ToolProviderAdapter order={bad_order!r} should fail"):
-                    features._ToolProviderAdapter(bad_tp)
 
         # reply_features() also refuses to silently default a missing order to 50
         with patch.dict(features._REPLY_FEATURES, {"missing_feat_order": _MissingFeatureOrder()}):
@@ -352,15 +354,15 @@ class TestReplyTurnProtocol(unittest.TestCase):
         self.assertEqual(out.stickers, [])
 
     def test_deep_analysis_launch_uses_callbacks_only(self):
-        deep_analysis._ACTIVE_CHATS.clear()
-        self.addCleanup(deep_analysis._ACTIVE_CHATS.clear)
+        common._ACTIVE_CHATS.clear()
+        self.addCleanup(common._ACTIVE_CHATS.clear)
 
         done = threading.Event()
         delivered_imgs = []
         delivered_txt = []
 
         def fake_run(req, cfg, lcfg, *, tz=None, live=False):
-            return deep_analysis.AnalysisOutcome(
+            return common.AnalysisOutcome(
                 title="测试研报",
                 draft="# 测试研报",
                 images=[webrender.RenderedImage(png=b"\x89PNG", width=880, height=1600, title="测试研报", sha256="x")],
@@ -373,10 +375,10 @@ class TestReplyTurnProtocol(unittest.TestCase):
             done.set()
             return len(pages)
 
-        req = deep_analysis.AnalysisRequest(chat="wxid_da", topic="测试", settings=deep_analysis.settings(load_config()))
-        with patch.object(deep_analysis, "run_analysis", side_effect=fake_run), \
-             patch.object(deep_analysis, "set_live"):
-            started = deep_analysis.launch_analysis(
+        req = common.AnalysisRequest(chat="wxid_da", topic="测试", settings=common.settings(load_config()))
+        with patch.object(da_run, "run_analysis", side_effect=fake_run), \
+             patch.object(da_run, "set_live"):
+            started = da_run.launch_analysis(
                 req, load_config(), load_config()["llm"],
                 deliver_images=deliver_imgs,
                 deliver_text=lambda c, t, **kw: delivered_txt.append((c, t)),
