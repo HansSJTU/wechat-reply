@@ -43,17 +43,20 @@ document.addEventListener("mousedown", e => {
   }
 });
 loadChats(false);
-// as the old /chats page: new messages, 开启/关闭 and transcripts show up within 10 s
+// sidebar, login status and overview summary refresh every 10 s (the open chat log follows the 1 s stamp poll)
 setInterval(async () => {
   await loadRecent();
   refreshWxLogin();
   renderSidebar();
   const summary = $("#overviewSummary");
   if (summary && summary.textContent !== overviewChatSummary(mergedChats())) renderOverview();
-  pollChatLog();
 }, 10000);
-// the open chat follows the bot within a second (a voice's chain step by step): a cheap stamp of the files it
-// reads every second, the whole chat only when the stamp moved
+// 60 s fallback refresh for the open chat log
+setInterval(() => {
+  pollChatLog();
+}, 60000);
+// the open chat follows the bot within a second (a voice's chain step by step): a cheap stamp of the files,
+// bot.db and config it reads every second, the whole chat only when the stamp moved
 const stampPoll = { last: "", busy: false };
 setInterval(async () => {
   if (document.hidden || stampPoll.busy || state.view !== "chat" || state.tab !== "chat" || !state.sel) return;

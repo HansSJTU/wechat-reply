@@ -11,6 +11,7 @@ Merges, per watched chat:
 开启 / 关闭 markers are read back from the command messages, parsed as wxbot/app/pipeline.py does.
 Stdlib only (config via wxbot/core/config.py); everything stays on this machine.
 """
+import atexit
 import json
 import os
 import re
@@ -18,10 +19,18 @@ import sqlite3
 import threading
 import time
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 from wxbot.app.understand import card_url, command, format_file
-from wxbot.core.config import chat_group_cfg, is_group_chat, load_config, merge_profiles, switch_words
-from wxbot.core.paths import DATA
+from wxbot.core.config import (
+    chat_group_cfg,
+    is_group_chat,
+    load_config,
+    local_config_path,
+    merge_profiles,
+    switch_words,
+)
+from wxbot.core.paths import DATA, ROOT
 from wxbot.core.store import PROFILE_IDS_KEY
 from wxbot.features.red_packet import LIVE as RED_PACKET_LIVE
 from wxbot.features.red_packet import clean_wishing, format_red_packet_text
@@ -269,17 +278,100 @@ def deep_analysis_pending(chat_id: str, bot_sender: str) -> dict | None:
             "progress": {"state": "running", "at": e["at"], "steps": steps}}
 
 
+_STAMP_LOCK = threading.Lock()
+_STAMP_DB: sqlite3.Connection | None = None
+_STAMP_KEY: tuple[str, int, int] | None = None
+_STAMP_GEN = 0
+
+
+def _close_stamp_db_locked() -> None:
+    global _STAMP_DB, _STAMP_KEY
+    con, _STAMP_DB, _STAMP_KEY = _STAMP_DB, None, None
+    if con is not None:
+        try:
+            con.close()
+        except sqlite3.Error:
+            pass
+
+
+def close_stamp_db() -> None:
+    """Close the persistent read-only SQLite connection used by `stamp()` (for tests or shutdown)."""
+    with _STAMP_LOCK:
+        _close_stamp_db_locked()
+
+
+atexit.register(close_stamp_db)
+
+
+def _open_stamp_db_locked(path: str, key: tuple[str, int, int]) -> sqlite3.Connection:
+    global _STAMP_DB, _STAMP_KEY, _STAMP_GEN
+    _close_stamp_db_locked()
+    uri = f"{Path(path).as_uri()}?mode=ro"
+    con = sqlite3.connect(uri, uri=True, check_same_thread=False, isolation_level=None, timeout=1.0)
+    _STAMP_GEN += 1
+    _STAMP_DB = con
+    _STAMP_KEY = key
+    return con
+
+
+def _query_data_version(con: sqlite3.Connection) -> int:
+    cur = con.execute("PRAGMA data_version")
+    try:
+        row = cur.fetchone()
+    finally:
+        cur.close()
+    if row is None:
+        raise sqlite3.DatabaseError("PRAGMA data_version returned no row")
+    return int(row[0])
+
+
+def _db_stamp() -> str:
+    """Change token for data/bot.db via a persistent read-only connection's PRAGMA data_version.
+    Reopens only when the file disappears, is replaced ((path, st_dev, st_ino) changes), or errors."""
+    p = os.path.abspath(os.path.join(DATA, "bot.db"))
+    with _STAMP_LOCK:
+        try:
+            st = os.stat(p)
+        except OSError:
+            _close_stamp_db_locked()
+            return "-"
+        key = (p, st.st_dev, st.st_ino)
+        reused = _STAMP_DB is not None and _STAMP_KEY == key
+        try:
+            con = _STAMP_DB if reused else _open_stamp_db_locked(p, key)
+            dv = _query_data_version(con)
+        except sqlite3.Error:
+            _close_stamp_db_locked()
+            if not reused:
+                return "-"
+            try:
+                st = os.stat(p)
+            except OSError:
+                return "-"
+            key = (p, st.st_dev, st.st_ino)
+            try:
+                con = _open_stamp_db_locked(p, key)
+                dv = _query_data_version(con)
+            except sqlite3.Error:
+                _close_stamp_db_locked()
+                return "-"
+        return f"{_STAMP_GEN}:{st.st_ino}:{dv}"
+
+
 def stamp() -> str:
-    """Moves whenever a file the chat view shows messages, voices or verdicts from does: the panel asks for it
+    """Moves whenever a file, bot.db commit, or config the chat view reads from does: the panel asks for it
     every second and reloads the open chat only when it moved."""
+    base_cfg = os.path.join(ROOT, "config.toml")
     out = []
     for p in (os.path.join(DATA, "messages.jsonl"), VOICE_STT, VOICE_LIVE, REPLY_LIVE, DEEP_ANALYSIS_LIVE,
-              os.path.join(DATA, "group_decisions.jsonl"), RED_PACKET_LIVE):
+              os.path.join(DATA, "group_decisions.jsonl"), RED_PACKET_LIVE,
+              base_cfg, local_config_path(base_cfg)):
         try:
             st = os.stat(p)
             out.append(f"{st.st_mtime_ns}:{st.st_size}")
         except OSError:
             out.append("-")
+    out.append(_db_stamp())
     return "|".join(out)
 
 

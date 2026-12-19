@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import tomllib
 import unittest
 from unittest.mock import MagicMock, patch
@@ -206,6 +207,251 @@ must(failed.includes('<div class="dec bad" ') && failed.includes("判断失败")
                 os.unlink(stt_p)
                 self.assertEqual(chat_view._cached_jsonl(stt_p), [])
                 self.assertNotIn(stt_p, chat_view._JSONL_CACHE)
+
+    def test_chat_view_stamp_tracks_db_writes_replaces_and_config_mtime(self):
+        from panel import chat_view
+        self.addCleanup(chat_view.close_stamp_db)
+        chat_view.close_stamp_db()
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as cfg_dir:
+            db_path = os.path.join(d, "bot.db")
+            base_cfg = os.path.join(cfg_dir, "config.toml")
+            local_cfg = os.path.join(cfg_dir, "config.local.toml")
+            with patch.object(chat_view, "DATA", d), \
+                 patch.object(chat_view, "ROOT", cfg_dir), \
+                 patch.object(chat_view, "VOICE_STT", os.path.join(d, "voice_stt.jsonl")), \
+                 patch.object(chat_view, "VOICE_LIVE", os.path.join(d, "voice_stt_live.json")), \
+                 patch.object(chat_view, "REPLY_LIVE", os.path.join(d, "reply_live.json")), \
+                 patch.object(chat_view, "DEEP_ANALYSIS_LIVE", os.path.join(d, "deep_analysis_live.json")), \
+                 patch.object(chat_view, "RED_PACKET_LIVE", os.path.join(d, "red_packet_live")):
+                # 1) Missing bot.db yields "-" and stays stable across calls
+                s_missing = chat_view.stamp()
+                self.assertTrue(s_missing.endswith("|-"), s_missing)
+                self.assertIsNone(chat_view._STAMP_DB)
+                self.assertEqual(chat_view.stamp(), s_missing)
+
+                # 2) Creating bot.db connects read-only and moves stamp; repeated calls without writes stay stable
+                st = Store(db_path)
+                try:
+                    s0 = chat_view.stamp()
+                    self.assertNotEqual(s0, s_missing)
+                    self.assertFalse(s0.endswith("|-"), s0)
+                    con1 = chat_view._STAMP_DB
+                    self.assertIsNotNone(con1)
+                    self.assertFalse(con1.in_transaction)
+                    self.assertEqual(chat_view.stamp(), s0)
+                    self.assertIs(chat_view._STAMP_DB, con1)
+
+                    # 3) Commits from another connection (add, append_text, replace_text, switches) immediately move stamp
+                    mid = st.add("g@chatroom", "user", "hello", at=1000, local_id=1)
+                    s1 = chat_view.stamp()
+                    self.assertNotEqual(s1, s0)
+                    self.assertIs(chat_view._STAMP_DB, con1)
+                    self.assertEqual(chat_view.stamp(), s1)
+
+                    st.append_text(mid, "\n简介：测试链接")
+                    s2 = chat_view.stamp()
+                    self.assertNotEqual(s2, s1)
+                    self.assertIs(chat_view._STAMP_DB, con1)
+                    self.assertEqual(chat_view.stamp(), s2)
+
+                    st.replace_text(mid, "[表情包] 开心")
+                    s3 = chat_view.stamp()
+                    self.assertNotEqual(s3, s2)
+                    self.assertIs(chat_view._STAMP_DB, con1)
+                    self.assertEqual(chat_view.stamp(), s3)
+
+                    st.set_enabled("g@chatroom", True, at=1010)
+                    s4 = chat_view.stamp()
+                    self.assertNotEqual(s4, s3)
+                    self.assertIs(chat_view._STAMP_DB, con1)
+                    self.assertEqual(chat_view.stamp(), s4)
+
+                    # Read-only connection holds no open transaction and never blocks WAL checkpoint
+                    self.assertFalse(con1.in_transaction)
+                    ckpt = st.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                    self.assertEqual(ckpt[0], 0, f"WAL checkpoint blocked: {ckpt}")
+                    s_after_ckpt = chat_view.stamp()
+
+                    # Concurrent polls across threads (ThreadingHTTPServer) share the locked connection safely
+                    results, errs = [], []
+
+                    def poll_worker():
+                        try:
+                            for _ in range(5):
+                                results.append(chat_view.stamp())
+                        except BaseException as e:
+                            errs.append(e)
+
+                    threads = [threading.Thread(target=poll_worker) for _ in range(6)]
+                    for t in threads:
+                        t.start()
+                    for t in threads:
+                        t.join(timeout=5.0)
+                    self.assertEqual(errs, [])
+                    self.assertEqual(set(results), {s_after_ckpt})
+                    self.assertIs(chat_view._STAMP_DB, con1)
+                finally:
+                    st.db.close()
+
+                # 4) Deleting bot.db closes the old handle and returns "-"; recreating reconnects and tracks writes
+                for suf in ("", "-wal", "-shm"):
+                    if os.path.exists(db_path + suf):
+                        os.unlink(db_path + suf)
+                s_gone = chat_view.stamp()
+                self.assertTrue(s_gone.endswith("|-"), s_gone)
+                self.assertIsNone(chat_view._STAMP_DB)
+                self.assertNotEqual(s_gone, s4)
+
+                st2 = Store(db_path)
+                try:
+                    s_reborn = chat_view.stamp()
+                    self.assertNotEqual(s_reborn, s_gone)
+                    con2 = chat_view._STAMP_DB
+                    self.assertIsNotNone(con2)
+                    self.assertIsNot(con2, con1)
+
+                    st2.add("g@chatroom", "assistant", "reconnected", at=1020)
+                    s_reborn_write = chat_view.stamp()
+                    self.assertNotEqual(s_reborn_write, s_reborn)
+                finally:
+                    st2.db.close()
+
+                # 5) Atomic replacement with a new inode reconnects and moves stamp even when data_version resets
+                tmp_db = os.path.join(d, "replacement.db")
+                st_tmp = Store(tmp_db)
+                try:
+                    st_tmp.add("g@chatroom", "user", "fresh db", at=1030)
+                finally:
+                    st_tmp.db.close()
+                for suf in ("-wal", "-shm"):
+                    if os.path.exists(db_path + suf):
+                        os.unlink(db_path + suf)
+                os.replace(tmp_db, db_path)
+
+                s_replaced = chat_view.stamp()
+                self.assertNotEqual(s_replaced, s_reborn_write)
+                con3 = chat_view._STAMP_DB
+                self.assertIsNotNone(con3)
+                self.assertIsNot(con3, con2)
+
+                st3 = Store(db_path)
+                try:
+                    st3.set_enabled("g@chatroom", False, at=1040)
+                    s_after_replace_write = chat_view.stamp()
+                    self.assertNotEqual(s_after_replace_write, s_replaced)
+                    self.assertIs(chat_view._STAMP_DB, con3)
+                finally:
+                    st3.db.close()
+
+                # 6) Config file creation & mtime changes (in isolated temp dir) move stamp
+                with open(base_cfg, "w", encoding="utf-8") as f:
+                    f.write("[reply]\ntyping = true\n")
+                s_cfg1 = chat_view.stamp()
+                self.assertNotEqual(s_cfg1, s_after_replace_write)
+
+                st_base = os.stat(base_cfg)
+                os.utime(base_cfg, ns=(st_base.st_atime_ns, st_base.st_mtime_ns + 1_000_000))
+                s_cfg2 = chat_view.stamp()
+                self.assertNotEqual(s_cfg2, s_cfg1)
+
+                with open(local_cfg, "w", encoding="utf-8") as f:
+                    f.write("[group]\nnames = [\"小助\"]\n")
+                s_cfg3 = chat_view.stamp()
+                self.assertNotEqual(s_cfg3, s_cfg2)
+
+                st_loc = os.stat(local_cfg)
+                os.utime(local_cfg, ns=(st_loc.st_atime_ns, st_loc.st_mtime_ns + 1_000_000))
+                s_cfg4 = chat_view.stamp()
+                self.assertNotEqual(s_cfg4, s_cfg3)
+                self.assertEqual(chat_view.stamp(), s_cfg4)
+
+                # 7) Corrupt DB degrades to "-" cleanly without leaking a connection
+                for suf in ("", "-wal", "-shm"):
+                    if os.path.exists(db_path + suf):
+                        os.unlink(db_path + suf)
+                with open(db_path, "wb") as f:
+                    f.write(b"not a valid sqlite database")
+                s_corrupt = chat_view.stamp()
+                self.assertTrue(s_corrupt.endswith("|-"), s_corrupt)
+                self.assertIsNone(chat_view._STAMP_DB)
+
+                # 8) close_stamp_db() is idempotent
+                chat_view.close_stamp_db()
+                self.assertIsNone(chat_view._STAMP_DB)
+
+    def test_main_js_timers_drop_10s_chat_poll_and_add_60s_fallback(self):
+        with open(os.path.join(server.UI, "main.js"), encoding="utf-8") as f:
+            main_js = f.read()
+        script = f"""
+const intervals = [];
+const stubBody = {{ addEventListener() {{}} }};
+const summaryEl = {{ textContent: "old" }};
+let pticks = [];
+document.body = {{ classList: {{ toggle() {{}} }} }};
+document.hidden = false;
+document.querySelector = sel => sel === "#body" ? stubBody : sel === "#overviewSummary" ? summaryEl : null;
+document.querySelectorAll = sel => sel === ".ptick" ? pticks : [];
+global.CSS = {{ supports: () => false }};
+global.MutationObserver = class {{ observe() {{}} }};
+window.addEventListener = () => {{}};
+global.setInterval = (fn, ms) => {{ intervals.push({{ fn, ms }}); return intervals.length; }};
+loadChats = () => {{}};
+
+{main_js}
+
+(async () => {{
+  must(intervals.map(t => t.ms).join(",") === "10000,60000,1000,1000",
+    "expected 10s, 60s, 1s, 1s timers, got: " + intervals.map(t => t.ms).join(","));
+  const [t10, t60, tStamp, tPtick] = intervals;
+
+  // 1) 10s timer refreshes sidebar, login, and overview summary without calling pollChatLog()
+  const calls = [];
+  loadRecent = async () => {{ calls.push("loadRecent"); }};
+  refreshWxLogin = () => {{ calls.push("refreshWxLogin"); }};
+  renderSidebar = () => {{ calls.push("renderSidebar"); }};
+  mergedChats = () => [];
+  overviewChatSummary = () => "new";
+  renderOverview = () => {{ calls.push("renderOverview"); }};
+  pollChatLog = () => {{ calls.push("pollChatLog"); }};
+
+  await t10.fn();
+  must(calls.join(",") === "loadRecent,refreshWxLogin,renderSidebar,renderOverview",
+    "10s timer must keep sidebar/login/overview and exclude pollChatLog, got: " + calls.join(","));
+
+  // 2) 60s fallback timer calls only pollChatLog()
+  calls.length = 0;
+  t60.fn();
+  must(calls.join(",") === "pollChatLog", "60s fallback timer must only call pollChatLog, got: " + calls.join(","));
+
+  // 3) 1s stampPoll polls /api/chat/stamp and triggers pollChatLog() only when the stamp moves
+  calls.length = 0;
+  state.view = "chat";
+  state.tab = "chat";
+  state.sel = "g@chatroom";
+  document.hidden = false;
+  const stamps = ["s1", "s1", "s2"];
+  const apiUrls = [];
+  api = async url => {{ apiUrls.push(url); return {{ stamp: stamps.shift() }}; }};
+
+  await tStamp.fn();  // baseline stamp recorded, no poll yet
+  must(apiUrls.length === 1 && apiUrls[0] === "/api/chat/stamp" && calls.length === 0, "initial stamp poll");
+  await tStamp.fn();  // unchanged stamp, no poll
+  must(apiUrls.length === 2 && calls.length === 0, "unchanged stamp skips pollChatLog");
+  await tStamp.fn();  // stamp moved -> triggers pollChatLog
+  must(apiUrls.length === 3 && calls.join(",") === "pollChatLog", "changed stamp triggers pollChatLog");
+
+  // hidden document skips stamp poll
+  document.hidden = true;
+  await tStamp.fn();
+  must(apiUrls.length === 3, "hidden document skips stamp poll");
+
+  // 4) 1s .ptick timer updates running step durations
+  pticks = [{{ dataset: {{ t0: String(Date.now() / 1000 - 5) }}, textContent: "" }}];
+  tPtick.fn();
+  must(pticks[0].textContent.length > 0 && /\\d/.test(pticks[0].textContent), "ptick updated: " + pticks[0].textContent);
+}})().catch(e => {{ console.error(e); process.exit(1); }});
+"""
+        run_ui_js(self, script)
 
     def test_chat_view_and_ui_render_quoted_messages(self):
         from panel import chat_view
