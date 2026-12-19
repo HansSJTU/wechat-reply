@@ -607,7 +607,7 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
         with (
             patch("wxbot.app.prompts.reply", side_effect=fake_reply),
             patch("wxbot.features.links.fetch", side_effect=fake_links_fetch),
-            patch("wxbot.features.deep_analysis.ai.generate", side_effect=fake_ai_generate),
+            patch.object(ai, "generate", side_effect=fake_ai_generate),
             patch("wxbot.features.deep_analysis.report.render_report", side_effect=fake_render),
         ):
             pipe._respond(CHAT, [ev])
@@ -1145,7 +1145,7 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
              patch.object(links, "fetch", return_value=page), patch.object(report, "render_report", return_value=[img]), \
              patch.object(long_audio, "download_audio", return_value=("/nope", 60.0)), \
              patch.object(long_audio, "transcribe_audio_file", side_effect=transcribe), \
-             patch.object(deep_analysis.ai, "generate",
+             patch.object(ai, "generate",
                           side_effect=lambda *a, **k: ai.Result(text=answers.pop(0), items=[], model=ai.resolve(cfg, a[1]))):
             with self.assertRaisesRegex(deep_analysis.AnalysisError, "对不上"):
                 run()
@@ -1174,7 +1174,7 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
             req = deep_analysis.AnalysisRequest(chat=GROUP, settings=deep_analysis.settings(cfg), **kw)
             return deep_analysis.run_analysis(req, cfg, cfg)
 
-        with patch.object(deep_analysis.ai, "generate", side_effect=gen), \
+        with patch.object(ai, "generate", side_effect=gen), \
              patch.object(report, "render_report", return_value=[img]), \
              patch.object(long_audio, "cached_transcript", return_value=tr), \
              patch.object(long_audio, "forget_transcript") as forget, \
