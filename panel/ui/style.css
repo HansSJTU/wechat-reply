@@ -939,6 +939,7 @@ body.show-keys .set-key { display: inline; }
 
 /* ---- Generic Cards, Tables & Controls (Overview / Plugins / Memory / Reminders / Stickers / Stats) ---- */
 .card { background: var(--card); border-radius: 16px; box-shadow: var(--card-shadow); padding: 14px 16px; margin-bottom: 14px; }
+.card:has(> table) { overflow-x: auto; }
 .card h3 { margin: 0 0 10px; font-size: 14px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .card h3 .muted { font-weight: 400; }
 .card.off > :not(h3) { opacity: .58; }
@@ -1800,7 +1801,6 @@ tr.day-row.sel { background: var(--soft); }
   .m .body { max-width: 92%; }
   .dec .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .lang .facts { grid-template-columns: repeat(2, minmax(0, 118px)); }
-  .card:has(> table) { overflow-x: auto; }
   .set-row { gap: 10px; padding-inline: 12px; }
   .set-help { overflow-wrap: anywhere; }
   .set-val { max-width: 40vw; }

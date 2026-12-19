@@ -220,17 +220,36 @@ const LOG_STATUS = {sent: "已发送", uncertain: "状态未确认", skipped_qui
                     cancelled_by_source: "来源已取消", cancelled_by_check: "核对后取消", cancelled_by_llm: "核对后取消"};
 const statusChip = (labels, st, cls) => `<span class="chip ${cls}" title="${esc(st)}">${esc(labels[st] || st)}</span>`;
 
+function fmtRepeatRule(rule, cal) {
+  if (!rule) return `${cal} · 一次性`;
+  if (rule.type === "cron") return `cron ${rule.expr}`;
+  const hh = String(rule.hour ?? 8).padStart(2, "0");
+  const mm = String(rule.minute ?? 0).padStart(2, "0");
+  const t = `${hh}:${mm}`;
+  if (rule.type === "daily") return `${cal} · 每天 ${t}`;
+  if (rule.type === "weekly") {
+    const wds = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+    return `${cal} · 每${wds[((Number(rule.weekday) || 0) % 7 + 7) % 7]} ${t}`;
+  }
+  if (rule.type === "monthly") return `${cal} · 每月 ${rule.day} 日 ${t}`;
+  if (rule.type === "yearly") {
+    const base = `${cal} · 每年 ${rule.is_leap ? "闰" : ""}${rule.month}月${rule.day}日 ${t}`;
+    const adv = Array.isArray(rule.advance_days) ? rule.advance_days.map(Number).filter(n => Number.isFinite(n) && n >= 0) : [];
+    return adv.some(d => d > 0) ? `${base}（${adv.map(d => d === 0 ? "当天" : `提前${d}天`).join("、")}）` : base;
+  }
+  return `${cal} · ${JSON.stringify(rule)}`;
+}
+
 function viewReminders(d) {
   const kindLabel = {explicit: "显式", implicit: "隐式捕捉", anniversary: "纪念日/生日", weather: "天气"};
   const rows = d.reminders.map(r => {
-    const rule = !r.repeat_rule ? "一次性"
-      : r.repeat_rule.type === "cron" ? `cron ${r.repeat_rule.expr}` : JSON.stringify(r.repeat_rule);
     const cal = r.calendar_type === "lunar" ? "农历" : "公历";
+    const ruleTip = fmtRepeatRule(r.repeat_rule, cal);
     return `<tr style="${r.status !== 'pending' ? 'opacity:.6' : ''}">
       <td style="white-space:nowrap">#${r.id} <span class="chip">${kindLabel[r.kind] || esc(r.kind)}</span>${r.calendar_type === 'lunar' ? '<span class="chip">农历</span>' : ''}</td>
       <td><b>${esc(r.title)}</b>${r.target_who ? ` <span class="muted">(${esc(r.target_who)})</span>` : ''}${r.context_note ? `<div class="muted">${esc(r.context_note)}</div>` : ''}</td>
-      <td style="white-space:nowrap">${esc(r.trigger_local || '—')}<div class="muted">${esc(cal)} · ${esc(rule)}</div></td>
-      <td>${statusChip(REM_STATUS, r.status, r.status === 'pending' ? 'sent' : '')}</td>
+      <td style="white-space:nowrap" title="${esc(ruleTip)}">${esc(r.trigger_local || '—')}</td>
+      <td style="white-space:nowrap">${statusChip(REM_STATUS, r.status, r.status === 'pending' ? 'sent' : '')}</td>
       <td style="white-space:nowrap">
         <button class="btn" onclick="remAct('toggle', ${r.id})">${r.status === 'pending' ? '停用' : '启用'}</button>
         <button class="btn danger" onclick="remAct('delete', ${r.id})">删</button>
