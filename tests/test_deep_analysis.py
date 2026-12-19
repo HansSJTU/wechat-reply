@@ -23,8 +23,9 @@ from wxbot.app.pipeline import Pipeline
 from wxbot.core.config import load_config, validate_config
 from wxbot.core.paths import ROOT
 from wxbot.features import deep_analysis, links
+from wxbot.features.deep_analysis import report
 from wxbot.infra import runtime, webrender
-from wxbot.media import long_audio, report, stt
+from wxbot.media import long_audio, stt
 from wxbot.readers import youtube
 from wxbot.transport import Unsupported
 
@@ -607,7 +608,7 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
             patch("wxbot.app.prompts.reply", side_effect=fake_reply),
             patch("wxbot.features.links.fetch", side_effect=fake_links_fetch),
             patch("wxbot.features.deep_analysis.ai.generate", side_effect=fake_ai_generate),
-            patch("wxbot.media.report.render_report", side_effect=fake_render),
+            patch("wxbot.features.deep_analysis.report.render_report", side_effect=fake_render),
         ):
             pipe._respond(CHAT, [ev])
             self.assertTrue(img_sent.wait(5.0), "background deep analysis image was not sent")

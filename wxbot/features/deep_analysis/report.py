@@ -17,7 +17,7 @@ import math
 import re
 from typing import Any
 
-from ..infra import webrender
+from ...infra import webrender
 
 # Editorial color palette: warm archival paper, charcoal ink, restrained navy + terracotta accents
 PALETTE = ("#1B3B5A", "#B84A39", "#3F7260", "#B98532", "#6A5A8C")
