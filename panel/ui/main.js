@@ -53,7 +53,7 @@ setInterval(async () => {
 }, 10000);
 // 60 s fallback refresh for the open chat log
 setInterval(() => {
-  pollChatLog();
+  if (!document.hidden) pollChatLog();
 }, 60000);
 // the open chat follows the bot within a second (a voice's chain step by step): a cheap stamp of the files,
 // bot.db and config it reads every second, the whole chat only when the stamp moved

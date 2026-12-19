@@ -456,6 +456,20 @@ class TestCallerContracts(unittest.TestCase):
         wait_active_done(tok)
         self.assertEqual(login.poll(tok), {"state": "canceled", "detail": "已关闭知乎登录窗口"})
 
+    def test_webrender_wraps_compile_timeout_and_popen_oserror_as_render_error(self):
+        with patch.object(sys, "platform", "darwin"), \
+             patch.object(paths, "DATA", self.tmp.name), \
+             patch.object(native_helper.shutil, "which", return_value="/usr/bin/clang"), \
+             patch.object(native_helper.subprocess, "run",
+                          side_effect=subprocess.TimeoutExpired(["clang"], 60)):
+            with self.assertRaises(webrender.RenderError):
+                webrender.ensure_helper()
+
+        with patch.object(webrender, "ensure_helper", return_value="/missing/web-render"), \
+             patch.object(native_helper.subprocess, "Popen", side_effect=OSError("spawn failed")):
+            with self.assertRaises(webrender.RenderError):
+                webrender.measure_html("<p>hi</p>")
+
 
 if __name__ == "__main__":
     unittest.main()

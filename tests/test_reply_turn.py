@@ -158,6 +158,21 @@ class TestReplyTurnProtocol(unittest.TestCase):
                 })()
                 with self.assertRaises(TypeError, msg=f"ReplyFeature order={bad_order!r} should fail"):
                     features.register_reply_feature(bad_feat)
+
+            # Cross-type ID collisions between register_tools and register_reply_feature are rejected
+            clash_feat = type("_ClashFeat", (), {
+                "id": "maps", "order": 31,
+                "prepare_turn": lambda self, ctx: features.TurnContribution(),
+            })()
+            with self.assertRaises(ValueError):
+                features.register_reply_feature(clash_feat)
+
+            clash_tp = type("_ClashTp", (), {
+                "id": "svg", "order": 51, "tool_rounds": 0,
+                "tools": lambda self, cfg, chat, resolved=None: ([], {}, ""),
+            })()
+            with self.assertRaises(ValueError):
+                features.register_tools(clash_tp)
                 self.assertNotIn("bad_feat", features._REPLY_FEATURES)
 
                 bad_tp = type("_BadToolProvider", (), {

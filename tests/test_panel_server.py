@@ -365,6 +365,18 @@ must(failed.includes('<div class="dec bad" ') && failed.includes("判断失败")
                 self.assertNotEqual(s_cfg4, s_cfg3)
                 self.assertEqual(chat_view.stamp(), s_cfg4)
 
+                # 6b) Late-downloaded files in data/media/ move stamp so videos show within 1s
+                media_dir = os.path.join(d, "media")
+                os.makedirs(media_dir, exist_ok=True)
+                s_media0 = chat_view.stamp()
+                self.assertNotEqual(s_media0, s_cfg4)
+                with open(os.path.join(media_dir, "late.mp4"), "wb") as f:
+                    f.write(b"mp4")
+                st_m = os.stat(media_dir)
+                os.utime(media_dir, ns=(st_m.st_atime_ns, st_m.st_mtime_ns + 1_000_000))
+                s_media1 = chat_view.stamp()
+                self.assertNotEqual(s_media1, s_media0)
+
                 # 7) Corrupt DB degrades to "-" cleanly without leaking a connection
                 for suf in ("", "-wal", "-shm"):
                     if os.path.exists(db_path + suf):
@@ -418,10 +430,15 @@ loadChats = () => {{}};
   must(calls.join(",") === "loadRecent,refreshWxLogin,renderSidebar,renderOverview",
     "10s timer must keep sidebar/login/overview and exclude pollChatLog, got: " + calls.join(","));
 
-  // 2) 60s fallback timer calls only pollChatLog()
+  // 2) 60s fallback timer calls only pollChatLog() when visible, skips when hidden
   calls.length = 0;
   t60.fn();
   must(calls.join(",") === "pollChatLog", "60s fallback timer must only call pollChatLog, got: " + calls.join(","));
+  calls.length = 0;
+  document.hidden = true;
+  t60.fn();
+  must(calls.length === 0, "60s fallback timer must skip hidden tabs, got: " + calls.join(","));
+  document.hidden = false;
 
   // 3) 1s stampPoll polls /api/chat/stamp and triggers pollChatLog() only when the stamp moves
   calls.length = 0;

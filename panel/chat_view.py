@@ -93,7 +93,7 @@ BRIEF = re.compile(r"\n简介(?:（[^）]*）)?：([^\n]+)")  # appended by wxbo
 
 def _db():
     p = os.path.join(DATA, "bot.db")
-    return sqlite3.connect(f"file:{p}?mode=ro", uri=True) if os.path.exists(p) else None
+    return sqlite3.connect(f"{Path(os.path.abspath(p)).as_uri()}?mode=ro", uri=True) if os.path.exists(p) else None
 
 
 def _default_on(cfg, chat, name):
@@ -364,7 +364,7 @@ def stamp() -> str:
     base_cfg = os.path.join(ROOT, "config.toml")
     out = []
     for p in (os.path.join(DATA, "messages.jsonl"), VOICE_STT, VOICE_LIVE, REPLY_LIVE, DEEP_ANALYSIS_LIVE,
-              os.path.join(DATA, "group_decisions.jsonl"), RED_PACKET_LIVE,
+              os.path.join(DATA, "group_decisions.jsonl"), RED_PACKET_LIVE, os.path.join(DATA, "media"),
               base_cfg, local_config_path(base_cfg)):
         try:
             st = os.stat(p)

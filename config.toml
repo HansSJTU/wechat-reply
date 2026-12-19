@@ -243,7 +243,7 @@ max_per_turn = 2            # max rendered SVG images sent per reply (1–5)
 scale = 2                   # DPI multiplier over the SVG's base width/height (1–4)
 max_side = 2400             # rendered PNG long-edge cap in px (400–4096)
 
-[deep_analysis]             # 深度分析 (wxbot/features/deep_analysis.py): when a chat adds the 深度分析 plugin
+[deep_analysis]             # 深度分析 (wxbot/features/deep_analysis/): when a chat adds the 深度分析 plugin
                             # ([chat_profiles.<chat>.plugins] deep_analysis = true, agent-wechat transport), the reply
                             # model gets deep_analyze: a background high-thinking model writes a detailed Markdown
                             # summary, rendered as an editorial long image (native macOS WKWebView PNG, original quality)

@@ -177,7 +177,7 @@ def _address_ok(category: str, subject: str, content: str) -> bool:
 
 class MemoryManager:
     id = "memory"
-    order = 0
+    order = 0  # pipeline.py always runs self.memory ahead of sorted reply_features()
 
     def __init__(self, cfg, store, profiles: dict[str, dict] | None = None, is_chat_on=None):
         self.cfg = cfg

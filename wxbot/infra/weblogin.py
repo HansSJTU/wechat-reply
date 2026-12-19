@@ -46,6 +46,7 @@ def ensure_helper() -> str:
         _HELPER_SRC,
         "web-login",
         frameworks=_FRAMEWORKS,
+        flags=("-O2", "-fobjc-arc"),
         lock=_build_lock,
         non_macos_error="弹窗扫码登录仅支持 macOS",
         missing_src_error="缺少登录窗口源码（wxbot/infra/web_login.m）",

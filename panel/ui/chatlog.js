@@ -687,7 +687,7 @@ async function loadChatLog(scroll) {
     recomputeChatSearch(c, "poll");
     syncChatSearchUI();
   }
-  // while a message is still being read, refresh every 2 s instead of the 10 s poll
+  // while a message is still being read, refresh every 2 s instead of the 60 s fallback poll
   clearTimeout(cv.fast);
   if (c.items.some(i => progressRunning(i.progress) || progressRunning(i.stt_chain)))
     cv.fast = setTimeout(pollChatLog, 2000);

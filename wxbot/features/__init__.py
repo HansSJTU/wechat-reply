@@ -271,6 +271,8 @@ def register_pusher(p: Pusher) -> Pusher:
 
 
 def register_tools(t: ToolProvider) -> ToolProvider:
+    if t.id in _REPLY_FEATURES and t.id not in _TOOLS:
+        raise ValueError(f"reply feature id {t.id!r} already registered via register_reply_feature")
     adapted = _adapt_tool_provider(t)
     _require_order(adapted)
     _TOOLS[t.id] = t
@@ -279,6 +281,8 @@ def register_tools(t: ToolProvider) -> ToolProvider:
 
 
 def register_reply_feature(f: ReplyFeature) -> ReplyFeature:
+    if f.id in _TOOLS:
+        raise ValueError(f"reply feature id {f.id!r} already registered via register_tools")
     _require_order(f)
     _REPLY_FEATURES[f.id] = f
     return f

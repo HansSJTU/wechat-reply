@@ -64,7 +64,10 @@ def ensure_helper(
         clang = shutil.which("clang")
         if not clang:
             raise error_cls(missing_clang_error)
-        os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
+        try:
+            os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
+        except OSError as e:
+            raise error_cls(f"{compile_error_prefix}：{type(e).__name__}: {e}") from e
         tmp = f"{dst}.{os.getpid()}.{threading.get_ident()}.tmp"
         cmd = [clang, *flags]
         for fw in frameworks:
@@ -88,6 +91,8 @@ def ensure_helper(
                 # Warm macOS XProtect / AMFI binary scan once upfront so it never eats into the first run timeout
                 with contextlib.suppress(OSError, subprocess.SubprocessError):
                     subprocess.run([dst], capture_output=True, timeout=30)
+        except (OSError, subprocess.SubprocessError) as e:
+            raise error_cls(f"{compile_error_prefix}：{type(e).__name__}: {e}") from e
         finally:
             with contextlib.suppress(OSError):
                 os.unlink(tmp)

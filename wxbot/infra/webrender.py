@@ -60,12 +60,15 @@ def _run_helper(args: list[str], timeout: float) -> dict:
     bin_path = ensure_helper()
     to = max(5.0, min(120.0, float(timeout)))
     cmd = [bin_path, *args, "--timeout", f"{to:g}", "--watch-stdin"]
-    res = native_helper.run_helper(
-        cmd,
-        timeout=to,
-        grace_seconds=5.0,
-        concurrency=_concurrency,
-    )
+    try:
+        res = native_helper.run_helper(
+            cmd,
+            timeout=to,
+            grace_seconds=5.0,
+            concurrency=_concurrency,
+        )
+    except OSError as e:
+        raise RenderError(f"长图渲染失败：{type(e).__name__}: {e}") from e
     if res.busy:
         raise RenderError("长图渲染器繁忙，请稍后再试")
     if res.timed_out and not res.stdout.strip():
