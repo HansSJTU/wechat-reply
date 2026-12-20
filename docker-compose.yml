@@ -1,7 +1,6 @@
 services:
   agent-wechat:
-    image: wechat-reply:local
-    build: .
+    image: ${WXBOT_IMAGE:-ghcr.io/hanssjtu/wechat-reply:latest}
     network_mode: host
     init: true
     restart: unless-stopped
@@ -28,8 +27,7 @@ services:
         max-file: "3"
 
   monitor:
-    image: wechat-reply:local
-    build: .
+    image: ${WXBOT_IMAGE:-ghcr.io/hanssjtu/wechat-reply:latest}
     network_mode: host
     init: true
     shm_size: 512m
@@ -59,8 +57,7 @@ services:
         max-file: "3"
 
   panel:
-    image: wechat-reply:local
-    build: .
+    image: ${WXBOT_IMAGE:-ghcr.io/hanssjtu/wechat-reply:latest}
     network_mode: host
     init: true
     shm_size: 512m

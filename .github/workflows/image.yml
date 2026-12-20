@@ -1,0 +1,72 @@
+name: Publish image
+
+# ghcr.io/hanssjtu/wechat-reply for x86-64 and ARM64. release.yml calls it with the release's tag, which also
+# becomes `latest`; run by hand it publishes the chosen branch as `edge`.
+on:
+  workflow_call:
+    inputs:
+      release:
+        description: The release's tag, e.g. v0.7.0
+        required: true
+        type: string
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/hanssjtu/wechat-reply
+  RELEASE: ${{ inputs.release }}
+
+jobs:
+  build:
+    name: Build and test (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build
+        run: docker build -t "$IMAGE:build" .
+      - name: Smoke test
+        run: tests/docker_smoke.sh "$IMAGE:build"
+      - name: Push this architecture
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PART: ${{ github.run_id }}-${{ matrix.arch }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag "$IMAGE:build" "$IMAGE:build-$PART"
+          docker push "$IMAGE:build-$PART"
+
+  publish:
+    name: Publish for both architectures
+    needs: [build]
+    runs-on: ubuntu-24.04
+    permissions:
+      packages: write
+    steps:
+      - name: Join the two under the public tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if [ -n "$RELEASE" ]; then
+            tags=(-t "$IMAGE:${RELEASE#v}" -t "$IMAGE:latest")
+          else
+            tags=(-t "$IMAGE:edge")
+          fi
+          docker buildx imagetools create "${tags[@]}" \
+            "$IMAGE:build-$GITHUB_RUN_ID-amd64" "$IMAGE:build-$GITHUB_RUN_ID-arm64"
+          docker buildx imagetools inspect "${tags[1]}"
