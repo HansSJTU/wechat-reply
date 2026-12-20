@@ -1,0 +1,144 @@
+name: Linux install
+
+# The README's one-line install on a clean Ubuntu machine: install, update, crash recovery, uninstall.
+# Run by hand it also opens the sites' login pages from GitHub's data-centre address (a handful of requests).
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - install.sh
+      - scripts/**
+      - examples/**
+      - pyproject.toml
+      - uv.lock
+      - wxbot/infra/**
+      - wxbot/app/main.py
+      - tests/linux_install_check.py
+      - .github/workflows/install-linux.yml
+  pull_request:
+    paths:
+      - install.sh
+      - scripts/**
+      - examples/**
+      - pyproject.toml
+      - uv.lock
+      - wxbot/infra/**
+      - wxbot/app/main.py
+      - tests/linux_install_check.py
+      - .github/workflows/install-linux.yml
+  workflow_dispatch:
+    inputs:
+      sites:
+        description: Login pages to open (zhihu,weibo,douyin)
+        default: zhihu,weibo,douyin
+      douyin_url:
+        description: A public 抖音 link to read (optional)
+        default: ''
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash  # with pipefail
+
+env:
+  CHECK: python3 source/tests/linux_install_check.py
+
+jobs:
+  install:
+    name: One-line install (Ubuntu)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: source
+          fetch-depth: 0  # the installer clones this checkout
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Install
+        env:
+          WXBOT_REMOTE_LOGIN_SITES: zhihu,weibo,douyin
+        run: |
+          # install.sh takes the newest release: make this commit one
+          git -C source tag v99.0.0
+          export WECHAT_REPLY_REPO="$PWD/source"
+          cat source/install.sh | bash 2>&1 | tee install.log
+          grep -q 'Chromium 沙箱自检通过' install.log
+      - name: The services run
+        run: $CHECK up
+      - name: A card renders
+        run: $CHECK render
+      - name: The checkout is still clean, or the next update would refuse it
+        run: |
+          git -C ~/wechat-reply status --short
+          test -z "$(git -C ~/wechat-reply status --porcelain)"
+
+      - name: Open the sites' login pages
+        if: github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        env:
+          SITES: ${{ inputs.sites }}
+        run: |
+          failed=0
+          for site in ${SITES//,/ }; do $CHECK login "$site" || failed=1; done
+          exit $failed
+      - name: Read a 抖音 link
+        if: github.event_name == 'workflow_dispatch' && inputs.douyin_url != ''
+        continue-on-error: true
+        env:
+          DOUYIN_URL: ${{ inputs.douyin_url }}
+        run: cd ~/wechat-reply && .venv/bin/python scripts/verify_linux_phase0.py --runs 3 --douyin-url "$DOUYIN_URL"
+      - name: Keep what the login pages showed
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: login-pages
+          path: login-*.jpg
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Update from a new shell
+        run: |
+          echo '# kept by the update' >> ~/wechat-reply/config.local.toml
+          git -C source -c user.name=ci -c user.email=ci@localhost commit -q --allow-empty -m 'next release'
+          git -C source tag v99.0.1
+          export WECHAT_REPLY_REPO="$PWD/source"
+          cat source/install.sh | bash
+          test "$(git -C ~/wechat-reply describe --tags --exact-match)" = v99.0.1
+          grep -q '# kept by the update' ~/wechat-reply/config.local.toml
+          # an optional setting given only to the first install
+          for unit in wechat-monitor wechat-panel; do
+            grep 'WXBOT_REMOTE_LOGIN_SITES=zhihu,weibo,douyin' ~/.config/systemd/user/$unit.service
+          done
+      - name: The services run after the update
+        run: $CHECK up
+      - name: A killed bot comes back
+        run: $CHECK recover
+
+      - name: Uninstall
+        run: |
+          cd ~/wechat-reply
+          scripts/install.sh uninstall
+          scripts/install.sh panel uninstall
+          scripts/install.sh wx uninstall
+          test -z "$(ls ~/.config/systemd/user/*.service 2>/dev/null)"
+          if curl -s -o /dev/null -m 2 http://127.0.0.1:8766/agent; then echo 'the panel still answers'; exit 1; fi
+          test -f config.local.toml && test -f data/bot.db && test -f secrets/keys.toml
+
+      - name: Logs
+        if: failure()
+        run: |
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          systemctl --user status agent-wechat wechat-monitor wechat-panel --no-pager || true
+          journalctl --user --no-pager -n 100 || true
+          tail -n 60 ~/wechat-reply/data/*.log ~/wechat-reply/data/*.out ~/.local/share/agent-wechat/daemon/daemon.log || true
