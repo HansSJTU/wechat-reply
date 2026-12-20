@@ -46,10 +46,12 @@ class Auth:
     kind: str = ""                                 # "key": an API key rather than a login (the panel words it so)
     clean_paste: Callable[[str], str] | None = None  # normalizes a pasted value
     check: Callable[[], dict] | None = None        # -> {ok, detail}: the panel's 检测
-    qr_start: Callable[[], dict] | None = None     # -> {token, url} or {token, mode: "window", ...}
+    qr_start: Callable[[], dict] | None = None     # -> {token, url} or {token, mode: "window"|"remote", ...}
     qr_poll: Callable[[str], dict] | None = None   # (token) -> {state, detail}, saves the session on 'ok'
-    qr_cancel: Callable[[str], None] | None = None  # closes / cancels a login in progress (a native window)
-    qr_mode: str = ""                              # "" (a QR image in the panel) or "window" (a native login window)
+    qr_cancel: Callable[[str], None] | None = None  # closes / cancels a login in progress (native/remote window)
+    qr_frame: Callable[[str, int], dict] | None = None   # (token, after) -> latest screencast frame (remote login)
+    qr_input: Callable[[str, list], dict] | None = None  # (token, events) -> forward mouse/key events (remote login)
+    qr_mode: str = ""                              # "" (a QR image in the panel) or "window" (native / Linux remote)
     on_login: Callable[[object], None] | None = None
     on_logout: Callable[[object], None] | None = None
     relogin_needed: Callable[[object], str] | None = None  # (store) -> why its saved login must be redone, or ''

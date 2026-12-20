@@ -192,6 +192,8 @@ _LOGIN = weblogin.WindowLogin(
 qr_start = _LOGIN.start
 qr_poll = _LOGIN.poll
 qr_cancel = _LOGIN.cancel
+qr_frame = _LOGIN.wait_frame
+qr_input = _LOGIN.send_input
 
 
 def on_logout(store=None) -> None:
@@ -686,7 +688,9 @@ CONFIG = schema.register_configurable(schema.Configurable(
         qr_start=qr_start,
         qr_poll=qr_poll,
         qr_cancel=qr_cancel,
+        qr_frame=qr_frame,
+        qr_input=qr_input,
         qr_mode="window",
         on_logout=on_logout,
         keys=("weibo_cookie",),
-        help="不登录默认用游客身份读取，一般够用；点击「扫码登录」弹出微博官方登录窗口扫码，登录后可读需要登录的内容")))
+        help="不登录默认用游客身份读取，一般够用；点击「扫码登录」打开微博官方登录窗口扫码，登录后可读需要登录的内容")))

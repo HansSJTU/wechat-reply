@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import struct
 import subprocess
 import tempfile
@@ -431,17 +432,268 @@ class TestDocsExtraction(unittest.TestCase):
         self.assertEqual((rd["kind"], rd["error"]), ("doc", ""))
         self.assertEqual(rd["text"], "其实是DOCX")
 
-        # Subprocess timeout returns a clean Chinese error
+        # Subprocess timeout returns a clean Chinese error and kills process group
         dummy_doc = self.p("slow.doc")
         with open(dummy_doc, "wb") as f:
             f.write(docs._OLE2_MAGIC + b"\x00" * 32)
-        with patch.object(docs.subprocess, "run", side_effect=subprocess.TimeoutExpired(["textutil"], 1)):
+        killed = []
+
+        class _TimeoutPopen:
+            def __init__(self, cmd, **kw):
+                self.pid = 42424
+                self.returncode = -9
+                self.cmd = cmd
+                self.kw = kw
+                self._timed_out = False
+
+            def communicate(self, timeout=None):
+                if not self._timed_out:
+                    self._timed_out = True
+                    raise subprocess.TimeoutExpired(self.cmd, timeout)
+                return b"", b""
+
+            def wait(self, timeout=None):
+                return self.returncode
+
+            def kill(self):
+                pass
+
+        with patch.object(docs.subprocess, "Popen", _TimeoutPopen), \
+             patch.object(docs.os, "killpg", side_effect=lambda pgid, sig: killed.append((pgid, sig))):
             rt = docs.extract(dummy_doc, textutil_timeout=1)
         self.assertIn("超时", rt["error"])
+        self.assertEqual(killed, [(42424, signal.SIGKILL)])
 
         # Legacy .ppt / .xls explicitly report unsupported
         self.assertIn(".ppt", docs.extract(self.p("old.ppt"))["error"])
         self.assertIn(".xls", docs.extract(self.p("old.xls"))["error"])
+
+    def test_linux_legacy_doc_rtf_fallback_chain(self):
+        doc_p = self.p("legacy.doc")
+        with open(doc_p, "wb") as f:
+            f.write(docs._OLE2_MAGIC + b"\x00" * 32)
+        rtf_p = self.p("memo.rtf")
+        with open(rtf_p, "w", encoding="utf-8") as f:
+            f.write(r"{\rtf1\ansi Meeting notes 2026}")
+        rtf_as_doc = self.p("disguised_rtf.doc")
+        with open(rtf_as_doc, "w", encoding="utf-8") as f:
+            f.write(r"{\rtf1\ansi RTF inside dot doc}")
+
+        real_isfile = os.path.isfile
+
+        def no_textutil_patches(tools: dict[str, str]):
+            return (
+                patch.object(docs.shutil, "which", side_effect=lambda name: tools.get(name)),
+                patch.object(docs.os.path, "isfile", side_effect=lambda p: False if p == "/usr/bin/textutil" else real_isfile(p)),
+            )
+
+        def make_fake_popen(handler, *, pid: int = 51515):
+            class _FakePopen:
+                def __init__(self, cmd, **kw):
+                    self.pid = pid
+                    self.cmd = cmd
+                    self.kw = kw
+                    self.returncode = 0
+                    self._timed_out = False
+
+                def communicate(self, timeout=None):
+                    if self._timed_out:
+                        return b"", b""
+                    try:
+                        res = handler(self.cmd, timeout=timeout, **self.kw)
+                    except subprocess.TimeoutExpired:
+                        self._timed_out = True
+                        raise
+                    self.returncode = res.returncode
+                    return res.stdout, res.stderr
+
+                def wait(self, timeout=None):
+                    return self.returncode
+
+                def kill(self):
+                    pass
+
+            return _FakePopen
+
+        # 1. soffice fallback: isolated -env:UserInstallation profile + UTF8 filter + LC_ALL=C.UTF-8 + start_new_session
+        seen_cmds = []
+        seen_kws = []
+        seen_outdirs = []
+
+        def fake_soffice(cmd, **kw):
+            seen_cmds.append(cmd)
+            seen_kws.append(kw)
+            outdir = cmd[cmd.index("--outdir") + 1]
+            seen_outdirs.append(outdir)
+            stem = os.path.splitext(os.path.basename(cmd[-1]))[0]
+            with open(os.path.join(outdir, f"{stem}.txt"), "wb") as f:
+                f.write("\ufeff第一季度营收报告：增长 25%。\r\n第二行   \n\n\n第三行\n".encode("utf-8"))
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+        p_which, p_isfile = no_textutil_patches({"soffice": "/usr/bin/soffice"})
+        with p_which, p_isfile, \
+             patch.dict(os.environ, {"LANG": "C", "LC_ALL": "", "LC_CTYPE": ""}, clear=False), \
+             patch.object(docs.subprocess, "Popen", make_fake_popen(fake_soffice)):
+            rs = docs.extract(doc_p)
+            rs_cut = docs.extract(doc_p, max_chars=8)
+        self.assertEqual((rs["kind"], rs["error"], rs["truncated"]), ("doc", "", False))
+        self.assertEqual(rs["text"], "第一季度营收报告：增长 25%。\n第二行\n\n第三行")
+        self.assertEqual((rs_cut["truncated"], len(rs_cut["text"])), (True, 8))
+        cmd0 = seen_cmds[0]
+        self.assertEqual(cmd0[0], "/usr/bin/soffice")
+        self.assertTrue(cmd0[1].startswith("-env:UserInstallation=file://"))
+        self.assertTrue(cmd0[1].endswith("/profile"))
+        self.assertIn("--headless", cmd0)
+        self.assertEqual(cmd0[cmd0.index("--convert-to") + 1], "txt:Text (encoded):UTF8")
+        self.assertEqual(cmd0[-1], os.path.abspath(doc_p))
+        self.assertTrue(seen_kws[0]["start_new_session"])
+        self.assertEqual(seen_kws[0]["env"]["LC_ALL"], "C.UTF-8")
+        self.assertEqual(seen_kws[0]["env"]["LANG"], "C.UTF-8")
+        self.assertFalse(os.path.exists(seen_outdirs[0]))
+
+        # POSIX / unset locale also upgrades to C.UTF-8; existing UTF-8 locale is preserved
+        for env_patch, want_lc in (
+            ({"LANG": "POSIX", "LC_ALL": "", "LC_CTYPE": ""}, "C.UTF-8"),
+            ({"LANG": "", "LC_ALL": "", "LC_CTYPE": ""}, "C.UTF-8"),
+            ({"LANG": "zh_CN.UTF-8", "LC_ALL": "", "LC_CTYPE": ""}, ""),
+        ):
+            with patch.dict(os.environ, env_patch, clear=False):
+                env = docs._utf8_subprocess_env()
+                self.assertEqual(env.get("LC_ALL", ""), want_lc)
+
+        # libreoffice binary name also works when soffice is absent
+        p_which, p_isfile = no_textutil_patches({"libreoffice": "/usr/bin/libreoffice"})
+        with p_which, p_isfile, patch.object(docs.subprocess, "Popen", make_fake_popen(fake_soffice)):
+            rl = docs.extract(rtf_p)
+        self.assertEqual((rl["kind"], rl["error"]), ("rtf", ""))
+        self.assertIn("第一季度营收报告", rl["text"])
+
+        # soffice timeout kills entire process group (killpg SIGKILL), returns Chinese error, and cleans up tmpdir
+        timed_out_dirs = []
+        killed_pgids = []
+
+        def fake_soffice_timeout(cmd, **kw):
+            self.assertTrue(kw["start_new_session"])
+            timed_out_dirs.append(cmd[cmd.index("--outdir") + 1])
+            raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+
+        p_which, p_isfile = no_textutil_patches({"soffice": "/usr/bin/soffice"})
+        with p_which, p_isfile, \
+             patch.object(docs.subprocess, "Popen", make_fake_popen(fake_soffice_timeout, pid=62626)), \
+             patch.object(docs.os, "killpg", side_effect=lambda pgid, sig: killed_pgids.append((pgid, sig))):
+            rt = docs.extract(doc_p, textutil_timeout=2)
+        self.assertIn("超时", rt["error"])
+        self.assertIn("2", rt["error"])
+        self.assertEqual(killed_pgids, [(62626, signal.SIGKILL)])
+        self.assertFalse(os.path.exists(timed_out_dirs[0]))
+
+        # 2. antiword fallback for .doc with explicit UTF-8 mapping (takes precedence over catdoc)
+        antiword_cmds = []
+
+        def fake_antiword(cmd, **kw):
+            self.assertTrue(kw["start_new_session"])
+            antiword_cmds.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, "旧版 Word 中文正文。\n".encode("utf-8"), b"")
+
+        p_which, p_isfile = no_textutil_patches({"antiword": "/usr/bin/antiword", "catdoc": "/usr/bin/catdoc"})
+        with p_which, p_isfile, patch.object(docs.subprocess, "Popen", make_fake_popen(fake_antiword)):
+            ra = docs.extract(doc_p)
+        self.assertEqual((ra["kind"], ra["error"], ra["text"]), ("doc", "", "旧版 Word 中文正文。"))
+        self.assertEqual(antiword_cmds, [["/usr/bin/antiword", "-m", "UTF-8.txt", os.path.abspath(doc_p)]])
+
+        p_which, p_isfile = no_textutil_patches({"antiword": "/usr/bin/antiword"})
+        with p_which, p_isfile, patch.object(docs.subprocess, "Popen", make_fake_popen(fake_antiword)):
+            ra_rtf = docs.extract(rtf_p)  # antiword is .doc-only
+        self.assertIn("unrtf", ra_rtf["error"])
+
+        # antiword timeout kills process group
+        antiword_killed = []
+
+        def fake_timeout(cmd, **kw):
+            raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+
+        p_which, p_isfile = no_textutil_patches({"antiword": "/usr/bin/antiword"})
+        with p_which, p_isfile, \
+             patch.object(docs.subprocess, "Popen", make_fake_popen(fake_timeout, pid=73737)), \
+             patch.object(docs.os, "killpg", side_effect=lambda pgid, sig: antiword_killed.append((pgid, sig))):
+            rat = docs.extract(doc_p, textutil_timeout=3)
+        self.assertIn("超时", rat["error"])
+        self.assertEqual(antiword_killed, [(73737, signal.SIGKILL)])
+
+        # 2b. catdoc fallback for .doc when soffice and antiword are missing
+        catdoc_doc_cmds = []
+
+        def fake_catdoc_doc(cmd, **kw):
+            self.assertTrue(kw["start_new_session"])
+            catdoc_doc_cmds.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, "catdoc 提取的旧版 DOC 正文\n".encode("utf-8"), b"")
+
+        p_which, p_isfile = no_textutil_patches({"catdoc": "/usr/bin/catdoc"})
+        with p_which, p_isfile, patch.object(docs.subprocess, "Popen", make_fake_popen(fake_catdoc_doc)):
+            rc_doc = docs.extract(doc_p)
+        self.assertEqual((rc_doc["kind"], rc_doc["error"], rc_doc["text"]), ("doc", "", "catdoc 提取的旧版 DOC 正文"))
+        self.assertEqual(catdoc_doc_cmds, [["/usr/bin/catdoc", "-d", "utf-8", os.path.abspath(doc_p)]])
+
+        # 3. unrtf fallback for .rtf (and RTF-disguised .doc) strips ### metadata headers
+        unrtf_cmds = []
+        unrtf_out = (
+            "### Translation from RTF performed by UnRTF, version 0.21.10\n"
+            "### font table contains 2 fonts total\n"
+            "### author: 测试作者\n"
+            "-----------------\n"
+            "会议纪要 2026\n"
+            "### 正文里的三级标题\n"
+            "预算评审结论。\n"
+        ).encode("utf-8")
+
+        def fake_unrtf(cmd, **kw):
+            unrtf_cmds.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, unrtf_out, b"")
+
+        p_which, p_isfile = no_textutil_patches({"unrtf": "/usr/bin/unrtf"})
+        with p_which, p_isfile, patch.object(docs.subprocess, "Popen", make_fake_popen(fake_unrtf)):
+            ru = docs.extract(rtf_p)
+            ru_doc = docs.extract(rtf_as_doc)
+        self.assertEqual((ru["kind"], ru["error"]), ("rtf", ""))
+        self.assertEqual(ru["text"], "会议纪要 2026\n### 正文里的三级标题\n预算评审结论。")
+        self.assertNotIn("UnRTF", ru["text"])
+        self.assertEqual((ru_doc["kind"], ru_doc["error"]), ("doc", ""))
+        self.assertEqual(unrtf_cmds[0], ["/usr/bin/unrtf", "--text", "--nopict", os.path.abspath(rtf_p)])
+        self.assertEqual(unrtf_cmds[1], ["/usr/bin/unrtf", "--text", "--nopict", os.path.abspath(rtf_as_doc)])
+
+        # unrtf output with ONLY metadata headers reports empty document cleanly
+        header_only = b"### Translation from RTF performed by UnRTF, version 0.21.10\n-----------------\n"
+        p_which, p_isfile = no_textutil_patches({"unrtf": "/usr/bin/unrtf"})
+        with p_which, p_isfile, patch.object(
+            docs.subprocess,
+            "Popen",
+            make_fake_popen(lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, header_only, b"")),
+        ):
+            re_empty = docs.extract(rtf_p)
+        self.assertIn("没有可提取的文字", re_empty["error"])
+
+        # catdoc fallback for .rtf when unrtf is missing
+        catdoc_cmds = []
+
+        def fake_catdoc(cmd, **kw):
+            catdoc_cmds.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, "备忘录正文".encode("utf-8"), b"")
+
+        p_which, p_isfile = no_textutil_patches({"catdoc": "/usr/bin/catdoc"})
+        with p_which, p_isfile, patch.object(docs.subprocess, "Popen", make_fake_popen(fake_catdoc)):
+            rc = docs.extract(rtf_p)
+        self.assertEqual((rc["kind"], rc["error"], rc["text"]), ("rtf", "", "备忘录正文"))
+        self.assertEqual(catdoc_cmds, [["/usr/bin/catdoc", "-d", "utf-8", os.path.abspath(rtf_p)]])
+
+        # 4. No converter installed returns clear Chinese error mentioning macOS & Linux tools
+        p_which, p_isfile = no_textutil_patches({})
+        with p_which, p_isfile:
+            r_none_doc = docs.extract(doc_p)
+            r_none_rtf = docs.extract(rtf_p)
+        for res in (r_none_doc, r_none_rtf):
+            self.assertEqual(res["text"], "")
+            for tok in ("textutil", "libreoffice", "antiword", "catdoc", "unrtf"):
+                self.assertIn(tok, res["error"])
 
     def test_security_guards_oversize_zip_bomb_dtd_ole2_and_malformed(self):
         # Oversize file

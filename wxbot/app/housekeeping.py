@@ -30,8 +30,14 @@ def _fd_path(fd):
     try:
         import fcntl
         return os.fsdecode(fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024)).split(b"\0", 1)[0])
-    except (ImportError, AttributeError, OSError):  # F_GETPATH is macOS-only
-        return None
+    except (ImportError, AttributeError, OSError):  # F_GETPATH is macOS-only; Linux exposes /proc/self/fd
+        try:
+            target = os.readlink(f"/proc/self/fd/{fd}")
+        except OSError:
+            return None
+        if not target.startswith("/") or target.endswith(" (deleted)"):
+            return None
+        return target
 
 
 def _shift(path, keep):

@@ -13,8 +13,8 @@ CSS = """
   --sage: #2F6652;
   --rule: #DDD7CA;
   --rule-strong: #181A1F;
-  --serif: "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
-  --sans: "PingFang SC", -apple-system, "Hiragino Sans GB", "Helvetica Neue", sans-serif;
+  --serif: "Songti SC", "STSong", "Noto Serif CJK SC", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
+  --sans: "PingFang SC", -apple-system, "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "Helvetica Neue", sans-serif;
 }
 * { box-sizing: border-box; }
 html, body {

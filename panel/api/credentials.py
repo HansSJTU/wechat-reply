@@ -50,12 +50,13 @@ def save_secret(body: dict, root: str = ROOT, db_path: str | None = None) -> dic
         value = raw
     if not value and not body.get("remove"):
         raise ValueError("没有可保存的内容")
-    ai_keys.set_value(name, value)
-    st = shared.get_store(db_path)
     if kind == "source":
         src = sources.get(oid)
         if src.auth.qr_cancel:
             src.auth.qr_cancel("")
+    ai_keys.set_value(name, value)
+    st = shared.get_store(db_path)
+    if kind == "source":
         runtime.forget_error(src.id, st)
         st.set_state(sources.CHECK_KEY + src.id, None)  # previous check was for the old cookie
     elif kind == "provider":
@@ -103,14 +104,16 @@ def _qr_source(body: dict | None, *, writable: bool = True) -> sources.Configura
 
 
 def source_qr_start(body: dict | None = None) -> dict:
-    """Start QR login for a content source: returns `{ok, source, token, image}` (SVG data URI)
-    or `{ok, source, token, mode: "window", image: "", detail}` for a local native login window."""
+    """Start QR login for a content source: returns `{ok, source, token, image}` (SVG data URI),
+    `{ok, source, token, mode: "window", image: "", detail}` for a macOS native login window,
+    or `{ok, source, token, mode: "remote", width, height, image: "", detail}` for Linux remote login."""
     src = _qr_source(body)
     res = src.auth.qr_start()
     token = str(res.get("token") or "").strip()
     if not token:
         raise RuntimeError(f"申请{src.name}登录二维码失败（缺少 token）")
-    if res.get("mode") == "window":
+    mode = str(res.get("mode") or "")
+    if mode == "window":
         return {
             "ok": True,
             "source": src.id,
@@ -119,10 +122,47 @@ def source_qr_start(body: dict | None = None) -> dict:
             "image": "",
             "detail": str(res.get("detail") or ""),
         }
+    if mode == "remote":
+        return {
+            "ok": True,
+            "source": src.id,
+            "token": token,
+            "mode": "remote",
+            "width": int(res.get("width") or 920),
+            "height": int(res.get("height") or 680),
+            "image": "",
+            "detail": str(res.get("detail") or ""),
+        }
     if url := str(res.get("url") or "").strip():
         return {"ok": True, "source": src.id, "token": token,
                 "image": "data:image/svg+xml;charset=utf-8," + quote(_qr_svg(url))}
     raise RuntimeError(f"申请{src.name}登录二维码失败（无效的二维码内容）")
+
+
+def source_qr_frame(body: dict) -> dict:
+    """Wait briefly for the next remote-login browser screencast frame (`{ok, state, changed, seq, ...}`)."""
+    src = _qr_source(body)
+    if not src.auth.qr_frame:
+        raise ValueError(f"「{src.name}」不支持远程登录画面")
+    token = str((body or {}).get("token") or "").strip()
+    raw_after = (body or {}).get("after", 0)
+    if isinstance(raw_after, bool) or not isinstance(raw_after, int) or raw_after < 0:
+        raise ValueError("无效的帧序号")
+    res = src.auth.qr_frame(token, raw_after)
+    return {"ok": True, **res}
+
+
+def source_qr_input(body: dict) -> dict:
+    """Forward sanitized mouse/wheel/keyboard events to an active remote-login browser session."""
+    src = _qr_source(body)
+    if not src.auth.qr_input:
+        raise ValueError(f"「{src.name}」不支持远程登录交互")
+    token = str((body or {}).get("token") or "").strip()
+    events = (body or {}).get("events")
+    if not isinstance(events, list):
+        raise ValueError("events 必须是数组")
+    res = src.auth.qr_input(token, events)
+    return {"ok": True, **res}
 
 
 def source_qr_cancel(body: dict | None = None) -> dict:
@@ -157,10 +197,12 @@ def logout_source(body: dict, root: str = ROOT, db_path: str | None = None) -> d
     if not src or not src.auth.keys:
         raise ValueError("这个系统插件没有账号登录")
     _check_auth_writable(src)
-    ai_keys.set_values({k: "" for k in src.auth.keys})
     st = shared.get_store(db_path)
+    if src.auth.qr_cancel:
+        src.auth.qr_cancel("")
     if src.auth.on_logout:
         src.auth.on_logout(st)
+    ai_keys.set_values({k: "" for k in src.auth.keys})
     runtime.forget_error(src.id, st)
     st.set_state(sources.CHECK_KEY + src.id, None)
     return {"ok": True, "config": config_api.config_view(root=root, db_path=db_path)}
@@ -174,5 +216,7 @@ POST = {
     "/api/agent/source/qr/start": source_qr_start,
     "/api/agent/source/qr/poll": source_qr_poll,
     "/api/agent/source/qr/cancel": source_qr_cancel,
+    "/api/agent/source/qr/frame": source_qr_frame,
+    "/api/agent/source/qr/input": source_qr_input,
     "/api/agent/source/logout": logout_source,
 }

@@ -565,7 +565,8 @@ class TestWebFetchHelper(unittest.TestCase):
             spawned.append((cmd, kw))
             return proc
 
-        with patch.object(net, "public_host", return_value="www.douyin.com"), \
+        with patch.object(sys, "platform", "darwin"), \
+             patch.object(net, "public_host", return_value="www.douyin.com"), \
              patch.object(webfetch, "ensure_helper", return_value="/fake/web-fetch"), \
              patch.object(native_helper.subprocess, "Popen", side_effect=fake_popen):
             out = webfetch.fetch_api_json(

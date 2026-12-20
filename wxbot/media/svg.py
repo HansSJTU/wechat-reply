@@ -1,9 +1,13 @@
 """L2: SVG validation, extraction from model text, and rasterization to 2x Retina PNG via resvg-py."""
 import dataclasses
+import functools
 import hashlib
 import os
 import re
+import shutil
 import struct
+import subprocess
+import sys
 import time
 import xml.etree.ElementTree as ET
 
@@ -41,6 +45,71 @@ _LEN_RE = re.compile(r"^\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*(px|pt)?\s*$", re.I)
 _ATTR_RE_CACHE: dict[str, re.Pattern] = {}
 # a drawing has at least one of these; without any it renders as a blank image
 _SHAPES = {"path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text", "image", "use"}
+
+_MAC_FONTS = ("PingFang SC", "Songti SC", "Menlo")
+_LINUX_SANS_CANDIDATES = ("Noto Sans CJK SC", "Source Han Sans SC", "WenQuanYi Micro Hei", "Noto Sans SC")
+_LINUX_SERIF_CANDIDATES = ("Noto Serif CJK SC", "Source Han Serif SC", "Noto Serif SC")
+_LINUX_MONO_CANDIDATES = ("DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono")
+_LINUX_DEFAULT_FONTS = ("Noto Sans CJK SC", "Noto Serif CJK SC", "DejaVu Sans Mono")
+
+
+def _fc_match_families(fc_match: str, pattern: str) -> list[str]:
+    env = os.environ.copy()
+    env["LC_ALL"] = "C.UTF-8"
+    try:
+        proc = subprocess.run(
+            [fc_match, "-f", "%{family}\n", pattern],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            env=env,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if proc.returncode != 0:
+        return []
+    for line in proc.stdout.splitlines():
+        fams = [part.strip() for part in line.split(",") if part.strip()]
+        if fams:
+            return fams
+    return []
+
+
+def _probe_font_family(
+    fc_match: str,
+    candidates: tuple[str, ...],
+    fallback_pattern: str,
+    default: str,
+) -> str:
+    for cand in candidates:
+        cand_cf = cand.casefold()
+        for fam in _fc_match_families(fc_match, cand):
+            if fam.casefold() == cand_cf:
+                return fam
+    if fallback_pattern:
+        fams = _fc_match_families(fc_match, fallback_pattern)
+        if fams:
+            return next((f for f in fams if f.isascii()), fams[0])
+    return default
+
+
+@functools.lru_cache(maxsize=1)
+def _default_fonts() -> tuple[str, str, str]:
+    """Resolve default `(sans, serif, mono)` font families for resvg on the current platform."""
+    if sys.platform == "darwin":
+        return _MAC_FONTS
+    fc_match = shutil.which("fc-match")
+    if not fc_match:
+        return _LINUX_DEFAULT_FONTS
+    sans = _probe_font_family(fc_match, _LINUX_SANS_CANDIDATES, "sans-serif:lang=zh-cn", _LINUX_DEFAULT_FONTS[0])
+    serif = _probe_font_family(fc_match, _LINUX_SERIF_CANDIDATES, "serif:lang=zh-cn", _LINUX_DEFAULT_FONTS[1])
+    mono = _probe_font_family(fc_match, _LINUX_MONO_CANDIDATES, "monospace", _LINUX_DEFAULT_FONTS[2])
+    return (sans, serif, mono)
+
+
+def reset_font_cache() -> None:
+    """Clear cached platform font probe results (primarily for unit tests)."""
+    _default_fonts.cache_clear()
 
 
 class SvgError(ValueError):
@@ -318,15 +387,16 @@ def render_svg(
     if min(w, h) * zoom < 1.0:
         zoom = max(zoom, 1.0 / max(min(w, h), 1e-3))
 
+    sans, serif, mono = _default_fonts()
     try:
         png = resvg_py.svg_to_bytes(
             svg_string=clean_svg,
             background=background or None,
             zoom=zoom,
-            font_family="PingFang SC",
-            sans_serif_family="PingFang SC",
-            serif_family="Songti SC",
-            monospace_family="Menlo",
+            font_family=sans,
+            sans_serif_family=sans,
+            serif_family=serif,
+            monospace_family=mono,
             languages=["zh-CN", "zh", "en"],
         )
     except ValueError as e:

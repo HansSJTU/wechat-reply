@@ -18,7 +18,10 @@ _HHMM_RE = re.compile(r"^\s*(\d{1,2}):(\d{2})\s*$")
 
 
 def local_config_path(base_path: str = os.path.join(ROOT, "config.toml")) -> str:
-    """Sibling `config.local.toml` next to `base_path`."""
+    """`WECHAT_REPLY_LOCAL_CONFIG` when set for the repo's `config.toml`, else sibling `config.local.toml`."""
+    override = os.environ.get("WECHAT_REPLY_LOCAL_CONFIG", "").strip()
+    if override and os.path.abspath(base_path) == os.path.abspath(os.path.join(ROOT, "config.toml")):
+        return os.path.abspath(override)
     return os.path.join(os.path.dirname(os.path.abspath(base_path)), "config.local.toml")
 
 
@@ -32,10 +35,10 @@ def _merge(base, over):
 
 
 def load_config(path=os.path.join(ROOT, "config.toml")):
-    """`path`, then `config.local.toml` next to it on top."""
+    """`path`, then its local override (`local_config_path(path)`) on top."""
     with open(path, "rb") as f:
         cfg = tomllib.load(f)
-    local = os.path.join(os.path.dirname(os.path.abspath(path)), "config.local.toml")
+    local = local_config_path(path)
     if os.path.exists(local):
         with open(local, "rb") as f:
             cfg = _merge(cfg, tomllib.load(f))
@@ -416,6 +419,7 @@ def write_local_config(text: str, base_path: str = os.path.join(ROOT, "config.to
             mode = os.stat(local_p).st_mode & 0o777
         except FileNotFoundError:
             pass
+        os.makedirs(os.path.dirname(local_p), exist_ok=True)
         tmp = f"{local_p}.{os.getpid()}.{threading.get_ident()}.tmp"
         try:
             with open(tmp, "w", encoding="utf-8") as f:

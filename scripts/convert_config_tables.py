@@ -122,8 +122,14 @@ def _backup(path: str) -> str:
 
 
 def main():
-    path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                                                              "config.local.toml")
+    if len(sys.argv) > 1:
+        path = sys.argv[1]
+    else:
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        from wxbot.core.config import local_config_path
+        path = local_config_path()
     if not os.path.exists(path):
         sys.exit(f"{path}: not found")
     with open(path, encoding="utf-8") as f:

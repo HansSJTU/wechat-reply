@@ -8,3 +8,8 @@ __pycache__/
 # personal chats, location and prompts (overrides config.toml)
 /config.local.toml
 /config.local.toml.*
+# Linux server / container runtime paths
+/config/
+/agent-wechat/
+/.env
+/.env.*

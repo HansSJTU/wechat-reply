@@ -9,11 +9,12 @@ dependencies = [
     "cronsim",            # cron reminders
     "cryptography",       # WeChat database and media decryption, the image key
     "feedparser",         # news RSS
-    "frida==17.26.3",     # the local transport's sender (wxbot/transport/local); pinned to the tested version
+    "frida==17.26.3; sys_platform == 'darwin'",  # the local transport's sender (wxbot/transport/local); macOS only
     "holidays",           # US holidays for the PATH plugin
     "httpx",
     "lunar_python",       # lunar calendar
     "pilk",               # WeChat voice (SILK) decoding
+    "playwright>=1.50; sys_platform == 'linux'",  # Linux Headless Chromium helper (wxbot/infra/web_chromium.py)
     "PyJWT",              # QWeather auth
     "pypdf",              # PDF text extraction (wxbot/media/docs.py)
     "resvg-py",           # SVG -> PNG rendering for the SVG reply tool (wxbot/media/svg.py)

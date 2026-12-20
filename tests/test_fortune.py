@@ -2218,7 +2218,8 @@ class TestRenderTimeoutBudget(unittest.TestCase):
         self.assertTrue(sem.acquire(blocking=False))
         try:
             t0 = time.monotonic()
-            with patch.object(webrender, "ensure_helper", return_value="/fake/web-render"), \
+            with patch.object(sys, "platform", "darwin"), \
+                 patch.object(webrender, "ensure_helper", return_value="/fake/web-render"), \
                  patch.object(webrender, "_concurrency", sem), \
                  patch.object(native_helper.subprocess, "Popen", side_effect=AssertionError("must not spawn")):
                 with self.assertRaisesRegex(webrender.RenderError, "繁忙"):

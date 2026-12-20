@@ -54,6 +54,37 @@ class TestRotateLogs(unittest.TestCase):
                 os.close(fd)
             self.assertFalse(os.path.exists(p + ".1"))
 
+    def test_linux_proc_self_fd_fallback_and_rotation(self):
+        from types import SimpleNamespace
+
+        no_getpath = SimpleNamespace()  # Linux fcntl lacks F_GETPATH
+        with patch.dict(sys.modules, {"fcntl": no_getpath}):
+            with patch("os.readlink", return_value="/var/log/monitor.log") as rl:
+                self.assertEqual(housekeeping._fd_path(7), "/var/log/monitor.log")
+                rl.assert_called_once_with("/proc/self/fd/7")
+            with patch("os.readlink", return_value="pipe:[12345]"):
+                self.assertIsNone(housekeeping._fd_path(7))
+            with patch("os.readlink", return_value="/var/log/monitor.log (deleted)"):
+                self.assertIsNone(housekeeping._fd_path(7))
+            with patch("os.readlink", side_effect=OSError("no proc")):
+                self.assertIsNone(housekeeping._fd_path(7))
+
+            with tempfile.TemporaryDirectory() as d:
+                p = os.path.join(d, "monitor.log")
+                fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+                try:
+                    os.write(fd, b"x" * 2000)
+                    with patch("os.readlink", return_value=p):
+                        rotated = housekeeping.rotate_std_logs(1000, keep=2, fds=(fd,))
+                    self.assertEqual(rotated, [p])
+                    os.write(fd, b"after\n")
+                finally:
+                    os.close(fd)
+                with open(p) as f:
+                    self.assertEqual(f.read(), "after\n")
+                with open(p + ".1") as f:
+                    self.assertEqual(f.read(), "x" * 2000)
+
 
 class TestCleanMedia(unittest.TestCase):
     def test_expiry_rules(self):

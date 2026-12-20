@@ -160,6 +160,8 @@ _LOGIN = weblogin.WindowLogin(
 qr_start = _LOGIN.start
 qr_poll = _LOGIN.poll
 qr_cancel = _LOGIN.cancel
+qr_frame = _LOGIN.wait_frame
+qr_input = _LOGIN.send_input
 
 
 def on_logout(store=None) -> None:
@@ -730,10 +732,12 @@ CONFIG = schema.register_configurable(schema.Configurable(
         qr_start=qr_start,
         qr_poll=qr_poll,
         qr_cancel=qr_cancel,
+        qr_frame=qr_frame,
+        qr_input=qr_input,
         qr_mode="window",
         on_logout=on_logout,
         keys=("zhihu_cookie",),
-        help="未登录时知乎基本都会拦；推荐点击「扫码登录」弹出知乎官方登录窗口扫码，也可在下方手动粘贴 z_c0 作为备用",
+        help="未登录时知乎基本都会拦；推荐点击「扫码登录」打开知乎官方登录窗口扫码，也可在下方手动粘贴 z_c0 作为备用",
         paste={"key": "zhihu_cookie",
-               "help": "正常请使用上方「扫码登录」；仅在无法弹窗时作为备用：在浏览器登录 zhihu.com，复制 Cookie 里的 z_c0（只填值也行）"},
+               "help": "正常请使用上方「扫码登录」；仅在无法打开登录窗口时作为备用：在浏览器登录 zhihu.com，复制 Cookie 里的 z_c0（只填值也行）"},
         clean_paste=clean_pasted_cookie)))

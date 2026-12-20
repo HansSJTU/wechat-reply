@@ -1,7 +1,9 @@
 """What every /agent API module uses: the panel's bot.db Store, chat names, resolved profiles, and
 waiting for the running bot to pick up a config edit."""
 import copy
+import errno
 import os
+import sys
 import time
 
 from panel import chat_view
@@ -64,10 +66,70 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
+def _store_dir(st: Store) -> str:
+    """Directory holding `st`'s SQLite file (so temp-dir tests probe their own sibling monitor.lock)."""
+    p = getattr(st, "path", None)
+    if isinstance(p, str) and p and p != ":memory:":
+        return os.path.dirname(os.path.abspath(p))
+    if st is _STORE and _STORE_PATH and _STORE_PATH != ":memory:":
+        return os.path.dirname(os.path.abspath(_STORE_PATH))
+    db = getattr(st, "db", None)
+    if db is not None:
+        lock = getattr(st, "lock", None)
+        try:
+            if lock is not None:
+                with lock:
+                    rows = db.execute("PRAGMA database_list").fetchall()
+            else:
+                rows = db.execute("PRAGMA database_list").fetchall()
+            for _, name, file_path in rows:
+                if name == "main" and file_path:
+                    return os.path.dirname(os.path.abspath(file_path))
+        except Exception:
+            pass
+    return DATA
+
+
+def bot_alive(st: Store, applied: dict | None) -> bool:
+    """Whether the bot process that wrote `applied` is alive.
+
+    macOS stays PID-based (`pid_alive`); Linux probes `monitor.lock` next to `bot.db` with a
+    non-blocking shared flock so liveness works across Docker container PID namespaces too.
+    """
+    if not applied:
+        return False
+    if sys.platform == "linux":
+        import fcntl
+
+        lock_path = os.path.join(_store_dir(st), "monitor.lock")
+        try:
+            fd = os.open(lock_path, os.O_RDONLY)
+        except OSError:
+            return False
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            except OSError as e:
+                if e.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+                    return True
+                return False
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            return False
+        finally:
+            os.close(fd)
+    pid = applied.get("pid")
+    return bool(pid) and pid_alive(pid)
+
+
 def wait_for_bot_sync(st: Store, target_mtime: float, timeout: float = 1.5) -> dict:
     """If a live hot-reload-capable bot process is running, wait briefly for it to report the new mtime."""
     applied = st.get_state(CONFIG_APPLIED_KEY)
-    if not applied or not pid_alive(applied["pid"]):
+    if not bot_alive(st, applied):
         return {"bot_running": False, "applied_live": False, "reload_error": "", "sync_pending": False}
     deadline = time.monotonic() + timeout
     cur = applied

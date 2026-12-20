@@ -1,21 +1,26 @@
-"""Offscreen macOS WKWebView page loader (a page's JSON API answer, or the data it was rendered with:
-`wxbot/infra/web_fetch.m` -> `data/bin/web-fetch`).
+"""Offscreen browser page loader (macOS WKWebView `web_fetch.m` / Linux Chromium `web_chromium.py`).
 
 Used by site readers whose web pages require browser-side JS cookie/request signing (such as Douyin's
-`__ac_signature` + `a_bogus` on `/aweme/v1/web/aweme/detail/`). Runs strictly headless with an ephemeral
-`nonPersistentDataStore` (no Dock icon, no window, no media autoplay, no access to user browser cookies)
-and restricts main-frame navigation to explicit public HTTPS `allow_hosts`. Optional login cookies are
-delivered via environment variable (`WEBFETCH_COOKIES`) so secrets never appear in process `argv`.
+`__ac_signature` + `a_bogus` on `/aweme/v1/web/aweme/detail/`). Runs strictly headless and ephemeral
+(no window, no media autoplay, no access to user browser cookies) and restricts main-frame navigation to
+explicit public HTTPS `allow_hosts`. Optional login cookies are delivered via `WEBFETCH_COOKIES` env on
+macOS or via stdin (`--cookies-stdin`) on Linux so secrets never appear in process `argv`.
 """
+import importlib.util
+import json
 import os
+import sys
 import threading
 from urllib.parse import urlsplit
 
+from ..core.log import log
 from . import native_helper, net
 
 _HELPER_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web_fetch.m")
+_CHROMIUM_HELPER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web_chromium.py")
 _FRAMEWORKS = ("Cocoa", "WebKit")
 _build_lock = threading.Lock()
+_chromium_ok = False
 _concurrency = threading.Semaphore(2)
 
 
@@ -31,6 +36,25 @@ def ensure_helper() -> str:
         compile_error_prefix="编译 WebKit 解析器失败",
         warm=True,
     )
+
+
+def ensure_chromium() -> str:
+    """Verify the Linux Chromium fetch helper script and Playwright package are available."""
+    global _chromium_ok
+    if _chromium_ok and os.path.isfile(_CHROMIUM_HELPER):
+        return _CHROMIUM_HELPER
+    if not os.path.isfile(_CHROMIUM_HELPER):
+        raise RuntimeError("缺少 Chromium 解析器脚本（wxbot/infra/web_chromium.py）")
+    if importlib.util.find_spec("playwright") is None:
+        raise RuntimeError("未安装 playwright，请运行 uv sync && uv run playwright install chromium")
+    _chromium_ok = True
+    return _CHROMIUM_HELPER
+
+
+def _fetch_command() -> tuple[list[str], bool]:
+    if sys.platform == "linux":
+        return [sys.executable, ensure_chromium(), "fetch"], True
+    return [ensure_helper()], False
 
 
 def fetch_api_json(url: str, *, api_match: str, allow_hosts: tuple[str, ...], timeout: float = 15.0,
@@ -60,10 +84,10 @@ def _load(url: str, args: list[str], *, allow_hosts: tuple[str, ...], timeout: f
     if cookie_domain and not net.host_in(cookie_domain, allow_hosts):
         raise ValueError(f"disallowed cookie_domain: {cookie_domain}")
     net.public_host(url)
-    bin_path = ensure_helper()
+    cmd_prefix, browser_mode = _fetch_command()
     timeout_sec = max(3.0, min(120.0, float(timeout)))
     cmd = [
-        bin_path,
+        *cmd_prefix,
         "--url", url,
         "--allow-hosts", ",".join(allow_hosts),
         *args,
@@ -71,22 +95,34 @@ def _load(url: str, args: list[str], *, allow_hosts: tuple[str, ...], timeout: f
         "--watch-stdin",
     ]
     env = None
-    if cookie_header and cookie_domain:
+    stdin_data = None
+    run_kw: dict = {
+        "timeout": timeout_sec,
+        "grace_seconds": 3.0,
+        "concurrency": _concurrency,
+    }
+    if browser_mode:
+        if cookie_header and cookie_domain:
+            cmd.append("--cookies-stdin")
+            stdin_data = json.dumps({"cookies": cookie_header, "domain": cookie_domain})
+        run_kw["browser_mode"] = True
+        run_kw["slot_kind"] = "worker"
+        run_kw["stdin_data"] = stdin_data
+    elif cookie_header and cookie_domain:
         cmd.extend(["--cookie-domain", cookie_domain])
         env = {**os.environ, "WEBFETCH_COOKIES": cookie_header}
-    res = native_helper.run_helper(
-        cmd,
-        timeout=timeout_sec,
-        grace_seconds=3.0,
-        concurrency=_concurrency,
-        env=env,
-    )
+    run_kw["env"] = env
+    res = native_helper.run_helper(cmd, **run_kw)
     if res.busy:
         return {"status": "timeout", "detail": "busy"}
     if res.timed_out and not res.stdout.strip():
         return {"status": "timeout"}
-    return native_helper.parse_json_output(
+    payload = native_helper.parse_json_output(
         res.stdout,
         res.returncode,
         default_detail=f"web-fetch exited (code={res.returncode})",
     )
+    if payload.get("sandbox") is False:
+        warn = payload.get("sandbox_warning") or "Chromium 沙箱已禁用（chromium_sandbox=False）"
+        log(f"[webfetch] WARNING: {warn}")
+    return payload

@@ -2246,7 +2246,8 @@ class SourceQrEndpointsTest(unittest.TestCase):
         # Zhihu paste cancels any open login window, never echoes secret, and pairs with /source/check + /logout
         bare_zc0 = "2|1:0|10:1700000000|4:z_c0|92:SECRET_ZHIHU_B64=|abcdef0123"
         canceled = []
-        with patch.object(sources.get("zhihu").auth, "qr_cancel", side_effect=canceled.append):
+        with patch.object(sys, "platform", "darwin"), \
+             patch.object(sources.get("zhihu").auth, "qr_cancel", side_effect=canceled.append):
             code, raw, _ = self._post("/api/agent/secret", {"key": "zhihu_cookie", "value": f"Cookie: {bare_zc0}\n"})
         self.assertEqual((code, canceled), (200, [""]))
         self.assertNotIn("SECRET_ZHIHU_B64", raw.decode("utf-8"))
@@ -2355,7 +2356,8 @@ class SourceQrEndpointsTest(unittest.TestCase):
             weibo.save_session(wb_cookie)
             return {"state": "ok", "detail": "登录成功"}
 
-        with patch.object(wb_src.auth, "qr_poll", side_effect=fake_wb_poll), \
+        with patch.object(sys, "platform", "darwin"), \
+             patch.object(wb_src.auth, "qr_poll", side_effect=fake_wb_poll), \
              patch.object(wb_src.auth, "check", return_value={"ok": True, "detail": "已登录：微博测试号"}):
             code, raw, _ = self._post("/api/agent/source/qr/poll", {"source": "weibo", "token": tok})
         self.assertEqual(code, 200)
@@ -2372,6 +2374,348 @@ class SourceQrEndpointsTest(unittest.TestCase):
             code, raw, _ = self._post("/api/agent/source/logout", {"source": "weibo"})
         self.assertEqual((code, keys.get("weibo_cookie"), len(logged_out)), (200, "", 1))
         self.assertFalse(next(s for s in json.loads(raw)["config"]["sources"] if s["id"] == "weibo")["auth"]["set"])
+
+    def test_save_secret_and_logout_cancel_qr_session_before_modifying_keys(self):
+        from ai import keys
+        from panel.api import sources
+
+        # 1) save_secret cancels active QR session BEFORE writing secrets/keys.toml
+        zh_src = sources.get("zhihu")
+        bare_zc0 = "2|1:0|10:1700000000|4:z_c0|92:ORDER_TEST_B64=|abcdef0123"
+        events: list[str] = []
+        orig_set_value = keys.set_value
+
+        def spy_set_value(name, value):
+            events.append(f"set_value:{name}")
+            return orig_set_value(name, value)
+
+        with patch.object(zh_src.auth, "qr_cancel", side_effect=lambda tok="": events.append(f"qr_cancel:{tok}")), \
+             patch.object(credentials.ai_keys, "set_value", side_effect=spy_set_value):
+            code, _, _ = self._post("/api/agent/secret", {"key": "zhihu_cookie", "value": bare_zc0})
+        self.assertEqual(code, 200)
+        self.assertEqual(events, ["qr_cancel:", "set_value:zhihu_cookie"])
+
+        # 2) logout_source cancels active QR session & fires on_logout BEFORE clearing secrets/keys.toml
+        events.clear()
+        dy_src = sources.get("douyin")
+        orig_set_values = keys.set_values
+
+        def spy_set_values(mapping):
+            events.append(f"set_values:{','.join(sorted(mapping))}")
+            return orig_set_values(mapping)
+
+        with patch.object(dy_src.auth, "qr_cancel", side_effect=lambda tok="": events.append(f"qr_cancel:{tok}")), \
+             patch.object(dy_src.auth, "on_logout", side_effect=lambda _st: events.append("on_logout")), \
+             patch.object(credentials.ai_keys, "set_values", side_effect=spy_set_values):
+            code, _, _ = self._post("/api/agent/source/logout", {"source": "douyin"})
+        self.assertEqual(code, 200)
+        self.assertEqual(events, ["qr_cancel:", "on_logout", "set_values:douyin_cookie"])
+
+    def test_remote_login_routes_csrf_linux_descriptor_and_no_manual_paste(self):
+        from ai import keys
+        from panel.api import sources
+        from wxbot.readers import douyin
+
+        # 1) CSRF / Host & Content-Type guards cover new /frame and /input routes
+        for path in ("/api/agent/source/qr/frame", "/api/agent/source/qr/input"):
+            self.assertEqual(request(server.Handler, "POST", path, body=b"{}", host="evil.example:8766")[0], 403, path)
+            self.assertEqual(request(server.Handler, "POST", path, body=b"{}", ctype="text/plain")[0], 403, path)
+
+        # 2) Non-remote source & invalid params return 400
+        self.assertEqual(self._post("/api/agent/source/qr/frame", {"source": "bili", "token": "t"})[0], 400)
+        self.assertEqual(self._post("/api/agent/source/qr/input", {"source": "bili", "token": "t", "events": []})[0], 400)
+        for bad_after in (-1, "0", True):
+            self.assertEqual(
+                self._post("/api/agent/source/qr/frame", {"source": "douyin", "token": "tok_12345678", "after": bad_after})[0],
+                400,
+            )
+        self.assertEqual(
+            self._post("/api/agent/source/qr/input", {"source": "douyin", "token": "tok_12345678", "events": "bad"})[0],
+            400,
+        )
+
+        # 3) On Linux: sources.descriptor() maps window -> remote, respects WXBOT_REMOTE_LOGIN_SITES,
+        #    and weibo + douyin STILL reject manual Cookie paste!
+        with patch.object(sys, "platform", "linux"):
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("WXBOT_REMOTE_LOGIN_SITES", None)
+                for sid in ("zhihu", "weibo", "douyin"):
+                    d = sources.descriptor(sources.get(sid), {}, self.st)
+                    self.assertEqual((d["qr_login"], d.get("qr_mode")), (True, "remote"), sid)
+                bili_d = sources.descriptor(sources.get("bili"), {}, self.st)
+                self.assertTrue(bili_d["qr_login"])
+                self.assertNotIn("qr_mode", bili_d)
+
+            with patch.dict(os.environ, {"WXBOT_REMOTE_LOGIN_SITES": "zhihu"}, clear=False):
+                zh_d = sources.descriptor(sources.get("zhihu"), {}, self.st)
+                wb_d = sources.descriptor(sources.get("weibo"), {}, self.st)
+                dy_d = sources.descriptor(sources.get("douyin"), {}, self.st)
+                self.assertEqual((zh_d["qr_login"], zh_d.get("qr_mode")), (True, "remote"))
+                self.assertEqual((wb_d["qr_login"], wb_d.get("qr_mode")), (False, None))
+                self.assertEqual((dy_d["qr_login"], dy_d.get("qr_mode")), (False, None))
+
+            # CRITICAL: weibo and douyin MUST continue rejecting manual Cookie paste on Linux
+            for key in ("weibo_cookie", "douyin_cookie"):
+                self.assertEqual(self._post("/api/agent/secret", {"key": key, "value": "sessionid=abc"})[0], 400, key)
+                self.assertEqual(self._post("/api/agent/secret", {"key": key, "remove": True})[0], 400, key)
+                self.assertNotIn("paste", sources.descriptor(sources.get(key.split("_")[0]), {}, self.st)["auth"])
+
+            # 4) End-to-end HTTP routes for remote mode (douyin)
+            dy_src = sources.get("douyin")
+            tok = "douyin_remote_tok_123456"
+            with patch.object(dy_src.auth, "qr_start", return_value={
+                "token": tok, "mode": "remote", "width": 920, "height": 680, "detail": "已在面板打开远程登录",
+            }):
+                code, raw, _ = self._post("/api/agent/source/qr/start", {"source": "douyin"})
+            self.assertEqual((code, json.loads(raw)), (200, {
+                "ok": True, "source": "douyin", "token": tok, "mode": "remote",
+                "width": 920, "height": 680, "image": "", "detail": "已在面板打开远程登录",
+            }))
+
+            frame_calls = []
+            def fake_frame(t, after):
+                frame_calls.append((t, after))
+                return {
+                    "state": "waiting", "changed": True, "seq": 1, "width": 920, "height": 680,
+                    "url": "https://www.douyin.com/", "image": "data:image/jpeg;base64,AA==", "detail": "",
+                }
+
+            with patch.object(dy_src.auth, "qr_frame", side_effect=fake_frame):
+                code, raw, _ = self._post("/api/agent/source/qr/frame", {"source": "douyin", "token": tok, "after": 0})
+            self.assertEqual((code, frame_calls), (200, [(tok, 0)]))
+            fbody = json.loads(raw)
+            self.assertEqual((fbody["ok"], fbody["changed"], fbody["seq"], fbody["url"]),
+                             (True, True, 1, "https://www.douyin.com/"))
+
+            input_calls = []
+            def fake_input(t, evs):
+                input_calls.append((t, evs))
+                return {"ok": True, "accepted": len(evs)}
+
+            evs = [{"type": "mousedown", "x": 100, "y": 200, "button": "left"}, {"type": "mouseup", "x": 100, "y": 200, "button": "left"}]
+            with patch.object(dy_src.auth, "qr_input", side_effect=fake_input):
+                code, raw, _ = self._post("/api/agent/source/qr/input", {"source": "douyin", "token": tok, "events": evs})
+            self.assertEqual((code, json.loads(raw), input_calls), (200, {"ok": True, "accepted": 2}, [(tok, evs)]))
+
+            with patch.object(dy_src.auth, "qr_input", side_effect=ValueError("不支持的按键")):
+                self.assertEqual(
+                    self._post("/api/agent/source/qr/input", {"source": "douyin", "token": tok, "events": [{"type": "key", "key": "F12"}]})[0],
+                    400,
+                )
+
+            dy_cookie = "sessionid=dy_remote_secret_1; ttwid=tt_1"
+            def fake_dy_poll(t):
+                self.assertEqual(t, tok)
+                douyin.save_session(dy_cookie)
+                return {"state": "ok", "detail": "登录成功"}
+
+            with patch.object(dy_src.auth, "qr_poll", side_effect=fake_dy_poll), \
+                 patch.object(dy_src.auth, "check", return_value={"ok": True, "detail": "已登录：抖音测试号"}):
+                code, raw, _ = self._post("/api/agent/source/qr/poll", {"source": "douyin", "token": tok})
+            self.assertEqual(code, 200)
+            self.assertNotIn("dy_remote_secret_1", raw.decode("utf-8"))
+            res = json.loads(raw)
+            self.assertEqual((res["state"], res["check"]["detail"], keys.get("douyin_cookie")),
+                             ("ok", "已登录：抖音测试号", dy_cookie))
+            dy_desc = next(s for s in res["config"]["sources"] if s["id"] == "douyin")
+            self.assertEqual((dy_desc["qr_mode"], dy_desc["auth"]["set"]), ("remote", True))
+
+        with patch.object(sys, "platform", "win32"):
+            d_win = sources.descriptor(sources.get("douyin"), {}, self.st)
+            self.assertEqual((d_win["qr_login"], d_win.get("qr_mode")), (False, None))
+
+    def test_remote_login_ui_modal_frames_input_batching_close_and_pagehide(self):
+        with open(os.path.join(server.UI, "index.html"), encoding="utf-8") as f:
+            index_html = f.read()
+        self.assertIn('<div id="remoteLogin" class="rl-root" hidden></div>', index_html)
+
+        preamble = r"""
+const winListeners = {};
+global.window = {
+  matchMedia: () => ({ matches: false, addEventListener() {} }),
+  addEventListener(ev, fn) { (winListeners[ev] = winListeners[ev] || []).push(fn); },
+};
+"""
+        script = r"""
+const docListeners = {};
+const screenListeners = {};
+let capturedPid = null, releasedPid = null;
+const screenEl = {
+  src: "",
+  getBoundingClientRect: () => ({ left: 10, top: 20, width: 460, height: 340 }),
+  addEventListener(ev, fn) { (screenListeners[ev] = screenListeners[ev] || []).push(fn); },
+  setPointerCapture(id) { capturedPid = id; },
+  releasePointerCapture(id) { releasedPid = id; },
+};
+const hostEl = { textContent: "" };
+const statusEl = { innerHTML: "" };
+const ovEl = { hidden: false, innerHTML: "" };
+const frameEl = { style: { props: {}, setProperty(k, v) { this.props[k] = v; } } };
+const textInEl = { value: "" };
+const rootEl = {
+  hidden: true,
+  innerHTML: "",
+  classList: { add() {}, remove() {} },
+};
+const qrRowEl = { dataset: { source: "douyin" }, innerHTML: "" };
+const nodes = {
+  "#remoteLogin": rootEl,
+  "#rlScreen": screenEl,
+  "#rlHost": hostEl,
+  "#rlStatus": statusEl,
+  "#rlOverlay": ovEl,
+  "#rlFrame": frameEl,
+  "#rlTextInput": textInEl,
+  "#sourceQrRow": qrRowEl,
+};
+document.querySelector = sel => nodes[sel] || null;
+document.addEventListener = (ev, fn) => { docListeners[ev] = fn; };
+document.removeEventListener = ev => { delete docListeners[ev]; };
+
+const toasts = [];
+toast = msg => toasts.push(msg);
+renderSidebar = () => {};
+renderSystemHeader = () => {};
+renderSystemConfig = () => {};
+
+const fetchCalls = [];
+fetch = async (url, opt) => { fetchCalls.push([url, opt]); return { ok: true, json: async () => ({ ok: true }) }; };
+
+state.view = "system";
+state.sysTab = "media";
+state.sub = "source:douyin";
+state.config = {
+  sources: [{ id: "douyin", name: "抖音", qr_login: true, qr_mode: "remote", auth: { set: false, env: false } }],
+  available_plugins: [],
+  models: {},
+};
+
+(async () => {
+  const inputBatches = [];
+  const frameCalls = [];
+  let pollCalls = 0;
+  let releaseSecondFrame;
+  const secondFrameGate = new Promise(r => { releaseSecondFrame = r; });
+
+  api = async (url, body) => {
+    if (url === "/api/agent/source/qr/start") {
+      return { ok: true, source: "douyin", token: "tok_remote_1", mode: "remote", width: 920, height: 680, image: "", detail: "已打开远程登录" };
+    }
+    if (url === "/api/agent/source/qr/frame") {
+      frameCalls.push(body);
+      if (frameCalls.length === 1) {
+        return {
+          ok: true, state: "waiting", changed: true, seq: 1, width: 920, height: 680,
+          url: "https://www.douyin.com/login?foo=1", image: "data:image/jpeg;base64,FRAME1", detail: "",
+        };
+      }
+      await secondFrameGate;
+      return {
+        ok: true, state: "ok", changed: false, seq: 1, width: 920, height: 680,
+        url: "https://www.douyin.com/login?foo=1", image: "", detail: "登录成功",
+      };
+    }
+    if (url === "/api/agent/source/qr/input") {
+      inputBatches.push(body.events);
+      return { ok: true, accepted: body.events.length };
+    }
+    if (url === "/api/agent/source/qr/poll") {
+      pollCalls++;
+      return {
+        ok: true, state: "ok", detail: "已登录：测试号", check: { ok: true, detail: "已登录：测试号" },
+        config: { ...state.config, sources: [{ id: "douyin", name: "抖音", qr_login: true, qr_mode: "remote", auth: { set: true, env: false } }] },
+      };
+    }
+    throw new Error("unexpected api: " + url);
+  };
+
+  await startSourceQr("douyin");
+  // Wait for first frame response
+  await new Promise(r => setTimeout(r, 10));
+  must(!rootEl.hidden && _rl.open, "remote modal should open");
+  must(rootEl.innerHTML.includes("抖音扫码登录") && rootEl.innerHTML.includes('class="rl-host'), "title + host pill");
+  must(!rootEl.innerHTML.includes('id="rlHost" type='), "host pill must be read-only");
+  must(rootEl.innerHTML.includes("刷新") && rootEl.innerHTML.includes("回登录页") && rootEl.innerHTML.includes("关闭"), "top controls");
+  must(screenEl.src === "data:image/jpeg;base64,FRAME1", "screen src updated: " + screenEl.src);
+  must(hostEl.textContent === "www.douyin.com", "host badge parsed: " + hostEl.textContent);
+  must(ovEl.hidden === true, "loading overlay hidden after first frame");
+  must(frameCalls.length >= 2 && frameCalls[0].after === 0 && frameCalls[1].after === 1, "frame seq advanced");
+
+  // Slider drag: pointerdown maps 0.5x rect -> (100, 200), rapid moves batch over ~40ms, pointerup flushes immediately
+  screenListeners.pointerdown[0]({ pointerId: 7, button: 0, clientX: 60, clientY: 120, preventDefault() {} });
+  must(capturedPid === 7, "setPointerCapture");
+  screenListeners.pointermove[0]({ pointerId: 7, clientX: 110, clientY: 120, preventDefault() {} });
+  screenListeners.pointermove[0]({ pointerId: 7, clientX: 160, clientY: 120, preventDefault() {} });
+  await new Promise(r => setTimeout(r, 55));
+  screenListeners.pointermove[0]({ pointerId: 7, clientX: 210, clientY: 120, preventDefault() {} });
+  screenListeners.pointerup[0]({ pointerId: 7, button: 0, clientX: 210, clientY: 120, preventDefault() {} });
+  must(releasedPid === 7, "releasePointerCapture");
+  await new Promise(r => setTimeout(r, 15));
+
+  const flat = inputBatches.flat();
+  must(flat[0].type === "mousedown" && flat[0].x === 100 && flat[0].y === 200 && flat[0].button === "left", "mapped mousedown: " + JSON.stringify(flat[0]));
+  must(flat.some(e => e.type === "mousemove" && e.x === 200 && e.y === 200), "batched mousemove 1");
+  must(flat.some(e => e.type === "mousemove" && e.x === 300 && e.y === 200), "batched mousemove 2");
+  must(flat[flat.length - 1].type === "mouseup" && flat[flat.length - 1].x === 400 && flat[flat.length - 1].y === 200, "flushed mouseup");
+  // The two rapid moves before the 40ms timer were batched into ONE request, not two
+  const moveBatch = inputBatches.find(b => b.length >= 2 && b[0].type === "mousemove" && b[1].type === "mousemove");
+  must(Boolean(moveBatch), "rapid pointermove events were batched: " + JSON.stringify(inputBatches));
+
+  // Wheel + bottom text bar + control buttons
+  inputBatches.length = 0;
+  screenListeners.wheel[0]({ deltaX: 0, deltaY: 180, preventDefault() {} });
+  textInEl.value = "123\x00456";
+  sendRemoteText();
+  must(textInEl.value === "", "input cleared after send");
+  sendRemoteKey("Enter");
+  sendRemoteKey("Backspace");
+  sendRemoteControl("reload");
+  sendRemoteControl("home");
+  await new Promise(r => setTimeout(r, 15));
+  const extra = inputBatches.flat();
+  must(extra.some(e => e.type === "wheel" && e.dy === 180), "wheel forwarded");
+  must(extra.some(e => e.type === "type" && e.text === "123456"), "text sanitized + sent");
+  must(extra.some(e => e.type === "key" && e.key === "Enter"), "Enter key");
+  must(extra.some(e => e.type === "key" && e.key === "Backspace"), "Backspace key");
+  must(extra.some(e => e.type === "reload") && extra.some(e => e.type === "home"), "reload & home");
+
+  // Completing login wakes poll immediately, closes modal, and does NOT send /cancel
+  releaseSecondFrame();
+  await new Promise(r => setTimeout(r, 20));
+  must(pollCalls === 1, "poll invoked immediately on non-waiting frame: " + pollCalls);
+  must(rootEl.hidden && !_rl.open && !_sourceQr.open, "modal closed on ok");
+  must(state.config.sources[0].auth.set === true, "config refreshed");
+  must(toasts.includes("已登录：测试号"), "toast shown");
+  must(fetchCalls.length === 0, "ok must not send cancel");
+
+  // Manual close via stopSourceQr(true) closes modal and notifies /cancel
+  api = async url => {
+    if (url.endsWith("/start")) return { ok: true, source: "douyin", token: "tok_remote_2", mode: "remote", width: 920, height: 680, image: "", detail: "" };
+    return new Promise(() => {});
+  };
+  await startSourceQr("douyin");
+  must(!rootEl.hidden && _sourceQr.token === "tok_remote_2", "second session open");
+  stopSourceQr(true);
+  must(rootEl.hidden && !_rl.open && !_sourceQr.open, "stopSourceQr closes modal");
+  must(fetchCalls.length === 1 && fetchCalls[0][0] === "/api/agent/source/qr/cancel"
+       && JSON.parse(fetchCalls[0][1].body).token === "tok_remote_2" && !fetchCalls[0][1].keepalive, "close sends cancel");
+
+  // pagehide sends keepalive cancel for mode="remote"
+  fetchCalls.length = 0;
+  api = async url => {
+    if (url.endsWith("/start")) return { ok: true, source: "douyin", token: "tok_remote_3", mode: "remote", width: 920, height: 680, image: "", detail: "" };
+    return new Promise(() => {});
+  };
+  await startSourceQr("douyin");
+  must(winListeners.pagehide && winListeners.pagehide.length > 0, "pagehide listener registered");
+  for (const fn of winListeners.pagehide) fn();
+  must(rootEl.hidden && !_sourceQr.open, "pagehide closes session");
+  must(fetchCalls.length === 1 && fetchCalls[0][0] === "/api/agent/source/qr/cancel"
+       && JSON.parse(fetchCalls[0][1].body).token === "tok_remote_3" && fetchCalls[0][1].keepalive === true,
+       "pagehide sends keepalive cancel");
+})().catch(e => { console.error(e); process.exit(1); });
+"""
+        run_ui_js(self, script, preamble=preamble)
 
 
 class WechatLoginPanelTest(unittest.TestCase):
