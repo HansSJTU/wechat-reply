@@ -147,7 +147,7 @@
                 <button type="button" data-env="linux" aria-pressed="false">Linux</button>
                 <button type="button" data-env="docker" aria-pressed="false">Docker</button>
               </div>
-              <button type="button" id="copy" aria-label="复制安装命令"><svg aria-hidden="true"><use href="#copy-icon"/></svg><span aria-live="polite">复制</span></button>
+              <button type="button" id="copy" aria-label="复制安装命令" title="复制"><svg aria-hidden="true"><use href="#copy-icon"/></svg><svg class="done" aria-hidden="true" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg><span class="sr" aria-live="polite"></span></button>
             </div>
             <pre><code id="command">curl -fsSL https://raw.githubusercontent.com/HansSJTU/wechat-reply/main/install.sh | bash</code></pre>
             <template id="docker">mkdir -p wechat-reply/scripts &amp;&amp; cd wechat-reply

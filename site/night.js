@@ -96,17 +96,19 @@
   for (const b of buttons) b.onclick = () => {
     for (const other of buttons) other.setAttribute("aria-pressed", b === other);
     [command.textContent, requirements.textContent] = env[b.dataset.env];
-    label.textContent = "复制";
+    label.textContent = "";
+    delete copy.dataset.done;
   };
   copy.onclick = async () => {
     clearTimeout(timer);
     try {
       await navigator.clipboard.writeText(command.textContent);
       label.textContent = "已复制";
+      copy.dataset.done = "";
     } catch {
       window.getSelection().selectAllChildren(command);
       label.textContent = "请手动复制";
     }
-    timer = setTimeout(() => label.textContent = "复制", 2200);
+    timer = setTimeout(() => { label.textContent = ""; delete copy.dataset.done; }, 2200);
   };
 })();
