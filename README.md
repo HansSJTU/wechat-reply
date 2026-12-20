@@ -133,6 +133,9 @@ curl -fsSL https://raw.githubusercontent.com/HansSJTU/wechat-reply/main/install.
 
 ### Linux 服务器部署
 
+> [!NOTE]
+> Linux 版目前是**测试版**。站点扫码登录在家用网络上测试通过，云服务器的 IP 可能会被站点拦下；遇到问题欢迎[反馈](https://github.com/HansSJTU/wechat-reply/issues)。服务器在海外时，建议把视频模型换成 OpenRouter 的 `bytedance-seed/seed-2.0-lite`，默认的火山方舟在北京，跨洋访问很慢。
+
 - **环境要求**：`x86_64` 或 `aarch64` 架构、glibc ≥ 2.36（如 **Ubuntu 24.04+** / **Debian 12+**；Ubuntu 22.04 或 Alpine 等旧版/musl 系统请改用下方 Docker Compose）。Linux 仅支持 **`agent-wechat`** 通道（`local` 原生客户端通道仅支持 macOS）。
 - **无桌面通知**：Linux 服务器没有系统桌面弹窗通知，助手号掉登录、配置报错等提醒请查看 `/agent` 管理面板或日志（`data/monitor.log` / `docker compose logs -f`）。
 
