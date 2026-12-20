@@ -116,6 +116,8 @@ _LOGIN = weblogin.WindowLogin(
 qr_start = _LOGIN.start
 qr_poll = _LOGIN.poll
 qr_cancel = _LOGIN.cancel
+qr_frame = _LOGIN.wait_frame
+qr_input = _LOGIN.send_input
 
 
 def on_logout(store=None) -> None:
@@ -661,8 +663,10 @@ CONFIG = schema.register_configurable(schema.Configurable(
         qr_start=qr_start,
         qr_poll=qr_poll,
         qr_cancel=qr_cancel,
+        qr_frame=qr_frame,
+        qr_input=qr_input,
         qr_mode="window",
         on_logout=on_logout,
         keys=("douyin_cookie",),
-        help="不登录默认用游客身份读取，一般够用；点击「扫码登录」弹出抖音官方网页窗口扫码，登录后，游客读不到的作品会再用你的账号试一次（若遇滑块验证也可在窗口内完成）",
+        help="不登录默认用游客身份读取，一般够用；点击「扫码登录」打开抖音官方网页窗口扫码，登录后，游客读不到的作品会再用你的账号试一次（若遇滑块验证也可在窗口内直接完成）",
     )))

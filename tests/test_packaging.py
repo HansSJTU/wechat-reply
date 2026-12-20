@@ -76,11 +76,27 @@ class TestPackaging(unittest.TestCase):
         """No `# /// script` block, no `--script` shebang: either would make uv run the file in a throwaway
         environment of its own instead of the locked .venv."""
         for rel in ("monitor.py", "panel/server.py", "tests/run.py", "scripts/convert_config_tables.py",
+                    "scripts/verify_linux_phase0.py",
                     "wxbot/transport/local/setup/derive_image_key.py"):
             with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
                 src = f.read()
             self.assertNotIn("# /// script", src, rel)
             self.assertNotIn("--script", src.split("\n", 1)[0], rel)
+
+    def test_dockerfile_and_setup_agree_on_agent_wechat_version(self):
+        with open(os.path.join(ROOT, "scripts", "setup.sh"), encoding="utf-8") as f:
+            setup_src = f.read()
+        with open(os.path.join(ROOT, "Dockerfile"), encoding="utf-8") as f:
+            docker_src = f.read()
+        m_setup = re.search(r"^AGENT_WECHAT_VERSION=([0-9]+\.[0-9]+\.[0-9]+)\b", setup_src, re.M)
+        m_docker = re.search(r"^ARG\s+AGENT_WECHAT_VERSION=([0-9]+\.[0-9]+\.[0-9]+)\b", docker_src, re.M)
+        self.assertIsNotNone(m_setup, "AGENT_WECHAT_VERSION not found in scripts/setup.sh")
+        self.assertIsNotNone(m_docker, "ARG AGENT_WECHAT_VERSION not found in Dockerfile")
+        self.assertEqual(
+            m_docker.group(1),
+            m_setup.group(1),
+            "keep Dockerfile ARG AGENT_WECHAT_VERSION in sync with scripts/setup.sh",
+        )
 
 
 if __name__ == "__main__":

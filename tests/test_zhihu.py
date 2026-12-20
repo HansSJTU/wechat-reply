@@ -1,5 +1,6 @@
 """Unit tests for Zhihu (知乎) answers, columns, questions, pins, WAF handling, and cookie scoping."""
 import json
+import sys
 import threading
 import unittest
 from unittest.mock import patch
@@ -435,7 +436,8 @@ class TestZhihuWindowLoginWiring(unittest.TestCase):
             },
         })
         proc = FakeLoginProc(ev, output=payload + "\n", returncode=0)
-        with patch.object(weblogin, "ensure_helper", return_value="/fake/web-login"), \
+        with patch.object(sys, "platform", "darwin"), \
+             patch.object(weblogin, "ensure_helper", return_value="/fake/web-login"), \
              patch.object(weblogin.subprocess, "Popen", return_value=proc):
             start_out = zhihu.qr_start(timeout=120)
         tok = start_out["token"]
@@ -453,7 +455,8 @@ class TestZhihuWindowLoginWiring(unittest.TestCase):
         # Missing z_c0 error keeps the manual z_c0 fallback hint; on_logout closes active window
         ev_no = threading.Event()
         ev_no.set()
-        with patch.object(weblogin, "ensure_helper", return_value="/fake/web-login"), \
+        with patch.object(sys, "platform", "darwin"), \
+             patch.object(weblogin, "ensure_helper", return_value="/fake/web-login"), \
              patch.object(weblogin.subprocess, "Popen",
                           return_value=FakeLoginProc(ev_no, output='{"status":"ok","cookies":{"d_c0":"only"}}\n')):
             t_no = zhihu.qr_start()["token"]
@@ -464,7 +467,8 @@ class TestZhihuWindowLoginWiring(unittest.TestCase):
         self.assertIn("手动粘贴", r_no["detail"])
 
         p_open = FakeLoginProc(threading.Event())
-        with patch.object(weblogin, "ensure_helper", return_value="/fake/web-login"), \
+        with patch.object(sys, "platform", "darwin"), \
+             patch.object(weblogin, "ensure_helper", return_value="/fake/web-login"), \
              patch.object(weblogin.subprocess, "Popen", return_value=p_open):
             zhihu.qr_start()
         zhihu.on_logout()

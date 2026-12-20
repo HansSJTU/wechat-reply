@@ -1,14 +1,16 @@
-"""Offscreen macOS WKWebView HTML -> single long PNG renderer (`wxbot/infra/web_render.m` -> `data/bin/web-render`),
+"""Offscreen HTML -> single long PNG renderer (macOS WKWebView `web_render.m` / Linux Chromium `web_chromium.py`),
 plus a measure-only pass (`measure_html`) that reports block positions so long reports can be paginated.
 
-Compiles the tiny Objective-C helper on demand via `wxbot/infra/native_helper.py`, renders self-contained local
-HTML strictly offline with native CoreText PingFang SC / Songti SC typography, and returns high-DPI PNG bytes.
+On macOS: compiles the tiny Objective-C helper on demand via `wxbot/infra/native_helper.py`, renders
+self-contained local HTML strictly offline with native CoreText typography. On Linux: dispatches to
+`wxbot/infra/web_chromium.py render` under cross-process `flock` concurrency control and full-tree cleanup.
 """
 from __future__ import annotations
 
 import contextlib
 import dataclasses
 import hashlib
+import importlib.util
 import os
 import struct
 import sys
@@ -22,10 +24,12 @@ from . import native_helper, runtime
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 _HELPER_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web_render.m")
+_CHROMIUM_HELPER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web_chromium.py")
 _FRAMEWORKS = ("Cocoa", "WebKit", "ImageIO", "UniformTypeIdentifiers")
 _build_lock = threading.Lock()
 _bg_compile_lock = threading.Lock()
 _bg_compiling = False
+_chromium_ok = False
 _concurrency = threading.Semaphore(2)
 
 
@@ -102,17 +106,36 @@ def ensure_helper(*, background_if_missing: bool = False) -> str:
     )
 
 
+def ensure_chromium() -> str:
+    """Verify the Linux Chromium render helper script and Playwright package are available."""
+    global _chromium_ok
+    if _chromium_ok and os.path.isfile(_CHROMIUM_HELPER):
+        return _CHROMIUM_HELPER
+    if not os.path.isfile(_CHROMIUM_HELPER):
+        raise RenderError("缺少 Chromium 渲染器脚本（wxbot/infra/web_chromium.py）")
+    if importlib.util.find_spec("playwright") is None:
+        raise RenderError("未安装 playwright，请运行 uv sync && uv run playwright install chromium")
+    _chromium_ok = True
+    return _CHROMIUM_HELPER
+
+
+def _render_command(*, background_if_missing: bool = False) -> tuple[list[str], bool]:
+    if sys.platform == "linux":
+        return [sys.executable, ensure_chromium(), "render"], True
+    return [ensure_helper(background_if_missing=background_if_missing)], False
+
+
 def _run_helper(args: list[str], timeout: float, *, total_timeout: float | None = None) -> dict:
-    """Run `web-render` with `args` (plus --timeout/--watch-stdin) and return its JSON payload; raises RenderError."""
+    """Run the platform HTML renderer with `args` (plus --timeout/--watch-stdin) and return its JSON payload."""
     if total_timeout is not None:
         budget = max(0.0, float(total_timeout))
         deadline = time.monotonic() + budget
-        bin_path = ensure_helper(background_if_missing=True)
+        cmd_prefix, browser_mode = _render_command(background_if_missing=True)
         rem_budget = max(0.0, deadline - time.monotonic())
         grace_est = min(1.0, rem_budget * 0.2)
         to = max(3.0, rem_budget - grace_est)
-        cmd = [bin_path, *args, "--timeout", f"{round(to, 2):g}", "--watch-stdin"]
-        run_kw = {
+        cmd = [*cmd_prefix, *args, "--timeout", f"{round(to, 2):g}", "--watch-stdin"]
+        run_kw: dict = {
             "timeout": to,
             "grace_seconds": grace_est,
             "concurrency": _concurrency,
@@ -120,15 +143,18 @@ def _run_helper(args: list[str], timeout: float, *, total_timeout: float | None 
         }
         err_to = budget
     else:
-        bin_path = ensure_helper()
+        cmd_prefix, browser_mode = _render_command()
         to = max(5.0, min(120.0, float(timeout)))
-        cmd = [bin_path, *args, "--timeout", f"{to:g}", "--watch-stdin"]
+        cmd = [*cmd_prefix, *args, "--timeout", f"{to:g}", "--watch-stdin"]
         run_kw = {
             "timeout": to,
             "grace_seconds": 5.0,
             "concurrency": _concurrency,
         }
         err_to = to
+    if browser_mode:
+        run_kw["browser_mode"] = True
+        run_kw["slot_kind"] = "worker"
     try:
         res = native_helper.run_helper(cmd, **run_kw)
     except OSError as e:
@@ -142,6 +168,9 @@ def _run_helper(args: list[str], timeout: float, *, total_timeout: float | None 
         res.returncode,
         default_detail=f"web-render exited (code={res.returncode})",
     )
+    if payload.get("sandbox") is False:
+        warn = payload.get("sandbox_warning") or "Chromium 沙箱已禁用（chromium_sandbox=False）"
+        log(f"[webrender] WARNING: {warn}")
     if payload.get("status") != "ok":
         if res.timed_out and payload.get("status") in ("canceled", "timeout"):
             raise RenderError(f"长图渲染超时（超过 {int(err_to)} 秒）")

@@ -7,10 +7,13 @@ no exception escapes `extract()`.
 """
 import datetime
 import os
+import pathlib
 import posixpath
 import re
 import shutil
+import signal
 import subprocess
+import tempfile
 import traceback
 import xml.etree.ElementTree as ET
 import zipfile
@@ -755,7 +758,164 @@ def _extract_xlsx(path: str, name: str, *, max_chars: int, max_member_bytes: int
     return _res(name, "xlsx", sheets=total_sheets, text=text, truncated=truncated or cut)
 
 
-# ---- Legacy .doc / .rtf (macOS textutil) -----------------------------------
+# ---- Legacy .doc / .rtf (macOS textutil, Linux soffice / antiword / unrtf) -
+
+_UNRTF_DIVIDER_RE = re.compile(r"^-{5,}$")
+
+
+def _strip_unrtf_header(text: str) -> str:
+    """Strip leading `### ...` metadata lines (and divider) emitted by `unrtf --text`."""
+    lines = (text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    idx = 0
+    while idx < len(lines) and not lines[idx].strip():
+        idx += 1
+    saw_meta = False
+    while idx < len(lines):
+        stripped = lines[idx].strip()
+        if stripped.startswith("###"):
+            saw_meta = True
+            idx += 1
+        elif saw_meta and not stripped:
+            idx += 1
+        elif saw_meta and _UNRTF_DIVIDER_RE.match(stripped):
+            idx += 1
+            break
+        else:
+            break
+    return "\n".join(lines[idx:])
+
+
+def _finalize_legacy_text(name: str, kind: str, raw_text: str, max_chars: int) -> dict:
+    text = _clean_text(raw_text)
+    if not text:
+        return _res(name, kind, error="文档没有可提取的文字内容")
+    text, cut = _clip_text(text, max_chars)
+    return _res(name, kind, text=text, truncated=cut)
+
+
+def _utf8_subprocess_env() -> dict[str, str]:
+    env = os.environ.copy()
+    effective = (env.get("LC_ALL") or env.get("LC_CTYPE") or env.get("LANG") or "").strip()
+    if not effective or effective.upper() in ("C", "POSIX"):
+        env["LC_ALL"] = "C.UTF-8"
+        env["LANG"] = "C.UTF-8"
+    return env
+
+
+def _run_legacy_cmd(
+    cmd: list[str],
+    name: str,
+    kind: str,
+    timeout: float,
+    *,
+    tool_label: str,
+) -> tuple[subprocess.CompletedProcess | None, dict | None]:
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+            env=_utf8_subprocess_env(),
+        )
+    except OSError as e:
+        return None, _res(name, kind, error=f"调用 {tool_label} 失败：{e}")
+    try:
+        stdout, stderr = proc.communicate(timeout=float(timeout))
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except OSError:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        try:
+            proc.communicate(timeout=2.0)
+        except (subprocess.TimeoutExpired, OSError):
+            try:
+                proc.wait(timeout=1.0)
+            except (subprocess.TimeoutExpired, OSError):
+                pass
+        return None, _res(name, kind, error=f"转换 .{kind} 文档超时（超过 {timeout:g} 秒）")
+    except OSError as e:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        return None, _res(name, kind, error=f"调用 {tool_label} 失败：{e}")
+    return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr), None
+
+
+def _extract_via_soffice(
+    tool: str,
+    abspath: str,
+    name: str,
+    kind: str,
+    *,
+    max_chars: int,
+    timeout: float,
+) -> dict:
+    with tempfile.TemporaryDirectory(prefix="wxbot_doc_") as tmpdir:
+        profile_uri = pathlib.Path(tmpdir, "profile").as_uri()
+        cmd = [
+            tool,
+            f"-env:UserInstallation={profile_uri}",
+            "--headless",
+            "--convert-to",
+            "txt:Text (encoded):UTF8",
+            "--outdir",
+            tmpdir,
+            abspath,
+        ]
+        proc, err_res = _run_legacy_cmd(cmd, name, kind, timeout, tool_label=os.path.basename(tool))
+        if err_res is not None:
+            return err_res
+        err = proc.stderr.decode("utf-8", errors="replace").strip()
+        if proc.returncode != 0:
+            return _res(name, kind, error=f"无法解析 .{kind} 文档" + (f"（{err[:120]}）" if err else ""))
+        stem = os.path.splitext(os.path.basename(abspath))[0]
+        txt_path = os.path.join(tmpdir, f"{stem}.txt")
+        if not os.path.isfile(txt_path):
+            txts = sorted(
+                os.path.join(tmpdir, fn)
+                for fn in os.listdir(tmpdir)
+                if fn.lower().endswith(".txt") and os.path.isfile(os.path.join(tmpdir, fn))
+            )
+            txt_path = txts[0] if txts else ""
+        if not txt_path:
+            detail = err or proc.stdout.decode("utf-8", errors="replace").strip()
+            return _res(name, kind, error=f"无法解析 .{kind} 文档" + (f"（{detail[:120]}）" if detail else ""))
+        with open(txt_path, "rb") as f:
+            out = f.read().decode("utf-8-sig", errors="replace")
+    return _finalize_legacy_text(name, kind, out, max_chars)
+
+
+def _extract_via_stdout(
+    cmd: list[str],
+    name: str,
+    kind: str,
+    *,
+    max_chars: int,
+    timeout: float,
+    tool_label: str,
+    postprocess=None,
+) -> dict:
+    proc, err_res = _run_legacy_cmd(cmd, name, kind, timeout, tool_label=tool_label)
+    if err_res is not None:
+        return err_res
+    out = proc.stdout.decode("utf-8-sig", errors="replace")
+    err = proc.stderr.decode("utf-8", errors="replace").strip()
+    if proc.returncode != 0:
+        return _res(name, kind, error=f"无法解析 .{kind} 文档" + (f"（{err[:120]}）" if err else ""))
+    if postprocess is not None:
+        out = postprocess(out)
+    if not out.strip() and err:
+        return _res(name, kind, error=f"无法解析 .{kind} 文档（{err[:120]}）")
+    return _finalize_legacy_text(name, kind, out, max_chars)
+
 
 def _extract_textutil(path: str, name: str, kind: str, *, max_chars: int, max_member_bytes: int,
                       max_total_uncompressed: int, timeout: float) -> dict:
@@ -768,29 +928,47 @@ def _extract_textutil(path: str, name: str, kind: str, *, max_chars: int, max_me
         res["kind"] = "doc"
         return res
     fmt = "rtf" if kind == "rtf" or head.lstrip().startswith(b"{\\rtf") else "doc"
-    tool = shutil.which("textutil") or ("/usr/bin/textutil" if os.path.isfile("/usr/bin/textutil") else None)
-    if not tool:
-        return _res(name, kind, error="当前系统不支持读取旧版 .doc / .rtf（缺少 textutil）")
-    try:
-        proc = subprocess.run(
-            [tool, "-format", fmt, "-convert", "txt", "-stdout", os.path.abspath(path)],
-            capture_output=True,
-            timeout=float(timeout),
-        )
-    except subprocess.TimeoutExpired:
-        return _res(name, kind, error=f"转换 .{kind} 文档超时（超过 {timeout:g} 秒）")
-    except OSError as e:
-        return _res(name, kind, error=f"调用 textutil 失败：{e}")
+    abspath = os.path.abspath(path)
 
-    out = proc.stdout.decode("utf-8", errors="replace")
-    err = proc.stderr.decode("utf-8", errors="replace").strip()
-    if proc.returncode != 0 or (not out.strip() and err):
-        return _res(name, kind, error=f"无法解析 .{kind} 文档" + (f"（{err[:120]}）" if err else ""))
-    text = _clean_text(out)
-    if not text:
-        return _res(name, kind, error="文档没有可提取的文字内容")
-    text, cut = _clip_text(text, max_chars)
-    return _res(name, kind, text=text, truncated=cut)
+    tool = shutil.which("textutil") or ("/usr/bin/textutil" if os.path.isfile("/usr/bin/textutil") else None)
+    if tool:
+        return _extract_via_stdout(
+            [tool, "-format", fmt, "-convert", "txt", "-stdout", abspath],
+            name, kind, max_chars=max_chars, timeout=timeout, tool_label="textutil",
+        )
+
+    soffice = shutil.which("soffice") or shutil.which("libreoffice")
+    if soffice:
+        return _extract_via_soffice(soffice, abspath, name, kind, max_chars=max_chars, timeout=timeout)
+
+    if fmt == "doc":
+        if antiword := shutil.which("antiword"):
+            return _extract_via_stdout(
+                [antiword, "-m", "UTF-8.txt", abspath],
+                name, kind, max_chars=max_chars, timeout=timeout, tool_label="antiword",
+            )
+        if catdoc := shutil.which("catdoc"):
+            return _extract_via_stdout(
+                [catdoc, "-d", "utf-8", abspath],
+                name, kind, max_chars=max_chars, timeout=timeout, tool_label="catdoc",
+            )
+    elif fmt == "rtf":
+        if unrtf := shutil.which("unrtf"):
+            return _extract_via_stdout(
+                [unrtf, "--text", "--nopict", abspath],
+                name, kind, max_chars=max_chars, timeout=timeout, tool_label="unrtf",
+                postprocess=_strip_unrtf_header,
+            )
+        if catdoc := shutil.which("catdoc"):
+            return _extract_via_stdout(
+                [catdoc, "-d", "utf-8", abspath],
+                name, kind, max_chars=max_chars, timeout=timeout, tool_label="catdoc",
+            )
+
+    return _res(
+        name, kind,
+        error="当前系统不支持读取旧版 .doc / .rtf（macOS 需要 textutil，Linux 请安装 libreoffice，或安装 antiword / catdoc / unrtf）",
+    )
 
 
 # ---- Plain text (.txt / .md / .csv) ----------------------------------------

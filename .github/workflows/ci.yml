@@ -26,6 +26,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
+          version: "0.6.6"
           enable-cache: true
           python-version: '3.12'
       - name: Ensure ffmpeg is installed
@@ -35,6 +36,54 @@ jobs:
           fi
       - name: Install dependencies
         run: uv sync --frozen
+      - name: Lint with ruff
+        run: uvx ruff==0.17.8 check .
+      - name: Run offline test suite
+        run: uv run --frozen tests/run.py
+
+  test-linux:
+    name: Offline tests (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.6.6"
+          enable-cache: true
+          python-version: '3.12'
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ffmpeg fonts-noto-cjk fontconfig build-essential python3-dev antiword unrtf
+          fc-cache -f
+      - name: Install dependencies
+        run: uv sync --frozen
+      - name: Install Playwright Chromium
+        run: uv run --frozen playwright install --with-deps chromium
+      - name: Configure AppArmor userns profile for Playwright Chromium
+        run: |
+          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] \
+             && [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = "1" ]; then
+            SAFE_USER="$(printf '%s' "$(id -un)" | tr -c 'A-Za-z0-9_-' '-' | sed 's/^-*//;s/-*$//')"
+            [ -n "$SAFE_USER" ] || SAFE_USER="uid$(id -u)"
+            PROFILE_NAME="wechat-reply-playwright-chromium-${SAFE_USER}"
+            PROFILE_PATH="/etc/apparmor.d/${PROFILE_NAME}"
+            PW_CACHE="$(readlink -f "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}")"
+            PW_CACHE_ESC="$(printf '%s\n' "$PW_CACHE" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
+            printf '%s\n' \
+              'abi <abi/4.0>,' \
+              'include <tunables/global>' \
+              '' \
+              "profile ${PROFILE_NAME} \"${PW_CACHE_ESC}/{chromium-*/chrome-linux*/chrome,chromium_headless_shell-*/chrome-*/chrome-headless-shell,chromium_headless_shell-*/chrome-*/headless_shell}\" flags=(unconfined) {" \
+              '  userns,' \
+              '}' | sudo tee "$PROFILE_PATH" >/dev/null
+            sudo apparmor_parser -r "$PROFILE_PATH"
+          fi
       - name: Lint with ruff
         run: uvx ruff==0.17.8 check .
       - name: Run offline test suite

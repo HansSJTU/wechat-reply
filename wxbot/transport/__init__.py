@@ -7,15 +7,21 @@
 
 Imports are lazy, so loading this package pulls in neither Frida nor an HTTP client.
 """
+import sys
+
 from .base import DEFAULT_KIND, KINDS, NotReady, Refused, Unsupported, kind
 
 __all__ = ["DEFAULT_KIND", "KINDS", "NotReady", "Refused", "Unsupported", "create", "kind"]
+
+_LOCAL_MACOS_ONLY = 'local 原生客户端通道仅支持 macOS，Linux 请在 config.local.toml 中使用 transport = "agent-wechat"'
 
 
 def create(cfg, store, *, dry_run=False, on_ready=None, on_status=None, on_contacts_reload=None):
     """The transport `cfg` asks for, connected to `store` (read positions) and the callbacks."""
     k = kind(cfg)
     if k == "local":
+        if sys.platform != "darwin":
+            raise SystemExit(_LOCAL_MACOS_ONLY)
         from .local.transport import LocalTransport
         return LocalTransport(cfg, store, dry_run=dry_run, on_ready=on_ready, on_status=on_status)
     from .agent_wechat.transport import AgentWeChat
@@ -27,6 +33,8 @@ def for_cli(cfg):
     """A transport for the one-shot commands (chats, send, login): no store, no callbacks, no watching."""
     k = kind(cfg)
     if k == "local":
+        if sys.platform != "darwin":
+            raise SystemExit(_LOCAL_MACOS_ONLY)
         from .local.transport import LocalCli
         return LocalCli(cfg)
     from .agent_wechat.cli import AgentWeChatCli
@@ -36,6 +44,8 @@ def for_cli(cfg):
 def chat_directory(cfg) -> list[dict]:
     """The account's chats for the panel's picker (base.chat_directory_rows), read without a store or Frida."""
     if kind(cfg) == "local":
+        if sys.platform != "darwin":
+            raise RuntimeError(_LOCAL_MACOS_ONLY)
         from .local.source import chat_directory as local_directory
         return local_directory()
     from .agent_wechat.client import Client, load_token, pick_account, settings

@@ -5,6 +5,8 @@ import os
 import queue
 import sqlite3
 import struct
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -17,8 +19,11 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from fake_http import json_response
 from fake_transport import fake_transport
 
+from wxbot import transport
 from wxbot.app import prompts
 from wxbot.app.pipeline import Pipeline
+from wxbot.core import notify
+from wxbot.core.paths import ROOT
 from wxbot.core.store import Store
 from wxbot.infra import llm
 from wxbot.transport.local import wxcrypto
@@ -884,11 +889,26 @@ class TestNativeSender(unittest.TestCase):
                                       exports_sync=SimpleNamespace(initialize=MagicMock(side_effect=RuntimeError("not ready"))))
         fake_session = SimpleNamespace(create_script=lambda _: fake_script, on=lambda *a: None,
                                        detach=lambda: detached.append(True))
+        fake_frida = SimpleNamespace(attach=MagicMock(return_value=fake_session))
         with patch("wxbot.transport.local.sender.debug_pid", return_value=99), \
-             patch("wxbot.transport.local.sender.frida.attach", return_value=fake_session):
+             patch("wxbot.transport.local.sender.frida", fake_frida):
             with self.assertRaises(RuntimeError):
                 sender.ensure()
         self.assertEqual(detached, [True])
+
+    def test_missing_frida_raises_clear_error_and_module_imports_cleanly(self):
+        sender = NativeSender()
+        with patch("wxbot.transport.local.sender.frida", None):
+            with self.assertRaisesRegex(RuntimeError, "未安装 frida"):
+                sender.ensure()
+            sender.seed_ready.set()
+            sender.script = SimpleNamespace(exports_sync=SimpleNamespace(submit=MagicMock()))
+            with self.assertRaisesRegex(RuntimeError, "未安装 frida"):
+                sender.send_text("wxid_u1", "你好")
+        code = ("import sys; sys.modules['frida'] = None; "
+                "from wxbot.transport.local import sender; assert sender.frida is None")
+        r = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr[-1500:])
 
     def test_image_complete(self):
         self.assertTrue(_image_complete(b"\xff\xd8\xff\xe0x\xff\xd9"))
@@ -901,3 +921,39 @@ class TestNativeSender(unittest.TestCase):
         self.assertTrue(_image_complete(webp))
         self.assertFalse(_image_complete(webp[:-4]))
         self.assertIsNone(_image_complete(b"wxgf\x10\x00\x00\x00data"))
+
+
+class TestLinuxCompat(unittest.TestCase):
+    def test_local_transport_rejected_on_linux(self):
+        cfg = {"wechat": {"transport": "local"}}
+        expected = 'local 原生客户端通道仅支持 macOS，Linux 请在 config.local.toml 中使用 transport = "agent-wechat"'
+        with patch.object(transport.sys, "platform", "linux"):
+            with self.assertRaises(SystemExit) as cm1:
+                transport.create(cfg, None)
+            self.assertEqual(str(cm1.exception), expected)
+            with self.assertRaises(SystemExit) as cm2:
+                transport.for_cli(cfg)
+            self.assertEqual(str(cm2.exception), expected)
+            with self.assertRaises(RuntimeError) as cm3:
+                transport.chat_directory(cfg)
+            self.assertEqual(str(cm3.exception), expected)
+
+    def test_notify_logs_on_linux_and_when_osascript_unavailable(self):
+        with patch.object(notify, "_last", 0.0), patch.object(notify.sys, "platform", "linux"), \
+             patch.object(notify, "log") as mock_log, patch.object(notify.subprocess, "run") as mock_run:
+            notify.notice("请扫码登录")
+        mock_run.assert_not_called()
+        mock_log.assert_called_once_with("notify: 请扫码登录")
+
+        with patch.object(notify, "_last", 0.0), patch.object(notify.sys, "platform", "darwin"), \
+             patch.object(notify, "log") as mock_log, \
+             patch.object(notify.subprocess, "run", side_effect=FileNotFoundError("osascript")) as mock_run:
+            notify.notice("缺少 osascript")
+        mock_run.assert_called_once()
+        mock_log.assert_called_once_with("notify: 缺少 osascript")
+
+        with patch.object(notify, "_last", 0.0), patch.object(notify.sys, "platform", "darwin"), \
+             patch.object(notify, "log") as mock_log, patch.object(notify.subprocess, "run") as mock_run:
+            notify.notice("macOS 弹窗")
+        mock_run.assert_called_once()
+        mock_log.assert_not_called()

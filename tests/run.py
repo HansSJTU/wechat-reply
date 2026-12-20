@@ -15,13 +15,18 @@ from wxbot.core import paths  # noqa: E402
 
 paths.DATA = _DATA.name
 from wxbot.app import bootstrap  # noqa: E402
+from wxbot.core.config import local_config_path  # noqa: E402
 
 bootstrap.load_all()  # as monitor.py and the panel do: the readers' User-Agents etc.
 
 
 # ...nor into the live bot's config: the bot hot-reloads config.local.toml, so a test that writes it by mistake (a
 # handler left unpatched) would change what the running bot does. Fail the run if either file changed.
-_CONFIGS = [os.path.join(ROOT, n) for n in ("config.toml", "config.local.toml")]
+_CONFIGS = list(dict.fromkeys([
+    os.path.abspath(os.path.join(ROOT, "config.toml")),
+    os.path.abspath(os.path.join(ROOT, "config.local.toml")),
+    os.path.abspath(local_config_path()),
+]))
 
 
 def _snapshot() -> dict:

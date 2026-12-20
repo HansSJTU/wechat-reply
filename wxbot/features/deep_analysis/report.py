@@ -22,6 +22,7 @@ from .report_css import CSS as _CSS
 
 # Editorial color palette: warm archival paper, charcoal ink, restrained navy + terracotta accents
 PALETTE = ("#1B3B5A", "#B84A39", "#3F7260", "#B98532", "#6A5A8C")
+_SVG_SANS = "PingFang SC,-apple-system,Noto Sans CJK SC,Noto Sans SC,Source Han Sans SC,sans-serif"
 _BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
 _CODE_RE = re.compile(r"`([^`]+)`")
 # Strip OpenAI web_search markdown citations such as "([stats.gov.cn](https://...utm_source=openai))",
@@ -233,21 +234,21 @@ def _render_hbar_svg(labels: list[str], series: list[tuple[str, list[float]]], u
     for i, lbl in enumerate(labels):
         parts.append(
             f'<text x="{pad_x:g}" y="{y + 11.5:g}" font-size="11.5" font-weight="500" fill="#23262D" '
-            f'font-family="PingFang SC,-apple-system,sans-serif">{_esc(lbl)}</text>'
+            f'font-family="{_SVG_SANS}">{_esc(lbl)}</text>'
         )
         if n_series == 1:
             v0 = series[0][1][i]
             val_col = PALETTE[1] if v0 < 0 else PALETTE[0]
             parts.append(
                 f'<text x="{W - pad_x:g}" y="{y + 11.5:g}" text-anchor="end" font-size="11.5" font-weight="600" '
-                f'fill="{val_col}" font-family="PingFang SC,-apple-system,sans-serif" '
+                f'fill="{val_col}" font-family="{_SVG_SANS}" '
                 f'style="font-variant-numeric:tabular-nums">{_esc(_fmt_num(v0, unit))}</text>'
             )
         else:
             summary_vals = " / ".join(_fmt_num(vals[i], unit) for _, vals in series)
             parts.append(
                 f'<text x="{W - pad_x:g}" y="{y + 11.5:g}" text-anchor="end" font-size="10.5" font-weight="500" '
-                f'fill="#555961" font-family="PingFang SC,-apple-system,sans-serif" '
+                f'fill="#555961" font-family="{_SVG_SANS}" '
                 f'style="font-variant-numeric:tabular-nums">{_esc(summary_vals)}</text>'
             )
         by = y + label_h
@@ -304,7 +305,7 @@ def _render_bar_svg(labels: list[str], series: list[tuple[str, list[float]]], un
         parts.append(f'<line x1="{pad_l:g}" y1="{yy:g}" x2="{W - pad_r:g}" y2="{yy:g}" stroke="{stroke}" stroke-width="1"{dash}/>')
         parts.append(
             f'<text x="{pad_l - 6:g}" y="{yy + 3.5:g}" text-anchor="end" font-size="9.5" fill="#767A82" '
-            f'font-family="PingFang SC,-apple-system,sans-serif" style="font-variant-numeric:tabular-nums">{_esc(ts)}</text>'
+            f'font-family="{_SVG_SANS}" style="font-variant-numeric:tabular-nums">{_esc(ts)}</text>'
         )
 
     n_cats = len(labels)
@@ -331,12 +332,12 @@ def _render_bar_svg(labels: list[str], series: list[tuple[str, list[float]]], un
                 ly = by - 5.0 if v >= 0 else by + bh + 11.0
                 parts.append(
                     f'<text x="{bx + bw * 0.5:g}" y="{ly:g}" text-anchor="middle" font-size="9.5" font-weight="600" '
-                    f'fill="{color}" font-family="PingFang SC,-apple-system,sans-serif" '
+                    f'fill="{color}" font-family="{_SVG_SANS}" '
                     f'style="font-variant-numeric:tabular-nums">{_esc(_fmt_num(v, unit if n_ser == 1 else ""))}</text>'
                 )
         parts.append(
             f'<text x="{cx:g}" y="{H - 8:g}" text-anchor="middle" font-size="10.5" fill="#464A52" '
-            f'font-family="PingFang SC,-apple-system,sans-serif">{_esc(lbl)}</text>'
+            f'font-family="{_SVG_SANS}">{_esc(lbl)}</text>'
         )
 
     parts.append("</svg>")
@@ -385,7 +386,7 @@ def _render_line_svg(labels: list[str], series: list[tuple[str, list[float]]], u
         parts.append(f'<line x1="{pad_l:g}" y1="{yy:g}" x2="{W - pad_r:g}" y2="{yy:g}" stroke="{stroke}" stroke-width="1"{dash}/>')
         parts.append(
             f'<text x="{pad_l - 6:g}" y="{yy + 3.5:g}" text-anchor="end" font-size="9.5" fill="#767A82" '
-            f'font-family="PingFang SC,-apple-system,sans-serif" style="font-variant-numeric:tabular-nums">{_esc(ts)}</text>'
+            f'font-family="{_SVG_SANS}" style="font-variant-numeric:tabular-nums">{_esc(ts)}</text>'
         )
 
     max_x_ticks = 6
@@ -404,7 +405,7 @@ def _render_line_svg(labels: list[str], series: list[tuple[str, list[float]]], u
         anchor = "start" if i == 0 else ("end" if i == n - 1 else "middle")
         parts.append(
             f'<text x="{xx:g}" y="{H - 8:g}" text-anchor="{anchor}" font-size="10" fill="#464A52" '
-            f'font-family="PingFang SC,-apple-system,sans-serif">{_esc(labels[i])}</text>'
+            f'font-family="{_SVG_SANS}">{_esc(labels[i])}</text>'
         )
 
     all_series_pts = [[(x_of(i), y_of(v)) for i, v in enumerate(vals)] for _, vals in series]
@@ -451,7 +452,7 @@ def _render_line_svg(labels: list[str], series: list[tuple[str, list[float]]], u
                 parts.append(
                     f'<text x="{lx:g}" y="{ly:g}" text-anchor="{anchor}" font-size="9.5" font-weight="600" '
                     f'fill="{color}" stroke="#FFFFFF" stroke-width="3" paint-order="stroke" stroke-linejoin="round" '
-                    f'font-family="PingFang SC,-apple-system,sans-serif" '
+                    f'font-family="{_SVG_SANS}" '
                     f'style="font-variant-numeric:tabular-nums">{_esc(_fmt_num(vals[i], unit if len(series) == 1 else ""))}</text>'
                 )
 

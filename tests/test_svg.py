@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import subprocess
 import threading
 import time
 import unittest
@@ -47,6 +48,131 @@ class TestSvgMedia(unittest.TestCase):
         self.assertEqual(r.title, "自行车车架 · 双横梁改装结构草图")
         r_custom = svg_media.render_svg(FRAME_SVG, title="自定义草图", scale=1.0)
         self.assertEqual((r_custom.width, r_custom.height, r_custom.title), (720, 425, "自定义草图"))
+
+    def test_linux_font_probing_cache_fallback_and_render_kwargs(self):
+        self.addCleanup(svg_media.reset_font_cache)
+        valid_png = svg_media.render_svg(FRAME_SVG, scale=1.0).png
+
+        # macOS keeps exact legacy defaults without invoking fc-match
+        svg_media.reset_font_cache()
+        with patch.object(svg_media.sys, "platform", "darwin"), \
+             patch.object(svg_media.shutil, "which", side_effect=AssertionError("macOS must not probe fc-match")):
+            self.assertEqual(svg_media._default_fonts(), ("PingFang SC", "Songti SC", "Menlo"))
+
+        # Linux with fc-match returning preferred Noto / DejaVu families: probed once & cached
+        svg_media.reset_font_cache()
+        fc_calls = []
+
+        def fake_fc(cmd, **kw):
+            fc_calls.append(cmd)
+            pattern = cmd[-1]
+            mapping = {
+                "Noto Sans CJK SC": "Noto Sans CJK SC\n",
+                "Noto Serif CJK SC": "Noto Serif CJK SC\n",
+                "DejaVu Sans Mono": "DejaVu Sans Mono\n",
+            }
+            return SimpleNamespace(returncode=0, stdout=mapping.get(pattern, "DejaVu Sans\n"))
+
+        seen_render_kw = {}
+
+        def fake_svg_to_bytes(**kw):
+            seen_render_kw.update(kw)
+            return valid_png
+
+        with patch.object(svg_media.sys, "platform", "linux"), \
+             patch.object(svg_media.shutil, "which", return_value="/usr/bin/fc-match"), \
+             patch.object(svg_media.subprocess, "run", side_effect=fake_fc), \
+             patch.object(svg_media.resvg_py, "svg_to_bytes", side_effect=fake_svg_to_bytes):
+            fonts = svg_media._default_fonts()
+            self.assertEqual(fonts, ("Noto Sans CJK SC", "Noto Serif CJK SC", "DejaVu Sans Mono"))
+            self.assertEqual(len(fc_calls), 3)
+            # Second call and render_svg hit cache without extra fc-match subprocesses
+            rendered = svg_media.render_svg(FRAME_SVG, scale=1.0)
+            self.assertEqual(len(fc_calls), 3)
+            self.assertTrue(rendered.png.startswith(PNG_MAGIC))
+            self.assertEqual(seen_render_kw["font_family"], "Noto Sans CJK SC")
+            self.assertEqual(seen_render_kw["sans_serif_family"], "Noto Sans CJK SC")
+            self.assertEqual(seen_render_kw["serif_family"], "Noto Serif CJK SC")
+            self.assertEqual(seen_render_kw["monospace_family"], "DejaVu Sans Mono")
+
+        # Linux candidate fallback order + generic lang=zh-cn fallback
+        svg_media.reset_font_cache()
+
+        def fake_fc_alt(cmd, **kw):
+            pattern = cmd[-1]
+            mapping = {
+                "WenQuanYi Micro Hei": "WenQuanYi Micro Hei\n",
+                "serif:lang=zh-cn": "AR PL UMing CN\n",
+                "Liberation Mono": "Liberation Mono\n",
+            }
+            return SimpleNamespace(returncode=0, stdout=mapping.get(pattern, "DejaVu Sans\n"))
+
+        with patch.object(svg_media.sys, "platform", "linux"), \
+             patch.object(svg_media.shutil, "which", return_value="/usr/bin/fc-match"), \
+             patch.object(svg_media.subprocess, "run", side_effect=fake_fc_alt):
+            self.assertEqual(
+                svg_media._default_fonts(),
+                ("WenQuanYi Micro Hei", "AR PL UMing CN", "Liberation Mono"),
+            )
+
+        # Linux when fc-match is unavailable or times out -> clean Linux defaults
+        svg_media.reset_font_cache()
+        with patch.object(svg_media.sys, "platform", "linux"), \
+             patch.object(svg_media.shutil, "which", return_value=None):
+            self.assertEqual(svg_media._default_fonts(), ("Noto Sans CJK SC", "Noto Serif CJK SC", "DejaVu Sans Mono"))
+
+        svg_media.reset_font_cache()
+        with patch.object(svg_media.sys, "platform", "linux"), \
+             patch.object(svg_media.shutil, "which", return_value="/usr/bin/fc-match"), \
+             patch.object(svg_media.subprocess, "run", side_effect=subprocess.TimeoutExpired(["fc-match"], 2)):
+            self.assertEqual(svg_media._default_fonts(), ("Noto Sans CJK SC", "Noto Serif CJK SC", "DejaVu Sans Mono"))
+
+        # Linux under LANG=zh_CN.UTF-8: uses %{family}\n with LC_ALL=C.UTF-8 and matches any comma-separated family
+        svg_media.reset_font_cache()
+        zh_calls = []
+
+        def fake_fc_zh(cmd, **kw):
+            zh_calls.append((cmd, kw.get("env") or {}))
+            pattern = cmd[-1]
+            mapping = {
+                "Noto Sans CJK SC": "思源黑体 CN,Noto Sans CJK SC\n",
+                "serif:lang=zh-cn": "文鼎PL细上海宋Uni,AR PL UMing CN\n",
+                "Liberation Mono": "Liberation Mono,Liberation Mono Regular\n",
+            }
+            return SimpleNamespace(returncode=0, stdout=mapping.get(pattern, "DejaVu Sans\n"))
+
+        with patch.dict(os.environ, {"LANG": "zh_CN.UTF-8", "LC_ALL": "zh_CN.UTF-8"}), \
+             patch.object(svg_media.sys, "platform", "linux"), \
+             patch.object(svg_media.shutil, "which", return_value="/usr/bin/fc-match"), \
+             patch.object(svg_media.subprocess, "run", side_effect=fake_fc_zh):
+            self.assertEqual(
+                svg_media._default_fonts(),
+                ("Noto Sans CJK SC", "AR PL UMing CN", "Liberation Mono"),
+            )
+        self.assertTrue(zh_calls)
+        for cmd, env in zh_calls:
+            self.assertEqual(cmd[:3], ["/usr/bin/fc-match", "-f", "%{family}\n"])
+            self.assertEqual(env.get("LC_ALL"), "C.UTF-8")
+
+    def test_html_and_inline_svg_cjk_font_stacks(self):
+        from wxbot.features.deep_analysis import report as da_report
+        from wxbot.features.deep_analysis import report_css
+        from wxbot.features.fortune import cards as fortune_cards
+
+        self.assertIn('"Noto Serif CJK SC", "Noto Serif SC"', report_css.CSS)
+        self.assertIn('"Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC"', report_css.CSS)
+        self.assertIn("Noto Sans CJK SC", da_report._SVG_SANS)
+        self.assertIn("Source Han Sans SC", da_report._SVG_SANS)
+        chart_html = da_report.render_chart_block({
+            "kind": "bar",
+            "title": "示例",
+            "labels": ["甲", "乙"],
+            "series": [{"name": "值", "values": [10, 20]}],
+        })
+        self.assertIn(f'font-family="{da_report._SVG_SANS}"', chart_html)
+        self.assertNotIn('font-family="PingFang SC,-apple-system,sans-serif"', chart_html)
+        self.assertIn('"Noto Serif CJK SC"', fortune_cards._SERIF)
+        self.assertIn('"Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC"', fortune_cards._SANS)
 
     def test_normalize_repairs_common_llm_quirks_and_clamps_size(self):
         # Mangled markdown xmlns, missing width/height (viewBox-only), bare '&' in text, max_side clamp

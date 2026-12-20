@@ -10,12 +10,12 @@
 
 **以会话为中心的微信 AI 助手**
 
-跑在你自己的 Mac 上，听得懂语音、看得懂图文与视频，只在恰当时机开口。<br/>
+跑在你自己的 Mac 或 Linux 服务器上，听得懂语音、看得懂图文与视频，只在恰当时机开口。<br/>
 点开一个群，就能顺着聊天看懂它为什么接话、为什么沉默，也能随时改掉它记错的事。
 
 [![Release](https://img.shields.io/github/v/release/HansSJTU/wechat-reply?style=flat-square)](https://github.com/HansSJTU/wechat-reply/releases)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-1E293B?style=flat-square)](https://www.python.org/)
-[![Platform](https://img.shields.io/badge/Platform-macOS-1E293B?style=flat-square)](https://www.apple.com/macos/)
+[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Linux-1E293B?style=flat-square)](#快速开始)
 [![Providers](https://img.shields.io/badge/模型厂商-14_国内外主流-059669?style=flat-square)](#模型推荐)
 [![License](https://img.shields.io/badge/License-GPL--3.0--or--later-2563EB?style=flat-square)](LICENSE)
 
@@ -92,7 +92,7 @@ https://github.com/user-attachments/assets/00425c0c-0069-4ba0-b0e5-473a80d71c48
 > [!NOTE]
 > 建议准备一个**独立的备用微信号**。密钥、配置和聊天记录均存在 `.gitignore` 忽略的 `secrets/`、`config.local.toml` 和 `data/` 中。
 
-需要 Apple Silicon 芯片的 Mac 和 [Homebrew](https://brew.sh)。默认通过 [`agent-wechat`](https://github.com/thisnick/agent-wechat) 扫码接入微信。
+支持 Apple Silicon 芯片的 Mac（需 [Homebrew](https://brew.sh)）与 **Linux 服务器**（见下方 [Linux 服务器部署](#linux-服务器部署)）。默认通过 [`agent-wechat`](https://github.com/thisnick/agent-wechat) 扫码接入微信。
 
 ### 1. 一键安装
 
@@ -130,6 +130,50 @@ curl -fsSL https://raw.githubusercontent.com/HansSJTU/wechat-reply/main/install.
 从 v0.1.x 升级也是这一条，旧配置会自动转换。手动升级、退回旧版等见 [v0.2.0 更新说明](docs/releases/v0.2.0.md)。
 
 卸载后台服务：依次运行 `scripts/install.sh uninstall`、`scripts/install.sh panel uninstall`、`scripts/install.sh wx uninstall`。配置、聊天记录与助手号登录状态都会保留。
+
+### Linux 服务器部署
+
+- **环境要求**：`x86_64` 或 `aarch64` 架构、glibc ≥ 2.36（如 **Ubuntu 24.04+** / **Debian 12+**；Ubuntu 22.04 或 Alpine 等旧版/musl 系统请改用下方 Docker Compose）。Linux 仅支持 **`agent-wechat`** 通道（`local` 原生客户端通道仅支持 macOS）。
+- **无桌面通知**：Linux 服务器没有系统桌面弹窗通知，助手号掉登录、配置报错等提醒请查看 `/agent` 管理面板或日志（`data/monitor.log` / `docker compose logs -f`）。
+
+#### 方式 A：原生部署（`systemd --user`，推荐）
+
+先以**普通用户**登录服务器（不要以 `root` 或 `sudo su` 直接执行），本机运行 `agent-wechat` 守护进程需提前安装 **Node.js ≥ 24.16.0**（不要用 Ubuntu 24.04 apt 默认的 Node 18.19，可用 [NodeSource 24.x](https://github.com/nodesource/distributions) / `nvm` / `fnm`；若连接远端或 Docker 中的 `agent-wechat`，则无需在本机安装 Node.js），然后运行一键安装：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/HansSJTU/wechat-reply/main/install.sh | bash
+```
+
+脚本会自动检查系统依赖、安装 `uv` / `yt-dlp` / Playwright Chromium（Ubuntu 23.10+ 会仅为当前用户的 Playwright Chromium 添加精确的 AppArmor `userns` 规则，不改动全局内核参数）和 `@agent-wechat/cli`，并注册 `agent-wechat.service`、`wechat-monitor.service`、`wechat-panel.service` 三个 `systemd --user` 服务（同时开启 `loginctl enable-linger`，防止退出 SSH 后服务被终止）。更新与卸载命令同 macOS（`scripts/setup.sh update`、`scripts/install.sh [panel|wx] uninstall`）。
+
+#### 方式 B：Docker Compose 部署
+
+镜像内置 `wx-native`、`uv`、`yt-dlp`、`deno` 与沙箱模式 Playwright Chromium，以非 root 用户配合自定义 seccomp（`scripts/docker-seccomp.json`）运行，不将密钥和运行数据打进镜像：
+
+```bash
+git clone https://github.com/HansSJTU/wechat-reply.git && cd wechat-reply
+printf 'WXBOT_UID=%s\nWXBOT_GID=%s\n' "$(id -u)" "$(id -g)" > .env
+mkdir -p -m 700 data secrets agent-wechat && mkdir -p config
+docker compose up -d --build
+```
+
+常用运维：`docker compose ps`、`docker compose logs -f monitor panel`、`docker compose pull && docker compose up -d --build`。部署前如需验证当前 VPS 的 Chromium 沙箱、卡片渲染速度与站点可达性，可运行 `uv run scripts/verify_linux_phase0.py`（可选 `--douyin-url`、`--check-login zhihu|weibo|douyin`）。
+
+> [!NOTE]
+> **Ubuntu 23.10+ / 24.04 容器 AppArmor 沙箱说明**：宿主机开启 `kernel.apparmor_restrict_unprivileged_userns=1` 时，若容器默认的 `docker-default`（或 Rootless Docker / Podman 的 `unconfined`）拦截容器内 Chromium 的 `userns` 沙箱，请在宿主机加载允许 `userns,` 的自定义 AppArmor profile，并在 `docker-compose.yml` 的 `monitor`/`panel` 下增加 `security_opt: ["apparmor=<profile>"]`（切勿全局关闭 `apparmor_restrict_unprivileged_userns`）。
+
+#### 通过 SSH 隧道访问管理面板
+
+管理面板始终只监听服务器本机 `127.0.0.1:8766`（切勿直接暴露公网）。在你的本地电脑执行：
+
+```bash
+ssh -L 8766:127.0.0.1:8766 <user>@<server-ip>
+```
+
+保持该终端连接，然后在本地浏览器打开 `http://127.0.0.1:8766/agent`，即可按上方「2. 开启第一个会话」扫码登录助手号并配置模型与会话。
+
+> [!IMPORTANT]
+> **单用户 / 专用服务器假设**：管理面板（`127.0.0.1:8766`）无内置登录鉴权，面向个人独享的专用 VPS；在多用户共享的 Linux 宿主机（或同机运行不信任的 `network_mode: host` 容器）上，其他本机用户可直接访问 `127.0.0.1:8766` 修改配置或操作远程登录会话。
 
 <details>
 <summary><b>手动安装</b></summary>
@@ -283,7 +327,7 @@ thinking = false
 
 ## 系统架构
 
-主程序运行在 macOS（依托 `launchd` 与 `kqueue`），经 `wxbot/transport/` 接入微信，上层能力完全共享。
+主程序运行在 macOS（`launchd` 与 `kqueue`）或 Linux 服务器（`systemd --user` / Docker Compose），经 `wxbot/transport/` 接入微信，上层能力完全共享。
 
 <p align="center">
   <img src="docs/assets/architecture.svg" alt="wechat-reply 系统组件架构图" width="100%" />
@@ -315,20 +359,20 @@ thinking = false
 | **小红书** | 提取笔记正文；图文结合配图做视觉摘要，视频下载紧凑 MP4 交由视频模型总结 | 无需登录 |
 | **哔哩哔哩** | 优先拉取人工/AI 字幕总结，长视频从不下载；无字幕短视频可选走视频模型；支持专栏与动态 | `/agent` 内联扫码登录，每日自动续期 |
 | **YouTube** | 读取标题、频道、时长、简介章节与字幕（人工字幕优先，中文优先于英文）；网页拿不到字幕时改用本机 `yt-dlp`；平时从不下载音视频，无字幕的演讲只在「深度分析」时抽音轨转写 | 无需登录 |
-| **微博** | 读取正文、转发、长微博、头条文章；带图走视觉摘要，短视频走视频模型 | 游客可用；支持 `/agent` 独立 WebKit 扫码 |
-| **知乎** | 读取回答、专栏、想法及问题（自动汇总前 N 条高赞回答）；带图结合视觉理解 | `/agent` 独立 WebKit 扫码（支持 `z_c0` 备用） |
+| **微博** | 读取正文、转发、长微博、头条文章；带图走视觉摘要，短视频走视频模型 | 游客可用；支持 `/agent` 浏览器扫码（macOS WebKit / Linux 内联 Chromium） |
+| **知乎** | 读取回答、专栏、想法及问题（自动汇总前 N 条高赞回答）；带图结合视觉理解 | `/agent` 浏览器扫码（macOS WebKit / Linux 内联 Chromium；支持 `z_c0` 备用） |
 | **豆瓣** | 读取书影音条目、影评/书评/日记及小组热帖与精选回复 | 无需登录 |
 | **今日头条** | 解析短链、文章、微头条与视频简介；多图帖自动结合视觉模型 | 无需登录 |
 | **腾讯新闻** | 解析新闻正文、热点专题与视频简介；纯图报道自动结合视觉模型 | 无需登录 |
-| **抖音** | 解析短链与分享页（遇 Argus 空壳自动走本地无界面 WebKit）；图文结合配图做视觉摘要，短视频下载紧凑 MP4 交由视频模型总结 | 游客可用；支持 `/agent` 独立 WebKit 扫码 |
+| **抖音** | 解析短链与分享页（遇 Argus 空壳自动走本地无界面浏览器：macOS WebKit / Linux Headless Chromium）；图文结合配图做视觉摘要，短视频下载紧凑 MP4 交由视频模型总结 | 游客可用；支持 `/agent` 浏览器扫码 |
 | **视频号 & 聊天视频** | 时长与体积上限控制、`ffmpeg` 智能压缩后交由 `[models.video]` 概括画面与口播 | 视频号原生下载需 `local` 通道 |
 | **聊天文件（`docs.py`）** | PDF（自动识别扫描件）、`.docx`/`.pptx`/`.xlsx`（防 Zip 炸弹与 DTD）、`.doc`/`.rtf`、`.txt`/`.md`/`.csv` | 直接读取本地文件，不额外拷贝落盘 |
 
 **地图（`features/maps/`，按会话选用）**：回复时可调用 `map_search`（城市内关键词搜索、某地附近按距离排序）与 `map_route`（开车、公交地铁最多 3 个方案含线路站点和车次、步行）。两家地图：**高德**（`features/maps/amap.py`，国内，带评分/人均/电话、打车费与过路费）和 **Google 地图**（`features/maps/google.py`，国外；Google Cloud 项目要绑结算账号并启用 Places API (New) 与 Routes API，默认只取免费额度较多的字段档；国内网络要给机器人开代理）。两家各是一个插件（`features/maps/__init__.py` 的 `MapPlugin`，回复工具类，不用开主动消息），在会话的「插件」页添加（两个都加时模型按地点在不在中国大陆挑一家）；同一页的「常用地点」每行写一个「名字 = 地址」（如 `家（爸妈）= XX市…`、`外婆家 = …`），说「回外婆家」就直接按地址查、不用再问，地址只在这个会话加了地图插件时才交给模型。两家都只请求固定主机，Key 存 `secrets/keys.toml`（`amap_key` / `google_maps_key`）且不进日志；在 `/agent` 系统设定 → 提醒与插件 → 回复工具 填 Key、点「检测 Key」。
 
-**深度分析（`features/deep_analysis/`，按会话选用）**：对方发来长文章、PDF/文档或 B站/YouTube 演讲视频，要求「深度分析」「详细总结」时，回复模型调用 `deep_analyze`，先回一句收到，后台再由高推理强度的模型（默认 `openai/gpt-6.2-sol`）读完整原文，写一份忠于原文主线、标明观点归属的详细 Markdown 总结。`features/deep_analysis/report.py` 把它直接排成杂志风长图：表格画成三线表，`A → B → C` 画成流程图，有确凿数值序列时画 SVG 图表；本机 WKWebView 渲染（仅 macOS）。报告较长时按段落切成每张约三屏的几张图，经 agent-wechat 一次发出、三张起合并成一组（每组最多 9 张）；聊天记录里留一份摘要，方便接着追问。长文和字幕默认不联网，只有原文太短、调研开放主题或明确要求核实时才搜索。没有字幕的视频会用 `yt-dlp` + `ffmpeg` 抽音轨，按静音点分段交给 `[stt]` 转写（`media/long_audio.py`，结果缓存在 `data/transcripts/`）。分析对象按引用来定：请求里引用了哪条就分析哪条，模型不能换成别的；引用的是图片或已找不到的消息时先问；没引用也没点名时，只取一分钟内刚分享的、或十分钟内唯一的一条，否则先问。确认语会带上标题；读到的内容和标题、简介明显不是一回事时不发报告（视频改按简介写）。在 `/agent` 系统设定 → 提醒与插件 → 回复工具 → 深度分析 设模型和推理强度（`[deep_analysis]`），在会话的「插件」页添加（需 `agent-wechat` 通道）。
+**深度分析（`features/deep_analysis/`，按会话选用）**：对方发来长文章、PDF/文档或 B站/YouTube 演讲视频，要求「深度分析」「详细总结」时，回复模型调用 `deep_analyze`，先回一句收到，后台再由高推理强度的模型（默认 `openai/gpt-6.2-sol`）读完整原文，写一份忠于原文主线、标明观点归属的详细 Markdown 总结。`features/deep_analysis/report.py` 把它直接排成杂志风长图：表格画成三线表，`A → B → C` 画成流程图，有确凿数值序列时画 SVG 图表；本机 WKWebView（macOS）或无头 Chromium（Linux）离线渲染。报告较长时按段落切成每张约三屏的几张图，经 agent-wechat 一次发出、三张起合并成一组（每组最多 9 张）；聊天记录里留一份摘要，方便接着追问。长文和字幕默认不联网，只有原文太短、调研开放主题或明确要求核实时才搜索。没有字幕的视频会用 `yt-dlp` + `ffmpeg` 抽音轨，按静音点分段交给 `[stt]` 转写（`media/long_audio.py`，结果缓存在 `data/transcripts/`）。分析对象按引用来定：请求里引用了哪条就分析哪条，模型不能换成别的；引用的是图片或已找不到的消息时先问；没引用也没点名时，只取一分钟内刚分享的、或十分钟内唯一的一条，否则先问。确认语会带上标题；读到的内容和标题、简介明显不是一回事时不发报告（视频改按简介写）。在 `/agent` 系统设定 → 提醒与插件 → 回复工具 → 深度分析 设模型和推理强度（`[deep_analysis]`），在会话的「插件」页添加（需 `agent-wechat` 通道）。
 
-**赛博算命（`features/fortune/`，按会话选用）**：提供**今日运势、八字排盘、周易三铜钱起卦、78 张韦特塔罗与老黄历**五项能力（回复工具类，不用开主动消息，群聊里没 @ 但判断为在跟机器人说话的也能用；机器人主动插话时不注入工具，只提醒模型不许自编牌、卦、盘）。所有干支四柱、历史夏令时与海外分柱换算、64 卦 384 爻原文、真随机铜钱/抽牌与每日配额均由本地 Python 计算，模型只按设定风格（`赛博玄学` / `古风先生` / `温柔塔罗` / `死党毒舌`）解盘；八字、周易、塔罗与老黄历会出一张高清卡片，上面是盘面，下面是模型写的解读：工具先算出结果，模型看过后用 `fortune_card` 写解读，再由本机 WKWebView 离线渲染（总预算默认 8 秒；渲染繁忙、通道不支持发图或图片没发出去时，解读改用文字发送，补发卡片不扣次数）。生辰档案按会话独立存放，默认仅提问人本人可查（开启「允许本会话查询」后才可按姓名查），未授权与不存在统一返回「没有可用的生辰」防探测；替他人算命只走临时参数：生辰不写进数据库和日志，卡片图片也不留在本机（对方在聊天里发过的原话仍在聊天记录里）。聊一句「忘掉我的八字」或在面板里删除档案，会连同排盘记录、发过的命盘卡片及其历史文字、长期记忆里的出生日期一起删掉（对方自己发过的消息和已设的生日提醒除外）。出生地写「省 + 市」或「国家 + 城市」最准；没收录的国内地名按大陆时间排盘并注明。全局默认在 `/agent` 系统设定 → 提醒与插件 → 回复工具 → 赛博算命（`[fortune]`）调整，每个会话可在「插件」页覆盖风格、每日次数上限并管理生辰档案。
+**赛博算命（`features/fortune/`，按会话选用）**：提供**今日运势、八字排盘、周易三铜钱起卦、78 张韦特塔罗与老黄历**五项能力（回复工具类，不用开主动消息，群聊里没 @ 但判断为在跟机器人说话的也能用；机器人主动插话时不注入工具，只提醒模型不许自编牌、卦、盘）。所有干支四柱、历史夏令时与海外分柱换算、64 卦 384 爻原文、真随机铜钱/抽牌与每日配额均由本地 Python 计算，模型只按设定风格（`赛博玄学` / `古风先生` / `温柔塔罗` / `死党毒舌`）解盘；八字、周易、塔罗与老黄历会出一张高清卡片，上面是盘面，下面是模型写的解读：工具先算出结果，模型看过后用 `fortune_card` 写解读，再由本机 WKWebView（macOS）或无头 Chromium（Linux）离线渲染（总预算默认 8 秒；渲染繁忙、通道不支持发图或图片没发出去时，解读改用文字发送，补发卡片不扣次数）。生辰档案按会话独立存放，默认仅提问人本人可查（开启「允许本会话查询」后才可按姓名查），未授权与不存在统一返回「没有可用的生辰」防探测；替他人算命只走临时参数：生辰不写进数据库和日志，卡片图片也不留在本机（对方在聊天里发过的原话仍在聊天记录里）。聊一句「忘掉我的八字」或在面板里删除档案，会连同排盘记录、发过的命盘卡片及其历史文字、长期记忆里的出生日期一起删掉（对方自己发过的消息和已设的生日提醒除外）。出生地写「省 + 市」或「国家 + 城市」最准；没收录的国内地名按大陆时间排盘并注明。全局默认在 `/agent` 系统设定 → 提醒与插件 → 回复工具 → 赛博算命（`[fortune]`）调整，每个会话可在「插件」页覆盖风格、每日次数上限并管理生辰档案。
 
 **技能（`features/skills.py`，按会话选用）**：写给回复模型的做法和资料，每个技能一个文件夹 `data/skills/<name>/`，格式同 Agent Skills（`SKILL.md` 开头写 `name`、`description`，可选 `title`，下面是正文；旁边放 `.md`/`.txt`/`.csv` 等参考文件）。每个技能自动成为一个插件 `skill-<name>`（`features/skills.py`，回复工具类，不用开主动消息），在会话的「插件」页添加。回复时模型只看到挂着的技能的名字和「什么时候用」，对得上才调用 `use_skill` 打开正文、用 `read_skill_file` 读参考文件；很短、每次都用的技能可设「加载方式 = 总是」直接放进提示词。技能只影响怎么回答，不改变机器人什么时候开口；只读文本，脚本等文件一律不执行。在 `/agent` 系统设定 → 提醒与插件 → 技能 新建、粘贴 SKILL.md 或导入 zip / 文件夹，编辑正文和附带文件；删除时移到 `data/skills/.trash/` 并从各会话摘掉。会话的插件页能「试一句话」，看模型打开了哪个技能、读了什么。`examples/skills/` 自带两个示例：`svg-drawing`（SVG 画图排版：固定栅格、先算坐标的注释与图表/草图模板，配合 `svg` 插件使用）和 `writing-help`（帮忙写祝福、通知、请假条等），在面板「新建或导入技能」页直接点「添加」，或拷到 `data/skills/` 下即可。
 
@@ -476,7 +520,8 @@ macOS 官方微信不提供机器人 API，`local` 通道从桌面客户端两�
 | `wxbot/features/` | 按会话挂载的功能：读链接、文件、表情、记忆，主动推送插件（天气、行情、资讯、PATH 通勤）、回复工具（高德地图、Google 地图、SVG 画图、深度分析、赛博算命）和技能（`data/skills/` 里每个技能一个）；分层见 [`docs/architecture-refactor.md`](docs/architecture-refactor.md) |
 | `ai/` | 模型调度层（`responses` / `chat` / `decisions` / `audio` / `gemini`）、密钥读取与用量统计 |
 | `panel/` | `/agent` 免构建原生管理面板（聊天、记忆、提醒、插件、系统设定、表情包、用量），详见 [`panel/README.md`](panel/README.md) |
-| `install.sh` · `scripts/` | 一键安装入口与 `setup.sh`、macOS LaunchAgent 安装脚本（机器人、面板、`agent-wechat`）与原生启动器 |
+| `install.sh` · `scripts/` | 一键安装入口与 `setup.sh`、macOS LaunchAgent / Linux `systemd --user` 服务安装脚本、Docker 入口与 seccomp 配置、`verify_linux_phase0.py` 校验脚本 |
+| `Dockerfile` · `docker-compose.yml` | Linux 多阶段容器构建（含 `wx-native`、`deno`、`yt-dlp` 与沙箱 Chromium）及三服务编排 |
 | `examples/` | 个人配置模板 `config.local.toml`、密钥模板 `keys.toml` 与示例技能 `skills/svg-drawing/`、`skills/writing-help/` |
 | `tests/` | 离线单元测试，运行 `uv run tests/run.py` |
 | `pyproject.toml` · `uv.lock` | 机器人、面板、测试和脚本共用的依赖清单与锁定版本；在项目目录里 `uv run` 时都用同一个 `.venv`。改了依赖要运行 `uv lock` 并一起提交 `uv.lock` |

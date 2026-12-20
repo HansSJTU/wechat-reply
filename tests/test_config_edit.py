@@ -1,15 +1,18 @@
 """Offline unit tests for editable web configuration, TOML materialization, and live bot hot-reload."""
+import ast
 import json
 import os
 import sqlite3
 import sys
 import tempfile
+import threading
+import time
 import tomllib
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from helpers import close_panel_store, temp_store
+from helpers import close_panel_store, run_ui_js, temp_store
 
 from ai import usage
 from panel import toml_edit
@@ -675,6 +678,7 @@ class TestWebConfigEditing(unittest.TestCase):
             reloader = ConfigReloader(base_p, st, apply_reload)
             reloader.record_status(ok=True)
             reloader.start()
+            lock_fd = main._acquire_monitor_lock(d) if sys.platform == "linux" else None
             try:
                 with patch("panel.api.shared.chat_name_map", return_value={}):
                     res = config_api.save_system_config({
@@ -695,6 +699,7 @@ class TestWebConfigEditing(unittest.TestCase):
                     self.assertEqual(config.chat_llm_cfg(pipe.cfg, "10001@chatroom", resolved=pipe.profiles)["system_prompt"],
                                      "热更新后的群提示词")
             finally:
+                main._release_monitor_lock(lock_fd)
                 reloader.stop()
                 st.db.close()
 
@@ -735,6 +740,253 @@ class TestWebConfigEditing(unittest.TestCase):
                 bad_p = json.dumps({"updates": "not a table"}).encode()
                 code, raw, _ = _invoke("POST", "/api/agent/config/system", bad_p)
                 self.assertEqual(code, 400)
+
+
+class TestLinuxServerConfigAndLiveness(unittest.TestCase):
+    def tearDown(self):
+        close_panel_store()
+
+    def test_no_manual_config_local_toml_join_outside_core_config(self):
+        """Every caller must go through wxbot.core.config.local_config_path() so WECHAT_REPLY_LOCAL_CONFIG works."""
+        files = [os.path.join(ROOT, "monitor.py")]
+        for top in ("wxbot", "panel", "scripts", "ai"):
+            for dp, dns, fns in os.walk(os.path.join(ROOT, top)):
+                dns[:] = [d for d in dns if d != "__pycache__"]
+                files += [os.path.join(dp, f) for f in fns if f.endswith(".py")]
+        allowed = os.path.normpath(os.path.join(ROOT, "wxbot", "core", "config.py"))
+        offenders = []
+        for path in files:
+            if os.path.normpath(path) == allowed:
+                continue
+            with open(path, encoding="utf-8") as f:
+                tree = ast.parse(f.read(), filename=path)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    v = node.value
+                    if v == "config.local.toml" or v.endswith(("/config.local.toml", "\\config.local.toml")):
+                        offenders.append(f"{os.path.relpath(path, ROOT)}:{node.lineno}")
+        self.assertEqual(offenders, [], "use wxbot.core.config.local_config_path() instead of joining config.local.toml")
+
+    def test_local_config_env_override_and_temp_dir_isolation(self):
+        with tempfile.TemporaryDirectory() as d:
+            override_p = os.path.join(d, "sub", "override.toml")
+            temp_base = os.path.join(d, "isolated", "config.toml")
+            os.makedirs(os.path.dirname(temp_base), exist_ok=True)
+            with open(temp_base, "w", encoding="utf-8") as f:
+                f.write(BASE_TOML)
+            with open(os.path.join(os.path.dirname(temp_base), "config.local.toml"), "w", encoding="utf-8") as f:
+                f.write("[reply]\ndebounce_seconds = 11\n")
+
+            with patch.dict(os.environ, {"WECHAT_REPLY_LOCAL_CONFIG": override_p}):
+                self.assertEqual(config.local_config_path(), os.path.abspath(override_p))
+                # Non-repo base_path stays isolated to sibling config.local.toml
+                self.assertEqual(config.local_config_path(temp_base),
+                                 os.path.join(os.path.dirname(temp_base), "config.local.toml"))
+                self.assertEqual(config.load_config(temp_base)["reply"]["debounce_seconds"], 11)
+
+                # write_local_config / load_config / config_view use override for repo config
+                config.write_local_config("[reply]\ndebounce_seconds = 19\n")
+                self.assertTrue(os.path.isfile(override_p))
+                self.assertEqual(config.load_config()["reply"]["debounce_seconds"], 19)
+
+                dbp = os.path.join(d, "bot.db")
+                with patch("panel.api.shared.chat_name_map", return_value={}):
+                    cv = config_api.config_view(root=ROOT, db_path=dbp)
+                self.assertEqual(cv["path"], os.path.abspath(override_p))
+                self.assertEqual(cv["shared"]["reply"]["debounce_seconds"], 19)
+                self.assertEqual(cv["platform"], sys.platform)
+
+                # convert_config_tables.main() with no argv converts WECHAT_REPLY_LOCAL_CONFIG
+                with open(override_p, "w", encoding="utf-8") as f:
+                    f.write("[reply]\ndebounce_seconds = 19\n[links]\nxhs_images = false\n")
+                with patch.object(sys, "argv", ["convert"]), patch("builtins.print"):
+                    convert_config_tables.main()
+                converted = tomllib.loads(open(override_p, encoding="utf-8").read())
+                self.assertEqual(converted["links"]["xhs"], {"images": False})
+
+    def test_linux_monitor_lock_single_instance_retry_and_bot_alive(self):
+        with tempfile.TemporaryDirectory() as d:
+            dbp = os.path.join(d, "bot.db")
+            st = Store(dbp)
+            self.addCleanup(st.db.close)
+
+            # Without applied state, bot_alive is False
+            with patch.object(shared.sys, "platform", "linux"):
+                self.assertFalse(shared.bot_alive(st, None))
+                # Without monitor.lock file, bot_alive is False even if applied has our live PID
+                self.assertFalse(shared.bot_alive(st, {"pid": os.getpid(), "ok": True}))
+
+            lock_fd = main._acquire_monitor_lock(d, timeout=0.2, interval=0.02)
+            try:
+                lock_p = os.path.join(d, "monitor.lock")
+                self.assertEqual(os.stat(lock_p).st_mode & 0o777, 0o600)
+                # Second instance fails cleanly with Chinese SystemExit after retry timeout
+                with self.assertRaisesRegex(SystemExit, "monitor.lock 已被占用"):
+                    main._acquire_monitor_lock(d, timeout=0.1, interval=0.02)
+
+                # On Linux, bot_alive / config_view / wait_for_bot_sync use monitor.lock
+                # (ignoring bogus PID from another container PID namespace)
+                st.set_state(CONFIG_APPLIED_KEY, {"pid": 999999999, "ok": True, "local_mtime": 100.0})
+                with patch.object(shared.sys, "platform", "linux"), \
+                     patch.object(config_api.sys, "platform", "linux"), \
+                     patch("panel.api.shared.chat_name_map", return_value={}):
+                    self.assertTrue(shared.bot_alive(st, {"pid": 999999999, "ok": True}))
+                    self.assertTrue(config_api.config_view(root=d, db_path=dbp)["bot_running"])
+                    sync = shared.wait_for_bot_sync(st, 50.0, timeout=0.05)
+                    self.assertTrue(sync["bot_running"] and sync["applied_live"])
+                # On macOS, bot_alive stays PID-based
+                with patch.object(shared.sys, "platform", "darwin"), patch.object(shared, "pid_alive", return_value=False) as mock_pid:
+                    self.assertFalse(shared.bot_alive(st, {"pid": 4242, "ok": True}))
+                    mock_pid.assert_called_once_with(4242)
+
+                # main.run() on Linux fails on busy monitor.lock BEFORE touching Store or record_start
+                orig_acq = main._acquire_monitor_lock
+                with tempfile.TemporaryDirectory() as d2:
+                    held = orig_acq(d2, timeout=0.1, interval=0.01)
+                    try:
+                        with patch.object(main, "DATA", d2), patch.object(main.sys, "platform", "linux"), \
+                             patch.object(main, "_acquire_monitor_lock",
+                                          side_effect=lambda dd: orig_acq(dd, timeout=0.05, interval=0.01)):
+                            with self.assertRaisesRegex(SystemExit, "monitor.lock 已被占用"):
+                                main.run({}, dry_run=True, config_path=os.path.join(d2, "config.toml"))
+                        self.assertFalse(os.path.exists(os.path.join(d2, "bot.db")))
+                    finally:
+                        main._release_monitor_lock(held)
+
+                # Fast restart retry: releasing the lock mid-retry lets the new instance succeed
+                def release_soon():
+                    time.sleep(0.08)
+                    main._release_monitor_lock(lock_fd)
+
+                t = threading.Thread(target=release_soon, daemon=True)
+                t.start()
+                lock_fd2 = main._acquire_monitor_lock(d, timeout=1.0, interval=0.02)
+                t.join(timeout=2.0)
+                lock_fd = lock_fd2
+            finally:
+                main._release_monitor_lock(lock_fd)
+
+            # Once unlocked, monitor.lock still exists on disk but bot_alive returns False
+            with patch.object(shared.sys, "platform", "linux"):
+                self.assertFalse(shared.bot_alive(st, {"pid": os.getpid(), "ok": True}))
+
+    def test_panel_ui_hides_or_disables_local_transport_on_linux(self):
+        run_ui_js(self, """
+const baseCfg = {
+  error: "",
+  shared_defaults: { wechat: { transport: "agent-wechat", agent_wechat_url: "http://127.0.0.1:6174", agent_wechat_account: "" }, housekeeping: {} },
+  shared_local: {},
+  shared: { wechat: { transport: "agent-wechat", agent_wechat_url: "http://127.0.0.1:6174", agent_wechat_account: "" }, housekeeping: {} },
+  bounds: {},
+  sources: [],
+  available_plugins: [],
+};
+
+// 1) macOS: shows both options
+state.config = { ...baseCfg, platform: "darwin" };
+const macHtml = viewSystemStorage(state.config);
+must(macHtml.includes('data-v="agent-wechat"') && macHtml.includes('data-v="local"') && macHtml.includes("本机微信（抓密钥）"), "macOS shows local");
+
+// 2) Linux on agent-wechat: hides local option completely
+state.config = { ...baseCfg, platform: "linux" };
+const linuxHtml = viewSystemStorage(state.config);
+must(linuxHtml.includes('data-v="agent-wechat"') && !linuxHtml.includes('data-v="local"'), "Linux hides local option");
+
+// 3) Linux with local already configured: shows disabled local label and keeps agent-wechat clickable
+state.config = {
+  ...baseCfg,
+  platform: "linux",
+  shared_local: { wechat: { transport: "local" } },
+  shared: { ...baseCfg.shared, wechat: { ...baseCfg.shared.wechat, transport: "local" } },
+};
+const linuxLocalHtml = viewSystemStorage(state.config);
+must(linuxLocalHtml.includes('data-v="agent-wechat" onclick="pickSeg(this)"'), "Linux keeps agent-wechat switchable");
+must(linuxLocalHtml.includes('data-v="local" disabled') && linuxLocalHtml.includes("本机微信（仅 macOS）"), "Linux disables existing local");
+""")
+
+    def test_save_system_config_rejects_local_transport_on_linux(self):
+        from functools import partial
+
+        from fake_http import request
+
+        from panel.server import Handler
+
+        _invoke = partial(request, Handler)
+
+        with tempfile.TemporaryDirectory() as d:
+            base_p = os.path.join(d, "config.toml")
+            local_p = os.path.join(d, "config.local.toml")
+            dbp = os.path.join(d, "bot.db")
+            with open(base_p, "w", encoding="utf-8") as f:
+                f.write(BASE_TOML)
+            with open(local_p, "w", encoding="utf-8") as f:
+                f.write(SAMPLE_LOCAL_TOML)
+
+            with patch("panel.api.shared.chat_name_map", return_value={}), \
+                 patch.object(config_api.sys, "platform", "linux"):
+                # Direct dotted key rejected on Linux
+                with self.assertRaisesRegex(ValueError, "local 原生客户端通道仅支持 macOS"):
+                    config_api.save_system_config({"updates": {"wechat.transport": "local"}}, root=d, db_path=dbp)
+                # Table-level update rejected on Linux
+                with self.assertRaisesRegex(ValueError, "local 原生客户端通道仅支持 macOS"):
+                    config_api.save_system_config({"updates": {"wechat": {"transport": "local"}}}, root=d, db_path=dbp)
+                # File remains untouched on disk
+                with open(local_p, encoding="utf-8") as f:
+                    self.assertEqual(f.read(), SAMPLE_LOCAL_TOML)
+
+                # HTTP route returns 400 with the Chinese error message
+                orig_sys = config_api.save_system_config
+                with patch.object(config_api, "save_system_config", lambda r: orig_sys(r, root=d, db_path=dbp)):
+                    code, raw, _ = _invoke(
+                        "POST",
+                        "/api/agent/config/system",
+                        json.dumps({"updates": {"wechat.transport": "local"}}).encode(),
+                    )
+                self.assertEqual(code, 400)
+                self.assertIn("仅支持 macOS", raw.decode("utf-8"))
+
+                # Switching to agent-wechat still succeeds on Linux
+                res_aw = config_api.save_system_config(
+                    {"updates": {"wechat.transport": "agent-wechat"}},
+                    root=d,
+                    db_path=dbp,
+                )
+                self.assertTrue(res_aw["ok"])
+                self.assertEqual(tomllib.loads(open(local_p, encoding="utf-8").read())["wechat"]["transport"], "agent-wechat")
+
+            # macOS still allows local transport
+            with patch("panel.api.shared.chat_name_map", return_value={}), \
+                 patch.object(config_api.sys, "platform", "darwin"):
+                res_mac = config_api.save_system_config(
+                    {"updates": {"wechat.transport": "local"}},
+                    root=d,
+                    db_path=dbp,
+                )
+                self.assertTrue(res_mac["ok"])
+                self.assertEqual(tomllib.loads(open(local_p, encoding="utf-8").read())["wechat"]["transport"], "local")
+
+    def test_verify_linux_phase0_launch_kwargs(self):
+        import verify_linux_phase0
+
+        # Render mode omits channel (uses chromium_headless_shell) and does not add AutomationControlled
+        kw_render = verify_linux_phase0._launch_kwargs(None, mode="render")
+        self.assertNotIn("channel", kw_render)
+        self.assertNotIn("executable_path", kw_render)
+        self.assertTrue(kw_render["chromium_sandbox"])
+        self.assertNotIn("--disable-blink-features=AutomationControlled", kw_render["args"])
+
+        # Fetch and login modes use channel="chromium" and add AutomationControlled
+        for mode in ("fetch", "login"):
+            kw = verify_linux_phase0._launch_kwargs(None, mode=mode)
+            self.assertEqual(kw["channel"], "chromium")
+            self.assertNotIn("executable_path", kw)
+            self.assertIn("--disable-blink-features=AutomationControlled", kw["args"])
+
+        # Explicit chromium_path NEVER combines channel with executable_path
+        for mode in ("sandbox", "render", "fetch", "login"):
+            kw = verify_linux_phase0._launch_kwargs("/opt/custom/chrome", mode=mode)
+            self.assertEqual(kw["executable_path"], "/opt/custom/chrome")
+            self.assertNotIn("channel", kw)
 
 
 if __name__ == "__main__":

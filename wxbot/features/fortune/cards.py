@@ -10,8 +10,8 @@ from ...core.log import log
 from ...infra import webrender
 from . import card_art, iching
 
-_SERIF = '"Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", Georgia, serif'
-_SANS = '"PingFang SC", -apple-system, "Hiragino Sans GB", "Helvetica Neue", sans-serif'
+_SERIF = '"Songti SC", "STSong", "Noto Serif CJK SC", "Noto Serif SC", "Source Han Serif SC", Georgia, serif'
+_SANS = '"PingFang SC", -apple-system, "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "Helvetica Neue", sans-serif'
 
 _WUXING_ORDER = ("木", "火", "土", "金", "水")
 _WUXING_COLORS = {

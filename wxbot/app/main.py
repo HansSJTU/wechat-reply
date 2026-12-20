@@ -1,5 +1,6 @@
 """Command line: run the bot, sign in, list chats, or send one text by hand."""
 import argparse
+import errno
 import json
 import os
 import select
@@ -220,7 +221,48 @@ class ConfigReloader:
         os.close(self._wake_w)
 
 
+_MONITOR_LOCK_FD: int | None = None
+
+
+def _acquire_monitor_lock(data_dir: str, *, timeout: float = 1.5, interval: float = 0.05) -> int:
+    """Acquire an exclusive non-blocking flock on `<data_dir>/monitor.lock` (Linux single-instance & liveness)."""
+    import fcntl
+
+    lock_path = os.path.join(data_dir, "monitor.lock")
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        os.chmod(lock_path, 0o600)
+    except OSError:
+        pass
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except (BlockingIOError, OSError) as e:
+            if not isinstance(e, BlockingIOError) and e.errno not in (errno.EAGAIN, errno.EWOULDBLOCK):
+                os.close(fd)
+                raise
+            if time.monotonic() >= deadline:
+                os.close(fd)
+                raise SystemExit("已有另一个机器人进程正在运行（monitor.lock 已被占用）") from None
+            time.sleep(interval)
+
+
+def _release_monitor_lock(fd: int | None) -> None:
+    global _MONITOR_LOCK_FD
+    if fd is None:
+        return
+    if _MONITOR_LOCK_FD == fd:
+        _MONITOR_LOCK_FD = None
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+
+
 def run(cfg, dry_run, config_path: str = os.path.join(ROOT, "config.toml")):
+    global _MONITOR_LOCK_FD
     from .. import transport as transport_mod
     from ..core.config import resolve_chat_profiles
     from ..core.store import PROFILE_IDS_KEY, SENDER_STATUS_KEY, Store
@@ -233,115 +275,122 @@ def run(cfg, dry_run, config_path: str = os.path.join(ROOT, "config.toml")):
 
     os.makedirs(DATA, mode=0o700, exist_ok=True)
     os.chmod(DATA, 0o700)
-    store = Store(os.path.join(DATA, "bot.db"))
-    reloader = ConfigReloader(config_path, store, lambda new_cfg: _apply_reload(new_cfg))
-    cfg = reloader.wait_until_converted(cfg)
-    # the panel tells a running bot by this pid: record it before the transport, which may wait for a login
-    reloader.record_start(cfg)
-    live_cfg = [cfg]
-    usage.set_sink(store.record_usage)  # a dry run still calls the models
-    runtime.set_store(store)  # last read per 系统插件, for the /agent panel
-    # rotate data/monitor.log, expire old data/media, keep the bot's Bilibili login fresh (a dry run reads links too)
-    wake = housekeeping.start(lambda: live_cfg[0], on_tick=lambda: bili.maybe_refresh_cookie(store, live_cfg[0]))
-    bili.set_refresh_hook(store, wake)
-    kind = transport_mod.kind(cfg)
-    pipeline = memory = scheduler = None
-    reload_lock = threading.Lock()
-    wechat = transport_mod.create(
-        cfg, store, dry_run=dry_run,
-        on_ready=lambda first, at: pipeline and pipeline.on_ready(first, at),
-        on_status=lambda s: store.set_state(SENDER_STATUS_KEY, {"status": s, "transport": kind, "at": time.time(),
-                                                                "pid": os.getpid()}),
-        on_contacts_reload=lambda: _on_contacts_reload())
-    _bind_bot_account(store, wechat, kind)
-    files.set_fetcher(wechat.fetch_file)
-    pipeline = Pipeline(cfg, store, wechat, dry_run=dry_run)
-
-    def _resolve_and_record(cur_cfg):
-        profile_ids: dict[str, list[str]] = {}
-        profs = resolve_chat_profiles(cur_cfg, contacts=wechat.contacts, key_map=profile_ids)
-        store.set_state(PROFILE_IDS_KEY, profile_ids)
-        store.set_state("chat_names", {c: wechat.contacts.name(c) for c in set(profs) | wechat.targets})
-        unwatched = [c for c in profs if c not in wechat.targets]
-        if unwatched:  # never read: memory and reminders would silently do nothing
-            log("warning: [chat_profiles] lists chats that are not in chats / mention / listen, so they are not "
-                "watched and get no memory or reminders: "
-                + ", ".join(f"{wechat.contacts.name(c)} ({c})" for c in unwatched))
-        return profs
-
-    profiles = _resolve_and_record(cfg)
-    is_chat_on = lambda c: _is_chat_on(store, wechat, c)
-    memory = MemoryManager(cfg, store, profiles=profiles, is_chat_on=is_chat_on)
-    pipeline.profiles = profiles
-    pipeline.memory = memory
-    scheduler = ProactiveScheduler(cfg, store, memory, pipeline.deliver_proactive,
-                                   profiles=profiles, is_chat_on=is_chat_on, dry_run=dry_run,
-                                   shadow=bool((cfg.get("proactive") or {}).get("dry_run", False)))
-
-    def _on_contacts_reload():
-        with reload_lock:
-            if not (pipeline and memory and scheduler):
-                return
-            cur_cfg = live_cfg[0]
-            wechat.reload_config(cur_cfg, refresh_contacts=False)
-            new_profiles = _resolve_and_record(cur_cfg)
-            memory.reload_config(cur_cfg, new_profiles)
-            pipeline.reload_config(cur_cfg, new_profiles)
-            scheduler.reload_config(cur_cfg, new_profiles)
-            if new_profiles:
-                scheduler.start()
-            log(f"contacts synced ({len(wechat.targets)} watched chat(s), {len(new_profiles)} profile(s))")
-
-    def _apply_reload(new_cfg):
-        with reload_lock:
-            if (new_cfg.get("wechat") or {}) != (live_cfg[0].get("wechat") or {}):
-                log(f"[wechat] changed: it applies after a restart (still on {kind!r} with the old settings)")
-            live_cfg[0] = new_cfg
-            wechat.reload_config(new_cfg)
-            new_profiles = _resolve_and_record(new_cfg)
-            memory.reload_config(new_cfg, new_profiles)
-            pipeline.reload_config(new_cfg, new_profiles)
-            scheduler.reload_config(new_cfg, new_profiles)
-            if new_profiles:
-                scheduler.start()
-            log(f"config reloaded ({len(wechat.targets)} watched chat(s), {len(new_profiles)} profile(s))")
-
-    reloader.start()
-
-    def stop(*_):  # launchd and the launcher may both deliver SIGTERM; act on the first only
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
-        # Watchdog: before this, a stopped bot outlived its launcher (a leftover thread kept the
-        # interpreter alive, and later SIGTERMs were ignored), so every restart left one more
-        # copy reading the same chats.
-        threading.Thread(target=lambda: (time.sleep(5), os._exit(0)), daemon=True).start()
-        sys.exit(0)
-    signal.signal(signal.SIGTERM, stop)
-    if profiles:
-        scheduler.start()
-    from ..infra.reply_steps import clear
-    clear()  # no reply in flight yet: a 正在回复 left by a bot killed mid-reply goes
-    deep_analysis.clear_live()
-    if hasattr(wechat, "start_background"):
-        wechat.start_background(lambda: live_cfg[0], is_chat_on)
-    log(f"bot running on {kind}" + (" (dry run: replies are logged, not sent)" if dry_run else ""))
-    code = 0
+    lock_fd = _acquire_monitor_lock(DATA) if sys.platform == "linux" else None
+    if lock_fd is not None:
+        _MONITOR_LOCK_FD = lock_fd
     try:
-        wechat.run(pipeline.on_message)
-    except SystemExit as e:  # stop() on SIGTERM exits 0; a message means a startup problem
-        if isinstance(e.code, str):
-            log(f"bot stopped: {e.code}")
-        code = e.code if isinstance(e.code, int) else (1 if e.code else 0)
-    except BaseException as e:  # a crash must not look like a clean stop to launchd
-        import traceback
-        log(f"bot crashed: {type(e).__name__}: {e}\n{traceback.format_exc()}")
-        code = 1
-    finally:
-        reloader.stop()
-        scheduler.stop()
-        wechat.close()
-        store.checkpoint()
-        log("bot stopped")
-        os._exit(code)  # don't wait for non-daemon threads (Frida, workers): they kept the process alive
+        store = Store(os.path.join(DATA, "bot.db"))
+        reloader = ConfigReloader(config_path, store, lambda new_cfg: _apply_reload(new_cfg))
+        cfg = reloader.wait_until_converted(cfg)
+        # the panel tells a running bot by this pid: record it before the transport, which may wait for a login
+        reloader.record_start(cfg)
+        live_cfg = [cfg]
+        usage.set_sink(store.record_usage)  # a dry run still calls the models
+        runtime.set_store(store)  # last read per 系统插件, for the /agent panel
+        # rotate data/monitor.log, expire old data/media, keep the bot's Bilibili login fresh (a dry run reads links too)
+        wake = housekeeping.start(lambda: live_cfg[0], on_tick=lambda: bili.maybe_refresh_cookie(store, live_cfg[0]))
+        bili.set_refresh_hook(store, wake)
+        kind = transport_mod.kind(cfg)
+        pipeline = memory = scheduler = None
+        reload_lock = threading.Lock()
+        wechat = transport_mod.create(
+            cfg, store, dry_run=dry_run,
+            on_ready=lambda first, at: pipeline and pipeline.on_ready(first, at),
+            on_status=lambda s: store.set_state(SENDER_STATUS_KEY, {"status": s, "transport": kind, "at": time.time(),
+                                                                    "pid": os.getpid()}),
+            on_contacts_reload=lambda: _on_contacts_reload())
+        _bind_bot_account(store, wechat, kind)
+        files.set_fetcher(wechat.fetch_file)
+        pipeline = Pipeline(cfg, store, wechat, dry_run=dry_run)
+
+        def _resolve_and_record(cur_cfg):
+            profile_ids: dict[str, list[str]] = {}
+            profs = resolve_chat_profiles(cur_cfg, contacts=wechat.contacts, key_map=profile_ids)
+            store.set_state(PROFILE_IDS_KEY, profile_ids)
+            store.set_state("chat_names", {c: wechat.contacts.name(c) for c in set(profs) | wechat.targets})
+            unwatched = [c for c in profs if c not in wechat.targets]
+            if unwatched:  # never read: memory and reminders would silently do nothing
+                log("warning: [chat_profiles] lists chats that are not in chats / mention / listen, so they are not "
+                    "watched and get no memory or reminders: "
+                    + ", ".join(f"{wechat.contacts.name(c)} ({c})" for c in unwatched))
+            return profs
+
+        profiles = _resolve_and_record(cfg)
+        is_chat_on = lambda c: _is_chat_on(store, wechat, c)
+        memory = MemoryManager(cfg, store, profiles=profiles, is_chat_on=is_chat_on)
+        pipeline.profiles = profiles
+        pipeline.memory = memory
+        scheduler = ProactiveScheduler(cfg, store, memory, pipeline.deliver_proactive,
+                                       profiles=profiles, is_chat_on=is_chat_on, dry_run=dry_run,
+                                       shadow=bool((cfg.get("proactive") or {}).get("dry_run", False)))
+
+        def _on_contacts_reload():
+            with reload_lock:
+                if not (pipeline and memory and scheduler):
+                    return
+                cur_cfg = live_cfg[0]
+                wechat.reload_config(cur_cfg, refresh_contacts=False)
+                new_profiles = _resolve_and_record(cur_cfg)
+                memory.reload_config(cur_cfg, new_profiles)
+                pipeline.reload_config(cur_cfg, new_profiles)
+                scheduler.reload_config(cur_cfg, new_profiles)
+                if new_profiles:
+                    scheduler.start()
+                log(f"contacts synced ({len(wechat.targets)} watched chat(s), {len(new_profiles)} profile(s))")
+
+        def _apply_reload(new_cfg):
+            with reload_lock:
+                if (new_cfg.get("wechat") or {}) != (live_cfg[0].get("wechat") or {}):
+                    log(f"[wechat] changed: it applies after a restart (still on {kind!r} with the old settings)")
+                live_cfg[0] = new_cfg
+                wechat.reload_config(new_cfg)
+                new_profiles = _resolve_and_record(new_cfg)
+                memory.reload_config(new_cfg, new_profiles)
+                pipeline.reload_config(new_cfg, new_profiles)
+                scheduler.reload_config(new_cfg, new_profiles)
+                if new_profiles:
+                    scheduler.start()
+                log(f"config reloaded ({len(wechat.targets)} watched chat(s), {len(new_profiles)} profile(s))")
+
+        reloader.start()
+
+        def stop(*_):  # launchd and the launcher may both deliver SIGTERM; act on the first only
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            # Watchdog: before this, a stopped bot outlived its launcher (a leftover thread kept the
+            # interpreter alive, and later SIGTERMs were ignored), so every restart left one more
+            # copy reading the same chats.
+            threading.Thread(target=lambda: (time.sleep(5), os._exit(0)), daemon=True).start()
+            sys.exit(0)
+        signal.signal(signal.SIGTERM, stop)
+        if profiles:
+            scheduler.start()
+        from ..infra.reply_steps import clear
+        clear()  # no reply in flight yet: a 正在回复 left by a bot killed mid-reply goes
+        deep_analysis.clear_live()
+        if hasattr(wechat, "start_background"):
+            wechat.start_background(lambda: live_cfg[0], is_chat_on)
+        log(f"bot running on {kind}" + (" (dry run: replies are logged, not sent)" if dry_run else ""))
+        code = 0
+        try:
+            wechat.run(pipeline.on_message)
+        except SystemExit as e:  # stop() on SIGTERM exits 0; a message means a startup problem
+            if isinstance(e.code, str):
+                log(f"bot stopped: {e.code}")
+            code = e.code if isinstance(e.code, int) else (1 if e.code else 0)
+        except BaseException as e:  # a crash must not look like a clean stop to launchd
+            import traceback
+            log(f"bot crashed: {type(e).__name__}: {e}\n{traceback.format_exc()}")
+            code = 1
+        finally:
+            reloader.stop()
+            scheduler.stop()
+            wechat.close()
+            store.checkpoint()
+            log("bot stopped")
+            os._exit(code)  # don't wait for non-daemon threads (Frida, workers): they kept the process alive
+    except BaseException:
+        _release_monitor_lock(lock_fd)
+        raise
 
 
 def send(cfg, to, text, wait):

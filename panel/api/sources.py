@@ -10,7 +10,7 @@ import time
 from ai import keys
 from wxbot.core import schema
 from wxbot.core.schema import Configurable
-from wxbot.infra import runtime
+from wxbot.infra import runtime, weblogin
 
 CHECK_KEY = "source_check:"     # + id: the last login check from the panel {ok, detail, at}
 # the panel's order; one not listed comes after these
@@ -88,16 +88,25 @@ def descriptor(src: Configurable, cfg, store) -> dict:
     last_check = store.get_state(CHECK_KEY + src.id)
     auth = src.auth
     relogin = auth.relogin_needed(store) if auth.relogin_needed else ""
+    qr_login = auth.has_qr
+    qr_mode = auth.qr_mode if auth.has_qr else ""
+    if auth.has_qr and auth.qr_mode == "window":
+        resolved = weblogin.mode_for_platform(src.id)
+        if resolved:
+            qr_mode = resolved
+        else:
+            qr_login = False
+            qr_mode = ""
     out = {
         "id": src.id, "name": src.name, "description": src.description, "section": src.section,
         "switch": src.switch, "settings": setting_keys(src, cfg), "enabled": src.enabled(cfg),
-        "can_check": auth.check is not None, "qr_login": auth.has_qr,
+        "can_check": auth.check is not None, "qr_login": qr_login,
         "param_meta": {src.switch: {"label": f"启用「{src.name}」"}, **src.labels},
         "health": health, "last_check": last_check,
         "attention": src.enabled(cfg) and _attention(src, health, last_check, relogin=relogin),
     }
-    if auth.has_qr and auth.qr_mode:
-        out["qr_mode"] = auth.qr_mode
+    if qr_login and qr_mode:
+        out["qr_mode"] = qr_mode
     if auth.keys:
         view = {
             "set": any(keys.get(k) for k in auth.keys),

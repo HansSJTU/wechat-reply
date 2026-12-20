@@ -1,0 +1,90 @@
+services:
+  agent-wechat:
+    image: wechat-reply:local
+    build: .
+    network_mode: host
+    init: true
+    restart: unless-stopped
+    user: "${WXBOT_UID:?请先按 README 生成 .env}:${WXBOT_GID:?请先按 README 生成 .env}"
+    volumes:
+      - ./agent-wechat:/var/lib/agent-wechat
+    environment:
+      - HOME=/tmp/wxbot
+      - AGENT_WECHAT_DATA_DIR=/var/lib/agent-wechat
+      - WXBOT_ROLE=agent-wechat
+    security_opt:
+      - "no-new-privileges:true"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s -o /dev/null -m 2 http://127.0.0.1:6174/v1/status"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    command: ["/usr/local/bin/wx-native", "serve", "--data-dir", "/var/lib/agent-wechat", "--listen", "127.0.0.1:6174"]
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+  monitor:
+    image: wechat-reply:local
+    build: .
+    network_mode: host
+    init: true
+    shm_size: 512m
+    restart: unless-stopped
+    user: "${WXBOT_UID:?请先按 README 生成 .env}:${WXBOT_GID:?请先按 README 生成 .env}"
+    depends_on:
+      agent-wechat:
+        condition: service_healthy
+    volumes:
+      - ./data:/app/data
+      - ./secrets:/app/secrets
+      - ./config:/app/config
+      - ./agent-wechat:/var/lib/agent-wechat:ro
+    environment:
+      - HOME=/tmp/wxbot
+      - WECHAT_REPLY_LOCAL_CONFIG=/app/config/config.local.toml
+      - AGENT_WECHAT_DATA_DIR=/var/lib/agent-wechat
+      - WXBOT_ROLE=monitor
+    security_opt:
+      - "no-new-privileges:true"
+      - "seccomp=./scripts/docker-seccomp.json"
+    command: ["/app/.venv/bin/python", "/app/monitor.py"]
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+  panel:
+    image: wechat-reply:local
+    build: .
+    network_mode: host
+    init: true
+    shm_size: 512m
+    restart: unless-stopped
+    user: "${WXBOT_UID:?请先按 README 生成 .env}:${WXBOT_GID:?请先按 README 生成 .env}"
+    depends_on:
+      agent-wechat:
+        condition: service_started
+    volumes:
+      - ./data:/app/data
+      - ./secrets:/app/secrets
+      - ./config:/app/config
+      - ./agent-wechat:/var/lib/agent-wechat:ro
+    environment:
+      - HOME=/tmp/wxbot
+      - WECHAT_REPLY_LOCAL_CONFIG=/app/config/config.local.toml
+      - AGENT_WECHAT_DATA_DIR=/var/lib/agent-wechat
+      - WXBOT_ROLE=panel
+    security_opt:
+      - "no-new-privileges:true"
+      - "seccomp=./scripts/docker-seccomp.json"
+    command: ["/app/.venv/bin/python", "/app/panel/server.py", "serve"]
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"

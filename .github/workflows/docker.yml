@@ -1,0 +1,133 @@
+name: Docker
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  docker:
+    name: Docker build and smoke test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Validate docker-compose.yml
+        env:
+          WXBOT_UID: '1000'
+          WXBOT_GID: '1000'
+        run: docker compose config -q
+
+      - name: Build Docker image
+        run: docker build -t wechat-reply:ci .
+
+      - name: Assert image contains no secrets, runtime data, or Node/npm
+        run: |
+          docker run --rm --entrypoint /bin/bash wechat-reply:ci -c '
+            set -euo pipefail
+            for p in /app/secrets /app/config /app/data /app/.env /app/config.local.toml /app/agent-wechat; do
+              if [ -e "$p" ]; then
+                echo "ERROR: unexpected path baked into image: $p" >&2
+                exit 1
+              fi
+            done
+            if command -v node >/dev/null 2>&1 || command -v npm >/dev/null 2>&1; then
+              echo "ERROR: node/npm should not be present in final image" >&2
+              exit 1
+            fi
+          '
+
+      - name: Arbitrary UID smoke test (Python, wx-native, sandboxed Chromium)
+        run: |
+          docker run --rm \
+            --init \
+            --user 12345:12345 \
+            --shm-size=512m \
+            --security-opt no-new-privileges:true \
+            --security-opt seccomp=./scripts/docker-seccomp.json \
+            -e HOME=/tmp/wxbot \
+            wechat-reply:ci \
+            /bin/bash -c '
+              set -euo pipefail
+              id
+              /usr/local/bin/wx-native --version
+              /usr/local/bin/yt-dlp --version
+              /usr/local/bin/deno --version
+              # yt-dlp accepts this deno, and its YouTube challenge solver is installed
+              /opt/uv-tools/yt-dlp/bin/python -c "import yt_dlp_ejs; from yt_dlp.utils._jsruntime import DenoJsRuntime; i = DenoJsRuntime().info; print(i); assert i and i.supported"
+              /app/.venv/bin/python /app/monitor.py --version
+              /app/.venv/bin/python /app/scripts/verify_linux_phase0.py --runs 1
+            '
+
+      - name: Multi-container docker compose smoke test
+        run: |
+          set -euo pipefail
+          printf 'WXBOT_UID=%s\nWXBOT_GID=%s\n' "$(id -u)" "$(id -g)" > .env
+          mkdir -p -m 700 data secrets agent-wechat
+          mkdir -p config
+          docker tag wechat-reply:ci wechat-reply:local
+          docker compose up -d --no-build
+
+          aw_cid="$(docker compose ps -q agent-wechat)"
+          [ -n "$aw_cid" ] || { echo "ERROR: agent-wechat container not created" >&2; exit 1; }
+          aw_health=""
+          for _ in $(seq 1 30); do
+            aw_health="$(docker inspect -f '{{.State.Health.Status}}' "$aw_cid" 2>/dev/null || true)"
+            if [ "$aw_health" = "healthy" ]; then
+              break
+            fi
+            sleep 2
+          done
+          if [ "$aw_health" != "healthy" ]; then
+            echo "ERROR: agent-wechat not healthy (status=${aw_health:-unknown})" >&2
+            docker compose ps
+            docker compose logs --tail=50
+            exit 1
+          fi
+
+          code="000"
+          for _ in $(seq 1 30); do
+            code="$(curl -s -o /dev/null -m 2 -w '%{http_code}' http://127.0.0.1:8766/agent || true)"
+            if [ "$code" = "200" ]; then
+              break
+            fi
+            sleep 1
+          done
+          if [ "$code" != "200" ]; then
+            echo "ERROR: panel did not respond HTTP 200 (got ${code})" >&2
+            docker compose ps
+            docker compose logs --tail=50
+            exit 1
+          fi
+
+          test -f config/config.local.toml
+          test -f secrets/keys.toml
+          mon_cid="$(docker compose ps -q monitor)"
+          mon_state="$(docker inspect -f '{{.State.Status}}' "$mon_cid" 2>/dev/null || true)"
+          if [ "$mon_state" != "running" ]; then
+            echo "ERROR: monitor container not running (state=${mon_state:-unknown})" >&2
+            docker compose ps
+            docker compose logs --tail=50
+            exit 1
+          fi
+          docker compose ps
+
+      - name: Tear down docker compose stack
+        if: always()
+        run: |
+          if [ -f .env ]; then
+            docker compose down --remove-orphans || true
+          fi
+          rm -rf .env data secrets agent-wechat config

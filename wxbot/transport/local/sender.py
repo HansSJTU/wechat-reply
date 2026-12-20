@@ -15,8 +15,6 @@ import threading
 import time
 from pathlib import Path
 
-import frida
-
 from ...core.log import log
 from ...core.pb import field as _field
 from ...core.pb import parse as _parse_pb
@@ -24,6 +22,12 @@ from ...core.pb import signed32 as _signed32
 from ...infra.runtime import TooBig  # a video over the cap is a skip, not a failure (the chat view's chain)
 from ..base import NotReady, Refused
 
+try:
+    import frida
+except ImportError:
+    frida = None
+
+_NO_FRIDA = "未安装 frida（local 原生客户端通道仅支持 macOS）"
 AGENT = Path(__file__).with_name("agent.js")
 DEBUG_EXECUTABLE = str(Path.home() / "Applications/WeChat-debug.app/Contents/MacOS/WeChat")
 WECHAT_TMP = Path.home() / "Library/Containers/com.tencent.xinWeChat/Data/tmp"  # WeChat may write here
@@ -162,6 +166,8 @@ class NativeSender:
 
     # ---- attachment ----------------------------------------------------------
     def _attach(self):
+        if frida is None:
+            raise RuntimeError(_NO_FRIDA)
         pid = debug_pid()
         if pid is None:
             raise NotReady("WeChat-debug is not running")
@@ -256,6 +262,8 @@ class NativeSender:
         """
         if not to or not text.strip() or len(text.encode()) > 16000:
             raise ValueError("recipient and 1..16000 bytes of text required")
+        if frida is None:
+            raise RuntimeError(_NO_FRIDA)
         self.ensure()
         if not self.seed_ready.is_set():
             raise NotReady("no send context yet: send any text from WeChat-debug once")

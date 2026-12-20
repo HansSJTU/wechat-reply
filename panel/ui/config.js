@@ -30,13 +30,35 @@ function sysRows(fields) {
   return [rows, adv, advOwn];
 }
 
+function resolveSysField(fd, item) {
+  const nonMac = Boolean(state.config?.platform && state.config.platform !== "darwin");
+  if (!nonMac || !fd.enumNonMac) return fd;
+  const cur = String(item.value ?? "");
+  if (cur === "local") {
+    return {
+      ...fd,
+      enum: { ...fd.enumNonMac, local: fd.localOnlyLabel || "本机微信（仅 macOS）" },
+      help: fd.helpNonMac || fd.help,
+    };
+  }
+  return { ...fd, enum: fd.enumNonMac, help: fd.helpNonMac || fd.help };
+}
+
 // ---- Render schema sections cleanly as Apple inset grouped cards ----
 function renderSchemaSections(pageId, sections) {
   const main = new Set(sections.filter(s => !s.folded).flatMap(s => s.fields.map(fd => fd.path)));
   return sections.map(sec => {
     const here = sec.folded ? new Set(sec.fields.map(fd => fd.path)) : main;  // a 高级 group is a page of its own
-    const rows = sec.fields.map(fd => fd.kind === "longstr" ? promptNavRow(fd, here)
-      : settingRow("sys", fd.path, sysItem(fd.path), fd, { here })).join("");
+    const rows = sec.fields.map(fd => {
+      if (fd.kind === "longstr") return promptNavRow(fd, here);
+      const item = sysItem(fd.path);
+      const eff = resolveSysField(fd, item);
+      let html = settingRow("sys", fd.path, item, eff, { here });
+      if (eff !== fd && String(item.value ?? "") === "local") {
+        html = html.replace('data-v="local" onclick="pickSeg(this)"', 'data-v="local" disabled');
+      }
+      return html;
+    }).join("");
     if (sec.folded) {
       return sec.fields.some(fd => rowShown("sys", fd, here)) ? foldSecHtml(`${pageId}|${sec.title}`, sec.title, sec.summary || "", rows) : "";
     }

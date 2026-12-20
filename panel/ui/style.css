@@ -2001,3 +2001,95 @@ tr.day-row.sel { background: var(--soft); }
   .wxl-sheet { padding: 22px 16px 16px; border-radius: 18px; }
   .wxl-local-pill { display: none; }
 }
+
+/* ---- Remote Interactive Browser Login Modal (#remoteLogin) ---- */
+.rl-root {
+  position: fixed; inset: 0; z-index: 51;
+  display: flex; align-items: center; justify-content: center;
+  padding: 16px;
+  background: var(--modal-dim);
+  -webkit-backdrop-filter: blur(10px) saturate(120%);
+  backdrop-filter: blur(10px) saturate(120%);
+  animation: pk-fade .16s ease-out;
+}
+.rl-sheet {
+  width: min(980px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  display: flex; flex-direction: column; overflow: hidden;
+  border-radius: 22px; background: var(--sheet); color: var(--ink);
+  -webkit-backdrop-filter: blur(28px) saturate(155%);
+  backdrop-filter: blur(28px) saturate(155%);
+  box-shadow: 0 0 0 1px var(--edge), var(--rim), 0 24px 64px rgba(15, 23, 52, .24), 0 4px 16px rgba(15, 23, 52, .10);
+  animation: pk-rise .22s cubic-bezier(0.32, 0.72, 0, 1);
+}
+.rl-top {
+  flex: none; display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; flex-wrap: wrap; padding: 12px 16px;
+  border-bottom: 0.5px solid var(--line);
+}
+.rl-title-wrap { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.rl-title { margin: 0; font-size: 15px; font-weight: 620; letter-spacing: -0.015em; white-space: nowrap; }
+.rl-host {
+  display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border-radius: 99px;
+  background: var(--btn-bg); color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px;
+  max-width: 220px; user-select: none;
+}
+.rl-status {
+  display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 99px;
+  background: var(--btn-bg); color: var(--label-2); font-size: 12px; font-weight: 500; white-space: nowrap;
+}
+.rl-tools { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.rl-stage {
+  flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
+  padding: 12px 16px; overflow: hidden;
+  background: light-dark(rgba(20, 26, 44, 0.05), rgba(4, 7, 16, 0.45));
+}
+.rl-frame {
+  position: relative;
+  aspect-ratio: var(--rl-ar, 920 / 680);
+  width: min(100%, calc((100dvh - 196px) * var(--rl-ratio, 1.35294)));
+  max-width: 920px;
+  border-radius: 12px; overflow: hidden; background: #FFFFFF;
+  box-shadow: 0 8px 28px rgba(15, 23, 52, .14), 0 0 0 0.5px var(--line);
+}
+.rl-screen {
+  display: block; width: 100%; height: 100%;
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-user-drag: none;
+  cursor: pointer;
+}
+.rl-ov {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 10px; padding: 20px; text-align: center;
+  background: light-dark(rgba(252, 252, 255, .90), rgba(24, 26, 42, .88));
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+}
+.rl-spin { width: 22px; height: 22px; }
+.rl-ov-title { font-size: 15px; font-weight: 600; color: var(--ink); }
+.rl-ov-sub { font-size: 12.5px; color: var(--muted); max-width: 420px; line-height: 1.5; word-break: break-word; }
+.rl-ov-acts { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.rl-bar {
+  flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 10px 16px 12px; border-top: 0.5px solid var(--line);
+}
+.rl-text-in { flex: 1; min-width: 160px; height: 32px; }
+.rl-bar-btns { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+
+@media (prefers-reduced-transparency: reduce) {
+  .rl-root, .rl-sheet, .rl-ov { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .rl-sheet { background: var(--panel); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rl-root, .rl-sheet { animation: none; }
+}
+@media (max-width: 640px) {
+  .rl-root { padding: 8px; }
+  .rl-sheet { width: calc(100vw - 16px); max-height: calc(100dvh - 16px); border-radius: 16px; }
+  .rl-top { padding: 10px 12px; gap: 8px; }
+  .rl-host { max-width: 150px; }
+  .rl-stage { padding: 8px; }
+  .rl-frame { width: min(100%, calc((100dvh - 240px) * var(--rl-ratio, 1.35294))); border-radius: 8px; }
+  .rl-bar { padding: 8px 12px 10px; }
+  .rl-text-in { min-width: 120px; }
+}

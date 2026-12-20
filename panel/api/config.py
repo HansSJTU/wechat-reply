@@ -2,6 +2,7 @@
 config.local.toml (`save_system_config`, `save_chat_config`, `mutate_chat_plugin`). The running bot hot-reloads the file."""
 import copy
 import os
+import sys
 import tomllib
 
 from panel import toml_edit
@@ -11,7 +12,15 @@ from panel.api import plugins as plugins_api
 from panel.api import shared, sources
 from wxbot import features
 from wxbot.core import schema
-from wxbot.core.config import CONFIG_LOCK, FLAT_KEYS, _merge, is_group_chat, load_config, write_local_config
+from wxbot.core.config import (
+    CONFIG_LOCK,
+    FLAT_KEYS,
+    _merge,
+    is_group_chat,
+    load_config,
+    local_config_path,
+    write_local_config,
+)
 from wxbot.core.paths import ROOT
 from wxbot.core.store import CONFIG_APPLIED_KEY, SENDER_STATUS_KEY
 from wxbot.features import plugin_global_cfg, skills
@@ -22,10 +31,11 @@ def config_view(root: str = ROOT, db_path: str | None = None) -> dict:
     """config.local.toml for the 系统设定 & 配置 views: parsed settings, config.toml defaults,
     shared (global-only) merged/local/default views, the 系统插件 (content sources) with their login status,
     and live bot hot-reload sync status."""
-    local_p, base_p = os.path.join(root, "config.local.toml"), os.path.join(root, "config.toml")
+    base_p = os.path.join(root, "config.toml")
+    local_p = local_config_path(base_p)
     out: dict = {"path": local_p, "exists": os.path.exists(local_p), "local": {}, "defaults": {},
                  "error": "", "mtime": None, "config_applied": None, "bot_running": False,
-                 "bot_synced": False, "bot_reload_error": "",
+                 "bot_synced": False, "bot_reload_error": "", "platform": sys.platform,
                  "chat_names": {k: v.get("name") or k for k, v in shared.chat_name_map().items()}}
     if os.path.exists(base_p):
         with open(base_p, "rb") as f:
@@ -67,7 +77,7 @@ def config_view(root: str = ROOT, db_path: str | None = None) -> dict:
     applied = st.get_state(CONFIG_APPLIED_KEY)
     if applied:
         out["config_applied"] = applied
-        alive = out["bot_running"] = shared.pid_alive(applied["pid"])
+        alive = out["bot_running"] = shared.bot_alive(st, applied)
         if alive:
             lm = applied.get("local_mtime") or 0.0
             mtime_ok = (not out["mtime"]) or (lm + 1e-3 >= out["mtime"])
@@ -117,6 +127,14 @@ def save_system_config(body: dict, root: str = ROOT, db_path: str | None = None)
             if def_val is None and len(segs) == 3 and segs[0] == "plugins":
                 def_val = plugins_api.plugin_defaults(defaults, segs[1]).get(segs[2])
             coerced = toml_edit.coerce_value(val, def_val)
+            if sys.platform != "darwin":
+                new_transport = None
+                if segs == ["wechat", "transport"]:
+                    new_transport = coerced
+                elif segs == ["wechat"] and isinstance(coerced, dict) and "transport" in coerced:
+                    new_transport = coerced.get("transport")
+                if isinstance(new_transport, str) and new_transport.strip().lower() == "local":
+                    raise ValueError("local 原生客户端通道仅支持 macOS")
             toml_edit.nested_set(new_local, segs, coerced)
 
         new_raw = toml_edit.patch_toml_text(raw, new_local)

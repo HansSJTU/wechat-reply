@@ -1,6 +1,7 @@
 """Unit tests for Weibo (微博) posts, longtext, reposts, articles, images, videos, and visitor cookies."""
 import json
 import os
+import sys
 import tempfile
 import threading
 import time
@@ -386,7 +387,8 @@ class TestWeiboWindowLogin(unittest.TestCase):
             spawned.append(cmd)
             return proc
 
-        with patch.object(weblogin, "ensure_helper", return_value="/fake/web-login"), \
+        with patch.object(sys, "platform", "darwin"), \
+             patch.object(weblogin, "ensure_helper", return_value="/fake/web-login"), \
              patch.object(weblogin.subprocess, "Popen", side_effect=fake_popen):
             start_out = weibo.qr_start(timeout=180)
         tok = start_out["token"]
@@ -415,7 +417,8 @@ class TestWeiboWindowLogin(unittest.TestCase):
         ev_vis = threading.Event()
         ev_vis.set()
         vis_out = '{"status":"ok","cookies":{"SUB":"_2AkVisitor","SUBP":"0033Visitor"}}\n'
-        with patch.object(weblogin, "ensure_helper", return_value="/fake/web-login"), \
+        with patch.object(sys, "platform", "darwin"), \
+             patch.object(weblogin, "ensure_helper", return_value="/fake/web-login"), \
              patch.object(weblogin.subprocess, "Popen", return_value=FakeLoginProc(ev_vis, output=vis_out)):
             t_vis = weibo.qr_start()["token"]
         wait_active_done(t_vis)
@@ -431,7 +434,8 @@ class TestWeiboWindowLogin(unittest.TestCase):
         self.assertEqual(weibo._user_cookie(), "SUB=_2A25_LOGGED; SUBP=0033_LOGGED")
 
         p_open = FakeLoginProc(threading.Event())
-        with patch.object(weblogin, "ensure_helper", return_value="/fake/web-login"), \
+        with patch.object(sys, "platform", "darwin"), \
+             patch.object(weblogin, "ensure_helper", return_value="/fake/web-login"), \
              patch.object(weblogin.subprocess, "Popen", return_value=p_open):
             weibo.qr_start()
         keys.set_values({"weibo_cookie": ""})
