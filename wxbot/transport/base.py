@@ -254,8 +254,9 @@ class Watch:
         self._watch_lock = threading.RLock()
         self.cfg = cfg
         self.mode, self.targets = self._compute_targets(cfg)
-        if not self.targets:
-            raise SystemExit("config.toml: `chats`, `mention` and `listen` are empty; list the chats to answer or record")
+        if not self.targets:  # a new install, just signed in: the first chat is added in the panel, by a reload
+            log("watching no chats yet: add one in the panel (http://127.0.0.1:8766/agent)")
+            return
         log("watching:", ", ".join(f"{self.contacts.name(u)} ({u}) [{self.mode[u]}]" for u in sorted(self.targets)))
 
     def _compute_targets(self, cfg) -> tuple[dict[str, str], set[str]]:

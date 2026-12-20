@@ -730,6 +730,19 @@ class TestRun(Base):
                 vfetch({"message_id": "v1"}, out_mp4, {"video": {"max_duration_seconds": 300}})
         self.assertFalse(os.path.exists(out_mp4))
 
+    def test_starts_without_any_chat_and_watches_the_first_one_added(self):
+        """A new install has no chats when its account signs in: the bot must wait for one, not exit."""
+        t = self.make(base_routes(), cfg(chats=[], mention=[]))
+        self.assertEqual((t.targets, t.mode), (set(), {}))
+        got = []
+        ev = {"cursor": "9", "kind": "message.committed", "data": {"messageId": "m1", "threadId": "wxid_mom"}}
+        self.assertTrue(t._handle(ev, got.append))  # nobody's chat is read before it is added
+        self.assertEqual(got, [])
+        self.assertEqual([p for _, p, _ in self.fake.calls if "/messages/" in p], [])
+
+        self.assertEqual(t.reload_config(cfg(mention=[]))["added"], ["wxid_mom"])
+        self.assertEqual(t.targets, {"wxid_mom"})
+
     def test_contact_updated_reloads_targets_and_worker_resilience(self):
         routes = base_routes()
         routes[("GET", f"/accounts/{A}/contacts")] = [
