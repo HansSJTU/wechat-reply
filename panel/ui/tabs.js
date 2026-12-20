@@ -148,7 +148,7 @@ function viewFacts(d) {
       <td style="min-width:5.5em">${esc(f.subject || '全群')}</td>
       <td>${esc(f.content)}${f.valid_until_local ? `<div class="muted">有效期至 ${esc(f.valid_until_local)}</div>` : ''}</td>
       <td class="muted" style="white-space:nowrap">${esc(f.status === 'active' ? '生效中' : '已归档')}<br>${esc(f.updated_local)}</td>
-      <td style="white-space:nowrap">
+      <td class="ops">
         <button class="btn" onclick="editFact(${f.id})">编辑</button>
         ${f.status === 'active'
           ? `<button class="btn" onclick="factAct('archive', ${f.id})">归档</button>`
@@ -171,7 +171,7 @@ function viewFacts(d) {
     </div>
     <div class="card">
       <h3>核心记忆列表 <span class="muted">已提取至消息 #${d.cursor.last_msg_id}</span></h3>
-      ${d.facts.length ? `<table><tr><th>分类</th><th>主体</th><th>内容</th><th>状态</th><th>操作</th></tr>${rows}</table>` : '<div class="muted">暂无核心记忆</div>'}
+      ${d.facts.length ? `<table><tr><th>分类</th><th>主体</th><th>内容</th><th>状态</th><th class="ops">操作</th></tr>${rows}</table>` : '<div class="muted">暂无核心记忆</div>'}
     </div>
     <div class="card">
       <h3>当前注入 Prompt 预览</h3>
@@ -202,12 +202,12 @@ function viewEpisodes(d) {
     </div>
     <div class="card">
       <h3>情景日志（按日期倒序）</h3>
-      ${d.episodes.length ? `<table><tr><th>日期</th><th>标题与摘要</th><th>来源</th><th>操作</th></tr>
+      ${d.episodes.length ? `<table><tr><th>日期</th><th>标题与摘要</th><th>来源</th><th class="ops">操作</th></tr>
         ${d.episodes.map(e => `<tr>
           <td style="white-space:nowrap">${esc(e.day)}</td>
           <td><b>${esc(e.title)}</b><div>${esc(e.summary)}</div>${e.entities ? `<div class="muted">关键词：${esc(e.entities)}</div>` : ''}</td>
           <td><span class="chip">${esc({auto: "对话", voice_summary: "语音总结", daily: "当日汇总"}[e.source_type] || e.source_type)}</span></td>
-          <td><button class="btn danger" onclick="delEpisode(${e.id})">删</button></td>
+          <td class="ops"><button class="btn danger" onclick="delEpisode(${e.id})">删</button></td>
         </tr>`).join("")}</table>` : '<div class="muted">暂无情景日志</div>'}
     </div>`;
 }
@@ -250,7 +250,7 @@ function viewReminders(d) {
       <td><b>${esc(r.title)}</b>${r.target_who ? ` <span class="muted">(${esc(r.target_who)})</span>` : ''}${r.context_note ? `<div class="muted">${esc(r.context_note)}</div>` : ''}</td>
       <td style="white-space:nowrap" title="${esc(ruleTip)}">${esc(r.trigger_local || '—')}</td>
       <td style="white-space:nowrap">${statusChip(REM_STATUS, r.status, r.status === 'pending' ? 'sent' : '')}</td>
-      <td style="white-space:nowrap">
+      <td class="ops">
         <button class="btn" onclick="remAct('toggle', ${r.id})">${r.status === 'pending' ? '停用' : '启用'}</button>
         <button class="btn danger" onclick="remAct('delete', ${r.id})">删</button>
       </td>
@@ -294,7 +294,7 @@ function viewReminders(d) {
     </div>
     <div class="card">
       <h3>提醒与纪念日列表 <span class="muted">按会话时区 ${esc(d.timezone)}</span></h3>
-      ${d.reminders.length ? `<table><tr><th>类型</th><th>内容</th><th>下次触发</th><th>状态</th><th>操作</th></tr>${rows}</table>` : '<div class="muted">暂无提醒</div>'}
+      ${d.reminders.length ? `<table><tr><th>类型</th><th>内容</th><th>下次触发</th><th>状态</th><th class="ops">操作</th></tr>${rows}</table>` : '<div class="muted">暂无提醒</div>'}
     </div>`;
 }
 
@@ -378,7 +378,7 @@ function renderPluginBody(d, pid, p) {
         <input id="mBelow" type="number" step="0.1" placeholder="跌破价" style="width:80px">
         <button class="btn pri" onclick="addMarket()">添加</button>
       </div>
-      ${mItems.length ? `<table><tr><th>标的</th><th>规则</th><th>最新行情</th><th>操作</th></tr>
+      ${mItems.length ? `<table><tr><th>标的</th><th>规则</th><th>最新行情</th><th class="ops">操作</th></tr>
         ${mItems.map(x => {
           const q = mSnap[x.item_key];
           const pr = x.params || {};
@@ -399,7 +399,7 @@ function renderPluginBody(d, pid, p) {
         <input id="nKey" class="grow" placeholder="关键词（如 AI / 降息 / 英伟达）或 https:// RSS 链接">
         <button class="btn pri" onclick="addNews()">添加</button>
       </div>
-      ${nItems.length ? `<table><tr><th>关键词 / RSS 源</th><th>状态</th><th>操作</th></tr>
+      ${nItems.length ? `<table><tr><th>关键词 / RSS 源</th><th>状态</th><th class="ops">操作</th></tr>
         ${nItems.map(x => `<tr class="${x.enabled ? "" : "off"}">
           <td>${esc(x.item_key)}</td>
           <td><span class="chip">${x.item_key.startsWith('http') ? 'RSS' : '关键词'}</span></td>
@@ -463,7 +463,7 @@ function renderPluginBody(d, pid, p) {
         <input id="wLbl_${esc(pid)}" placeholder="备注（可选）" style="width:120px">
         <button class="btn pri" onclick="addGenericWatch('${esc(pid)}')">添加</button>
       </div>
-      ${items.length ? `<table><tr><th>监控项</th><th>备注</th><th>操作</th></tr>
+      ${items.length ? `<table><tr><th>监控项</th><th>备注</th><th class="ops">操作</th></tr>
         ${items.map(x => `<tr class="${x.enabled ? "" : "off"}">
           <td>${esc(x.item_key)}</td><td class="muted">${esc(x.label || '')}</td>
           ${watchOps(x)}
