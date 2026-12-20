@@ -1,0 +1,65 @@
+name: Site
+
+# The home page on GitHub Pages: site/ as it is, plus its copy of the /agent panel, which
+# site/tools/record_panel.py builds from panel/ui and invented chats (nothing private, no model calls).
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'site/**'
+      - 'panel/**'
+      - 'wxbot/**'
+      - 'ai/**'
+      - 'config.toml'
+      - 'examples/skills/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.6.6"
+          enable-cache: true
+          python-version: '3.12'
+      - name: Install dependencies
+        run: uv sync --frozen
+      - name: Build the panel's copy
+        run: uv run --frozen python site/tools/record_panel.py
+      - name: Collect the site
+        run: |
+          mkdir _site
+          cp -R site/. _site/
+          rm -rf _site/tools
+      - uses: actions/configure-pages@v6.0.0
+      - uses: actions/upload-pages-artifact@v5.0.1
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5.0.1
