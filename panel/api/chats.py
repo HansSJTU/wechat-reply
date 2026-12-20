@@ -99,6 +99,30 @@ def profile_key_for(chat: str, local_profiles: dict, st: Store, known: dict, bot
     return chat, False
 
 
+def _group_members(chat: str) -> list[dict]:
+    """Distinct non-self speakers recorded in `data/messages.jsonl` for a group chat, sorted by display name."""
+    try:
+        msgs = chat_view._messages()
+    except Exception:
+        return []
+    members: dict[str, str] = {}
+    for m in msgs:
+        if m.get("chat") != chat or m.get("is_self"):
+            continue
+        sid = str(m.get("sender") or "").strip()
+        if not sid or is_group_chat(sid):
+            continue
+        sname = str(m.get("sender_name") or "").strip()
+        if sname and sname != sid:
+            members[sid] = sname
+        elif sid not in members:
+            members[sid] = sname or sid
+    return sorted(
+        [{"id": sid, "name": sname} for sid, sname in members.items()],
+        key=lambda x: (x["name"].lower(), x["id"]),
+    )
+
+
 def get_chat_detail(chat: str, cfg: dict | None = None, db_path: str | None = None) -> dict:
     cfg, st, profiles, known, bot_names = shared.request_context(cfg, db_path)
     info = known.get(chat) or {}
@@ -129,6 +153,7 @@ def get_chat_detail(chat: str, cfg: dict | None = None, db_path: str | None = No
         "chat": chat,
         "name": name,
         "is_group": is_group,
+        "members": _group_members(chat) if is_group else [],
         "on": on,
         "timezone": tz.key,
         "quiet_hours": list(chat_quiet_hours(cfg, chat, resolved=profiles)),

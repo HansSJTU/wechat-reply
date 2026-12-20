@@ -6,21 +6,26 @@ HTML strictly offline with native CoreText PingFang SC / Songti SC typography, a
 """
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import hashlib
 import os
 import struct
+import sys
 import tempfile
 import threading
 import time
 
 from ..core import paths
+from ..core.log import log
 from . import native_helper, runtime
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 _HELPER_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web_render.m")
 _FRAMEWORKS = ("Cocoa", "WebKit", "ImageIO", "UniformTypeIdentifiers")
 _build_lock = threading.Lock()
+_bg_compile_lock = threading.Lock()
+_bg_compiling = False
 _concurrency = threading.Semaphore(2)
 
 
@@ -40,8 +45,50 @@ class RenderedImage:
     tiles: int = 1
 
 
-def ensure_helper() -> str:
-    """Compile `wxbot/infra/web_render.m` into `data/bin/web-render` on demand (macOS only)."""
+def _start_background_compile() -> None:
+    """Kick off `ensure_helper()` once in a daemon thread so a cold compile never blocks a budgeted render."""
+    global _bg_compiling
+    with _bg_compile_lock:
+        if _bg_compiling:
+            return
+        _bg_compiling = True
+
+    def _worker() -> None:
+        global _bg_compiling
+        try:
+            ensure_helper()
+        except Exception as e:
+            log(f"webrender background compile failed: {e}")
+        finally:
+            with _bg_compile_lock:
+                _bg_compiling = False
+
+    threading.Thread(target=_worker, name="webrender-compile", daemon=True).start()
+
+
+def ensure_helper(*, background_if_missing: bool = False) -> str:
+    """Compile `wxbot/infra/web_render.m` into `data/bin/web-render` on demand (macOS only).
+
+    When `background_if_missing=True`, returns the cached binary immediately if up to date;
+    otherwise starts compilation in a background daemon thread and raises `RenderError` immediately
+    so tight-budget callers never block on a 60s clang + 30s warmup cycle.
+    """
+    if background_if_missing:
+        if sys.platform != "darwin":
+            raise RenderError("WKWebView 长图渲染仅支持 macOS")
+        if not os.path.isfile(_HELPER_SRC):
+            raise RenderError("缺少长图渲染器源码（wxbot/infra/web_render.m）")
+        if _build_lock.acquire(blocking=False):
+            try:
+                dst = os.path.join(paths.DATA, "bin", "web-render")
+                with contextlib.suppress(OSError):
+                    if (os.path.isfile(dst) and os.access(dst, os.X_OK)
+                            and os.path.getmtime(dst) >= os.path.getmtime(_HELPER_SRC)):
+                        return dst
+            finally:
+                _build_lock.release()
+            _start_background_compile()
+        raise RenderError("长图渲染器正在初始化，已先发文字")
     return native_helper.ensure_helper(
         _HELPER_SRC,
         "web-render",
@@ -55,30 +102,49 @@ def ensure_helper() -> str:
     )
 
 
-def _run_helper(args: list[str], timeout: float) -> dict:
+def _run_helper(args: list[str], timeout: float, *, total_timeout: float | None = None) -> dict:
     """Run `web-render` with `args` (plus --timeout/--watch-stdin) and return its JSON payload; raises RenderError."""
-    bin_path = ensure_helper()
-    to = max(5.0, min(120.0, float(timeout)))
-    cmd = [bin_path, *args, "--timeout", f"{to:g}", "--watch-stdin"]
+    if total_timeout is not None:
+        budget = max(0.0, float(total_timeout))
+        deadline = time.monotonic() + budget
+        bin_path = ensure_helper(background_if_missing=True)
+        rem_budget = max(0.0, deadline - time.monotonic())
+        grace_est = min(1.0, rem_budget * 0.2)
+        to = max(3.0, rem_budget - grace_est)
+        cmd = [bin_path, *args, "--timeout", f"{round(to, 2):g}", "--watch-stdin"]
+        run_kw = {
+            "timeout": to,
+            "grace_seconds": grace_est,
+            "concurrency": _concurrency,
+            "total_timeout": rem_budget,
+        }
+        err_to = budget
+    else:
+        bin_path = ensure_helper()
+        to = max(5.0, min(120.0, float(timeout)))
+        cmd = [bin_path, *args, "--timeout", f"{to:g}", "--watch-stdin"]
+        run_kw = {
+            "timeout": to,
+            "grace_seconds": 5.0,
+            "concurrency": _concurrency,
+        }
+        err_to = to
     try:
-        res = native_helper.run_helper(
-            cmd,
-            timeout=to,
-            grace_seconds=5.0,
-            concurrency=_concurrency,
-        )
+        res = native_helper.run_helper(cmd, **run_kw)
     except OSError as e:
         raise RenderError(f"长图渲染失败：{type(e).__name__}: {e}") from e
     if res.busy:
         raise RenderError("长图渲染器繁忙，请稍后再试")
     if res.timed_out and not res.stdout.strip():
-        raise RenderError(f"长图渲染超时（超过 {int(to)} 秒）")
+        raise RenderError(f"长图渲染超时（超过 {int(err_to)} 秒）")
     payload = native_helper.parse_json_output(
         res.stdout,
         res.returncode,
         default_detail=f"web-render exited (code={res.returncode})",
     )
     if payload.get("status") != "ok":
+        if res.timed_out and payload.get("status") in ("canceled", "timeout"):
+            raise RenderError(f"长图渲染超时（超过 {int(err_to)} 秒）")
         detail = payload.get("detail") or payload.get("status") or f"exit {res.returncode}"
         raise RenderError(f"长图渲染失败：{detail}")
     return payload
@@ -106,6 +172,7 @@ def render_html(
     scale: float = 2.0,
     max_height: int = 18000,
     timeout: float = 45.0,
+    total_timeout: float | None = None,
 ) -> RenderedImage:
     """Render a self-contained HTML string to one seamless high-DPI PNG via offscreen WKWebView."""
     if not (html_doc or "").strip():
@@ -125,7 +192,7 @@ def render_html(
             "--width", str(w),
             "--scale", f"{sc:g}",
             "--max-height", str(mh),
-        ], timeout)
+        ], timeout, total_timeout=total_timeout)
         if not os.path.isfile(out_png):
             raise RenderError("长图渲染未生成 PNG 文件")
         with open(out_png, "rb") as f:
@@ -148,11 +215,12 @@ def render_html(
     )
 
 
-def save_report_png(png: bytes) -> str:
-    """Atomically save a rendered report PNG under `data/media/` (expired by `[housekeeping] image_days`)."""
+def save_png(png: bytes, prefix: str = "report") -> str:
+    """Atomically save a rendered PNG under `data/media/` (expired by `[housekeeping] image_days`)."""
     media_dir = os.path.join(paths.DATA, "media")
     os.makedirs(media_dir, mode=0o700, exist_ok=True)
+    safe_prefix = "".join(c for c in (prefix or "report") if c.isalnum() or c in ("-", "_")) or "report"
     sha8 = hashlib.sha256(png).hexdigest()[:8]
-    path = os.path.join(media_dir, f"report_{int(time.time() * 1000)}_{sha8}.png")
+    path = os.path.join(media_dir, f"{safe_prefix}_{int(time.time() * 1000)}_{sha8}.png")
     runtime.atomic_write(path, png)
     return path

@@ -89,6 +89,7 @@ const SOURCE_STYLE = {
   video: _GEN(UI_ICONS.film, "#C77DFF", "#9B44D6"),
   svg: _GEN(UI_ICONS.draw, "#FF9F0A", "#E86A17"),
   deep_analysis: _GEN(UI_ICONS.trend, "#285580", "#1B3B5A"),
+  fortune: _GEN(UI_ICONS.fortune, "#9B44D6", "#5B2C8E"),
   ...BRAND,
 };
 const PLUGIN_STYLE = {
@@ -100,6 +101,7 @@ const PLUGIN_STYLE = {
   google_maps: BRAND.google_maps,
   svg: [UI_ICONS.draw, "#F57C1F"],
   deep_analysis: [UI_ICONS.trend, "#1B3B5A"],
+  fortune: [UI_ICONS.fortune, "#7C3AED"],
 };
 const iconBadge = (map, id, fallbackIcon, fallbackBg, off = false) => {
   const [ic, bg, light] = map[id] || (map === PLUGIN_STYLE && isSkillId(id) ? SKILL_STYLE : [fallbackIcon, fallbackBg]);  // light: a white tile with a coloured mark

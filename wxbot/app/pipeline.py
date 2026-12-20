@@ -625,9 +625,25 @@ class Pipeline:
                   tz=None, to=None, extra=None, providers=(), extra_contribs=(), reply_cfg=None, usage_kw=None,
                   typing=False, get_quote=None, log_llm=False) -> bool:
         """Run one reply-model turn through the TurnContext/TurnContribution protocol and deliver its outcome."""
+        contacts = getattr(self.transport, "contacts", None)
+        my_names_fn = getattr(self.transport, "my_names", None)
+        bot_names = tuple(my_names_fn()) if callable(my_names_fn) else ()
+
+        def _member_names(uid: str) -> tuple[str, ...]:
+            if not contacts or not uid:
+                return ()
+            if hasattr(contacts, "member_aliases"):
+                return contacts.member_aliases(chat, uid)
+            if hasattr(contacts, "member_name"):
+                nm = contacts.member_name(chat, uid)
+                return (nm,) if nm and nm != uid else ()
+            nm = contacts.name(uid)
+            return (nm,) if nm and nm != uid else ()
+
         ctx = features.TurnContext(
             cfg=self.cfg, lcfg=lcfg, chat=chat, profiles=profiles, history=history, live_batch=list(live),
-            is_group=group, addressed=addressed, unprompted=bool(auto), now=now, tz=tz, dry_run=self.dry_run,
+            is_group=group, addressed=addressed, unprompted=bool(auto), to_bot=auto == "bot", now=now, tz=tz,
+            dry_run=self.dry_run,
             store=self.store, can_send_images=self.transport.can_send_images,
             can_send_stickers=self.transport.can_send_stickers, media_downloader=self._media_downloader,
             delivery=features.DeliveryHooks(
@@ -637,6 +653,8 @@ class Pipeline:
                 is_chat_on=lambda c: self.store.is_on(c, self.transport.mode.get(c)),
             ),
             reply_to=to,
+            member_names=_member_names if contacts is not None else None,
+            bot_names=bot_names,
         )
         # the 正在回复 bubble and the chain of tool calls in the chat view (wxbot/infra/reply_steps.py)
         steps = reply_steps.ReplySteps(chat)
@@ -663,7 +681,8 @@ class Pipeline:
             if sent:
                 quote = get_quote() if (outcome.text and get_quote) else None
                 self.delivery.deliver(chat, outcome.text, auto=auto, images=outcome.images, stickers=outcome.stickers,
-                                      to=to, progress=steps.progress(), quote=quote)
+                                      to=to, progress=steps.progress(), quote=quote,
+                                      on_sent=outcome.on_delivered or None)
             for cb in outcome.after_send:
                 cb()
             return sent

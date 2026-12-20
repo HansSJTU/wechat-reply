@@ -31,15 +31,30 @@ class Delivery:
         self.pending = {}  # chat -> (created, text, meta): replies held until a send context exists
         self.lock = threading.Lock()
 
+    @staticmethod
+    def _run_callbacks(chat, callbacks, label: str = "on_sent") -> None:
+        if callbacks is None:
+            return
+        cbs = [callbacks] if callable(callbacks) else list(callbacks)
+        for cb in cbs:
+            if not callable(cb):
+                continue
+            try:
+                cb()
+            except Exception as e:
+                log(f"[{chat}] {label} callback failed: {type(e).__name__}: {e}")
+
     def deliver(self, chat, text, auto=None, at=None, memorize=True, stickers=None, images=None,
-                held_at=None, allow_off=False, quote=None, **meta):
+                held_at=None, allow_off=False, quote=None, on_sent=None, **meta):
         """memorize=False: a reply sent while the chat is 关闭 (the off confirmation, "现在是关闭状态…"),
         kept in the history but out of long-term memory, like everything else said while off.
-        quote: the message the text replies to (_quote_for)."""
+        quote: the message the text replies to (_quote_for).
+        on_sent: called once the reply has reached the chat: its text, or for a reply of pictures alone the first
+        picture, or the words sent in its place."""
         if not text:
             if images:
                 self.deliver_images(chat, images, auto=auto, memorize=memorize, stickers=stickers,
-                                    held_at=held_at, allow_off=allow_off, **meta)
+                                    held_at=held_at, allow_off=allow_off, on_sent=on_sent, **meta)
             elif stickers:
                 self.deliver_stickers(chat, stickers, auto=auto, memorize=memorize, to=meta.get("to"),
                                       progress=meta.get("progress"))
@@ -58,7 +73,8 @@ class Delivery:
                 if cur is None or created >= cur[0]:
                     self.pending[chat] = (created, text,
                                           {"auto": auto, "at": at, "memorize": memorize, "stickers": stickers,
-                                           "images": images, "allow_off": allow_off, "quote": quote, **meta})
+                                           "images": images, "allow_off": allow_off, "quote": quote,
+                                           "on_sent": on_sent, **meta})
             log(f"[{chat}] held: {e}")
             notice(self.transport.held_notice)
             return
@@ -69,6 +85,7 @@ class Delivery:
         self._record_sent(chat, text, r, at, memorize=memorize and not uncertain, auto=auto or None,
                           **({"uncertain": True} if uncertain else {}),
                           quote={k: quote[k] for k in ("sender", "text")} if quote and r.get("quoted") else None, **meta)
+        self._run_callbacks(chat, on_sent)
         log(f"[{chat}] -> {'uncertain' if uncertain else 'sent'} ({r.get('detail')})")
         if images:  # with the text uncertain too: a picture is no duplicate, and the reply is little without it
             self.deliver_images(chat, images, auto=auto, memorize=memorize, to=meta.get("to"), paired=True,
@@ -77,15 +94,15 @@ class Delivery:
             self.deliver_stickers(chat, stickers, auto=auto, memorize=memorize, to=meta.get("to"))
 
     def deliver_images(self, chat, images, auto=None, memorize=True, stickers=None, to=None, progress=None,
-                       paired=False, held_at=None, allow_off=False, **_extra) -> int:
+                       paired=False, held_at=None, allow_off=False, on_sent=None, **_extra) -> int:
         """Send rendered images (SVG drawings or deep-analysis long reports); each is saved under data/media/
         and recorded in bot.db. Images marked `in_set` (the pages of one long report) go out in one batch,
         merged as one set from three on, where the transport can. When the transport can't send now, this image
-        and the rest are held."""
+        and the rest are held. on_sent: as in deliver(), for pictures without a text."""
         images = list(images)
         if len(images) > 1 and all(getattr(i, "in_set", False) for i in images) and not self.dry_run:
             done = self.deliver_image_set(chat, images, auto=auto, memorize=memorize, to=to, progress=progress,
-                                          paired=paired, held_at=held_at, allow_off=allow_off)
+                                          paired=paired, held_at=held_at, allow_off=allow_off, on_sent=on_sent)
             if done is not None:
                 if stickers:
                     self.deliver_stickers(chat, stickers, auto=auto, memorize=memorize, to=to)
@@ -93,50 +110,71 @@ class Delivery:
         sent_count = 0
         for idx, img in enumerate(images):
             is_report = bool(getattr(img, "deep_analysis", False))
+            save_prefix = getattr(img, "save_prefix", None)
+            log_tag = getattr(img, "log_tag", None)
             desc = getattr(img, "history_text", "") or svg.image_desc(img.title)
-            tag = "report image" if is_report else "svg image"
+            tag = log_tag or ("report image" if is_report else "svg image")
             if self.dry_run:
                 log(f"[{chat}] (dry run) would send {tag} {img.width}x{img.height} ({desc[:80]})")
                 sent_count += 1
                 continue
             try:
-                path = webrender.save_report_png(img.png) if is_report else svg_media.save_svg_png(img.png)
+                if getattr(img, "ephemeral", False):  # shows someone's data that must not stay on disk
+                    path = None
+                elif save_prefix:
+                    path = webrender.save_png(img.png, prefix=save_prefix)
+                elif is_report:
+                    path = webrender.save_png(img.png, prefix="report")
+                else:
+                    path = svg_media.save_svg_png(img.png)
             except OSError as e:
                 log(f"[{chat}] save {tag} failed: {type(e).__name__}: {e}")
+                on_sent = self._send_instead(chat, img, auto=auto, memorize=memorize, to=to, on_sent=on_sent)
                 continue
+            name = os.path.basename(path) if path else f"{save_prefix or 'image'}.png"
             try:
-                r = self.transport.send_image(chat, img.png, mime="image/png", filename=os.path.basename(path))
+                r = self.transport.send_image(chat, img.png, mime="image/png", filename=name)
             except NotReady as e:
-                try:
-                    os.unlink(path)
-                except OSError:
-                    pass
+                self._unlink(path)
                 self._hold_images(chat, images[idx:], e, auto=auto, memorize=memorize, stickers=stickers, to=to,
-                                  progress=progress, paired=paired or idx > 0, held_at=held_at, allow_off=allow_off)
+                                  progress=progress, paired=paired or idx > 0, held_at=held_at, allow_off=allow_off,
+                                  on_sent=on_sent)
                 return sent_count + 1
             except Unsupported as e:
-                try:
-                    os.unlink(path)
-                except OSError:
-                    pass
+                self._unlink(path)
                 log(f"[{chat}] {tag} not sent: {e}")
+                self._send_instead(chat, img, auto=auto, memorize=memorize, to=to, on_sent=on_sent)
                 return sent_count
             except Exception as e:  # never retried, like a failed text
                 if not is_report:
-                    try:
-                        os.unlink(path)
-                    except OSError:
-                        pass
-                kept = f" (kept {os.path.basename(path)})" if is_report else ""
+                    self._unlink(path)
+                kept = f" (kept {name})" if is_report else ""
                 log(f"[{chat}] send {tag} failed{kept}: {type(e).__name__}: {e}")
+                on_sent = self._send_instead(chat, img, auto=auto, memorize=memorize, to=to, on_sent=on_sent)
                 continue
             self._record_image(chat, img, path, r, auto=auto, memorize=memorize, to=to, progress=progress,
                                paired=paired or idx > 0)
-            progress = None
+            self._run_callbacks(chat, on_sent)
+            progress = on_sent = None
             sent_count += 1
         if stickers:
             self.deliver_stickers(chat, stickers, auto=auto, memorize=memorize, to=to, progress=progress)
         return sent_count
+
+    @staticmethod
+    def _unlink(path) -> None:
+        if path:
+            with contextlib.suppress(OSError):
+                os.unlink(path)
+
+    def _send_instead(self, chat, img, *, auto, memorize, to, on_sent):
+        """A picture that carried words the text reply leaves out did not go out: send those words, which then
+        counts as the reply (on_sent). Returns the on_sent still to be called."""
+        text = getattr(img, "fallback_text", "")
+        if not text:
+            return on_sent
+        self.deliver(chat, text, auto=auto, memorize=memorize, on_sent=on_sent, **({"to": to} if to else {}))
+        return None
 
     def _hold_images(self, chat, images, err, *, held_at=None, **meta):
         """Keep images for the next ready moment (NotReady: nothing went out)."""
@@ -148,7 +186,8 @@ class Delivery:
         log(f"[{chat}] held {len(images)} image(s): {err}")
         notice(self.transport.held_notice)
 
-    def deliver_image_set(self, chat, images, *, auto, memorize, to, progress, paired, held_at, allow_off):
+    def deliver_image_set(self, chat, images, *, auto, memorize, to, progress, paired, held_at, allow_off,
+                          on_sent=None):
         """The pages of one long report in batch sends of at most MAX_SET, evenly sized (10 pages → 5 + 5), each
         merged as one set from three pages on. Returns how many were sent, or None when the transport has no batch
         send (the caller then sends them one by one)."""
@@ -158,7 +197,7 @@ class Delivery:
         sent = 0
         for k, chunk in enumerate(sets):
             try:
-                paths = [webrender.save_report_png(img.png) for img in chunk]
+                paths = [webrender.save_png(img.png, prefix="report") for img in chunk]
             except OSError as e:
                 log(f"[{chat}] save report pages failed: {type(e).__name__}: {e}")
                 return sent
@@ -171,7 +210,7 @@ class Delivery:
                         os.unlink(p)
                 rest = [img for c in sets[k:] for img in c]
                 self._hold_images(chat, rest, e, auto=auto, memorize=memorize, to=to, progress=progress,
-                                  paired=paired or sent > 0, held_at=held_at, allow_off=allow_off)
+                                  paired=paired or sent > 0, held_at=held_at, allow_off=allow_off, on_sent=on_sent)
                 return sent + len(rest)
             except Unsupported as e:
                 for p in paths:
@@ -193,14 +232,15 @@ class Delivery:
                     continue
                 self._record_image(chat, img, path, r, auto=auto, memorize=memorize, to=to, progress=progress,
                                    paired=paired or idx > 0)
-                progress = None
+                self._run_callbacks(chat, on_sent)
+                progress = on_sent = None
                 sent += 1
         return sent
 
     def _record_image(self, chat, img, path, r, *, auto, memorize, to, progress, paired):
         is_report = bool(getattr(img, "deep_analysis", False))
         desc = getattr(img, "history_text", "") or svg.image_desc(img.title)
-        tag = "report image" if is_report else "svg image"
+        tag = getattr(img, "log_tag", None) or ("report image" if is_report else "svg image")
         at = time.time()
         uncertain = bool(r.get("uncertain"))
         row_id = self.store.add(
@@ -209,12 +249,18 @@ class Delivery:
             width=img.width, height=img.height,
             **({"svg": img.svg} if getattr(img, "svg", "") and len(img.svg) <= 32000 else {}),
             **({"deep_analysis": True} if is_report else {}),
+            **(getattr(img, "record_meta", None) or {}),
             **({"paired": True} if paired else {}),
             **({"auto": auto} if auto else {}),
             **({"to": to} if to else {}),
             **({"progress": progress} if progress else {}),
             **({"uncertain": True} if uncertain else {}),
         )
+        if callable(cb := getattr(img, "on_sent", None)):
+            try:
+                cb()
+            except Exception as e:
+                log(f"[{chat}] {tag} on_sent callback failed: {type(e).__name__}: {e}")
         self.memorize(chat, row_id, at, "assistant", desc, is_on=memorize and not uncertain)
         log(f"[{chat}] -> {tag} {img.width}x{img.height} {'uncertain' if uncertain else 'sent'} "
             f"({r.get('detail') or r.get('new_msg_id') or r['client_msg_id']})")

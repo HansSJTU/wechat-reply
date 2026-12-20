@@ -254,14 +254,21 @@ class TestBuild(Base):
         msg = {"id": "m/1", "threadId": "fam@chatroom", "type": 1, "senderId": "wxid_aunt", "direction": "incoming",
                "body": "@小助手 明天下雨吗", "createdAt": "2026-12-01T08:00:00Z",
                "mentions": {"state": "known", "self": True, "all": False, "userIds": [ME]}}
-        ev = t.build(msg)
+        ev = t.build({**msg, "body": "@小助手 明天下雨吗", "mentions": {"state": "known", "self": True, "all": False, "userIds": [ME]}})
         self.assertEqual((ev["type"], ev["sender_name"], ev["local_id"], ev["message_id"]),
                          ("text", "王芳（小姨）", "m_1", "m/1"))
         self.assertEqual((ev["mentions_me"], ev["at_others"], ev["is_self"]), (True, False, False))
+        self.assertNotIn("mentioned_ids", ev)
+        ev = t.build({**msg, "body": "算算@妈妈\u2005和@小姨\u2005 @小助手",
+                      "mentions": {"state": "known", "self": True, "all": False,
+                                   "userIds": [ME, "wxid_mom", "wxid_aunt", "wxid_mom", "notify@all"]}})
+        self.assertEqual(ev["mentioned_ids"], ["wxid_mom", "wxid_aunt"])
         ev = t.build({**msg, "body": "大家好", "mentions": {"state": "known", "self": False, "all": True, "userIds": []}})
         self.assertEqual((ev["mentions_me"], ev["at_others"]), (False, True))
+        self.assertNotIn("mentioned_ids", ev)
         ev = t.build({**msg, "body": "@助手 在吗", "mentions": {"state": "unknown", "userIds": []}})
         self.assertTrue(ev["mentions_me"])  # by name when the mention list is unknown
+        self.assertNotIn("mentioned_ids", ev)
 
     def test_member_names_are_own_name_then_group_nickname(self):
         member = lambda user, **m: Resp(body={"groupId": "fam@chatroom", "username": user, "state": "present",
@@ -277,6 +284,9 @@ class TestBuild(Base):
         name = lambda u: t.contacts.member_name("fam@chatroom", u)
         self.assertEqual(name("wxid_aunt"), "王芳（小姨）")  # 群昵称 set: in brackets after the own name
         self.assertEqual(name("wxid_mom"), "妈妈（老妈）")  # a saved contact: the bot account's remark, then 群昵称
+        self.assertEqual(t.contacts.member_aliases("fam@chatroom", "wxid_aunt"), ("王芳（小姨）", "王芳", "小姨"))
+        self.assertEqual(t.contacts.member_aliases("fam@chatroom", "wxid_mom"), ("妈妈（老妈）", "妈妈", "妈妈昵称", "老妈"))
+        self.assertEqual(t.contacts.member_aliases("fam@chatroom", "wxid_gone"), ())
         self.assertEqual(name("wxid_bob"), "鲍勃")  # no 群昵称
         self.assertEqual(name("wxid_same"), "阿三")  # 群昵称 equal to the own name
         self.assertEqual(name("wxid_gone"), "wxid_gone")  # lookup failed: the username, not cached
@@ -292,13 +302,35 @@ class TestBuild(Base):
         name("wxid_mom")
         self.assertEqual(lookups(), 2)  # a group event drops the cached record
 
+    def test_member_aliases_never_wait_on_a_daemon_that_does_not_answer(self):
+        t = self.make(base_routes())
+        asked = lambda: [(p.rsplit("/", 1)[1], kw.get("timeout")) for _, p, kw in self.fake.calls if "/members/" in p]
+        for _ in range(2):  # gone from the group (404): that member is not asked about again for a while
+            self.assertEqual(t.contacts.member_aliases("fam@chatroom", "wxid_gone"), ())
+        self.assertEqual(asked(), [("wxid_gone", 3.0)])
+
+        def silent(**kw):
+            raise httpx.ReadTimeout("no answer")
+        for i in range(5):
+            self.fake.routes[("GET", f"/accounts/{A}/groups/fam%40chatroom/members/wxid_{i}")] = silent
+        self.fake.calls.clear()
+        for i in range(5):
+            self.assertEqual(t.contacts.member_aliases("fam@chatroom", f"wxid_{i}"), ())
+        self.assertEqual(asked(), [("wxid_0", 3.0)])  # one wait, not one per member
+        t.contacts.member_name("fam@chatroom", "wxid_1")  # a message's sender is still looked up each time
+        self.assertEqual(asked()[-1], ("wxid_1", None))
+        t.contacts.invalidate_members(group_id="fam@chatroom")
+        t.contacts.member_aliases("fam@chatroom", "wxid_2")
+        self.assertEqual(asked()[-1], ("wxid_2", 3.0))
+
     def test_quoted_member_is_named_like_a_sender(self):
         t = self.make(base_routes())
         common = {"threadId": "fam@chatroom", "type": 49, "senderId": "wxid_mom", "direction": "incoming",
                   "createdAt": "2026-12-01T08:00:00Z", "mentions": {"state": "known", "userIds": []}}
-        q = t.build({**common, "id": "q2", "appMessageType": 57, "body": "好的",
+        q = t.build({**common, "id": "q2", "appMessageType": 57, "body": "好的 @小姨\u2005",
+                     "mentions": {"state": "known", "userIds": [ME, "wxid_aunt"]},
                      "quote": {"senderName": "小姨", "senderId": "wxid_aunt", "embeddedText": "周末聚餐"}})
-        self.assertEqual((q["quote"]["sender"], q["quotes_me"]), ("王芳（小姨）", False))
+        self.assertEqual((q["quote"]["sender"], q["quotes_me"], q["mentioned_ids"]), ("王芳（小姨）", False, ["wxid_aunt"]))
         q = t.build({**common, "id": "q3", "appMessageType": 57, "body": "好的",
                      "quote": {"senderName": "小姨", "embeddedText": "周末聚餐"}})
         self.assertEqual(q["quote"]["sender"], "小姨")  # no senderId: the daemon's name as it is
@@ -2359,6 +2391,10 @@ class TestParityAndStickers(Base):
         src.me = "wxid_self"
         src.contacts = SimpleNamespace(by_user={})
         self.assertEqual(src.mentions("@小助手帮我看一下", ""), (True, False))
+        self.assertEqual(
+            src._mentioned_ids("<msgsource><atuserlist><![CDATA[wxid_self,wxid_wife,notify@all,wxid_wife]]></atuserlist></msgsource>"),
+            ["wxid_wife"],
+        )
 
         # 5. Unknown chat image signature falls back to .bin
         from wxbot.transport import base as tr_base

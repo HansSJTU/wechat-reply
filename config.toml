@@ -258,6 +258,20 @@ max_audio_minutes = 90      # skip audio-track fallback above this duration (5�
 width = 440                 # mobile logical width in px (320–800)
 scale = 2                   # Retina DPI multiplier (1–3; 440 × 2 = 880 px wide PNG)
 
+[fortune]                   # 赛博算命 (wxbot/features/fortune/): when a chat adds the 赛博算命 plugin
+                            # ([chat_profiles.<chat>.plugins] fortune = true), the reply model gets fortune,
+                            # almanac, and birth_profile tools (local Bazi / I-Ching / Tarot / Almanac computation
+                            # with optional native macOS WKWebView visual cards)
+enabled = true              # /agent 提醒与插件 → 回复工具 → 赛博算命; off: no chat gets it
+style = "cyber"             # interpretation persona: "cyber" / "classic" / "warm" / "roast"
+send_card = true            # send a card PNG with the chart and the model's reading of it (agent-wechat transport)
+daily_limit = 3             # per-member daily cap for each divination kind (1–20; almanac unlimited)
+tarot_reversed = true       # allow reversed tarot cards when drawing
+late_zi_next_day = false    # 23:00–23:59 (晚子时): false = same-day pillar, true = next-day pillar
+render_timeout_seconds = 8  # total budget in seconds for rendering a visual card (5–30; falls back to text)
+width = 420                 # card logical width in px (320–640)
+scale = 2                   # Retina DPI multiplier (1–3; 420 × 2 = 840 px wide PNG)
+
 [video]                     # video summaries (wxbot/media/videos.py): 视频号, chat videos, and the 小红书 / 微博 /
                             # 哔哩哔哩 videos of [links]. /agent 媒体与内容 shows it as 视频理解 and 视频号; the model
                             # is [models.video]
@@ -506,3 +520,4 @@ max_per_day = 6             # hard daily cap per chat
 # amap = true               # 高德地图 in replies (China); a reply tool: needs the key, not proactive
 # google_maps = true        # Google 地图 in replies (abroad); with both, the model picks by where the place is
 # deep_analysis = true      # 深度分析研报长图 (articles, PDFs, Bilibili/YouTube speeches -> editorial PNG)
+# fortune = true            # 赛博算命 (daily fortune, Bazi, Tarot, I-Ching, Almanac + optional visual cards)

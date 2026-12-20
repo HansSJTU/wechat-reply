@@ -22,6 +22,8 @@ STICKER_JOB_WAIT_SECONDS = 30
 JOB_PENDING = ("queued", "running", "pending", "preparing", "downloading", "uploading", "submitting", "projecting")
 JOB_OK = ("available", "accepted", "succeeded", "completed")
 JOB_TERMINAL_BAD = ("failed", "cancelled", "expired", "unsupported")
+ALIAS_TIMEOUT_SECONDS = 3.0  # Contacts.member_aliases: for one member
+ALIAS_RETRY_SECONDS = 60.0
 STREAM_READ_TIMEOUT = 120  # the daemon sends keepalive comments; silence this long means the stream is dead
 
 
@@ -388,6 +390,7 @@ class Contacts(BaseContacts):
         self.client, self.account, self.me = client, account, me
         self._members: dict[tuple[str, str], dict] = {}  # the daemon's member record; the label is built per call
         self._members_lock = threading.Lock()
+        self._alias_skip: dict[tuple[str, str] | None, float] = {}  # member_aliases: not asked again until (None: anyone)
 
     def _load(self) -> dict[str, dict]:
         a = self.account
@@ -416,35 +419,77 @@ class Contacts(BaseContacts):
                 self._members = {k: v for k, v in self._members.items() if k[1] != contact_id}
             else:
                 self._members.clear()
+            self._alias_skip.clear()
+
+    def _member_record(self, room, user, *, timeout=None) -> dict | None:
+        """Fetch and cache the daemon's group member record for `(room, user)`, or None if unavailable."""
+        # Upstream /groups/{id}/members only accepts @chatroom (rejects WeCom @im.chatroom with invalid_group_identity).
+        if not user or not str(room).endswith("@chatroom"):
+            return None
+        key = (room, user)
+        with self._members_lock:
+            m = self._members.get(key)
+        if m is not None:
+            return m
+        try:
+            r = self.client.get(f"/accounts/{self.account}/groups/{quote(room, safe='')}/members/"
+                                f"{quote(user, safe='')}", timeout=timeout)
+        except Exception as e:
+            if timeout is not None and not isinstance(e, ApiError):  # no answer: the next member would wait as long
+                self._alias_skip[None] = time.monotonic() + ALIAS_RETRY_SECONDS
+            log_throttled("agent-wechat:member", f"agent-wechat: group member lookup failed ({type(e).__name__}: {e})",
+                          every=300)
+            return None  # not cached: a later message tries again
+        # NativeGroupMemberLookup wraps the member under "member" (null when state is "unconfirmed")
+        m = r.get("member") if "member" in r else r
+        if not m or not isinstance(m, dict):
+            return None  # unconfirmed / incomplete saved list: a later message tries again
+        m = {k: m.get(k) for k in ("remark", "nickname", "displayName", "roomDisplayName")}
+        if not any(m.values()):
+            return None
+        with self._members_lock:
+            self._members[key] = m
+        return m
 
     def member_name(self, room, user):
         """A group member's name, `原名（群昵称）` (base.member_label): 原名 is a saved contact's remark, else their own
         WeChat nickname (`nickname`); 群昵称 is `roomDisplayName`. The daemon's `displayName` is the 群昵称 when one is
         set, so it is only the last resort. Only the daemon's member record is cached (per group and member); the
         remark is read from the contacts each call, so a remark changed on the bot account shows once they reload."""
-        # Upstream /groups/{id}/members only accepts @chatroom (rejects WeCom @im.chatroom with invalid_group_identity).
-        if not user or not str(room).endswith("@chatroom"):
-            return self.name(user)
-        key = (room, user)
-        with self._members_lock:
-            m = self._members.get(key)
+        m = self._member_record(room, user)
         if m is None:
-            try:
-                r = self.client.get(f"/accounts/{self.account}/groups/{quote(room, safe='')}/members/"
-                                    f"{quote(user, safe='')}")
-            except Exception as e:
-                log_throttled("agent-wechat:member", f"agent-wechat: group member lookup failed ({type(e).__name__}: {e})",
-                              every=300)
-                return self.name(user)  # not cached: a later message tries again
-            # NativeGroupMemberLookup wraps the member under "member" (null when state is "unconfirmed")
-            m = r.get("member") if "member" in r else r
-            if not m or not isinstance(m, dict):
-                return self.name(user)  # unconfirmed / incomplete saved list: a later message tries again
-            m = {k: m.get(k) for k in ("remark", "nickname", "displayName", "roomDisplayName")}
-            if not any(m.values()):
-                return self.name(user)
-            with self._members_lock:
-                self._members[key] = m
+            return self.name(user)
         c = self.by_user.get(user) or {}
         own = c.get("remark") or m.get("remark") or m.get("nickname") or c.get("nick") or m.get("displayName")
         return member_label(own or "", m.get("roomDisplayName") or "") or self.name(user)
+
+    def member_aliases(self, room: str, user: str) -> tuple[str, ...]:
+        """All known display names for `user` in `room`: combined label, remark, nickname, group nickname, alias.
+        A reply asks this of many members in a row, so the daemon gets little time for each, and one it had nothing on
+        (or, when it doesn't answer at all, anyone) is not asked about again for ALIAS_RETRY_SECONDS."""
+        if not user:
+            return ()
+        key, now = (room, user), time.monotonic()
+        with self._members_lock:
+            m = self._members.get(key)
+        if m is None and now >= max(self._alias_skip.get(key, 0.0), self._alias_skip.get(None, 0.0)):
+            m = self._member_record(room, user, timeout=ALIAS_TIMEOUT_SECONDS)
+            if m is None:
+                self._alias_skip[key] = now + ALIAS_RETRY_SECONDS
+        m = m or {}
+        c = self.by_user.get(user) or {}
+        own = c.get("remark") or m.get("remark") or m.get("nickname") or c.get("nick") or m.get("displayName")
+        combined = member_label(own or "", m.get("roomDisplayName") or "") if m else ""
+        candidates = (
+            combined,
+            c.get("remark"), m.get("remark"),
+            m.get("nickname"), c.get("nick"),
+            m.get("roomDisplayName"), m.get("displayName"),
+            c.get("alias"),
+        )
+        out: list[str] = []
+        for val in candidates:
+            s = (val or "").strip()
+            if s and s != user and s not in out:
+                out.append(s)
+        return tuple(out)

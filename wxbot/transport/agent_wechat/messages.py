@@ -111,6 +111,22 @@ def parse_mentions(msg: dict, text: str, *, me: str, my_names: set[str]) -> tupl
     return by_name, "@所有人" in text
 
 
+def mentioned_user_ids(msg: dict, *, me: str) -> list[str]:
+    """Other group members' user IDs explicitly @-mentioned in `msg` (order preserved, excluding `me` and @all)."""
+    m = msg.get("mentions") or {}
+    if m.get("state") != "known":
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in m.get("userIds") or ():
+        uid = str(raw or "").strip()
+        if not uid or uid == me or uid == "notify@all" or uid in seen:
+            continue
+        seen.add(uid)
+        out.append(uid)
+    return out
+
+
 def build_appmsg(ev: dict, msg: dict, body: str, *, me: str, my_names: set[str], fetch_file_info,
                  member_name=None) -> dict:
     sub = int(msg.get("appMessageType") or 0)
@@ -145,6 +161,8 @@ def build_appmsg(ev: dict, msg: dict, body: str, *, me: str, my_names: set[str],
             res["quotes_me"] = (q.get("direction") == "outgoing" or q.get("senderId") == me
                                 or (not q.get("senderId") and q.get("senderName") in my_names))
             res["mentions_me"], res["at_others"] = parse_mentions(msg, body, me=me, my_names=my_names)
+            if mids := mentioned_user_ids(msg, me=me):
+                res["mentioned_ids"] = mids
     elif not link and sub != 6:
         if fields := summary_fields(msg.get("summary")):
             res.update(fields)
@@ -170,6 +188,8 @@ def build_message(msg: dict, *, contacts, me: str, mode: dict[str, str], my_name
         ev["text"] = body
         if is_group and base == 1:
             ev["mentions_me"], ev["at_others"] = parse_mentions(msg, body, me=me, my_names=my_names())
+            if mids := mentioned_user_ids(msg, me=me):
+                ev["mentioned_ids"] = mids
     elif base == 3:
         ev.update(fetch_image(ev))
     elif base == 34:

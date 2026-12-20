@@ -35,6 +35,12 @@ def label(fn, step=None, result=None):
     return fn
 
 
+def private(fn):
+    """Mark reply-tool handler `fn` as taking personal data: ai.generate logs that it ran, not with what."""
+    fn.private = True
+    return fn
+
+
 def short(s, n=24) -> str:
     s = " ".join(str(s or "").split())
     return s if len(s) <= n else s[:n - 1] + "…"
@@ -167,6 +173,7 @@ class ReplySteps:
                 step["note"] = (f"{step['note']} → {got}" if step.get("note") and not err else got)[:200]
             self._save()
             return res
+        call.private = getattr(fn, "private", False)
         return call
 
     def progress(self) -> dict | None:

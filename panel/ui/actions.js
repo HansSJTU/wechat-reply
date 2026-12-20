@@ -118,8 +118,136 @@ const toggleWatch = (id, input) => flip(input, async enabled => {
 });
 
 async function delWatch(id) {
-  try { await api("/api/agent/watch", { action: "delete", id }); toast("已删除"); await refresh(); }
-  catch (e) { toast("失败: " + e.message); }
+  try {
+    await api("/api/agent/watch", { action: "delete", id });
+    if (state.fortuneEdit?.id === id) { state.fortuneEdit = null; fortuneFormSaved(); }
+    toast("已删除");
+    await refresh();
+    if (typedIn("fForm") && !hasUnsavedFields()) renderTab();  // refresh() leaves a page with typing alone; the list changed
+  } catch (e) { toast("失败: " + e.message); }
+}
+
+function syncFortuneForm() {
+  const cal = $("#fCal")?.value || "solar";
+  const leapWrap = $("#fLeapWrap");
+  if (leapWrap) leapWrap.style.display = cal === "lunar" ? "inline-flex" : "none";
+  const leapEl = $("#fLeap");
+  if (leapEl && cal !== "lunar") leapEl.checked = false;
+  const timeEl = $("#fTime");
+  if (timeEl) timeEl.disabled = Boolean($("#fTimeUnknown")?.checked);
+}
+
+// open profile `id` in the form (null: a blank one). The form is drawn from state.fortuneEdit; what was typed goes.
+function openFortuneForm(id) {
+  state.fortuneEdit = id == null ? null : { chat: state.detail.chat, id };
+  fortuneFormSaved();
+  renderTab();
+}
+const fortuneFormSaved = () => { const f = $("#fForm"); if (f) f.dataset.dirty = "0"; };
+
+function editFortuneProfile(id) {
+  if (!(state.detail?.watch_items || []).some(w => w.id === id && w.watcher === "fortune")) return;
+  return afterConfirm(confirmLeaveDirty({ body: "表单里有还没保存的内容，换成另一份档案后会丢失。" }), () => {
+    openFortuneForm(id);
+    $("#fName")?.focus?.();
+    return true;
+  });
+}
+
+const cancelFortuneEdit = () => openFortuneForm(null);
+
+async function saveFortuneProfile() {
+  const chat = state.detail?.chat;
+  if (!chat) return;
+  const editIdRaw = $("#fEditId")?.value;
+  const editId = editIdRaw ? parseInt(editIdRaw, 10) : (state.fortuneEdit?.chat === chat ? state.fortuneEdit.id : null);
+  const name = ($("#fName")?.value || "").trim();
+  if (!name) {
+    toast("请填写姓名");
+    $("#fName")?.focus?.();
+    return;
+  }
+  if (name.length > 32) {
+    toast("姓名最多 32 个字符");
+    $("#fName")?.focus?.();
+    return;
+  }
+  const bind = ($("#fBind")?.value || "").trim();
+  const calendar = $("#fCal")?.value === "lunar" ? "lunar" : "solar";
+  const is_leap = calendar === "lunar" && Boolean($("#fLeap")?.checked);
+  const dateStr = ($("#fDate")?.value || "").trim();
+  const dm = dateStr.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (!dm) {
+    toast("请填写有效的出生日期（格式 YYYY-MM-DD，如 1995-08-15）");
+    $("#fDate")?.focus?.();
+    return;
+  }
+  const year = parseInt(dm[1], 10), month = parseInt(dm[2], 10), day = parseInt(dm[3], 10);
+  if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
+    toast("出生日期超出有效范围（年份 1900–2100）");
+    $("#fDate")?.focus?.();
+    return;
+  }
+  const timeUnknown = Boolean($("#fTimeUnknown")?.checked);
+  const timeStr = timeUnknown ? "" : ($("#fTime")?.value || "").trim().replace("：", ":");
+  let time_known = false, hour = null, minute = null;
+  if (!timeUnknown && timeStr) {
+    const tm = timeStr.match(/^(\d{1,2}):(\d{2})$/);
+    if (!tm) {
+      toast("请填写有效的出生时间（格式 HH:MM，如 14:30），或勾选「时辰未知」");
+      $("#fTime")?.focus?.();
+      return;
+    }
+    hour = parseInt(tm[1], 10);
+    minute = parseInt(tm[2], 10);
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+      toast("出生时间须在 00:00 至 23:59 之间");
+      $("#fTime")?.focus?.();
+      return;
+    }
+    time_known = true;
+  }
+  const rawGender = $("#fGender")?.value || "unknown";
+  const gender = ["male", "female", "unknown"].includes(rawGender) ? rawGender : "unknown";
+  const birth_place = ($("#fPlace")?.value || "").trim();
+  const allow_lookup = Boolean($("#fAllowLookup")?.checked);
+  const normName = name.replace(/\s+/g, " ").toLowerCase();
+  const item_key = bind ? `sender:${bind}` : `name:${normName}`;
+  const params = {
+    name,
+    sender_id: bind,
+    allow_lookup,
+    calendar,
+    year,
+    month,
+    day,
+    is_leap,
+    hour,
+    minute,
+    time_known,
+    gender,
+    birth_place,
+    source: "panel",
+  };
+  const cur = editId ? (state.detail?.watch_items || []).find(w => w.id === editId) : null;
+  try {
+    await api("/api/agent/watch", {
+      action: "upsert",
+      ...(editId ? { id: editId } : {}),
+      chat,
+      watcher: "fortune",
+      item_key,
+      label: name,
+      params,
+      ...(cur ? { enabled: Boolean(cur.enabled) } : {}),
+    });
+    state.fortuneEdit = null;
+    fortuneFormSaved();
+    toast(editId ? "已更新生辰档案" : "已保存生辰档案");
+    await refresh();
+  } catch (e) {
+    toast("失败: " + e.message, { ms: 4000 });
+  }
 }
 
 async function addGenericWatch(pid) {

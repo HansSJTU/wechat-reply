@@ -230,6 +230,18 @@ class BaseContacts:
         c = self.by_user.get(user)
         return (c and (c["remark"] or c["nick"] or c["alias"])) or user
 
+    def member_aliases(self, room: str, user: str) -> tuple[str, ...]:
+        """Known display names for `user` in `room` (remark, nickname, alias), excluding bare user id."""
+        if not user:
+            return ()
+        c = self.by_user.get(user) or {}
+        out: list[str] = []
+        for val in (c.get("remark"), c.get("nick"), c.get("alias")):
+            s = (val or "").strip()
+            if s and s != user and s not in out:
+                out.append(s)
+        return tuple(out)
+
     def resolve(self, wanted):
         return resolve_names(self.by_user, wanted)
 

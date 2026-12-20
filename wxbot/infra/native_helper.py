@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -20,6 +21,9 @@ from ..core import paths
 
 DEFAULT_CFLAGS: tuple[str, ...] = ("-O2", "-fobjc-arc", "-Wall", "-Wextra")
 DEFAULT_MISSING_CLANG = "未找到 clang，请先安装 Xcode Command Line Tools"
+_TOTAL_TIMEOUT_MIN_REM = 4.0
+_FAST_TERM_TIMEOUT = 0.3
+_FAST_KILL_TIMEOUT = 0.2
 
 _locks_guard = threading.Lock()
 _build_locks: dict[str, threading.Lock] = {}
@@ -99,7 +103,12 @@ def ensure_helper(
         return dst
 
 
-def terminate_process(proc: subprocess.Popen) -> None:
+def terminate_process(
+    proc: subprocess.Popen,
+    *,
+    term_timeout: float = 1.5,
+    kill_timeout: float = 1.0,
+) -> None:
     """Close stdin (signaling `--watch-stdin` helpers) and terminate, escalating to SIGKILL."""
     if proc.stdin is not None:
         with contextlib.suppress(OSError):
@@ -108,11 +117,11 @@ def terminate_process(proc: subprocess.Popen) -> None:
         if proc.poll() is None:
             proc.terminate()
             try:
-                proc.wait(timeout=1.5)
+                proc.wait(timeout=term_timeout)
             except subprocess.TimeoutExpired:
                 proc.kill()
                 with contextlib.suppress(subprocess.TimeoutExpired):
-                    proc.wait(timeout=1.0)
+                    proc.wait(timeout=kill_timeout)
 
 
 def parse_json_output(
@@ -153,20 +162,52 @@ def run_helper(
     grace_seconds: float = 3.0,
     concurrency: threading.Semaphore | None = None,
     env: dict[str, str] | None = None,
+    total_timeout: float | None = None,
 ) -> HelperResult:
     """Run a one-shot native helper with bounded concurrency, open stdin for `--watch-stdin`,
-    and a hard termination timer at `timeout + grace_seconds`."""
-    timeout_sec = max(0.0, float(timeout))
-    grace_sec = max(0.0, float(grace_seconds))
-    if concurrency is not None and not concurrency.acquire(timeout=timeout_sec):
-        return HelperResult(stdout="", returncode=-1, timed_out=False, busy=True)
+    and a hard termination timer at `timeout + grace_seconds` (or strictly bounded by `total_timeout`)."""
+    cmd_list = list(cmd)
+    deadline: float | None = None
+    if total_timeout is not None:
+        deadline = time.monotonic() + max(0.0, float(total_timeout))
+        wait_budget = max(0.0, deadline - time.monotonic())
+        if concurrency is not None and not concurrency.acquire(timeout=wait_budget):
+            return HelperResult(stdout="", returncode=-1, timed_out=False, busy=True)
+    else:
+        timeout_sec = max(0.0, float(timeout))
+        grace_sec = max(0.0, float(grace_seconds))
+        if concurrency is not None and not concurrency.acquire(timeout=timeout_sec):
+            return HelperResult(stdout="", returncode=-1, timed_out=False, busy=True)
+    term_kw = (
+        {"term_timeout": _FAST_TERM_TIMEOUT, "kill_timeout": _FAST_KILL_TIMEOUT}
+        if deadline is not None
+        else {}
+    )
     proc: subprocess.Popen | None = None
     timed_out = False
     stdout = ""
     rc = -1
     try:
+        if deadline is not None:
+            rem = deadline - time.monotonic()
+            if rem < _TOTAL_TIMEOUT_MIN_REM:
+                return HelperResult(stdout="", returncode=-1, timed_out=False, busy=True)
+            grace_sec = min(1.0, rem * 0.2)
+            render_sec = max(3.0, rem - grace_sec)
+            for idx in range(len(cmd_list) - 1):
+                if cmd_list[idx] == "--timeout":
+                    cmd_list[idx + 1] = f"{round(render_sec, 2):g}"
+                    break
+            kill_budget = _FAST_TERM_TIMEOUT + _FAST_KILL_TIMEOUT
+            hard_timeout = max(
+                0.0,
+                min(render_sec + max(0.0, grace_sec - kill_budget), deadline - time.monotonic() - kill_budget),
+            )
+        else:
+            hard_timeout = timeout_sec + grace_sec
+
         proc = subprocess.Popen(
-            list(cmd),
+            cmd_list,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -180,23 +221,24 @@ def run_helper(
             nonlocal timed_out
             timed_out = True
             if proc is not None:
-                terminate_process(proc)
+                terminate_process(proc, **term_kw)
 
-        timer = threading.Timer(timeout_sec + grace_sec, _kill_on_timeout)
+        timer = threading.Timer(hard_timeout, _kill_on_timeout)
         timer.daemon = True
         timer.start()
         try:
             stdout = (proc.stdout.read() if proc.stdout is not None else "") or ""
-            rc = proc.wait(timeout=2.0)
+            wait_to = 2.0 if deadline is None else min(0.2, max(0.05, deadline - time.monotonic()))
+            rc = proc.wait(timeout=wait_to)
         except (OSError, subprocess.SubprocessError):
-            terminate_process(proc)
+            terminate_process(proc, **term_kw)
             rc = proc.returncode if proc.returncode is not None else -1
         finally:
             timer.cancel()
         return HelperResult(stdout=stdout, returncode=rc, timed_out=timed_out, busy=False)
     finally:
         if proc is not None:
-            terminate_process(proc)
+            terminate_process(proc, **term_kw)
             if proc.stdout is not None:
                 with contextlib.suppress(OSError):
                     proc.stdout.close()

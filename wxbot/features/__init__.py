@@ -15,7 +15,7 @@ registries and imports no feature: wxbot/app/bootstrap.py loads them. Who reads 
 scheduler the pushers, the reply the reply features / tool providers, the panel's 插件 page the attachables.
 """
 import copy
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -51,6 +51,9 @@ class ChatAttachable:
     def normalize_watch_item(self, item_key: str, label: str, params: dict) -> tuple[str, str, dict]:
         """`(item_key, label, params)` as stored in `watch_items`."""
         return item_key, label, params
+
+    def watch_item_deleted(self, store, item: dict) -> None:
+        """A row of this plugin was deleted in /agent: drop what else it kept about it."""
 
     def secrets_ready(self) -> bool:
         """Whether this feature's required credentials in secrets/keys.toml are present."""
@@ -121,6 +124,7 @@ class TurnContext:
     is_group: bool = False
     addressed: bool = True
     unprompted: bool = False
+    to_bot: bool = False  # unprompted, but the judge found the message aimed at the bot (not cutting in)
     now: float = 0.0
     tz: Any = None
     dry_run: bool = False
@@ -130,6 +134,8 @@ class TurnContext:
     media_downloader: Callable[[str, dict], Any] | None = None
     delivery: DeliveryHooks | None = None
     reply_to: str | None = None
+    member_names: Callable[[str], Iterable[str]] | None = None
+    bot_names: tuple[str, ...] = ()
 
 
 @dataclass
@@ -139,6 +145,7 @@ class TurnOutcome:
     images: list[Any] = field(default_factory=list)
     stickers: list[Any] = field(default_factory=list)
     after_send: list[Callable[[], Any]] = field(default_factory=list)
+    on_delivered: list[Callable[[], Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -339,9 +346,14 @@ def check_slices() -> None:
 
 # ---- a feature's settings: global [plugins.<id>], a chat's own [chat_profiles.<chat>.plugins.<id>] ----
 def plugin_global_cfg(cfg: dict, plugin_id: str) -> dict:
-    """Global settings of `plugin_id`: its built-in defaults with `[plugins.<id>]` on top."""
+    """Global settings of `plugin_id`: its built-in defaults, overlaid by its Configurable's table
+    (for keys declared in `defaults`), then `[plugins.<id>]` on top."""
     a = attachable(plugin_id)
-    return _merge(copy.deepcopy(a.defaults) if a else {}, (cfg.get("plugins") or {}).get(plugin_id) or {})
+    base = copy.deepcopy(a.defaults) if a else {}
+    if a and (c := schema.configurable(plugin_id)) is not None:
+        sec = {k: copy.deepcopy(v) for k, v in c.table(cfg).items() if k in base}
+        base = _merge(base, sec)
+    return _merge(base, (cfg.get("plugins") or {}).get(plugin_id) or {})
 
 
 def chat_attached_plugins(cfg: dict, chat: str, resolved=None) -> list[str]:

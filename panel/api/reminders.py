@@ -91,7 +91,12 @@ def mutate_watch(body: dict, db_path: str | None = None) -> dict:
     st = shared.get_store(db_path)
     action = body.get("action")
     if action == "delete":
-        return {"ok": st.delete_watch_item(int(body["id"]))}
+        item = st.get_watch_item(int(body["id"]))
+        if item is None or not st.delete_watch_item(item["id"]):
+            return {"ok": False}
+        if plug := features.attachable(item["watcher"]):
+            plug.watch_item_deleted(st, item)
+        return {"ok": True}
     if action == "toggle":
         wid = int(body["id"])
         return {"ok": st.update_watch_item(wid, enabled=bool(body.get("enabled", True)))}
@@ -105,6 +110,18 @@ def mutate_watch(body: dict, db_path: str | None = None) -> dict:
             raise ValueError(f"chat, watcher ({allowed}), and item_key required")
         params = body.get("params") if isinstance(body.get("params"), dict) else {}
         key, label, params = plug.normalize_watch_item(key, label=(body.get("label") or "").strip(), params=params)
+        raw_id = body.get("id")
+        if raw_id is not None and raw_id != "" and not isinstance(raw_id, bool):
+            wid = int(raw_id)
+            if not any(row["id"] == wid for row in st.list_watch_items(chat, watcher=watcher)):
+                raise ValueError("记录不存在或不属于当前会话")
+            if not st.update_watch_item(wid, item_key=key, label=label, params=params,
+                                        enabled=bool(body.get("enabled", True))):
+                raise ValueError("记录不存在或不属于当前会话")
+            return {"ok": True, "id": wid, "item_key": key}
+        if watcher == "fortune":
+            if any(row["item_key"] == key for row in st.list_watch_items(chat, watcher=watcher)):
+                raise ValueError("该成员或姓名的生辰档案已存在，请点击对应行的「编辑」修改")
         wid = st.upsert_watch_item(chat, watcher, key, label=label, params=params,
                                    enabled=bool(body.get("enabled", True)))
         return {"ok": True, "id": wid, "item_key": key}

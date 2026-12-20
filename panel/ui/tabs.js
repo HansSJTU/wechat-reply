@@ -8,6 +8,7 @@ async function selectChat(chat, layer = "menu") {
     if (typeof closeChatImage === "function") closeChatImage({ restoreFocus: false });
     resetNav();
     resetChatSearch(chat);
+    state.fortuneEdit = null;
     if (cv.data?.chat !== chat) cv.data = null;
   }
   state.sel = state.shown = chat;
@@ -332,6 +333,148 @@ const watchOps = x => `<td class="ops">${switchHtml(x.enabled, `onchange="toggle
 
 const isMapId = id => id === "amap" || id === "google_maps";
 
+// what the 生辰档案 form shows for profile `x` (null: a new one, bound to the other side of a 1:1 chat once)
+function fortuneValues(x, d, items) {
+  const p = x?.params || {};
+  const peerBound = !d.is_group && items.some(i => i.item_key === `sender:${d.chat}`);
+  const cal = p.calendar === "lunar" ? "lunar" : "solar";
+  const timeUnknown = Boolean(x) && p.time_known === false;
+  return {
+    name: p.name || x?.label || "",
+    bind: x ? (p.sender_id || (x.item_key?.startsWith("sender:") ? x.item_key.slice(7) : "")) : (d.is_group || peerBound ? "" : d.chat),
+    cal, leap: cal === "lunar" && Boolean(p.is_leap),
+    date: p.year && p.month && p.day ? `${String(p.year).padStart(4, "0")}-${_pad(p.month)}-${_pad(p.day)}` : "",
+    timeUnknown, time: !timeUnknown && p.hour != null && p.minute != null ? `${_pad(p.hour)}:${_pad(p.minute)}` : "",
+    gender: ["male", "female", "unknown"].includes(p.gender) ? p.gender : "unknown",
+    place: p.birth_place || "", allow: Boolean(p.allow_lookup),
+  };
+}
+
+// the same, as typed in the form now
+const fortuneFormValues = () => ({
+  name: formVal("fName"), bind: formVal("fBind"), cal: formVal("fCal") || "solar", leap: Boolean($("#fLeap")?.checked),
+  date: formVal("fDate"), timeUnknown: Boolean($("#fTimeUnknown")?.checked), time: formVal("fTime"),
+  gender: formVal("fGender") || "unknown", place: formVal("fPlace"), allow: Boolean($("#fAllowLookup")?.checked),
+});
+
+function fortunePluginBody(d, p) {
+  const fItems = (d.watch_items || []).filter(x => x.watcher === "fortune");
+  const members = Array.isArray(d.members) ? d.members : [];
+  const editing = state.fortuneEdit?.chat === d.chat
+    ? (fItems.find(x => x.id === state.fortuneEdit.id) || null) : null;
+  // typing not saved yet is drawn again by a redraw, as the skill form does (typedIn)
+  const typed = typedIn("fForm")?.dataset.chat === d.chat && typedIn("fForm").dataset.edit === String(editing?.id ?? "");
+  const v = typed ? fortuneFormValues() : fortuneValues(editing, d, fItems);
+  const curBind = v.bind;
+
+  const nameCounts = new Map();
+  for (const m of members) nameCounts.set(m.name, (nameCounts.get(m.name) || 0) + 1);
+  const bindOpts = d.is_group
+    ? [
+        ["", "不绑定成员", false],
+        ...members.map(m => [
+          m.id,
+          nameCounts.get(m.name) > 1 && m.name !== m.id ? `${m.name} (${m.id})` : (m.name || m.id),
+          false,
+        ]),
+      ]
+    : [
+        [d.chat, "绑定对方（本人）", false],
+        ["", "不绑定成员", false],
+      ];
+  if (curBind && !bindOpts.some(([v]) => v === curBind)) {
+    bindOpts.push([curBind, `已绑定成员 (${curBind})`, true]);
+  }
+  const bindOptsHtml = bindOpts.map(([val, lbl, extra]) =>
+    `<option value="${esc(val)}"${val === curBind ? " selected" : ""}${extra ? ' data-extra="1"' : ""}>${esc(lbl)}</option>`
+  ).join("");
+
+  const genderMap = { male: "男", female: "女", unknown: "性别未知" };
+  const memberMap = new Map(members.map(m => [m.id, m.name]));
+  const rows = fItems.map(x => {
+    const pr = x.params || {};
+    const name = pr.name || x.label || x.item_key;
+    const sid = pr.sender_id || (x.item_key?.startsWith("sender:") ? x.item_key.slice(7) : "");
+    const bound = Boolean(sid);
+    const boundName = !d.is_group && sid === d.chat ? (d.name || "对方") : (memberMap.get(sid) || sid);
+    const calLabel = pr.calendar === "lunar" ? "农历" : "公历";
+    const datePart = pr.year && pr.month && pr.day
+      ? `${String(pr.year).padStart(4, "0")}-${_pad(pr.month)}-${_pad(pr.day)}${pr.calendar === "lunar" && pr.is_leap ? "（闰月）" : ""}`
+      : "—";
+    const timePart = pr.time_known !== false && pr.hour != null && pr.minute != null
+      ? `${_pad(pr.hour)}:${_pad(pr.minute)}` : "时辰未知";
+    const metaParts = [genderMap[pr.gender] || "性别未知"];
+    if (pr.birth_place) metaParts.push(pr.birth_place);
+    return `<tr class="${x.enabled ? "" : "off"}">
+      <td>
+        <div><b>${esc(name)}</b>${bound && boundName && boundName !== name ? ` <span class="muted">(${esc(boundName)})</span>` : ""}</div>
+        <div style="margin-top:3px">
+          ${bound
+            ? `<span class="chip sent" title="${esc(boundName)}">已绑定成员</span>`
+            : '<span class="chip" style="background:var(--code-bg);color:var(--muted)">未绑定</span>'}
+          ${pr.allow_lookup ? '<span class="chip">允许查询</span>' : ""}
+        </div>
+      </td>
+      <td>
+        <div>${esc(calLabel)} ${esc(datePart)} ${esc(timePart)}</div>
+        <div class="muted">${esc(metaParts.join(" · "))}</div>
+      </td>
+      <td class="ops">
+        <button type="button" class="btn" onclick="editFortuneProfile(${x.id})">编辑</button>
+        ${switchHtml(x.enabled, `onchange="toggleWatch(${x.id}, this)"`)}
+        <button type="button" class="btn danger" onclick="delWatch(${x.id})">删</button>
+      </td>
+    </tr>`;
+  }).join("");
+
+  return `
+    ${p.description ? `<div class="muted" style="margin-bottom:10px">${esc(p.description)}</div>` : ""}
+    <div class="sk-form" id="fForm" data-chat="${esc(d.chat)}" data-edit="${editing ? editing.id : ""}" data-dirty="${typed ? 1 : 0}"
+      oninput="this.dataset.dirty='1'" style="padding:11px 12px;border:0.5px solid var(--line);border-radius:10px;background:var(--wash);margin-bottom:12px">
+      <input type="hidden" id="fEditId" value="${editing ? editing.id : ""}">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
+        <b id="fFormTitle" style="font-size:13px">${editing ? `编辑生辰档案：${esc(editing.params?.name || editing.label || "")}` : "新增生辰档案"}</b>
+        <button type="button" id="fCancelBtn" class="btn" onclick="cancelFortuneEdit()"${editing ? "" : " hidden"}>取消编辑</button>
+      </div>
+      <div class="form" style="margin-bottom:8px">
+        <input id="fName" value="${esc(v.name)}" placeholder="姓名（如 小明）" maxlength="32" style="width:130px">
+        <select id="fBind" title="成员绑定" style="max-width:210px">${bindOptsHtml}</select>
+        <select id="fGender" title="性别">
+          <option value="unknown"${v.gender === "unknown" ? " selected" : ""}>性别未知</option>
+          <option value="male"${v.gender === "male" ? " selected" : ""}>男</option>
+          <option value="female"${v.gender === "female" ? " selected" : ""}>女</option>
+        </select>
+        <input id="fPlace" class="grow" value="${esc(v.place)}" placeholder="如 浙江余姚 / 香港 / 美国纽约（可选）" style="min-width:165px">
+      </div>
+      <div class="form" style="margin-bottom:8px">
+        <select id="fCal" onchange="syncFortuneForm()" title="历法">
+          <option value="solar"${v.cal === "solar" ? " selected" : ""}>公历</option>
+          <option value="lunar"${v.cal === "lunar" ? " selected" : ""}>农历</option>
+        </select>
+        <label id="fLeapWrap" class="muted" style="display:${v.cal === "lunar" ? "inline-flex" : "none"};align-items:center;gap:4px;cursor:pointer;white-space:nowrap">
+          <input id="fLeap" type="checkbox"${v.leap ? " checked" : ""}> 闰月
+        </label>
+        <input id="fDate" value="${esc(v.date)}" placeholder="如 1995-08-15" title="出生日期 YYYY-MM-DD" style="width:132px">
+        <input id="fTime" value="${esc(v.time)}" placeholder="如 14:30" title="出生时间 HH:MM（24小时制）" style="width:92px"${v.timeUnknown ? " disabled" : ""}>
+        <label class="muted" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;white-space:nowrap">
+          <input id="fTimeUnknown" type="checkbox" onchange="syncFortuneForm()"${v.timeUnknown ? " checked" : ""}> 时辰未知
+        </label>
+      </div>
+      <div class="form" style="justify-content:space-between">
+        <label class="muted" title="开启后本会话可通过名字查此档案；默认关闭仅本人可查" style="display:inline-flex;align-items:center;gap:5px;cursor:pointer">
+          <input id="fAllowLookup" type="checkbox"${v.allow ? " checked" : ""}>
+          <span>允许本会话查询</span>
+          <span style="opacity:.8">（默认关闭，仅本人可查）</span>
+        </label>
+        <button type="button" id="fSaveBtn" class="btn pri" onclick="saveFortuneProfile()">保存档案</button>
+      </div>
+    </div>
+    ${fItems.length ? `<table>
+      <tr><th>姓名与绑定状态</th><th>生辰</th><th class="ops">操作</th></tr>
+      ${rows}
+    </table>` : '<div class="muted">暂无生辰档案（也可让成员在聊天中直接告诉机器人保存自己的生辰）</div>'}`;
+}
+
 function renderPluginBody(d, pid, p) {
   if (isSkillId(pid)) return skillPluginBody(d, pid, p);
   if (isMapId(pid)) {  // 高德地图 / Google 地图: what it does, and the chat's 常用地点 (one list for both)
@@ -344,6 +487,7 @@ function renderPluginBody(d, pid, p) {
       <div class="set-list">${settingRow("chat", "places", { value: places, source: places ? "chat" : "none" },
         CHAT_SCHEMA.places)}</div>`;
   }
+  if (pid === "fortune") return fortunePluginBody(d, p);
   if (p.reply_tool) {
     return `<div class="muted">${esc(p.description || "")}</div>`;
   }

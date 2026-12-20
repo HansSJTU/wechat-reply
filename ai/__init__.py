@@ -145,7 +145,10 @@ def generate(cfg, role: str, instructions: str, input: list, *, tools=(), handle
                 log(f"ai tool {name} failed: {type(e).__name__}: {e}")
                 res = {"error": f"{type(e).__name__}: {e}"}
             res_str = json.dumps(res, ensure_ascii=False)
-            log(f"ai tool {name}({raw[:80]}) -> {res_str[:100]}")
+            if getattr(handlers.get(name), "private", False):  # its arguments and answer are personal data
+                log(f"ai tool {name}(…) -> {len(res_str)} chars")
+            else:
+                log(f"ai tool {name}({raw[:80]}) -> {res_str[:100]}")
             nxt.append({"type": "function_call_output", "call_id": c["call_id"], "output": res_str})
         req.input = nxt
     return Result(text, items, m)

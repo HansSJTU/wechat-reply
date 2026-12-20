@@ -58,6 +58,7 @@ const UI_ICONS = {
   plus: _svg('<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>'),
   book: _svg('<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>'),
   plug: _svg('<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a6 6 0 0 1-12 0V8z"/>'),
+  fortune: _svg('<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/><path d="M19 3v4M17 5h4"/>'),
 };
 
 const CHEV_SVG = '<svg class="chev-svg" width="6.5" height="11" viewBox="0 0 7 12" fill="none" aria-hidden="true"><path d="M1.25 1.25L5.75 6L1.25 10.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -88,6 +89,7 @@ let state = {
   stickers: null,        // /api/agent/stickers
   stickerQ: { q: "", filter: "all", sort: "default" },
   statsUI: { metric: "tokens", stack: "io", sort: "tokens", featScope: "all", detailTab: "daily", zeroDays: false },
+  fortuneEdit: null,
 };
 
 // iOS Settings groups. Category IDs also select the corresponding UI_ICONS symbol.

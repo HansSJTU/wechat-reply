@@ -5,12 +5,14 @@ and nowhere else. monitor.py and the local pages (panel/server.py: /agent) share
 under WAL mode with a busy timeout.
 """
 import contextlib
+import copy
 import json
 import os
 import re
 import sqlite3
 import threading
 import time
+from collections.abc import Callable
 
 from .config import is_group_chat
 
@@ -298,6 +300,8 @@ class _LockedConnection(sqlite3.Connection):
 
 
 class Store:
+    NO_CHANGE = object()
+
     def __init__(self, path):
         if path != ":memory:":  # a fresh checkout has no data/ yet
             os.makedirs(os.path.dirname(os.path.abspath(path)), mode=0o700, exist_ok=True)
@@ -425,6 +429,38 @@ class Store:
                                   (chat, at or time.time(), role, text, image_path,
                                    json.dumps(meta, ensure_ascii=False) if meta else None))
             return cur.lastrowid
+
+    def redact_by_meta(self, chat: str, key: str, value: str, text: str, *, prefix: str = "") -> list[str]:
+        """Replace the text of `chat`'s messages whose meta `key` is `value` (or starts with `prefix`, when given),
+        there and in memory_raw_docs, and drop their image. Returns the image paths, for the caller to delete."""
+        with self.transaction():
+            rows = [(mid, path) for mid, path, got in self.db.execute(
+                "select id, image_path, json_extract(meta, ?) from messages where chat = ? and meta is not null "
+                "and json_extract(meta, ?) is not null", (f"$.{key}", chat, f"$.{key}")).fetchall()
+                if got == value or (prefix and str(got).startswith(prefix))]
+            for mid, _ in rows:
+                self.db.execute("update messages set text = ?, image_path = null where id = ?", (text, mid))
+                self.db.execute("update memory_raw_docs set text = ? where msg_id = ?", (text, mid))
+        return [path for _, path in rows if path]
+
+    def scrub_memory(self, chat: str, redact: Callable[[str], str], drop_fact: Callable[[dict], bool]) -> int:
+        """Take something out of `chat`'s long-term memory: delete the facts `drop_fact` picks, and run the episodes and
+        the raw index through `redact` (the messages themselves stay). Returns how many entries changed."""
+        n = 0
+        with self.transaction():
+            for f in self.list_facts(chat, status=None):
+                if drop_fact(f):
+                    n += self.delete_fact(f["id"])
+            for table, key, cols in (("memory_episodes", "id", ("title", "summary", "entities")),
+                                     ("memory_raw_docs", "msg_id", ("text",))):
+                for rid, *old in self.db.execute(f"select {key}, {', '.join(cols)} from {table} where chat = ?",
+                                                 (chat,)).fetchall():
+                    new = [redact(t) for t in old]
+                    if new != old:
+                        self.db.execute(f"update {table} set {', '.join(f'{c} = ?' for c in cols)} where {key} = ?",
+                                        (*new, rid))
+                        n += 1
+        return n
 
     def append_text(self, msg_id, suffix, **meta):
         """Add to a message after the fact (a shared link's or video's 简介), in the history and its
@@ -942,8 +978,17 @@ class Store:
             clean["enabled"] = int(bool(clean["enabled"]))
         cols = ", ".join(f"{k} = ?" for k in clean)
         with self.lock:
-            cur = self.db.execute(f"update watch_items set {cols} where id = ?", (*clean.values(), wid))
+            try:
+                cur = self.db.execute(f"update watch_items set {cols} where id = ?", (*clean.values(), wid))
+            except sqlite3.IntegrityError:
+                raise ValueError("该成员或姓名的记录已存在，请更换名称或先删除原记录") from None
             return cur.rowcount > 0
+
+    def get_watch_item(self, wid: int) -> dict | None:
+        with self.lock:
+            row = self.db.execute("select id, chat, watcher, item_key, label, params, enabled, created_at "
+                                  "from watch_items where id = ?", (wid,)).fetchone()
+        return self._watch_row(row) if row else None
 
     def delete_watch_item(self, wid: int) -> bool:
         with self.lock:
@@ -1037,6 +1082,60 @@ class Store:
                 "on conflict(key) do update set value = excluded.value, updated_at = excluded.updated_at",
                 (key, json.dumps(value, ensure_ascii=False), now),
             )
+
+    def update_state(self, key: str, fn, default=None, at: float | None = None):
+        """Atomically read `key` from `watcher_state`, call `fn(cur)`, and upsert the result inside
+        `self.lock` and a single transaction. Returning `Store.NO_CHANGE` (or raising) skips the write."""
+        with self.lock, self.transaction():
+            row = self.db.execute("select value from watcher_state where key = ?", (key,)).fetchone()
+            if row:
+                try:
+                    cur = json.loads(row[0])
+                except json.JSONDecodeError:
+                    cur = copy.deepcopy(default)
+            else:
+                cur = copy.deepcopy(default)
+            new_val = fn(cur)
+            if new_val is Store.NO_CHANGE:
+                return cur
+            now = time.time() if at is None else at
+            self.db.execute(
+                "insert into watcher_state (key, value, updated_at) values (?, ?, ?) "
+                "on conflict(key) do update set value = excluded.value, updated_at = excluded.updated_at",
+                (key, json.dumps(new_val, ensure_ascii=False), now),
+            )
+            return new_val
+
+    def state_keys(self, prefix: str) -> list[str]:
+        """The `watcher_state` keys that start with `prefix`."""
+        with self.lock:
+            return [k for (k,) in self.db.execute("select key from watcher_state where substr(key, 1, ?) = ?",
+                                                  (len(prefix), prefix)).fetchall()]
+
+    def delete_state_prefix(
+        self,
+        prefix: str,
+        *,
+        keep: set[str] | frozenset[str] = (),
+        before_key: str | None = None,
+    ) -> int:
+        """Delete `watcher_state` rows whose key starts with `prefix` (escaped LIKE), is not in `keep`,
+        and (when `before_key` is given) compares strictly less than `before_key`."""
+        escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"{escaped}%"
+        keep_keys = list(keep)
+        sql = "delete from watcher_state where key like ? escape '\\' and substr(key, 1, ?) = ?"
+        params: list = [pattern, len(prefix), prefix]
+        if before_key is not None:
+            sql += " and key < ?"
+            params.append(before_key)
+        if keep_keys:
+            placeholders = ",".join("?" for _ in keep_keys)
+            sql += f" and key not in ({placeholders})"
+            params.extend(keep_keys)
+        with self.lock:
+            cur = self.db.execute(sql, params)
+            return cur.rowcount
 
     def claim(self, key: str, ttl: float) -> bool:
         """Take a lease every process on this DB sees (the bot and the panel). False while someone

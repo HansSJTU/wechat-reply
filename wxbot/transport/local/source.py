@@ -243,7 +243,10 @@ class Source(Watch):
         if base == 1 or base >= 10000:
             ev["text"] = text
             if ev["is_group"] and base == 1:
-                ev["mentions_me"], ev["at_others"] = self.mentions(text, text_of(src, src_flag))
+                src_text = text_of(src, src_flag)
+                ev["mentions_me"], ev["at_others"] = self.mentions(text, src_text)
+                if mids := self._mentioned_ids(src_text):
+                    ev["mentioned_ids"] = mids
         elif base == 3:
             ev.update(self.image(chat, ctime, local_id, packed, text, is_self=ev["is_self"]))
         elif base == 34:
@@ -261,12 +264,30 @@ class Source(Watch):
                 qid = q.get("sender_id")
                 ev["quotes_me"] = (qid == self.me) if (qid and not is_group_chat(qid)) else (
                     q.get("sender") in self.my_names())
-                ev["mentions_me"], ev["at_others"] = self.mentions(ev.get("text") or "", text_of(src, src_flag))
+                src_text = text_of(src, src_flag)
+                ev["mentions_me"], ev["at_others"] = self.mentions(ev.get("text") or "", src_text)
+                if mids := self._mentioned_ids(src_text):
+                    ev["mentioned_ids"] = mids
         elif base == 47:
             ev["emoji"] = emoticons.parse_emoji_xml(text)
         else:
             ev["xml"] = text
         return ev
+
+    def _mentioned_ids(self, source_xml: str) -> list[str]:
+        """Other group members' user IDs from `<atuserlist>` (order preserved, excluding self and @all)."""
+        m = re.search(r"<atuserlist>(?:<!\[CDATA\[)?([^<\]]*)", source_xml or "")
+        if not m:
+            return []
+        out: list[str] = []
+        seen: set[str] = set()
+        for raw in m.group(1).split(","):
+            uid = raw.strip()
+            if not uid or uid == self.me or uid == "notify@all" or uid in seen:
+                continue
+            seen.add(uid)
+            out.append(uid)
+        return out
 
     def mentions(self, text, source_xml):
         """(@ this account, @ someone else). Me: my wxid in the message's <atuserlist>, or "@<my name>" in
