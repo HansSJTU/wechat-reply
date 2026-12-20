@@ -1670,6 +1670,7 @@ class TestLiveLinuxChromium(unittest.TestCase):
         )
         try:
             proc.stdin.close()
+            proc.stdin = None  # communicate() would flush the closed pipe
             out, _ = proc.communicate(timeout=20)
         finally:
             if proc.poll() is None:
