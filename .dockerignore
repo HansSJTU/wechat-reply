@@ -13,3 +13,4 @@
 /.env.*
 /config.local.toml*
 /docs/assets
+/site

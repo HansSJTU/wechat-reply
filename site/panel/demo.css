@@ -1,0 +1,26 @@
+/* In the embedded chat the search row also gives direct access to the panel's tools. */
+@media (max-width: 760px) {
+  .app[data-layer="page"] .tabs-row[data-tab="chat"]:not(:has(.cv-search.open)) .tabs {
+    display: flex;
+    flex-flow: row nowrap;
+    overflow-x: auto;
+    background: transparent;
+    box-shadow: none;
+    margin: 0;
+    border-radius: 0;
+  }
+  .app[data-layer="page"] .tabs button {
+    height: 40px;
+    font-size: 13px;
+    padding: 0 10px;
+    border-radius: 20px;
+    color: var(--label-2);
+  }
+  .app[data-layer="page"] .tabs button.on {
+    color: var(--accent);
+    background: var(--card);
+    font-weight: 600;
+  }
+  .app[data-layer="page"] .tabs button::before,
+  .app[data-layer="page"] .tabs :is(.phone-symbol, .chev-svg, .tab-count) { display: none }
+}

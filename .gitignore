@@ -13,3 +13,7 @@ __pycache__/
 /agent-wechat/
 /.env
 /.env.*
+# the site's copy of the panel, built from panel/ui by site/tools/record_panel.py (the Pages workflow builds it)
+/site/panel/index.html
+/site/panel/fixture.js
+/site/panel/static/
