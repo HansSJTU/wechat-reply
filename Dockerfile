@@ -10,13 +10,17 @@ RUN npm install -g --allow-scripts=@agent-wechat/cli "@agent-wechat/cli@${AGENT_
     && BIN="$(node --input-type=module -e 'const m = await import(process.argv[1]); console.log(await m.resolveNative());' "$RUNTIME")" \
     && test -x "$BIN" \
     && cp "$BIN" /out/wx-native \
-    && chmod 0755 /out/wx-native
+    && chmod 0755 /out/wx-native \
+    && cp "$(dirname "$LAUNCHER")/../LICENSE" "$(dirname "$LAUNCHER")/../THIRD_PARTY_NOTICES.txt" /out/
 
 # Stage 2: standalone deno JS runtime for yt-dlp (YouTube).
 FROM denoland/deno:bin-2.9.9 AS deno
 
 # Stage 3: runtime image (multi-arch: linux/amd64, linux/arm64).
 FROM ubuntu:24.04
+LABEL org.opencontainers.image.source="https://github.com/HansSJTU/wechat-reply" \
+      org.opencontainers.image.description="wechat-reply: bot, panel and the agent-wechat daemon" \
+      org.opencontainers.image.licenses="GPL-3.0-or-later"
 ARG DEBIAN_FRONTEND=noninteractive
 
 COPY --from=ghcr.io/astral-sh/uv:0.6.6 /uv /uvx /usr/local/bin/
@@ -49,6 +53,7 @@ RUN UV_NO_CACHE=1 UV_TOOL_DIR=/opt/uv-tools UV_TOOL_BIN_DIR=/usr/local/bin uv to
 
 COPY --from=deno --chmod=0755 /deno /usr/local/bin/deno
 COPY --from=wx --chmod=0755 /out/wx-native /usr/local/bin/wx-native
+COPY --from=wx --chmod=0644 /out/LICENSE /out/THIRD_PARTY_NOTICES.txt /usr/share/doc/agent-wechat/
 
 WORKDIR /app
 COPY pyproject.toml uv.lock ./

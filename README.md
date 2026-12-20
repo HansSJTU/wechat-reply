@@ -148,16 +148,20 @@ curl -fsSL https://raw.githubusercontent.com/HansSJTU/wechat-reply/main/install.
 
 #### 方式 B：Docker Compose 部署
 
-镜像内置 `wx-native`、`uv`、`yt-dlp`、`deno` 与沙箱模式 Playwright Chromium，以非 root 用户配合自定义 seccomp（`scripts/docker-seccomp.json`）运行，不将密钥和运行数据打进镜像：
+每次发版都会发布现成的镜像（`ghcr.io/hanssjtu/wechat-reply`，x86-64 与 ARM64），不用克隆仓库，也不用自己构建：
 
 ```bash
-git clone https://github.com/HansSJTU/wechat-reply.git && cd wechat-reply
+mkdir -p wechat-reply/scripts && cd wechat-reply
+curl -fsSLO https://raw.githubusercontent.com/HansSJTU/wechat-reply/main/docker-compose.yml
+curl -fsSL -o scripts/docker-seccomp.json https://raw.githubusercontent.com/HansSJTU/wechat-reply/main/scripts/docker-seccomp.json
 printf 'WXBOT_UID=%s\nWXBOT_GID=%s\n' "$(id -u)" "$(id -g)" > .env
 mkdir -p -m 700 data secrets agent-wechat && mkdir -p config
-docker compose up -d --build
+docker compose up -d
 ```
 
-常用运维：`docker compose ps`、`docker compose logs -f monitor panel`、`docker compose pull && docker compose up -d --build`。部署前如需验证当前 VPS 的 Chromium 沙箱、卡片渲染速度与站点可达性，可运行 `uv run scripts/verify_linux_phase0.py`（可选 `--douyin-url`、`--check-login zhihu|weibo|douyin`）。
+镜像内置 `wx-native`、`uv`、`yt-dlp`、`deno` 与沙箱模式 Playwright Chromium，以非 root 用户配合自定义 seccomp（`scripts/docker-seccomp.json`）运行，不含密钥和运行数据。配置、密钥、数据与助手号登录状态都在当前目录的 `config/`、`secrets/`、`data/`、`agent-wechat/` 里。
+
+常用运维：`docker compose ps`、`docker compose logs -f monitor panel`；更新：`docker compose pull && docker compose up -d`。要固定版本或换用镜像站，在 `.env` 里加一行 `WXBOT_IMAGE=ghcr.io/hanssjtu/wechat-reply:<版本号>`。自己改了代码，就在仓库目录里 `docker build -t wechat-reply:local .`，再设 `WXBOT_IMAGE=wechat-reply:local`。部署前如需验证当前 VPS 的 Chromium 沙箱、卡片渲染速度与站点可达性，可在仓库目录运行 `uv run scripts/verify_linux_phase0.py`（可选 `--douyin-url`、`--check-login zhihu|weibo|douyin`）。
 
 > [!NOTE]
 > **Ubuntu 23.10+ / 24.04 容器 AppArmor 沙箱说明**：宿主机开启 `kernel.apparmor_restrict_unprivileged_userns=1` 时，若容器默认的 `docker-default`（或 Rootless Docker / Podman 的 `unconfined`）拦截容器内 Chromium 的 `userns` 沙箱，请在宿主机加载允许 `userns,` 的自定义 AppArmor profile，并在 `docker-compose.yml` 的 `monitor`/`panel` 下增加 `security_opt: ["apparmor=<profile>"]`（切勿全局关闭 `apparmor_restrict_unprivileged_userns`）。
