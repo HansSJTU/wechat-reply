@@ -444,7 +444,7 @@ function fortunePluginBody(d, p) {
           <option value="male"${v.gender === "male" ? " selected" : ""}>男</option>
           <option value="female"${v.gender === "female" ? " selected" : ""}>女</option>
         </select>
-        <input id="fPlace" class="grow" value="${esc(v.place)}" placeholder="如 浙江余姚 / 香港 / 美国纽约（可选）" style="min-width:165px">
+        <input id="fPlace" class="grow" value="${esc(v.place)}" placeholder="如 浙江杭州 / 香港 / 美国纽约（可选）" style="min-width:165px">
       </div>
       <div class="form" style="margin-bottom:8px">
         <select id="fCal" onchange="syncFortuneForm()" title="历法">

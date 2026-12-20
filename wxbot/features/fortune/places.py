@@ -1,4 +1,4 @@
-"""Where someone was born -> the timezone their clock followed, from what people type (余姚 / 美国德州 / Paris, Texas)."""
+"""Where someone was born -> the timezone their clock followed, from what people type (杭州 / 美国德州 / Paris, Texas)."""
 from __future__ import annotations
 
 import re

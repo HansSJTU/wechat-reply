@@ -844,7 +844,7 @@ must(!direct.includes("发言判断") && !direct.includes("切换时间"), "no g
   document.querySelector = sel => sel === "#cvInfo" ? info : sel === "#cvInfo .cv-rule" ? rule
     : sel === "#cvStatus" ? statusBtn : sel === "#toast" ? toastEl : null;
 
-  const baseChat = { chat: "g1@chatroom", is_group: true, bot_name: "莫名其妙", on: true, group_auto: true,
+  const baseChat = { chat: "g1@chatroom", is_group: true, bot_name: "小助手", on: true, group_auto: true,
     items: [{ kind: "switch", on: true, time: 180, by: "" }], periods: [{ from: 180, to: null, on: true }] };
   renderChatStatusInfo({ ...baseChat, on: false });
   must(infoReplaced === 0 && sw.checked === false && rule.innerHTML.includes("仅记录消息"), "updates in place without unmounting switch");
@@ -3205,9 +3205,9 @@ document.querySelector = sel => sel === "#uiDialog" ? root : sel === "#dlgInput"
   api = async (url, body) => { apiCalls.push([url, body]); return { ok: true }; };
   toast = () => {};
   refresh = async () => {};
-  state.detail = { chat: "g@chatroom", facts: [{ id: 7, subject: "莫名其妙", content: "原始记忆内容" }] };
+  state.detail = { chat: "g@chatroom", facts: [{ id: 7, subject: "小助手", content: "原始记忆内容" }] };
   const editRun = editFact(7);
-  must(root.innerHTML.includes("is-prompt") && root.innerHTML.includes("<textarea") && root.innerHTML.includes("主体：莫名其妙"),
+  must(root.innerHTML.includes("is-prompt") && root.innerHTML.includes("<textarea") && root.innerHTML.includes("主体：小助手"),
        "multiline fact prompt: " + root.innerHTML);
   dlgInput.value = "  更新后的完整记忆内容  ";
   listeners.keydown({ key: "Enter", shiftKey: true, target: dlgInput, preventDefault() { throw new Error("Shift+Enter blocked"); } });

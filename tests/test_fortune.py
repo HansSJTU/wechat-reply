@@ -367,7 +367,7 @@ class TestBaziBenchmarks(unittest.TestCase):
 
     def test_birth_places_resolve_by_the_widest_place_named(self):
         cases = {
-            "cn_east8": {"Asia/Shanghai": "德州 山东德州 常州市新北区 江苏常州新北区 重庆九龙坡区 浙江余姚 中国普宁 内蒙古赤峰 上海印度街",
+            "cn_east8": {"Asia/Shanghai": "德州 山东德州 常州市新北区 江苏常州新北区 重庆九龙坡区 浙江义乌 中国普宁 内蒙古赤峰 上海印度街",
                          "Asia/Taipei": "新北市 台北中山区 中国台北", "Asia/Hong_Kong": "中国香港 九龙"},
             "cn_assumed": {"Asia/Shanghai": "海宁 诸暨 奉化 嵊州市"},
             "overseas": {"America/Chicago": "美国德州 美国德州达拉斯", "America/Los_Angeles": "美国华盛顿州西雅图 华盛顿州 洛杉矶，美国",

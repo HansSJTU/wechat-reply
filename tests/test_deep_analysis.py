@@ -1549,7 +1549,7 @@ must(Boolean(PLUGIN_STYLE.deep_analysis && SOURCE_STYLE.deep_analysis), "deep_an
                     {"name": "高思考深度调研与撰写", "start": now - 4, "state": "run"},
                 ],
             })
-            pend = chat_view.deep_analysis_pending(CHAT, "莫名其妙")
+            pend = chat_view.deep_analysis_pending(CHAT, "小助手")
             self.assertIsNotNone(pend)
             self.assertEqual(pend["pending_kind"], "deep_analysis")
             self.assertEqual(pend["text"], "正在深度分析…")
@@ -1561,7 +1561,7 @@ must(Boolean(PLUGIN_STYLE.deep_analysis && SOURCE_STYLE.deep_analysis), "deep_an
                 "kind": "msg",
                 "time": now,
                 "type": "image",
-                "sender": "莫名其妙",
+                "sender": "小助手",
                 "bot": True,
                 "image": "report_demo.png",
                 "deep_analysis": True,
@@ -1571,12 +1571,12 @@ must(Boolean(PLUGIN_STYLE.deep_analysis && SOURCE_STYLE.deep_analysis), "deep_an
             }
             run_ui_js(self, f"""
 const item = {json.dumps(pend, ensure_ascii=False)};
-const html = msgHtml(item, {{ name: "Hans", is_group: false, bot_name: "莫名其妙", periods: [] }}, null);
+const html = msgHtml(item, {{ name: "Hans", is_group: false, bot_name: "小助手", periods: [] }}, null);
 must(html.includes("bub pend da") && html.includes("da-tag") && html.includes("深度分析"), "renders deep analysis pending callout");
 must(html.includes("正在深度分析…"), "renders custom pending label");
 must(html.includes("高思考深度调研与撰写"), "renders running deep analysis step");
-const doneHtml = msgHtml({json.dumps(done_item, ensure_ascii=False)}, {{ name: "Hans", is_group: false, bot_name: "莫名其妙", periods: [] }}, null);
+const doneHtml = msgHtml({json.dumps(done_item, ensure_ascii=False)}, {{ name: "Hans", is_group: false, bot_name: "小助手", periods: [] }}, null);
 must(doneHtml.includes("bub da-img") && doneHtml.includes("AI 算力周期拆解"), "renders completed deep analysis image callout");
 """)
             common.set_live(CHAT, None)
-            self.assertIsNone(chat_view.deep_analysis_pending(CHAT, "莫名其妙"))
+            self.assertIsNone(chat_view.deep_analysis_pending(CHAT, "小助手"))
