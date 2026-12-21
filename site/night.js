@@ -3,7 +3,6 @@
   const menu = header.querySelector(".menu");
   const links = [...header.querySelectorAll("nav a")];
   const sections = [...document.querySelectorAll(".scene")];
-  const stop = document.querySelector(".stop");
   const steps = [...document.querySelectorAll(".pages a")];
   const explore = document.querySelector(".explore");
   const play = document.querySelector(".play");
@@ -35,7 +34,9 @@
 
   let chapter = -1, active = 0;
   function highlight() {
-    const step = Math.min(steps.length - 1, Math.round(Math.max(0, scrollY / stop.offsetHeight)));
+    const height = sections[0].offsetHeight;
+    const progress = Math.max(0, scrollY / height);
+    const step = Math.min(steps.length - 1, Math.round(progress));
     const atEnd = scrollY + innerHeight >= document.documentElement.scrollHeight - 2;
     const nav = atEnd || install.getBoundingClientRect().top < innerHeight * .48 ? 3 :
       play.getBoundingClientRect().top < innerHeight * .48 ? 2 : step ? 1 : 0;

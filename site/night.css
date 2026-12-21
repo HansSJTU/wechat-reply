@@ -7,7 +7,6 @@
   --line: #a5d4ff26;
   --nav: clamp(72px, 10.5svh, 98px);
   --screen: max(650px, 100svh);
-  --chapter: calc(var(--screen) * .5);
   --gutter: max(6.4vw, (100vw - 1380px) / 2);
   --inset: max(1.8vw, 16px);
   background: var(--bg);
@@ -51,16 +50,14 @@ button, a { transition: color .2s, background-color .2s, border-color .2s, trans
 .menu { display: none }
 
 /* The artwork and every chapter's caption share one sticky layer, so the compositor holds them still together
-   while scrolling: nothing waits for script. Each chapter keeps a stop in the flow, the target of its link, half a
-   screen long so a short swipe turns the page; the last is a whole screen, so the caption leaves with the artwork
-   when the live demo scrolls in. */
+   while scrolling: nothing waits for script. Each chapter keeps a screen-tall stop in the flow, the target of its
+   link; the last caption leaves the screen with the artwork when the live demo scrolls in. */
 .story { position: relative; isolation: isolate }
 .sky {
   position: sticky; top: 0; height: var(--screen);
   pointer-events: none;
 }
-.stop { height: var(--chapter); pointer-events: none }
-.stop:last-child { height: var(--screen) }
+.stop { height: var(--screen); pointer-events: none }
 .sky + .stop { margin-top: calc(-1 * var(--screen)) }
 .art, .art canvas { position: absolute; inset: 0; height: 100%; width: 100% }
 .art {
@@ -183,10 +180,6 @@ footer .brand svg { width: 32px; height: 32px }
 }
 @media (max-width: 780px) {
   .stage { display: block; --controls: 84px; --phone-width: clamp(208px, calc(var(--available) * 6 / 13), 354px) }
-  /* Fill what the reader sees now: svh is the screen with the browser's bars fully out, which leaves a band empty
-     under the demo once Safari folds them away. */
-  .stage { --available: calc(100dvh - var(--nav) - var(--controls) - 14px) }
-  .controls { scroll-margin-top: min(calc(100dvh - var(--controls)), calc(var(--device-height) + var(--nav) + 14px)) }
   .frame { height: clamp(350px, var(--available), 760px) }
   /* the panel is laid out for a whole phone screen: inside this smaller frame it reads a size down */
   .frame iframe { width: calc(100% / .85); height: calc(100% / .85); transform: scale(.85); transform-origin: 0 0 }
