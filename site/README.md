@@ -1,6 +1,6 @@
 # site — the home page
 
-GitHub Pages serves this folder (`.github/workflows/pages.yml`). Everything is static: the scroll story
+GitHub Pages serves this folder at https://hanssjtu.github.io/wechat-reply/ (`.github/workflows/pages.yml`). Everything is static: the scroll story
 (`index.html`, `night.css`, `night.js`, `particles.js`), the simulated phone (`phone.css`, `phone.js`) and, in an
 iframe, the real `/agent` panel running on invented chats in the browser.
 

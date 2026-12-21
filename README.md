@@ -13,13 +13,15 @@
 跑在你自己的 Mac 或 Linux 服务器上，听得懂语音、看得懂图文与视频，只在恰当时机开口。<br/>
 点开一个群，就能顺着聊天看懂它为什么接话、为什么沉默，也能随时改掉它记错的事。
 
+**[在线体验 →](https://hanssjtu.github.io/wechat-reply/)** 不用安装，在网页里和助手聊两句，旁边就是真实的管理面板。
+
 [![Release](https://img.shields.io/github/v/release/HansSJTU/wechat-reply?style=flat-square)](https://github.com/HansSJTU/wechat-reply/releases)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-1E293B?style=flat-square)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Linux-1E293B?style=flat-square)](#快速开始)
 [![Providers](https://img.shields.io/badge/模型厂商-14_国内外主流-059669?style=flat-square)](#模型推荐)
 [![License](https://img.shields.io/badge/License-GPL--3.0--or--later-2563EB?style=flat-square)](LICENSE)
 
-[设计理念](#设计理念) · [快速开始](#快速开始) · [核心功能](#核心功能) · [模型推荐](#模型推荐) · [系统架构](#系统架构) · [进阶参考](#进阶参考) · [仓库结构](#仓库结构)
+[在线体验](https://hanssjtu.github.io/wechat-reply/) · [设计理念](#设计理念) · [快速开始](#快速开始) · [核心功能](#核心功能) · [模型推荐](#模型推荐) · [系统架构](#系统架构) · [进阶参考](#进阶参考) · [仓库结构](#仓库结构)
 
 </div>
 
