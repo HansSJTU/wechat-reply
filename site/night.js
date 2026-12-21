@@ -56,10 +56,6 @@
       explore.href = steps[step + 1]?.hash || "#play";
       chapter = step;
     }
-    // Keep the active caption registered to the sticky artwork. The last
-    // chapter leaves the screen with it when the live demo scrolls in.
-    const delta = Math.min(progress, sections.length - 1) - step;
-    sections[step].firstElementChild.style.transform = "translateY(" + (height * delta) + "px)";
   }
   addEventListener("scroll", highlight, {passive: true});
   addEventListener("resize", highlight);
