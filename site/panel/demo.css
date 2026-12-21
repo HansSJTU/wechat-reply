@@ -1,3 +1,5 @@
+/* Until the reader steps into the demo a swipe over it scrolls the page (live.js, ../phone.js). */
+.held :is(#log, #body, #chatList, .sys-nav, .sys-scroll) { overflow-y: hidden }
 /* In the embedded chat the search row also gives direct access to the panel's tools. */
 @media (max-width: 760px) {
   .app[data-layer="page"] .tabs-row[data-tab="chat"]:not(:has(.cv-search.open)) .tabs {

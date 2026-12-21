@@ -7,12 +7,12 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#040912">
   <link rel="icon" href="favicon.svg">
-  <link rel="stylesheet" href="night.css?v=5">
-  <link rel="stylesheet" href="phone.css?v=3">
-  <script defer src="night.js?v=5"></script>
-  <script defer src="particles.js?v=4"></script>
+  <link rel="stylesheet" href="night.css?v=7">
+  <link rel="stylesheet" href="phone.css?v=4">
+  <script defer src="night.js?v=7"></script>
+  <script defer src="particles.js?v=7"></script>
   <script defer src="panel/pair.js?v=3"></script>
-  <script defer src="phone.js?v=3"></script>
+  <script defer src="phone.js?v=4"></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -55,27 +55,13 @@
   </header>
   <main>
     <div class="story">
-      <div class="sky">
-        <div class="art" aria-hidden="true">
-          <canvas id="stars"></canvas>
-          <div id="anchor"><svg class="standby"><use href="#bot"/></svg></div>
-          <canvas id="dust"></canvas>
-        </div>
-        <div class="rail wrap">
-          <a class="explore" href="#features" aria-label="向下探索">
-            <svg aria-hidden="true" viewBox="0 0 20 28"><rect x="2" y="1.5" width="16" height="25" rx="8"/><path d="M10 7v4"/></svg>
-            <span>向下探索</span>
-          </a>
-          <nav class="pages" aria-label="粒子场景">
-            <span id="current">01</span>
-            <a href="#home" aria-label="首页" aria-current="step"></a>
-            <a href="#features" aria-label="听懂语音"></a>
-            <a href="#judge" aria-label="判断时机"></a>
-            <a href="#memory" aria-label="独立记忆"></a>
-            <span>04</span>
-          </nav>
-        </div>
-        <section class="scene wrap">
+      <div class="art" aria-hidden="true">
+        <canvas id="stars"></canvas>
+        <div id="anchor"><svg class="standby"><use href="#bot"/></svg></div>
+        <canvas id="dust"></canvas>
+      </div>
+      <div class="chapters">
+        <section class="scene wrap" id="home">
           <div class="copy">
             <p class="eyebrow"><svg aria-hidden="true"><use href="#sound"/></svg>开源微信 AI 助手</p>
             <h1>听得懂群聊，<br><em>也懂得沉默。</em></h1>
@@ -86,7 +72,7 @@
             </div>
           </div>
         </section>
-        <section class="scene wrap">
+        <section class="scene wrap" id="features">
           <div class="copy">
             <p class="eyebrow"><svg aria-hidden="true"><use href="#sound"/></svg>语音点名</p>
             <h2>喊它的名字，<br><em>就像 @ 它一样。</em></h2>
@@ -94,7 +80,7 @@
             <a class="example" href="#play" data-example="0">试试语音问路<svg aria-hidden="true"><use href="#arrow"/></svg></a>
           </div>
         </section>
-        <section class="scene wrap">
+        <section class="scene wrap" id="judge">
           <div class="copy">
             <p class="eyebrow"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h17M3 12h9M3 19h14"/><path d="M16 2v20" stroke-dasharray="2 4"/></svg>发言判断</p>
             <h2>这句，<br><em>留给爸爸回答。</em></h2>
@@ -102,7 +88,7 @@
             <a class="example" href="#play" data-example="2">看看它怎么判断<svg aria-hidden="true"><use href="#arrow"/></svg></a>
           </div>
         </section>
-        <section class="scene wrap">
+        <section class="scene wrap" id="memory">
           <div class="copy">
             <p class="eyebrow"><svg aria-hidden="true"><use href="#chat"/></svg>会话记忆</p>
             <h2>一个群，<br><em>一份记忆。</em></h2>
@@ -111,10 +97,20 @@
           </div>
         </section>
       </div>
-      <div class="stop" id="home"></div>
-      <div class="stop" id="features"></div>
-      <div class="stop" id="judge"></div>
-      <div class="stop" id="memory"></div>
+      <div class="rail wrap">
+        <a class="explore" href="#features" aria-label="向下探索">
+          <svg aria-hidden="true" viewBox="0 0 20 28"><rect x="2" y="1.5" width="16" height="25" rx="8"/><path d="M10 7v4"/></svg>
+          <span>向下探索</span>
+        </a>
+        <nav class="pages" aria-label="粒子场景">
+          <span id="current">01</span>
+          <a href="#home" aria-label="首页" aria-current="step"></a>
+          <a href="#features" aria-label="听懂语音"></a>
+          <a href="#judge" aria-label="判断时机"></a>
+          <a href="#memory" aria-label="独立记忆"></a>
+          <span>04</span>
+        </nav>
+      </div>
     </div>
     <section class="play wrap">
       <p class="eyebrow"><svg aria-hidden="true"><use href="#chat"/></svg>在线体验</p>
@@ -123,7 +119,7 @@
       <div class="stage" id="stage" data-view="panel">
         <div id="phone"></div>
         <div class="frame">
-          <iframe id="panel" loading="lazy" src="panel/index.html?v=3" title="wechat-reply 管理面板演示"></iframe>
+          <iframe id="panel" loading="lazy" src="panel/index.html?v=4" title="wechat-reply 管理面板演示"></iframe>
         </div>
         <div class="controls" id="play">
           <p id="note" role="status" data-state="busy"><i aria-hidden="true"></i><span>正在打开面板…</span></p>

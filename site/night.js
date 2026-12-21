@@ -3,12 +3,15 @@
   const menu = header.querySelector(".menu");
   const links = [...header.querySelectorAll("nav a")];
   const sections = [...document.querySelectorAll(".scene")];
+  const captions = sections.map(section => section.querySelector(".copy"));
   const steps = [...document.querySelectorAll(".pages a")];
-  const explore = document.querySelector(".explore");
   const play = document.querySelector(".play");
+  const stage = document.getElementById("stage");
   const controls = document.getElementById("play");
   const install = document.getElementById("install");
+  const narrow = matchMedia("(max-width: 780px)");
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  const compact = matchMedia("(max-width: 780px), (max-aspect-ratio: 9/11)");
   const current = document.getElementById("current");
 
   function showMenu(open) {
@@ -34,26 +37,32 @@
 
   let chapter = -1, active = 0;
   function highlight() {
-    const height = sections[0].offsetHeight;
-    const progress = Math.max(0, scrollY / height);
-    const step = Math.min(steps.length - 1, Math.round(progress));
+    const stride = sections[1].offsetTop - sections[0].offsetTop;
+    const progress = Math.min(steps.length - 1, Math.max(0, scrollY / stride));
+    const step = Math.round(progress);
+    // A caption fades on its way out: at the header, or on a narrow screen as it climbs into the artwork.
+    const [gone, over] = compact.matches ? [.46, .36] : [1, .15];
+    captions.forEach((copy, i) => {
+      const seen = Math.min(1, Math.max(0, (gone - progress + i) / over));
+      copy.style.opacity = seen;
+      copy.style.pointerEvents = seen ? "" : "none";
+    });
     const atEnd = scrollY + innerHeight >= document.documentElement.scrollHeight - 2;
     const nav = atEnd || install.getBoundingClientRect().top < innerHeight * .48 ? 3 :
       play.getBoundingClientRect().top < innerHeight * .48 ? 2 : step ? 1 : 0;
     header.classList.toggle("solid", scrollY > 26);
+    // On a phone the demo is as tall as the screen allows, header strip included.
+    const demo = stage.getBoundingClientRect(), strip = header.offsetHeight;
+    header.classList.toggle("away", narrow.matches && demo.top < strip && demo.bottom > strip);
     if (active !== nav) {
       links[active]?.removeAttribute("aria-current");
       links[nav].setAttribute("aria-current", "location");
       active = nav;
     }
     if (step !== chapter) {
-      sections.forEach((section, i) => {
-        section.classList.toggle("active", i === step);
-      });
       steps[Math.max(0, chapter)].removeAttribute("aria-current");
       steps[step].setAttribute("aria-current", "step");
       current.textContent = String(step + 1).padStart(2, "0");
-      explore.href = steps[step + 1]?.hash || "#play";
       chapter = step;
     }
   }

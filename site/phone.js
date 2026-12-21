@@ -88,7 +88,7 @@ const SAY = {
   read: "正在读取内容，稍后显示简介。",
   packet: "家庭群已开启自动拆红包。",
   working: "正在生成研报，稍后发到群里。",
-  idle: "点示例，或在模拟群聊里打字。",
+  idle: "点一个示例，或点进聊天里翻看、打字。",
 };
 const STATE = {wait: "busy", call: "busy", read: "busy", packet: "busy", working: "busy", spoke: "spoke", no: "quiet", quiet: "quiet", held: "held", off: "off", idle: "idle"};
 const status = (text, state) => { note.lastChild.textContent = text; note.dataset.state = state; };
@@ -138,6 +138,7 @@ addEventListener("message", e => {
   else if (m.type === "open") { if (r && cur !== m.chat) { cur = m.chat; list = false; draw(true); } else if (!r) send({type: "hello"}); }
   else if (m.type === "msg" && r) { r.items.push(m.item); clock = m.item.time; if (m.chat === cur && !list) { $(".clk").textContent = clock; feed(!m.item.bot && m.item.sender === (r.group ? me[cur] : r.name)); } if (m.spoke && r.group && note.textContent !== SAY.working) tell("spoke"); else if (m.spoke && m.item.image?.startsWith("report")) tell("spoke"); }
   else if (m.type === "scroll") { if (m.chat === cur && !list) pair.apply(m.pos); }
+  else if (m.type === "enter") enter(true);
   else if (m.type === "typing") { typing[m.chat] = m.on; if (m.chat === cur && !list) $(".nav b").textContent = m.on ? "对方正在输入…" : r.group ? `${r.name}(${r.who.length + 1})` : r.names[0]; }
   else if (m.type === "decided" && !m.spoke) tell(m.held ? "held" : "no");
   else if (m.type === "quiet") tell("quiet");
@@ -146,6 +147,18 @@ addEventListener("message", e => {
   else if (m.type === "switch" && r) { r.on = m.on; status(m.on ? "已开启：点名会回复，也会自己判断要不要接话。" : "已关闭：群里的消息只记录，不回复。", m.on ? "spoke" : "off"); for (const b of document.querySelectorAll("#tries [aria-busy]")) b.removeAttribute("aria-busy"); }
   dispatchEvent(new CustomEvent("wr", {detail: {type: m.type === "msg" && m.spoke ? "reply" : m.type}}));
 });
+// The demo is as big as the screen, so it must not catch a swipe that only passes over it: its chats scroll after a
+// tap or a click inside (here or in the panel), and go still again once the page has moved on.
+let inside = null;  // where the page stood when the reader stepped in
+function enter(on) {
+  if (on !== (inside !== null)) { stage.classList.toggle("in", on); send({type: "hold", on: !on}); }
+  inside = on ? scrollY : null;
+}
+stage.addEventListener("click", () => enter(true));
+stage.addEventListener("focusin", e => { if (e.target.matches(":focus-visible")) enter(true); });
+addEventListener("scroll", () => {
+  if (inside !== null && Math.abs(scrollY - inside) > innerHeight * .3 && document.activeElement !== $("#say")) enter(false);
+}, {passive: true});
 let asking = null, pendingExample = null;
 const tries = document.getElementById("tries");
 tries.innerHTML = SHOW_ME.map(([l], i) => `<button type="button" class="try" data-try="${i}" aria-pressed="false"><i aria-hidden="true"></i>${l}</button>`).join("");

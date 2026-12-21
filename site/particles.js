@@ -4,7 +4,8 @@
   const canvas = document.getElementById("dust");
   const sky = document.getElementById("stars");
   const anchor = document.getElementById("anchor");
-  const scene = document.getElementById("home");
+  const story = document.querySelector(".story");
+  const [first, second] = story.querySelectorAll(".scene");
   const compact = matchMedia("(max-width: 780px), (max-aspect-ratio: 9/11)");
   const TAU = 2 * Math.PI;
   const {sin, cos, sqrt, abs, pow, exp} = Math;
@@ -320,16 +321,16 @@
     gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     const u = name => gl.getUniformLocation(program, name);
     const uniforms = ["size","origin","scale","pixelRatio","cursor","time","progress"].map(u);
-    return (t, p) => {
+    return (t, p, drift) => {
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform2f(uniforms[0], width, height);
-      gl.uniform2f(uniforms[1], ox, oy);
+      gl.uniform2f(uniforms[1], ox, oy - drift * page * .28);
       gl.uniform1f(uniforms[2], scale);
       gl.uniform1f(uniforms[3], dpr);
       gl.uniform2f(uniforms[4], mx, my);
       gl.uniform1f(uniforms[5], t);
-      gl.uniform1f(uniforms[6], Math.min(2.99999, p));
+      gl.uniform1f(uniforms[6], Math.min(2.99999, Math.max(0, p + drift * .5)));
       gl.drawArrays(gl.POINTS, 0, count);
     };
   }
@@ -366,12 +367,13 @@
   let paused = document.documentElement.classList.contains("still");
   function render(now) {
     frame = 0;
-    if (document.hidden || scrollY >= page * 4) return;
-    const step = Math.round(clamp(scrollY / (3 * page)) * 3);
+    if (document.hidden || scrollY >= story.offsetHeight) return;
+    const progress = clamp(scrollY / (3 * page)) * 3;
+    const step = Math.round(progress);
     const dt = Math.min(.1, (now - lastTime) * .001);
     // Finish a morph even when the visitor stops halfway through a scroll.
     const distance = step - poseIndex;
-    const speed = Math.max(1.42, abs(distance) * 4.2);
+    const speed = Math.max(1.8, abs(distance) * 4.2);
     if (paused || !lastTime || !gl) poseIndex = step;
     else poseIndex += Math.sign(distance) * Math.min(abs(distance), dt * speed);
     if (!paused) {
@@ -380,7 +382,8 @@
       my += (targetY - my) * .065;
     }
     lastTime = now;
-    draw(time, poseIndex);
+    // Between two chapters the figure rides up with the page and loosens, then the next one settles from below.
+    draw(time, poseIndex, paused || !gl ? 0 : Math.max(-.5, Math.min(.5, progress - poseIndex)));
     if (gl && !paused) request();
   }
   function request() {
@@ -393,7 +396,7 @@
     width = canvas.clientWidth;
     height = canvas.clientHeight;
     dpr = Math.min(2, devicePixelRatio || 1);
-    page = scene.offsetHeight;
+    page = second.offsetTop - first.offsetTop;
     scale = anchor.offsetWidth / 520;
     ox = anchor.offsetLeft;
     oy = anchor.offsetTop;

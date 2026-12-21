@@ -347,8 +347,18 @@ DEMO.onswitch = (chat, on) => post({type: "switch", chat, on});
 
 DEMO.onnames = () => post({type: "names", names: Object.fromEntries([...S.added].map(id => [id, botNames(id)]))});
 const rooms = () => [...S.added].map(id => { const c = S.logs[id]; return {chat: id, names: botNames(id), name: c.name, group: c.is_group, on: c.on, who: c.is_group ? S.details[id].members.map(m => m.name) : [c.name], items: c.items.filter(i => i.kind === "msg" && !i.pending).map(slim)}; });
+// In the home page's demo the panel scrolls only after a click in it; see phone.js. (.app: Safari on iOS sends no click
+// to the document for a tap on plain text.)
+const hold = on => document.documentElement.classList.toggle("held", on);
+if (parent !== window) {
+  const enter = () => { hold(false); post({type: "enter"}); };
+  hold(true);
+  $(".app").addEventListener("click", enter);
+  $(".app").addEventListener("focusin", e => { if (e.target.matches(":focus-visible")) enter(); });
+}
 addEventListener("message", e => {
   const m = e.data; if (!m || m.wr !== 2) return;
+  if (m.type === "hold") hold(m.on);
   if (m.type === "hello") post({type: "rooms", rooms: rooms(), sel: state.sel});
   if (m.type === "say") say(m);
   if (m.type === "scroll" && m.chat === state.sel) pair.apply(m.pos);

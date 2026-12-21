@@ -7,6 +7,7 @@
   --line: #a5d4ff26;
   --nav: clamp(72px, 10.5svh, 98px);
   --screen: max(650px, 100svh);
+  --stride: calc(var(--screen) * .75);
   --gutter: max(6.4vw, (100vw - 1380px) / 2);
   --inset: max(1.8vw, 16px);
   background: var(--bg);
@@ -30,7 +31,8 @@ button, a { transition: color .2s, background-color .2s, border-color .2s, trans
   stroke-linecap: round; stroke-linejoin: round; display: block; flex-shrink: 0;
 }
 .wrap { width: calc(100% - var(--gutter) * 2); max-width: 1380px; margin-inline: auto }
-.top { position: fixed; inset: 0 0 auto; height: var(--nav); z-index: 8; border-bottom: 1px solid transparent; transition: background-color .25s }
+.top { position: fixed; inset: 0 0 auto; height: var(--nav); z-index: 8; border-bottom: 1px solid transparent; transition: background-color .25s, translate .25s, visibility .25s }
+.top.away:not(.open, :has(:focus-visible)) { translate: 0 -100%; visibility: hidden }
 .top.solid, .top.open { background: #040912da; backdrop-filter: blur(16px); border-color: #addbff0c }
 .top .wrap, .brand, .github, .top nav, .rail, .pages, .explore, .eyebrow, .actions, .btn, .example, .toolbar, #copy { display: flex; align-items: center }
 .top .wrap { height: 100%; justify-content: space-between }
@@ -49,17 +51,15 @@ button, a { transition: color .2s, background-color .2s, border-color .2s, trans
 .github:hover, .btn:not(.main):hover, .back:hover { border-color: #8bffe5aa; background-color: #84ffe912; color: var(--mint) }
 .menu { display: none }
 
-/* The artwork and every chapter's caption share one sticky layer, so the compositor holds them still together
-   while scrolling: nothing waits for script. Each chapter keeps a screen-tall stop in the flow, the target of its
-   link; the last caption leaves the screen with the artwork when the live demo scrolls in. */
-.story { position: relative; isolation: isolate }
-.sky {
-  position: sticky; top: 0; height: var(--screen);
-  pointer-events: none;
-}
-.stop { height: var(--screen); pointer-events: none }
-.sky + .stop { margin-top: calc(-1 * var(--screen)) }
-.art, .art canvas { position: absolute; inset: 0; height: 100%; width: 100% }
+/* The artwork stays put while the chapters scroll over it like any page, so every bit of a swipe moves something.
+   A chapter is laid out for a whole screen but starts one stride after the last: the next caption is already coming
+   up as this one leaves, and #features, #judge and #memory land with their caption in place. The last caption
+   leaves the screen with the artwork when the live demo scrolls in. */
+.story { display: grid; isolation: isolate }
+.story > * { grid-area: 1 / 1 }
+.chapters { position: relative }
+.art { position: sticky; top: 0; height: var(--screen); pointer-events: none }
+.art canvas { position: absolute; inset: 0; height: 100%; width: 100% }
 .art {
   overflow: hidden;
   background:
@@ -74,9 +74,11 @@ button, a { transition: color .2s, background-color .2s, border-color .2s, trans
   width: min(41.5vw, 63svh, 650px); aspect-ratio: 1; transform: translate(-50%, -50%);
 }
 #anchor .standby { width: 90%; height: 90%; margin: 5%; color: var(--mint); opacity: .9 }
-.rail { position: absolute; inset: auto 0 clamp(18px, 4.3svh, 62px); gap: 30px; font-size: 13px; color: #a7bacb }
-.rail a, .rail button { pointer-events: auto }
-.explore { gap: 12px; min-height: 44px; margin-right: auto; letter-spacing: .12em }
+.rail { position: sticky; bottom: 0; align-self: end; z-index: 1; pointer-events: none; padding-bottom: clamp(18px, 4.3svh, 62px); gap: 30px; font-size: 13px; color: #a7bacb }
+.rail a { pointer-events: auto }
+/* only an invitation: gone with the first swipe, before a caption comes up through it */
+.top.solid ~ main .explore { opacity: 0; visibility: hidden }
+.explore { transition: color .2s, opacity .2s, visibility .2s; gap: 12px; min-height: 44px; margin-right: auto; letter-spacing: .12em }
 .explore svg { width: 17px; height: 24px; stroke-width: 1.55 }
 .explore path { stroke: var(--mint); stroke-width: 2; animation: wheel 2.4s infinite }
 @keyframes wheel { 0%, 100% { transform: translateY(0); opacity: 1 } 65% { transform: translateY(5px); opacity: .3 } }
@@ -89,13 +91,10 @@ button, a { transition: color .2s, background-color .2s, border-color .2s, trans
 .pages a:hover::before { background: white }
 .pages a[aria-current]::before { background: var(--mint); box-shadow: 0 0 8px #5effd55c }
 .back { display: grid; place-items: center; width: 38px; height: 38px; color: #d8e3ee; border-color: #c0dcff30 }
-html:not(.still) .resume, .still .pause { display: none }
 .still .explore path { animation: none }
-.scene { position: absolute; inset: 0; padding: 0 var(--inset); display: flex; align-items: center }
+.scene { height: var(--screen); padding: 0 var(--inset); display: flex; align-items: center; pointer-events: none }
+.scene + .scene { margin-top: calc(var(--stride) - var(--screen)) }
 .copy { width: 52%; pointer-events: auto; padding-bottom: 1.6svh }
-.story:has(.active) .scene:not(.active) .copy { visibility: hidden }
-html:not(.still) .scene ~ .scene.active .copy { animation: enter .36s ease-out }
-@keyframes enter { from { opacity: .25; translate: 0 14px } }
 .eyebrow { gap: 11px; color: var(--mint); font-size: clamp(14px, 1.1vw, 17px); font-weight: 550; letter-spacing: .11em; line-height: 1.5 }
 .eyebrow svg { width: 22px; height: 22px }
 h1, h2 { font-weight: 680; line-height: 1.21; letter-spacing: -.038em; margin: .29em 0 0 -.035em }
@@ -130,6 +129,10 @@ em { font-style: normal; color: var(--mint); background: linear-gradient(105deg,
 .frame { position: relative; overflow: hidden; background: #101f33; border-radius: 24px; box-shadow: 0 0 0 1px #35506a, 0 36px 100px #0006 }
 .frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; opacity: 0; transition: opacity .4s }
 .ready .frame iframe { opacity: 1 }
+/* The demo scrolls inside only once the reader has stepped into it (phone.js); until then a swipe over it is the page's. */
+.stage:not(.in) #phone .feed { overflow-y: hidden }
+.frame, #phone { transition: box-shadow .25s }
+.stage.in .frame { box-shadow: 0 0 0 1px #71ffdd80, 0 36px 100px #0006 }
 .fine { margin-top: 22px; font-size: 14px; color: #93a6bc; line-height: 1.8 }
 .install { padding: clamp(100px, 11vw, 200px) 0; border-top: 1px solid var(--line); background: radial-gradient(ellipse 65% 100% at 23% 110%, #0b3b4669, transparent) }
 .install .wrap { display: grid; grid-template-columns: .85fr 1.15fr; align-items: center; gap: 7% }
@@ -179,7 +182,9 @@ footer .brand svg { width: 32px; height: 32px }
   .scene .intro { font-size: clamp(15px, 1.52vw, 17px) }
 }
 @media (max-width: 780px) {
-  .stage { display: block; --controls: 84px; --phone-width: clamp(208px, calc(var(--available) * 6 / 13), 354px) }
+  /* sized for the screen with the browser's bars out, less the page header: it slides away while the demo is under
+     it, and has its own room above the demo again once the bars fold */
+  .stage { display: block; --available: calc(100svh - var(--controls) - 14px); --phone-width: clamp(208px, calc(var(--available) * 6 / 13), 354px) }
   .frame { height: clamp(350px, var(--available), 760px) }
   /* the panel is laid out for a whole phone screen: inside this smaller frame it reads a size down */
   .frame iframe { width: calc(100% / .85); height: calc(100% / .85); transform: scale(.85); transform-origin: 0 0 }
@@ -195,10 +200,9 @@ footer .brand svg { width: 32px; height: 32px }
   .btn.main { padding: 0 23px }
   .install .wrap { grid-template-columns: 1fr; gap: 36px }
   .install .intro { max-width: none }
-  .install h2 br { display: none }
 }
 @media (max-width: 780px), (max-aspect-ratio: 9/11) {
-  :root { --nav: 66px; --gutter: 6vw; --screen: max(700px, 100svh) }
+  :root { --nav: 66px; --gutter: 6vw; --screen: max(700px, 100svh); --stride: calc(var(--screen) * .56) }
   .top nav { display: none; top: 100%; margin: 0; width: 100%; padding: 12px 6vw 24px; background: #050d19fa; border-bottom: 1px solid var(--line) }
   .open nav { display: grid; gap: 2px }
   .top nav a { font-size: 16px }
@@ -221,7 +225,9 @@ footer .brand svg { width: 32px; height: 32px }
   .actions { margin-top: max(20px, 3svh); gap: 12px }
   .btn { height: 48px }
   .scene .example { margin: 14px auto 0 }
-  .rail { bottom: max(10px, 2svh); gap: 12px }
+  .rail { padding-bottom: max(10px, 2svh); gap: 12px }
+  /* captions are centred here, so they come up from behind the page marks */
+  .rail::before { content: ""; position: absolute; z-index: -1; inset: -44px calc(-1 * var(--gutter)) 0; background: linear-gradient(transparent, #030811 60%) }
   .pages { position: absolute; left: 50%; transform: translateX(-50%) }
   .pages a { width: 27px }
   .explore { width: 40px; height: 44px; justify-content: center }
@@ -260,7 +266,11 @@ footer .brand svg { width: 32px; height: 32px }
   .scene .intro { margin-top: 10px; line-height: 1.67 }
   .actions { margin-top: 16px }
   .scene .example { margin-top: 8px }
-  .rail { bottom: 8px }
+  .rail { padding-bottom: 8px }
+}
+/* No room under the caption for the page marks: a small phone, or one on its side. */
+@media (max-width: 780px) and (max-height: 620px), (max-height: 480px) {
+  .rail { display: none }
 }
 @media (prefers-reduced-motion: reduce) {
   :root { scroll-behavior: auto }
@@ -272,7 +282,7 @@ footer .brand svg { width: 32px; height: 32px }
    status sits under them. */
 .controls {
   grid-column: 1 / -1; display: flex; align-items: center; gap: 24px; padding-top: 14px;
-  scroll-margin-top: min(calc(100svh - var(--controls)), calc(var(--device-height) + var(--nav) + 14px));
+  scroll-margin-top: min(calc(100dvh - var(--controls)), calc(var(--device-height) + var(--nav) + 14px));
 }
 #note { display: flex; align-items: center; gap: 9px; flex: none; font-size: 12px; color: #9fb1c3; white-space: nowrap }
 #note span { overflow: hidden; text-overflow: ellipsis }
@@ -318,6 +328,9 @@ footer .brand svg { width: 32px; height: 32px }
   :root { --nav: 66px }
   .stage { --controls: 56px }
   .controls { padding-top: 10px }
+}
+@media (max-height: 480px) and (min-aspect-ratio: 9/11) {
+  :root { --nav: 56px; --screen: max(440px, 100svh) }
 }
 @media (prefers-reduced-motion: reduce) {
   #note[data-state=busy] i::after, .try[aria-busy=true] i { animation: none }
