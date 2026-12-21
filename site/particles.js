@@ -366,7 +366,8 @@
   let paused = document.documentElement.classList.contains("still");
   function render(now) {
     frame = 0;
-    if (document.hidden || scrollY >= page * 4) return;
+    // page is one chapter's scroll; the artwork is gone once the last chapter's screen has passed.
+    if (document.hidden || scrollY >= page * 3 + height) return;
     const step = Math.round(clamp(scrollY / (3 * page)) * 3);
     const dt = Math.min(.1, (now - lastTime) * .001);
     // Finish a morph even when the visitor stops halfway through a scroll.
