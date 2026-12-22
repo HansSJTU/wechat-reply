@@ -318,6 +318,63 @@ class TestPipeline(unittest.TestCase):
             finally:
                 st.db.close()
 
+    def test_nothing_goes_out_once_stopped_or_switched_off_while_the_model_writes(self):
+        """STOP, 关闭 and dropping the chat are read again when the reply is ready: writing one can take minutes."""
+        chat = "wxid_demo"
+        modes = {chat: "always"}
+        during = {
+            "unchanged": lambda st: None,
+            "stop file": lambda st: open(self.stop_file, "w").close(),
+            "switched off": lambda st: st.set_enabled(chat, False),
+            "no longer watched": lambda st: modes.clear(),
+        }
+        for name, change in during.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as d:
+                modes[chat] = "always"
+                st, sent, started = Store(os.path.join(d, "bot.db")), [], []
+                try:
+                    pipe = self._make_pipe(st, sent)
+                    pipe.transport.mode = modes
+
+                    def finish(contribs, outcome, declined):
+                        outcome.after_send.append(lambda: started.append(1))  # as deep analysis queues its paid job
+                        return outcome
+
+                    def reply(*a, **k):
+                        change(st)
+                        return "写好的回复"
+                    ev = {"chat": chat, "is_group": False, "sender": chat, "time": time.time(), "type": "text",
+                          "local_id": 1, "text": "在吗", "reply": "always"}
+                    with patch("wxbot.app.pipeline.prompts.reply", side_effect=reply), \
+                            patch("wxbot.app.pipeline.features.finish_turn", side_effect=finish):
+                        pipe._ingest(chat, ev)
+                        pipe._respond(chat, [ev])
+                    expected = 1 if name == "unchanged" else 0
+                    self.assertEqual((len(sent), len(started)), (expected, expected))
+                    self.assertEqual(len([h for h in st.history(chat, 0) if h["role"] == "assistant"]), expected)
+                finally:
+                    st.db.close()
+                    if os.path.exists(self.stop_file):
+                        os.unlink(self.stop_file)
+
+    def test_the_word_about_being_off_still_goes_out(self):
+        """allow_off passes 关闭 (its own confirmation is sent after the switch), never the STOP file."""
+        chat = "wxid_demo"
+        with tempfile.TemporaryDirectory() as d:
+            st, sent = Store(os.path.join(d, "bot.db")), []
+            try:
+                pipe = self._make_pipe(st, sent)
+                st.set_enabled(chat, False)
+                pipe.delivery.deliver(chat, "普通回复")
+                self.assertEqual(sent, [])
+                pipe.delivery.deliver(chat, "好的，已关闭", allow_off=True)
+                self.assertEqual(len(sent), 1)
+                open(self.stop_file, "w").close()
+                pipe.delivery.deliver(chat, "好的，已关闭", allow_off=True)
+                self.assertEqual(len(sent), 1)
+            finally:
+                st.db.close()
+
     def test_failed_judge_is_recorded_for_the_chat_view(self):
         """A judge that raises is still written to group_decisions.jsonl (with its error), and the bot stays quiet."""
         import json

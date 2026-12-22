@@ -44,13 +44,30 @@ class Delivery:
             except Exception as e:
                 log(f"[{chat}] {label} callback failed: {type(e).__name__}: {e}")
 
+    def blocked(self, chat, allow_off=False) -> str:
+        """Why nothing may go out to `chat` right now ("" when it may): a STOP file, a chat no longer watched or
+        switched 关闭. Asked at the moment of sending: writing a reply takes seconds to minutes, and any of these can
+        change meanwhile. allow_off: the bot's own word about being off."""
+        if self.is_stopped():
+            return "stop file present"
+        mode = self.transport.mode.get(chat)
+        if mode is None:
+            return "chat no longer watched"
+        if not allow_off and not self.store.is_on(chat, mode):
+            return "chat switched off"
+        return ""
+
     def deliver(self, chat, text, auto=None, at=None, memorize=True, stickers=None, images=None,
                 held_at=None, allow_off=False, quote=None, on_sent=None, **meta):
-        """memorize=False: a reply sent while the chat is 关闭 (the off confirmation, "现在是关闭状态…"),
+        """Dropped when `blocked`; a reply whose text is out is finished, with its pictures and stickers.
+        memorize=False: a reply sent while the chat is 关闭 (the off confirmation, "现在是关闭状态…"),
         kept in the history but out of long-term memory, like everything else said while off.
         quote: the message the text replies to (_quote_for).
         on_sent: called once the reply has reached the chat: its text, or for a reply of pictures alone the first
         picture, or the words sent in its place."""
+        if why := self.blocked(chat, allow_off):
+            log(f"[{chat}] not sent: {why}")
+            return
         if not text:
             if images:
                 self.deliver_images(chat, images, auto=auto, memorize=memorize, stickers=stickers,
@@ -339,14 +356,7 @@ class Delivery:
             if time.time() - created > ttl:
                 log(f"[{chat}] dropped a held reply ({time.time() - created:.0f}s old)")
                 continue
-            if self.is_stopped():
-                log(f"[{chat}] dropped a held reply (stop file present)")
-                continue
-            chat_mode = self.transport.mode.get(chat)
-            if chat_mode is None:
-                log(f"[{chat}] dropped a held reply (chat no longer watched)")
-                continue
-            if not meta.get("allow_off") and not self.store.is_on(chat, chat_mode):
-                log(f"[{chat}] dropped a held reply (chat switched off)")
+            if why := self.blocked(chat, meta.get("allow_off", False)):
+                log(f"[{chat}] dropped a held reply ({why})")
                 continue
             self.deliver(chat, text, held_at=created, **meta)

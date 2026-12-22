@@ -624,7 +624,8 @@ class Pipeline:
     def _run_turn(self, chat, lcfg, profiles, history, *, live=(), group=False, addressed=True, auto=None, now=0.0,
                   tz=None, to=None, extra=None, providers=(), extra_contribs=(), reply_cfg=None, usage_kw=None,
                   typing=False, get_quote=None, log_llm=False) -> bool:
-        """Run one reply-model turn through the TurnContext/TurnContribution protocol and deliver its outcome."""
+        """Run one reply-model turn through the TurnContext/TurnContribution protocol and deliver its outcome.
+        Returns whether the model had something to say (it may have been dropped: Delivery.blocked)."""
         contacts = getattr(self.transport, "contacts", None)
         my_names_fn = getattr(self.transport, "my_names", None)
         bot_names = tuple(my_names_fn()) if callable(my_names_fn) else ()
@@ -678,6 +679,9 @@ class Pipeline:
                     + (f" +{len(outcome.stickers)} sticker(s)" if outcome.stickers else "")
                     + (f" (unprompted, {auto})" if auto else ""))
             sent = bool(outcome.text or outcome.images or outcome.stickers)
+            if why := self.delivery.blocked(chat):  # STOP or 关闭 while the model was writing: no task starts either
+                log(f"[{chat}] reply dropped: {why}")
+                return sent
             if sent:
                 quote = get_quote() if (outcome.text and get_quote) else None
                 self.delivery.deliver(chat, outcome.text, auto=auto, images=outcome.images, stickers=outcome.stickers,
