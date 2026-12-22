@@ -4,7 +4,7 @@
 # What users install (`uvx wechat-reply setup`) is the wheel scripts/build_wheel.py makes of this, with uv.lock's versions.
 [project]
 name = "wechat-reply"
-version = "0.7.1"  # the same as wxbot.__version__ (`monitor.py --version`); tests/test_packaging.py checks they agree
+version = "0.8.0"  # the same as wxbot.__version__ (`monitor.py --version`); tests/test_packaging.py checks they agree
 description = "跑在自己 Mac 或 Linux 服务器上的微信 AI 助手：听得懂语音，看得懂图文与视频，只在恰当时机开口"
 readme = "docs/pypi.md"
 license = "GPL-3.0-or-later"
