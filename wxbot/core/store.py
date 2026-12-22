@@ -31,6 +31,17 @@ create index if not exists messages_chat_time on messages (chat, time);
 create table if not exists history_floor (chat text primary key, since real not null);
 create table if not exists switches (chat text primary key, on_ integer not null, at real not null);
 
+-- Messages taken from the transport whose turn is not over yet, for a restart to pick up (wxbot/app/pipeline.py)
+create table if not exists inbox (
+  id integer primary key autoincrement,
+  key text not null unique,
+  chat text not null,
+  event text not null,
+  state text not null default 'queued' check (state in ('queued', 'held', 'sending')),
+  resumed integer not null default 0,
+  at real not null
+);
+
 -- Long-term per-chat memory (allowlisted chats, 开启 messages only)
 create table if not exists memory_facts (
   id integer primary key,
@@ -280,7 +291,11 @@ def _migrate_v1(db: sqlite3.Connection) -> None:
     """
 
 
-MIGRATIONS = (_migrate_v1,)
+def _migrate_v2(db: sqlite3.Connection) -> None:
+    """v2 adds the `inbox` table, which SCHEMA creates; no existing table changes."""
+
+
+MIGRATIONS = (_migrate_v1, _migrate_v2)
 SCHEMA_VERSION = len(MIGRATIONS)
 
 
@@ -429,6 +444,53 @@ class Store:
                                   (chat, at or time.time(), role, text, image_path,
                                    json.dumps(meta, ensure_ascii=False) if meta else None))
             return cur.lastrowid
+
+    def message_text(self, msg_id) -> str:
+        """The text of one message as it is now (with the 简介 appended since), '' when there is none."""
+        with self.lock:
+            row = self.db.execute("select text from messages where id = ?", (msg_id,)).fetchone()
+        return row[0] if row else ""
+
+    # ---- inbox: messages whose turn is not over ------------------------------
+    # queued: to be answered (or only recorded) · held: its reply waits until the transport can send · sending: its
+    # reply is on its way, or went out
+    def inbox_add(self, key: str, chat: str, event: dict) -> int | None:
+        """Keep a message until its turn is over (inbox_done). None when it is there already: the transport gave it
+        twice."""
+        with self.lock:
+            cur = self.db.execute("insert into inbox (key, chat, event, at) values (?, ?, ?, ?) on conflict(key) do nothing",
+                                  (key, chat, json.dumps(event, ensure_ascii=False), time.time()))
+            return cur.lastrowid if cur.rowcount == 1 else None
+
+    def inbox_update(self, iid: int, event: dict) -> None:
+        with self.lock:
+            self.db.execute("update inbox set event = ? where id = ?", (json.dumps(event, ensure_ascii=False), iid))
+
+    def inbox_mark(self, ids, state: str) -> None:
+        with self.lock:
+            self.db.execute(f"update inbox set state = ? where id in ({', '.join('?' * len(ids))})", (state, *ids))
+
+    def inbox_done(self, ids, held: bool = False) -> None:
+        """These messages' turn is over. One whose reply is held stays until that is sent or dropped (held=True)."""
+        with self.lock:
+            self.db.execute(f"delete from inbox where id in ({', '.join('?' * len(ids))})"
+                            + ("" if held else " and state != 'held'"), tuple(ids))
+
+    def inbox_take(self) -> list[dict]:
+        """What a stop left in the inbox, oldest first: {id, chat, event (None: unreadable), state, resumed: how often
+        a restart has picked it up before}. Counts this time, and what was held waits for its turn like the rest."""
+        with self.transaction():
+            rows = self.db.execute("select id, chat, event, state, resumed from inbox order by id").fetchall()
+            self.db.execute("update inbox set resumed = resumed + 1, "
+                            "state = case state when 'held' then 'queued' else state end")
+        out = []
+        for iid, chat, event, state, resumed in rows:
+            try:
+                ev = json.loads(event)
+            except ValueError:
+                ev = None
+            out.append(dict(id=iid, chat=chat, event=ev if isinstance(ev, dict) else None, state=state, resumed=resumed))
+        return out
 
     def redact_by_meta(self, chat: str, key: str, value: str, text: str, *, prefix: str = "") -> list[str]:
         """Replace the text of `chat`'s messages whose meta `key` is `value` (or starts with `prefix`, when given),

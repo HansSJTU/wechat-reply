@@ -30,6 +30,7 @@ class Delivery:
         self.dry_run = dry_run
         self.pending = {}  # chat -> (created, text, meta): replies held until a send context exists
         self.lock = threading.Lock()
+        self.closing = threading.Event()  # the bot is stopping: nothing more goes out, the inbox stays as it is
 
     @staticmethod
     def _run_callbacks(chat, callbacks, label: str = "on_sent") -> None:
@@ -45,9 +46,11 @@ class Delivery:
                 log(f"[{chat}] {label} callback failed: {type(e).__name__}: {e}")
 
     def blocked(self, chat, allow_off=False) -> str:
-        """Why nothing may go out to `chat` right now ("" when it may): a STOP file, a chat no longer watched or
-        switched 关闭. Asked at the moment of sending: writing a reply takes seconds to minutes, and any of these can
+        """Why nothing may go out to `chat` right now ("" when it may): the bot is stopping, a STOP file, a chat no
+        longer watched or switched 关闭. Asked at the moment of sending: writing a reply takes seconds to minutes, and any of these can
         change meanwhile. allow_off: the bot's own word about being off."""
+        if self.closing.is_set():
+            return "the bot is stopping"
         if self.is_stopped():
             return "stop file present"
         mode = self.transport.mode.get(chat)
@@ -57,21 +60,53 @@ class Delivery:
             return "chat switched off"
         return ""
 
+    # ---- the turn a reply ends: the inbox rows of the messages it answers (Store.inbox_add) ----
+    def _mark(self, turn, state: str) -> None:
+        if turn:
+            try:
+                self.store.inbox_mark(turn, state)
+            except Exception as e:  # bookkeeping must not cost the reply
+                log(f"inbox: {len(turn)} message(s) not marked {state}: {type(e).__name__}: {e}")
+
+    def settle(self, turn, dropped: bool = False) -> None:
+        """These messages' turn is over: a restart leaves them alone. Not while their reply is held (unless it was
+        dropped), nor once the bot is stopping: what it had not finished is for the next start."""
+        if turn and not self.closing.is_set():
+            try:
+                self.store.inbox_done(turn, held=dropped)
+            except Exception as e:
+                log(f"inbox: {len(turn)} message(s) not cleared: {type(e).__name__}: {e}")
+
+    def _hold(self, chat, created, text, meta) -> None:
+        """Keep a reply until the transport can send: the newest one per chat. The one it replaces hands over its
+        turn, so a restart meanwhile answers all of these messages together."""
+        new = (created, text, meta)
+        with self.lock:
+            cur = self.pending.get(chat)
+            keep, other = (new, cur) if cur is None or created >= cur[0] else (cur, new)
+            if other:
+                keep[2]["turn"] = (*other[2].get("turn", ()), *keep[2].get("turn", ()))
+            self.pending[chat] = keep
+        self._mark(meta.get("turn"), "held")
+
     def deliver(self, chat, text, auto=None, at=None, memorize=True, stickers=None, images=None,
-                held_at=None, allow_off=False, quote=None, on_sent=None, **meta):
+                held_at=None, allow_off=False, quote=None, on_sent=None, turn=(), **meta):
         """Dropped when `blocked`; a reply whose text is out is finished, with its pictures and stickers.
         memorize=False: a reply sent while the chat is 关闭 (the off confirmation, "现在是关闭状态…"),
         kept in the history but out of long-term memory, like everything else said while off.
         quote: the message the text replies to (_quote_for).
         on_sent: called once the reply has reached the chat: its text, or for a reply of pictures alone the first
-        picture, or the words sent in its place."""
+        picture, or the words sent in its place.
+        turn: the inbox rows of the messages it answers. From here on a restart does not answer them again, unless
+        the reply is held (nothing went out)."""
         if why := self.blocked(chat, allow_off):
             log(f"[{chat}] not sent: {why}")
             return
+        self._mark(turn, "sending")
         if not text:
             if images:
                 self.deliver_images(chat, images, auto=auto, memorize=memorize, stickers=stickers,
-                                    held_at=held_at, allow_off=allow_off, on_sent=on_sent, **meta)
+                                    held_at=held_at, allow_off=allow_off, on_sent=on_sent, turn=turn, **meta)
             elif stickers:
                 self.deliver_stickers(chat, stickers, auto=auto, memorize=memorize, to=meta.get("to"),
                                       progress=meta.get("progress"))
@@ -84,14 +119,9 @@ class Delivery:
         try:
             r = self.transport.send_text(chat, text, **({"quote": quote} if quote else {}))
         except NotReady as e:
-            created = held_at if held_at is not None else time.time()
-            with self.lock:
-                cur = self.pending.get(chat)
-                if cur is None or created >= cur[0]:
-                    self.pending[chat] = (created, text,
-                                          {"auto": auto, "at": at, "memorize": memorize, "stickers": stickers,
-                                           "images": images, "allow_off": allow_off, "quote": quote,
-                                           "on_sent": on_sent, **meta})
+            self._hold(chat, held_at if held_at is not None else time.time(), text,
+                       {"auto": auto, "at": at, "memorize": memorize, "stickers": stickers, "images": images,
+                        "allow_off": allow_off, "quote": quote, "on_sent": on_sent, "turn": turn, **meta})
             log(f"[{chat}] held: {e}")
             notice(self.transport.held_notice)
             return
@@ -111,15 +141,17 @@ class Delivery:
             self.deliver_stickers(chat, stickers, auto=auto, memorize=memorize, to=meta.get("to"))
 
     def deliver_images(self, chat, images, auto=None, memorize=True, stickers=None, to=None, progress=None,
-                       paired=False, held_at=None, allow_off=False, on_sent=None, **_extra) -> int:
+                       paired=False, held_at=None, allow_off=False, on_sent=None, turn=(), **_extra) -> int:
         """Send rendered images (SVG drawings or deep-analysis long reports); each is saved under data/media/
         and recorded in bot.db. Images marked `in_set` (the pages of one long report) go out in one batch,
         merged as one set from three on, where the transport can. When the transport can't send now, this image
-        and the rest are held. on_sent: as in deliver(), for pictures without a text."""
+        and the rest are held. on_sent, turn: as in deliver(), for pictures without a text; both are over with the
+        first picture that went out (turn: or may have)."""
         images = list(images)
         if len(images) > 1 and all(getattr(i, "in_set", False) for i in images) and not self.dry_run:
             done = self.deliver_image_set(chat, images, auto=auto, memorize=memorize, to=to, progress=progress,
-                                          paired=paired, held_at=held_at, allow_off=allow_off, on_sent=on_sent)
+                                          paired=paired, held_at=held_at, allow_off=allow_off, on_sent=on_sent,
+                                          turn=turn)
             if done is not None:
                 if stickers:
                     self.deliver_stickers(chat, stickers, auto=auto, memorize=memorize, to=to)
@@ -146,7 +178,7 @@ class Delivery:
                     path = svg_media.save_svg_png(img.png)
             except OSError as e:
                 log(f"[{chat}] save {tag} failed: {type(e).__name__}: {e}")
-                on_sent = self._send_instead(chat, img, auto=auto, memorize=memorize, to=to, on_sent=on_sent)
+                on_sent, turn = self._send_instead(chat, img, auto=auto, memorize=memorize, to=to, on_sent=on_sent), ()
                 continue
             name = os.path.basename(path) if path else f"{save_prefix or 'image'}.png"
             try:
@@ -155,7 +187,7 @@ class Delivery:
                 self._unlink(path)
                 self._hold_images(chat, images[idx:], e, auto=auto, memorize=memorize, stickers=stickers, to=to,
                                   progress=progress, paired=paired or idx > 0, held_at=held_at, allow_off=allow_off,
-                                  on_sent=on_sent)
+                                  on_sent=on_sent, turn=turn)
                 return sent_count + 1
             except Unsupported as e:
                 self._unlink(path)
@@ -167,12 +199,12 @@ class Delivery:
                     self._unlink(path)
                 kept = f" (kept {name})" if is_report else ""
                 log(f"[{chat}] send {tag} failed{kept}: {type(e).__name__}: {e}")
-                on_sent = self._send_instead(chat, img, auto=auto, memorize=memorize, to=to, on_sent=on_sent)
+                on_sent, turn = self._send_instead(chat, img, auto=auto, memorize=memorize, to=to, on_sent=on_sent), ()
                 continue
             self._record_image(chat, img, path, r, auto=auto, memorize=memorize, to=to, progress=progress,
                                paired=paired or idx > 0)
             self._run_callbacks(chat, on_sent)
-            progress = on_sent = None
+            progress, on_sent, turn = None, None, ()
             sent_count += 1
         if stickers:
             self.deliver_stickers(chat, stickers, auto=auto, memorize=memorize, to=to, progress=progress)
@@ -195,16 +227,12 @@ class Delivery:
 
     def _hold_images(self, chat, images, err, *, held_at=None, **meta):
         """Keep images for the next ready moment (NotReady: nothing went out)."""
-        created = held_at if held_at is not None else time.time()
-        with self.lock:
-            cur = self.pending.get(chat)
-            if cur is None or created >= cur[0]:
-                self.pending[chat] = (created, "", {**meta, "images": list(images)})
+        self._hold(chat, held_at if held_at is not None else time.time(), "", {**meta, "images": list(images)})
         log(f"[{chat}] held {len(images)} image(s): {err}")
         notice(self.transport.held_notice)
 
     def deliver_image_set(self, chat, images, *, auto, memorize, to, progress, paired, held_at, allow_off,
-                          on_sent=None):
+                          on_sent=None, turn=()):
         """The pages of one long report in batch sends of at most MAX_SET, evenly sized (10 pages → 5 + 5), each
         merged as one set from three pages on. Returns how many were sent, or None when the transport has no batch
         send (the caller then sends them one by one)."""
@@ -227,7 +255,8 @@ class Delivery:
                         os.unlink(p)
                 rest = [img for c in sets[k:] for img in c]
                 self._hold_images(chat, rest, e, auto=auto, memorize=memorize, to=to, progress=progress,
-                                  paired=paired or sent > 0, held_at=held_at, allow_off=allow_off, on_sent=on_sent)
+                                  paired=paired or sent > 0, held_at=held_at, allow_off=allow_off, on_sent=on_sent,
+                                  turn=turn)
                 return sent + len(rest)
             except Unsupported as e:
                 for p in paths:
@@ -241,6 +270,7 @@ class Delivery:
             except Exception as e:  # never retried, like a failed text
                 log(f"[{chat}] send report pages failed (kept {len(paths)} file(s)): {type(e).__name__}: {e}")
                 return sent
+            turn = ()  # submitted: whatever each page's result says, never again
             for img, path, r in zip(chunk, paths, results):
                 idx = images.index(img)
                 if not isinstance(r, dict) or r.get("error"):
@@ -355,8 +385,11 @@ class Delivery:
         for chat, (created, text, meta) in items.items():
             if time.time() - created > ttl:
                 log(f"[{chat}] dropped a held reply ({time.time() - created:.0f}s old)")
+                self.settle(meta.get("turn"), dropped=True)
                 continue
             if why := self.blocked(chat, meta.get("allow_off", False)):
                 log(f"[{chat}] dropped a held reply ({why})")
+                self.settle(meta.get("turn"), dropped=True)
                 continue
             self.deliver(chat, text, held_at=created, **meta)
+            self.settle(meta.get("turn"))  # unless it is held again

@@ -12,6 +12,10 @@ start on and `listen` ones off.
        may also speak up unasked, but sparingly (see _judge).
   off  nothing leaves the machine: no cloud STT, no LLM, no reply; messages are only recorded. With
        [stt] offline, the local STT service listens for a spoken 开启.
+
+A message is in bot.db's inbox before the transport moves on from it, and leaves it when its turn is over: answered,
+or only recorded. So a restart or a crash loses none: resume() puts what is left back in the chats' queues. A reply
+that was already going out is not written again (it may have arrived).
 """
 import contextlib
 import datetime
@@ -21,6 +25,7 @@ import queue
 import re
 import threading
 import time
+import uuid
 
 import ai
 from ai import usage
@@ -51,6 +56,10 @@ AUTO_HINT = {"bot": "有人没 @ 你但在跟你说话，回应他。",
 DECISIONS = os.path.join(DATA, "group_decisions.jsonl")  # every unprompted-turn verdict, for tuning
 _DECISIONS_LOCK = threading.Lock()
 TYPING_REFRESH_SECONDS = 5.0  # WeChat drops 正在输入… on its own after a while
+BRIEF = re.compile(r"\n简介(?:（[^）]*）)?：")  # what a message shares has been read (_read_shared)
+MAX_RESUMES = 3  # a message still unfinished after this many restarts may be what stops the bot: let it go
+# what the pipeline found out about an event that a restart needs again, besides the transport's own fields
+INBOX_KEPT = ("_row_id", "_text", "_heard", "_rp_handled")
 FOLLOW_UP_SECONDS = 120  # a group message this soon after the bot's reply to its sender is a follow-up: no wait
 
 
@@ -148,14 +157,7 @@ class Pipeline:
     # ---- inputs ------------------------------------------------------------
     def on_message(self, ev):
         """From the source worker thread, for every message in a watched chat."""
-        with self.lock:
-            w = self.workers.get(ev["chat"])
-            if w is None:
-                w = self.workers[ev["chat"]] = queue.Queue()
-                threading.Thread(target=self._chat_loop, args=(ev["chat"], w), name=f"chat-{ev['chat']}",
-                                 daemon=True).start()
-        if ev.get("type") == "voice" and self._on(ev["chat"], ev):
-            voice_waiting(ev)  # until understand() takes it up, the chat view shows it waiting its turn
+        self._queue(ev["chat"])  # before a red packet is grabbed: the thank-you goes through it
         if not ev.get("is_self") and (ev.get("red_packet") or ev.get("app_type") == 2001):
             ev.setdefault("red_packet", {"message_id": ev.get("message_id") or ev.get("local_id"),
                                          "wishing": ev.get("title") or ""})
@@ -164,7 +166,71 @@ class Pipeline:
                 is_chat_on=lambda c=ev["chat"], r=ev.get("reply"): self.store.is_on(c, r),
                 stopped=self._stopped,
             )
-        w.put(ev)
+        if self._keep(ev):
+            self._enqueue(ev)
+
+    def _queue(self, chat) -> queue.Queue:
+        """The chat's queue; its worker starts with the first message."""
+        with self.lock:
+            w = self.workers.get(chat)
+            if w is None:
+                w = self.workers[chat] = queue.Queue()
+                threading.Thread(target=self._chat_loop, args=(chat, w), name=f"chat-{chat}", daemon=True).start()
+        return w
+
+    def _enqueue(self, ev):
+        if ev.get("type") == "voice" and not ev.get("_resumed") and self._on(ev["chat"], ev):
+            voice_waiting(ev)  # until understand() takes it up, the chat view shows it waiting its turn
+        self._queue(ev["chat"]).put(ev)
+
+    # ---- the inbox: messages whose turn is not over (Store.inbox_add) --------
+    @staticmethod
+    def _kept(ev, **more) -> dict:
+        """What the inbox keeps of an event (copied first: a red packet's worker may be adding to it)."""
+        return {**{k: v for k, v in ev.copy().items() if not k.startswith("_") or k in INBOX_KEPT}, **more}
+
+    def _keep(self, ev) -> bool:
+        """Put a new message in the inbox. False: it is there already (the transport gave it twice)."""
+        if self.dry_run:  # a dry run beside the real bot must not touch what that one has to do
+            return True
+        ident = [ev.get(k) for k in ("local_id", "server_id", "message_id")]
+        key = json.dumps([ev["chat"], *ident]) if any(ident) else uuid.uuid4().hex
+        try:
+            ev["_inbox"] = self.store.inbox_add(key, ev["chat"], self._kept(ev))
+        except Exception as e:  # answer it all the same; only a restart would lose it
+            log(f"[{ev['chat']}] inbox: message {ev.get('local_id')} not kept: {type(e).__name__}: {e}")
+            return True
+        return ev["_inbox"] is not None
+
+    @staticmethod
+    def _turn(events) -> tuple:
+        """The inbox rows of these messages."""
+        return tuple(ev["_inbox"] for ev in events if ev.get("_inbox"))
+
+    def resume(self):
+        """Once at start, before the transport gives anything new: put back what the last stop left unfinished, in
+        order. Messages too old to answer (max_age_seconds) are recorded, as any backlog is."""
+        if self.dry_run:
+            return
+        back = 0
+        for row in self.store.inbox_take():
+            ev, chat = row["event"], row["chat"]
+            why = ("unreadable" if ev is None else "chat no longer watched" if chat not in self.transport.mode
+                   else "its reply was already going out" if row["state"] == "sending"
+                   else f"unfinished after {row['resumed']} restarts" if row["resumed"] >= MAX_RESUMES else "")
+            if why:
+                log(f"[{chat}] not resumed: {why}")
+                self.delivery.settle((row["id"],), dropped=True)
+                continue
+            # _resumed: it is in the history already
+            self._enqueue({**ev, "_inbox": row["id"], **({"_resumed": True} if ev.get("_row_id") else {})})
+            back += 1
+        if back:
+            log(f"resuming {back} message(s) the last stop left unfinished")
+
+    def close(self):
+        """The bot is stopping: nothing more goes out, and what is unfinished stays in the inbox."""
+        self.delivery.closing.set()
 
     def on_ready(self, first, at):
         """The transport can send now (local: a send context was captured from a manual send; `first`: the
@@ -356,16 +422,13 @@ class Pipeline:
                 except Exception as e:
                     log(f"[{chat}] red packet thank failed: {type(e).__name__}: {e}")
                 continue
-            if first.get("is_self"):
-                self._ingest_self(chat, first)
-                continue
-            if first.get("_rp_handled"):  # a red packet the grabber took over: recorded, never part of a reply burst
-                self._ingest(chat, first)
-                last = first
+            if first.get("is_self") or first.get("_rp_handled"):
+                self._record_only(chat, first)
+                last = last if first.get("is_self") else first
                 continue
             batch = [first]
             thanks = []
-            self._ingest(chat, batch[0])
+            self._take(chat, batch[0], self._ingest)
             while not self._parse_command(batch[-1]):  # a burst gets one reply; commands take effect right away
                 try:
                     debounce = float(self.r.get("debounce_seconds", 2))
@@ -375,24 +438,48 @@ class Pipeline:
                 if ev.get("_kind") == "red_packet_thank":
                     thanks.append(ev)
                     continue
-                if ev.get("is_self"):
-                    self._ingest_self(chat, ev)
-                    continue
-                if ev.get("_rp_handled"):
-                    self._ingest(chat, ev)
+                if ev.get("is_self") or ev.get("_rp_handled"):
+                    self._record_only(chat, ev)
                     continue
                 batch.append(ev)
-                self._ingest(chat, ev)
+                self._take(chat, ev, self._ingest)
             last = batch[-1]
             try:
                 self._respond(chat, batch)
             except Exception as e:
                 log(f"[{chat}] reply failed: {type(e).__name__}: {e}")
+            self.delivery.settle(self._turn(batch))
             for tk in thanks:
                 try:
                     self._thank_red_packet(chat, tk)
                 except Exception as e:
                     log(f"[{chat}] red packet thank failed: {type(e).__name__}: {e}")
+
+    def _take(self, chat, ev, ingest):
+        """Record one message. One that can't be (bot.db busy) must not take the chat's worker down with it: it is left
+        out of this turn, and stays in the inbox for the next start."""
+        try:
+            ingest(chat, ev)
+        except Exception as e:
+            log(f"[{chat}] message {ev.get('local_id')} not recorded: {type(e).__name__}: {e}")
+            ev["_skip"] = True
+            ev.pop("_inbox", None)
+
+    def _record_only(self, chat, ev):
+        """A message that never gets a reply: sent by hand from the bot's account, or a red packet the grabber took
+        over."""
+        self._take(chat, ev, self._ingest_self if ev.get("is_self") else self._ingest)
+        self.delivery.settle(self._turn([ev]))
+
+    def _add(self, chat, ev, role, text, image, at, is_on, **meta) -> int:
+        """Write a message to the history, long-term memory and its inbox row at once: a restart must neither miss it
+        nor record it twice."""
+        with self.store.transaction():
+            row_id = self.store.add(chat, role, text, image, at=at, **meta)
+            self._memorize(chat, row_id, at, role, text, is_on=is_on)
+            if ev.get("_inbox"):
+                self.store.inbox_update(ev["_inbox"], self._kept(ev, _row_id=row_id))
+        return row_id
 
     def _activation_send(self, chat, ev) -> bool:
         """Whether `ev` (a manual send) is the activation send after a WeChat launch (the seed): whatever was
@@ -479,7 +566,7 @@ class Pipeline:
     def _ingest_self(self, chat, ev):
         """Manual message sent from the dedicated bot account: record into history & memory while 开启,
         never trigger a reply loop. The activation send is skipped."""
-        if self._activation_send(chat, ev) or not self._on(chat, ev):
+        if ev.get("_resumed") or self._activation_send(chat, ev) or not self._on(chat, ev):
             return
         named = self._name_bare_quote(chat, ev)
         seen = self._see(chat, ev, on=True)
@@ -491,10 +578,9 @@ class Pipeline:
                  if isinstance(ev.get("file"), dict) else None)
         quoted = {**named, **self._look_up_quote(chat, ev)}
         text += media_quote_note(ev)  # not read for links: the quoted message's own are its own
-        row_id = self.store.add(chat, "assistant", text, image, at=at, local_id=ev.get("local_id"),
-                                type=ev.get("type"), manual=True, **server_id(ev), **quoted, **({"file": fmeta} if fmeta else {}),
-                                **_refs(ev))
-        self._memorize(chat, row_id, at, "assistant", text, is_on=True)
+        row_id = self._add(chat, ev, "assistant", text, image, at, True, local_id=ev.get("local_id"),
+                           type=ev.get("type"), manual=True, **server_id(ev), **quoted, **({"file": fmeta} if fmeta else {}),
+                           **_refs(ev))
         log(f"[{chat}] (self) -> {text[:80]!r}")
         self._describe_links(chat, row_id, seen[0], ev)
         self._describe_file(chat, row_id, ev)
@@ -504,6 +590,12 @@ class Pipeline:
 
     def _ingest(self, chat, ev):
         on = self._on(chat, ev)
+        if ev.get("_resumed"):  # recorded before a restart: at most what it shares is still to be read
+            if BRIEF.search(self.store.message_text(ev["_row_id"])):
+                ev["_video_ok"] = ev.get("type") == "video"
+            elif on:
+                self._read_shared(chat, ev)
+            return
         named = self._name_bare_quote(chat, ev) if on else {}  # before _see writes the "（引用 …）" line
         seen = self._see(chat, ev, on)
         if seen is None:
@@ -514,17 +606,14 @@ class Pipeline:
         g = chat_group_cfg(self.cfg, chat, resolved=self.profiles)
         if ev.get("is_group") and ev["type"] == "voice" and any(n in text for n in g.get("names") or []):
             ev["mentions_me"] = True  # nobody can @ in a voice: saying the bot's name counts as one
-        prefix = f"{ev.get('sender_name') or ev.get('sender')}：" if ev.get("is_group") else ""
-        if ev.get("is_group"):  # who said it, for the LLM
-            text = prefix + text
+        text = self._prefix(ev) + text  # who said it, for the LLM
         quoted = {**named, **(self._look_up_quote(chat, ev) if on else {})}
         text += media_quote_note(ev)
         at = self._at(chat, ev) if on else ev["time"]
         fmeta = ({**ev["file"], "time": ev.get("time"), "chat": chat, "local_id": ev.get("local_id")}
                  if isinstance(ev.get("file"), dict) else None)
-        rid = self.store.add(chat, "user", text, image, at=at, local_id=ev["local_id"], type=ev["type"],
-                             **server_id(ev), **quoted, **({"file": fmeta} if fmeta else {}), **_refs(ev))
-        self._memorize(chat, rid, at, "user", text, is_on=on)
+        rid = self._add(chat, ev, "user", text, image, at, on, local_id=ev["local_id"], type=ev["type"],
+                        **server_id(ev), **quoted, **({"file": fmeta} if fmeta else {}), **_refs(ev))
         with ev.setdefault("_rp_lock", threading.Lock()):  # what a red packet's worker saved before the row
             ev["_row_id"] = rid
             rp_suf, rp_meta = ev.pop("_rp_pending_suffix", ""), ev.pop("_rp_pending_meta", {})
@@ -533,13 +622,23 @@ class Pipeline:
             red_packet.touch_live()
         log(f"[{chat}] <- {text[:80]!r}" + (" +image" if image else ""))
         if on:  # 关闭 chats stay offline: nothing is fetched for them
-            d_link = self._describe_links(chat, ev["_row_id"], seen[0], ev)
-            d_file = self._describe_file(chat, ev["_row_id"], ev, prefix=prefix)
-            d_media = (self._describe_channel(chat, ev["_row_id"], ev)
-                       or self._describe_video(chat, ev["_row_id"], ev, prefix=prefix)
-                       or self._describe_emoji(chat, ev["_row_id"], ev, prefix=prefix))
-            if done := [d for d in (d_media, d_link, d_file) if d is not None]:
-                ev["_media_done"] = done  # wait for in-flight video / sticker / link / file summary before replying
+            self._read_shared(chat, ev)
+
+    @staticmethod
+    def _prefix(ev) -> str:
+        """Who said it, in front of a group message's line in the history."""
+        return f"{ev.get('sender_name') or ev.get('sender')}：" if ev.get("is_group") else ""
+
+    def _read_shared(self, chat, ev):
+        """Read what a recorded message shares (link, file, video, sticker) in the background; _respond waits for it."""
+        rid, prefix = ev["_row_id"], self._prefix(ev)
+        d_link = self._describe_links(chat, rid, ev["_text"], ev)
+        d_file = self._describe_file(chat, rid, ev, prefix=prefix)
+        d_media = (self._describe_channel(chat, rid, ev)
+                   or self._describe_video(chat, rid, ev, prefix=prefix)
+                   or self._describe_emoji(chat, rid, ev, prefix=prefix))
+        if done := [d for d in (d_media, d_link, d_file) if d is not None]:
+            ev["_media_done"] = done  # wait for in-flight video / sticker / link / file summary before replying
 
     def _respond(self, chat, batch):
         live = [ev for ev in batch if not ev.get("_skip")]
@@ -616,14 +715,14 @@ class Pipeline:
             to=to, extra=extra, providers=providers, reply_cfg=reply_cfg,
             usage_kw={"feature": "reply", "action": "auto" if auto else ("mention" if group else "direct"), "chat": chat},
             typing=True, get_quote=(lambda: self._quote_for(chat, live, addressed, gcfg)) if group else None,
-            log_llm=True,
+            log_llm=True, turn=self._turn(live),
         )
         if not sent and auto:
             self._record(chat, live, None, "reply model backed out")
 
     def _run_turn(self, chat, lcfg, profiles, history, *, live=(), group=False, addressed=True, auto=None, now=0.0,
                   tz=None, to=None, extra=None, providers=(), extra_contribs=(), reply_cfg=None, usage_kw=None,
-                  typing=False, get_quote=None, log_llm=False) -> bool:
+                  typing=False, get_quote=None, log_llm=False, turn=()) -> bool:
         """Run one reply-model turn through the TurnContext/TurnContribution protocol and deliver its outcome.
         Returns whether the model had something to say (it may have been dropped: Delivery.blocked)."""
         contacts = getattr(self.transport, "contacts", None)
@@ -686,7 +785,7 @@ class Pipeline:
                 quote = get_quote() if (outcome.text and get_quote) else None
                 self.delivery.deliver(chat, outcome.text, auto=auto, images=outcome.images, stickers=outcome.stickers,
                                       to=to, progress=steps.progress(), quote=quote,
-                                      on_sent=outcome.on_delivered or None)
+                                      on_sent=outcome.on_delivered or None, turn=turn)
             for cb in outcome.after_send:
                 cb()
             return sent
@@ -830,8 +929,8 @@ class Pipeline:
             return
         self._summarize(chat, now)
 
-    def _summarize(self, chat, now, manual=False):
-        """Post a summary of the group chat since the last one (mostly transcribed voices)."""
+    def _summarize(self, chat, now, manual=False, turn=()):
+        """Post a summary of the group chat since the last one (mostly transcribed voices). turn: of who asked."""
         profiles = self.profiles
         scfg = chat_summary_cfg(self.cfg, chat, resolved=profiles)
         gcfg = chat_group_cfg(self.cfg, chat, resolved=profiles)
@@ -841,7 +940,7 @@ class Pipeline:
         said = [h for h in rows if h["role"] == "user"]
         if len(said) < (2 if manual else 1):  # manual: the request itself is one of them
             if manual:
-                self.delivery.deliver(chat, "上次总结之后还没有新的聊天，暂时没什么可总结的。")
+                self.delivery.deliver(chat, "上次总结之后还没有新的聊天，暂时没什么可总结的。", turn=turn)
             return
         voices, _ = self.store.voices(chat, since)
         me = (gcfg.get("names") or ["机器人"])[0]
@@ -868,7 +967,7 @@ class Pipeline:
             self.memory.record_voice_summary(chat, said[0]["time"], said[-1]["time"], text)
         head = (f"【聊天总结】{hm(said[0]['time'])}–{hm(said[-1]['time'])}，"
                 + (f"{voices} 条语音" if voices else f"{len(said)} 条消息"))
-        self.delivery.deliver(chat, head + "\n" + text, summary=voices, upto=upto)
+        self.delivery.deliver(chat, head + "\n" + text, turn=turn, summary=voices, upto=upto)
 
     # ---- unprompted group turns --------------------------------------------
     @staticmethod
@@ -988,9 +1087,9 @@ class Pipeline:
                 return True
             if not self._on(chat, ev):
                 self.delivery.deliver(chat, "现在是关闭状态，语音没有转成文字，没法总结。" + self._reopen_hint(True, names),
-                                      memorize=False, allow_off=True)
+                                      memorize=False, allow_off=True, turn=self._turn(live))
             elif self.store.replies_since(chat, time.time() - 60) < int(self.r.get("max_per_minute", 6)):
-                self._summarize(chat, time.time(), manual=True)
+                self._summarize(chat, time.time(), manual=True, turn=self._turn(live))
             return True
         on, group = kind == "on", ev.get("is_group")
         self.store.set_enabled(chat, on, ev["time"])
@@ -1007,7 +1106,7 @@ class Pipeline:
             ack = f"好的，已关闭：不再回复，{listen}。" + ("想打开就 " if group else "") + self._reopen_hint(group, names)
         if fresh and not self._stopped():
             self.delivery.deliver(chat, ack, at=max(time.time(), ev["time"] + 0.6) if on else None,
-                                  memorize=on, allow_off=not on)
+                                  memorize=on, allow_off=not on, turn=self._turn(live))
         return True
 
     def _reopen_hint(self, group, names) -> str:

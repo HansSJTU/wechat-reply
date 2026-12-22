@@ -33,6 +33,12 @@ def _column_names(db: sqlite3.Connection, table: str) -> list[str]:
     return [r[1] for r in db.execute(f"pragma table_info({table})")]
 
 
+def _v1_store(path: str) -> Store:
+    """A Store of the version that knew only v1 (its tables are today's SCHEMA)."""
+    with patch.object(store_mod, "MIGRATIONS", (_migrate_v1,)):
+        return Store(path)
+
+
 class TestStoreMigrations(unittest.TestCase):
     def test_fresh_memory_and_file_db_initialize_to_schema_version(self):
         mem = Store(":memory:")
@@ -161,7 +167,7 @@ class TestStoreMigrations(unittest.TestCase):
     def test_v2_migration_alters_table_backfills_data_and_runs_once(self):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "bot.db")
-            st = Store(p)
+            st = _v1_store(p)
             st.add("c1", "user", "first", at=100.0)
             st.add("c1", "assistant", "second", at=101.0)
             st.db.close()
@@ -182,7 +188,7 @@ class TestStoreMigrations(unittest.TestCase):
             )
 
             # Apply v2 via internal hook (includes new whole table + index on the ALTER'd column).
-            st2 = Store(p)
+            st2 = _v1_store(p)
             try:
                 st2._apply_migrations(migrations=(_migrate_v1, migrate_v2), schema=v2_schema)
                 self.assertEqual(calls, 1)
@@ -244,7 +250,7 @@ class TestStoreMigrations(unittest.TestCase):
     def test_failed_migration_rolls_back_atomically_and_preserves_version(self):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "bot.db")
-            st = Store(p)
+            st = _v1_store(p)
             st.add("c1", "user", "intact", at=50.0)
 
             def failing_v2(db: sqlite3.Connection) -> None:
@@ -269,7 +275,7 @@ class TestStoreMigrations(unittest.TestCase):
     def test_failed_later_step_rolls_back_entire_batch_including_new_tables(self):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "bot.db")
-            st = Store(p)
+            st = _v1_store(p)
             st.add("c1", "user", "keep", at=60.0)
 
             def ok_v2(db: sqlite3.Connection) -> None:
@@ -465,7 +471,7 @@ class TestStoreMigrations(unittest.TestCase):
     def test_failed_migration_on_init_rolls_back_and_closes_db(self):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "bot.db")
-            st = Store(p)
+            st = _v1_store(p)
             st.add("c1", "user", "safe", at=1.0)
             st.db.close()
 
@@ -478,7 +484,7 @@ class TestStoreMigrations(unittest.TestCase):
                     Store(p)
 
             # DB on disk stays at v1 and can be opened cleanly by v1 Store.
-            st2 = Store(p)
+            st2 = _v1_store(p)
             try:
                 self.assertEqual(_pragma_user_version(st2.db), 1)
                 self.assertNotIn("nope", _column_names(st2.db, "messages"))
@@ -509,13 +515,31 @@ class TestStoreMigrations(unittest.TestCase):
         finally:
             con.close()
 
+    def test_v1_database_gets_the_inbox_and_keeps_its_data(self):
+        """The upgrade every installed bot goes through: a v1 file has no inbox table."""
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "bot.db")
+            st = _v1_store(p)
+            st.add("c1", "user", "以前的消息", at=100.0)
+            st.db.execute("drop table inbox")
+            st.db.close()
+            self.assertEqual(_pragma_user_version(p), 1)
+            for _ in range(2):  # the second start finds nothing to do
+                st = Store(p)
+                try:
+                    self.assertEqual(_pragma_user_version(st.db), SCHEMA_VERSION)
+                    self.assertEqual([m["text"] for m in st.history("c1", 0)], ["以前的消息"])
+                    self.assertEqual(st.inbox_take(), [])
+                finally:
+                    st.db.close()
+
     def test_schema_hash_matches_schema_version(self):
         # Store skips re-running SCHEMA once user_version == SCHEMA_VERSION, so any edit to SCHEMA
         # must also append a migration to store.MIGRATIONS (bumping SCHEMA_VERSION) and update this pin.
         digest = hashlib.sha256(SCHEMA.encode()).hexdigest()[:16]
         self.assertEqual(
             (SCHEMA_VERSION, digest),
-            (1, "557b5d78ab3acefa"),
+            (2, "3d52ee77db885484"),
             "SCHEMA changed: append a migration to wxbot/core/store.py MIGRATIONS (bumping SCHEMA_VERSION) "
             "and update this expected (SCHEMA_VERSION, digest) pin.",
         )

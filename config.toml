@@ -23,7 +23,7 @@ agent_wechat_account = ""   # agent-wechat account ID or alias; empty: the sole 
 [reply]
 debounce_seconds = 2        # wait this long after the last message of a burst, then reply once
 history_hours = 12          # conversation window sent to the LLM
-max_age_seconds = 600       # don't answer backlog older than this (e.g. after downtime)
+max_age_seconds = 600       # don't answer backlog older than this (after downtime, or left unfinished by a restart)
 max_per_minute = 6          # per chat
 pending_ttl_seconds = 300   # a reply held for a send context is dropped after this
 typing = true               # 1:1 chats show 正在输入… while the model writes (agent-wechat 4.8+)

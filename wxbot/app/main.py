@@ -372,6 +372,7 @@ def run(cfg, dry_run, config_path: str = os.path.join(ROOT, "config.toml")):
         log(f"bot running on {kind}" + (" (dry run: replies are logged, not sent)" if dry_run else ""))
         code = 0
         try:
+            pipeline.resume()  # before anything new comes in
             wechat.run(pipeline.on_message)
         except SystemExit as e:  # stop() on SIGTERM exits 0; a message means a startup problem
             if isinstance(e.code, str):
@@ -384,6 +385,7 @@ def run(cfg, dry_run, config_path: str = os.path.join(ROOT, "config.toml")):
         finally:
             reloader.stop()
             scheduler.stop()
+            pipeline.close()  # before the transport: a reply that fails because of the stop is one to write again
             wechat.close()
             store.checkpoint()
             log("bot stopped")

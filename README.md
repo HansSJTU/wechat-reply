@@ -133,6 +133,8 @@ uvx wechat-reply update      # 更新到最新版本并重启服务
 uvx wechat-reply uninstall   # 移除后台服务和程序，配置、聊天记录与助手号登录状态都会保留
 ```
 
+更新或重启时还没处理完的消息会先存在本机，机器人起来后接着处理。超过 10 分钟的只记录，不再回复。
+
 **以前用一键脚本装在 `~/wechat-reply` 的**，直接运行 `uvx wechat-reply setup` 就会换成安装包，并接着用原来的配置和聊天记录。装在其他目录的，运行 `WECHAT_REPLY_DIR=原来的目录 uvx wechat-reply setup`。换好以后，那个目录里只有 `config.local.toml`、`secrets/` 和 `data/` 还在使用。
 
 ### Linux 服务器部署
