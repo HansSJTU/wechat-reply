@@ -4,7 +4,7 @@ services:
     network_mode: host
     init: true
     restart: unless-stopped
-    user: "${WXBOT_UID:?请先按 README 生成 .env}:${WXBOT_GID:?请先按 README 生成 .env}"
+    user: "${WXBOT_UID:?缺少 .env，请先按 README 运行 init}:${WXBOT_GID:?缺少 .env，请先按 README 运行 init}"
     volumes:
       - ./agent-wechat:/var/lib/agent-wechat
     environment:
@@ -32,7 +32,7 @@ services:
     init: true
     shm_size: 512m
     restart: unless-stopped
-    user: "${WXBOT_UID:?请先按 README 生成 .env}:${WXBOT_GID:?请先按 README 生成 .env}"
+    user: "${WXBOT_UID:?缺少 .env，请先按 README 运行 init}:${WXBOT_GID:?缺少 .env，请先按 README 运行 init}"
     depends_on:
       agent-wechat:
         condition: service_healthy
@@ -62,7 +62,7 @@ services:
     init: true
     shm_size: 512m
     restart: unless-stopped
-    user: "${WXBOT_UID:?请先按 README 生成 .env}:${WXBOT_GID:?请先按 README 生成 .env}"
+    user: "${WXBOT_UID:?缺少 .env，请先按 README 运行 init}:${WXBOT_GID:?缺少 .env，请先按 README 运行 init}"
     depends_on:
       agent-wechat:
         condition: service_started

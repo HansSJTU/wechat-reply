@@ -14,7 +14,7 @@ from ai import usage
 from .. import __version__
 from ..core.config import MOVED, load_config, local_config_path, validate_config
 from ..core.log import log
-from ..core.paths import DATA, ROOT
+from ..core.paths import DATA, PACKAGED, ROOT, SETUP_CMD
 from ..features import deep_analysis
 from ..infra import runtime
 from ..readers import sites
@@ -122,7 +122,7 @@ class ConfigReloader:
         said = ""
         while left := _unconverted(cfg):
             why = (f"这些设置还是旧写法，现在启动会当它们没写（关掉的功能可能又打开）：{'、'.join(left)}。机器人在等你转换："
-                   "在项目目录运行 uv run scripts/convert_config_tables.py，之后它会自己启动")
+                   f"{f'运行 {SETUP_CMD}' if PACKAGED else '在项目目录运行 uv run scripts/convert_config_tables.py'}，之后它会自己启动")
             if why != said:
                 log(f"not starting yet: {why}")
                 said = why
@@ -457,7 +457,7 @@ def sync_emoji_cmd(cfg, tag_limit, no_vision):
 
 
 def main():
-    ap = argparse.ArgumentParser(prog="monitor.py")
+    ap = argparse.ArgumentParser()  # named after the command: monitor.py, or wechat-reply (wechat_reply.py)
     ap.add_argument("--version", action="version", version=f"wechat-reply {__version__}")
     ap.add_argument("--config", default=os.path.join(ROOT, "config.toml"))
     sub = ap.add_subparsers(dest="cmd")

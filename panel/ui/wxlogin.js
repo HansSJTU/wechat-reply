@@ -117,7 +117,7 @@ function wxLoginStageInnerHtml() {
     ovHtml = `<div class="wxl-ov">
       <span class="sq lg" style="background:linear-gradient(145deg,#8E8E93,#636366)">${UI_ICONS.plug}</span>
       <div class="wxl-ov-title">${isCfg ? "账号设置需要确认" : "未连上 agent-wechat"}</div>
-      <div class="wxl-ov-sub">${esc(_wxQr.detail || "守护进程暂未响应")}${isCfg ? "" : '<br><code class="wxl-cmd">scripts/install.sh wx</code>'}</div>
+      <div class="wxl-ov-sub">${esc(_wxQr.detail || "守护进程暂未响应")}${isCfg ? "" : `<br><code class="wxl-cmd">${esc(state.config?.setup_cmd || "")}</code>`}</div>
       <div class="wxl-ov-acts">
         <button type="button" class="ios-btn wxl-ghost-btn" onclick="reconnectWxQr()">重新连接</button>
         ${isCfg ? '<button type="button" class="ios-btn pri" onclick="skipWxLogin(true)">去设置</button>' : ""}

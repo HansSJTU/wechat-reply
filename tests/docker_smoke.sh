@@ -50,11 +50,13 @@ cleanup() {
 trap cleanup EXIT
 cd "$work"
 export WXBOT_IMAGE="$image"
-mkdir scripts
-cp "$repo/docker-compose.yml" .
-cp "$repo/scripts/docker-seccomp.json" scripts/
-printf 'WXBOT_UID=%s\nWXBOT_GID=%s\n' "$(id -u)" "$(id -g)" > .env
-mkdir -p -m 700 data secrets agent-wechat && mkdir -p config
+init() { docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/out" "$image" init; }
+init
+cmp docker-compose.yml "$repo/docker-compose.yml"
+cmp scripts/docker-seccomp.json "$repo/scripts/docker-seccomp.json"
+echo '# mine' >> docker-compose.yml
+init  # again: the user's own edits stay
+tail -n 1 docker-compose.yml | grep '# mine'
 
 fail() {
   echo "ERROR: $*" >&2

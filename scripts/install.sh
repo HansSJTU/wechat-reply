@@ -8,8 +8,17 @@
 #   scripts/install.sh wx               install / restart the agent-wechat daemon (`wx serve` on WX_LISTEN,
 #                                       default 127.0.0.1:6174); rerun after upgrading @agent-wechat/cli
 #   scripts/install.sh wx uninstall     stop and remove it (its data and sign-in stay)
+# From a checkout the services run it with uv. From the installed package (WXBOT_PYTHON and WECHAT_REPLY_DIR set, see
+# setup.sh) they run its `wechat-reply` command, on the files in WECHAT_REPLY_DIR.
 set -euo pipefail
-PROJECT="$(cd "$(dirname "$0")/.." && pwd)"
+SHIPPED="$(cd "$(dirname "$0")/.." && pwd)"
+if [ -n "${WXBOT_PYTHON:-}" ]; then
+  PROJECT="$WECHAT_REPLY_DIR"
+  PROGRAM="$(dirname "$WXBOT_PYTHON")/wechat-reply"
+else
+  PROJECT="$SHIPPED"
+  PROGRAM=""
+fi
 UV="$(command -v uv || echo "$HOME/.local/bin/uv")"
 
 case "$*" in
@@ -110,7 +119,8 @@ EOF
     LABEL=com.local.wechat-panel
     NAME="WeChat Panel"
     EXE=wechat-panel
-    SRC="$PROJECT/scripts/panel_launcher.c"
+    SRC="$SHIPPED/scripts/panel_launcher.c"
+    COMMAND=panel
     LOG=panel
     # needs only the project folder, not Full Disk Access
     GRANT="allow its 'access files in your Documents folder' prompt if the project is there"
@@ -118,7 +128,8 @@ EOF
     LABEL=com.local.wechat-monitor
     NAME="WeChat Monitor"
     EXE=wechat-monitor
-    SRC="$PROJECT/scripts/launcher.c"
+    SRC="$SHIPPED/scripts/launcher.c"
+    COMMAND=run
     LOG=monitor
     # agent-wechat needs only the project folder; the local transport reads WeChat's own files
     GRANT="allow its 'access files in your Documents folder' prompt if the project is there; with transport = \"local\", also grant it Full Disk Access and allow its 'access data from other apps' prompt"
@@ -126,6 +137,8 @@ EOF
   APP="$APPS/$NAME.app"
   BIN="$APP/Contents/MacOS/$EXE"
   PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+  BUILT="$APP/Contents/Resources/built-from"  # only in an app that runs the package: what it was built from
+  [ -z "$PROGRAM" ] || SRC="$SHIPPED/scripts/service_launcher.c"
 
   launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
   if [ "${1:-}" = uninstall ]; then
@@ -139,8 +152,17 @@ EOF
 
   # A real .app bundle: macOS only shows the "access data from other apps" prompt
   # for app bundles. Rebuild only when the source changed, since privacy grants
-  # are tied to the code signature.
-  if [ ! -x "$BIN" ] || [ "$SRC" -nt "$BIN" ]; then
+  # are tied to the code signature. An update rewrites every file of the package,
+  # so there the contents count, not the dates.
+  local want="" stale=no
+  if [ -n "$PROGRAM" ]; then
+    want="$(shasum -a 256 < "$SRC") $PROGRAM $COMMAND $PROJECT"
+    [ "$(cat "$BUILT" 2>/dev/null || true)" = "$want" ] || stale=yes
+  elif [ -e "$BUILT" ] || [ "$SRC" -nt "$BIN" ]; then
+    stale=yes
+  fi
+  if [ ! -x "$BIN" ] || [ "$stale" = yes ]; then
+    rm -rf "$APP/Contents/Resources"
     cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -158,13 +180,22 @@ EOF
 </dict>
 </plist>
 EOF
-    clang -O2 -o "$BIN" "$SRC" \
-      -DPROJECT_DIR="\"$PROJECT\"" -DUV_PATH="\"$UV\""
+    if [ -n "$PROGRAM" ]; then
+      clang -O2 -o "$BIN" "$SRC" \
+        -DPROJECT_DIR="\"$PROJECT\"" -DEXE_PATH="\"$PROGRAM\"" -DCOMMAND="\"$COMMAND\""
+      mkdir -p "$APP/Contents/Resources"
+      printf '%s\n' "$want" > "$BUILT"
+    else
+      clang -O2 -o "$BIN" "$SRC" \
+        -DPROJECT_DIR="\"$PROJECT\"" -DUV_PATH="\"$UV\""
+    fi
     codesign --force --sign - "$APP"
     echo "built $APP"
     echo "  -> $GRANT"
   fi
 
+  local home_env=""
+  [ -z "$PROGRAM" ] || home_env="<key>WECHAT_REPLY_DIR</key><string>$PROJECT</string>"
   cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -176,6 +207,7 @@ EOF
   <dict>
     <key>PATH</key><string>$(dirname "$UV"):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
     <key>PYTHONUNBUFFERED</key><string>1</string>
+    $home_env
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
@@ -307,7 +339,7 @@ install_linux() {
   [ -d "$HOME/.deno/bin" ] && export PATH="$HOME/.deno/bin:$PATH"
   UV="$(command -v uv || echo "$HOME/.local/bin/uv")"
   # shellcheck source=scripts/linux_env.sh
-  . "$PROJECT/scripts/linux_env.sh"
+  . "$SHIPPED/scripts/linux_env.sh"
   load_saved_linux_env
 
   check_systemd_user
@@ -406,12 +438,14 @@ EOF
     desc="wechat-reply local management panel"
     after_line="After=network-online.target"
     exec_args="run panel/server.py serve"
+    [ -z "$PROGRAM" ] || exec_args=panel
     log_name="panel"
   else
     unit="wechat-monitor.service"
     desc="wechat-reply bot (monitor)"
     after_line="After=network-online.target agent-wechat.service"
     exec_args="run monitor.py"
+    [ -z "$PROGRAM" ] || exec_args=run
     log_name="monitor"
   fi
   local unit_file="$unit_dir/$unit"
@@ -429,9 +463,9 @@ EOF
   [ -x "$UV" ] || { echo "uv not found ($UV): install uv first" >&2; exit 1; }
   mkdir -p "$PROJECT/data"
   chmod 700 "$PROJECT/data"
-  local project_spec uv_q
+  local project_spec program_q
   project_spec="$(systemd_escape_specifier "$PROJECT")"
-  uv_q="$(systemd_escape_env "$UV")"
+  program_q="$(systemd_escape_env "${PROGRAM:-$UV}")"
   {
     cat <<EOF
 [Unit]
@@ -441,7 +475,7 @@ $after_line
 [Service]
 Type=simple
 WorkingDirectory=${project_spec}
-ExecStart="${uv_q}" $exec_args
+ExecStart="${program_q}" $exec_args
 Restart=always
 RestartSec=10
 KillMode=control-group
@@ -449,6 +483,7 @@ $(systemd_env_line PATH "$unit_path")
 $(systemd_env_line LANG "$unit_lang")
 Environment=PYTHONUNBUFFERED=1
 EOF
+    [ -z "$PROGRAM" ] || systemd_env_line WECHAT_REPLY_DIR "$PROJECT"
     [ -n "$extra_env" ] && printf '%s\n' "$extra_env"
     cat <<EOF
 StandardOutput=append:${project_spec}/data/$log_name.out

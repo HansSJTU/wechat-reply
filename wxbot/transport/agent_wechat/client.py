@@ -12,6 +12,7 @@ import httpx
 from ai import keys
 
 from ...core.log import log, log_throttled
+from ...core.paths import BOT_CMD
 from ...infra import runtime
 from ..base import DEFAULT_AGENT_WECHAT_URL as DEFAULT_URL
 from ..base import (BaseContacts, NotReady, Unsupported, chat_directory_rows, is_loopback_url, member_label,
@@ -342,7 +343,7 @@ def pick_account(client, wanted: str, *, timeout=None) -> dict:
     items = [a for a in client.get("/accounts", timeout=timeout).get("items") or []
              if isinstance(a, dict) and a.get("id")]
     if not items:
-        raise NoAccountError("agent-wechat has no account yet: run `uv run monitor.py login`")
+        raise NoAccountError(f"agent-wechat has no account yet: run `{BOT_CMD} login`")
     if wanted:
         hit = [a for a in items if wanted in (a["id"], a.get("alias"))]
         if not hit:

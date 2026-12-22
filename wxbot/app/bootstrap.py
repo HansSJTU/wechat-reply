@@ -1,12 +1,16 @@
 """The one place that loads the built-in readers and features and installs them where lower layers look them
 up: L1 net's User-Agent table, the transport's Mini Program table, and the config tables each module declares
-(core/schema.py, checked only once all of them are in). Lower layers never import upward: they are told.
+(core/schema.py, checked only once all of them are in); and tells ai/ where the user's keys are. Lower layers never
+import upward: they are told.
 Every entry point calls load_all() before anything runs: monitor.py (via wxbot.app.main), panel/server.py and
 tests/run.py. Calling it again does nothing."""
 import importlib
+import os
+
+from ai import keys
 
 from .. import features
-from ..core import schema
+from ..core import paths, schema
 from ..infra import net
 from ..readers import sites
 from ..transport import base as transport_base
@@ -41,6 +45,8 @@ def load_all() -> None:
     global _loaded
     if _loaded:
         return
+    keys.SECRETS = os.path.join(paths.HOME, "secrets")
+    keys.KEYS_FILE = os.path.join(keys.SECRETS, "keys.toml")
     for name in BUILTIN:
         importlib.import_module(name)
     net.set_ua_lookup(lambda host: (r.ua if (r := sites.reader_for_host(host)) else None))

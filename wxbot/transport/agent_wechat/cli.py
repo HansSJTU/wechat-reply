@@ -8,13 +8,14 @@ from urllib.parse import quote
 import httpx
 
 from ...core.config import chat_llm_cfg
+from ...core.paths import BOT_CMD, SETUP_CMD
 from ...infra import runtime
 from .. import base
 from . import client as client_mod
 from . import send, stickers
 from .client import ApiError, Client, NoAccountError, list_chats, pick_account, unwrap
 
-_DAEMON_HINT = "Install and start it: scripts/setup.sh (or scripts/install.sh wx)"
+_DAEMON_HINT = f"Install and start it: {SETUP_CMD}"
 
 
 def _unreachable(url: str, err) -> SystemExit:
@@ -40,7 +41,7 @@ class AgentWeChatCli:
         except (httpx.TransportError, ApiError) as e:
             raise _unreachable(self.s["url"], e)
         if need_auth and not acc.get("authenticated"):
-            raise SystemExit("the agent-wechat account is not signed in: run `uv run monitor.py login`")
+            raise SystemExit(f"the agent-wechat account is not signed in: run `{BOT_CMD} login`")
         if need_auth:
             self._pinned = acc
         return acc

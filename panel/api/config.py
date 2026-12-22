@@ -21,7 +21,7 @@ from wxbot.core.config import (
     local_config_path,
     write_local_config,
 )
-from wxbot.core.paths import ROOT
+from wxbot.core.paths import ROOT, SETUP_CMD, SETUP_HINT
 from wxbot.core.store import CONFIG_APPLIED_KEY, SENDER_STATUS_KEY
 from wxbot.features import plugin_global_cfg, skills
 from wxbot.transport import base as transport_base
@@ -36,6 +36,7 @@ def config_view(root: str = ROOT, db_path: str | None = None) -> dict:
     out: dict = {"path": local_p, "exists": os.path.exists(local_p), "local": {}, "defaults": {},
                  "error": "", "mtime": None, "config_applied": None, "bot_running": False,
                  "bot_synced": False, "bot_reload_error": "", "platform": sys.platform,
+                 "setup_cmd": SETUP_CMD, "setup_hint": SETUP_HINT,  # what to run when a service is down
                  "chat_names": {k: v.get("name") or k for k, v in shared.chat_name_map().items()}}
     if os.path.exists(base_p):
         with open(base_p, "rb") as f:

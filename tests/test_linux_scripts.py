@@ -1,5 +1,6 @@
-"""The Linux shell scripts (scripts/linux_env.sh, setup.sh, install.sh, docker-entrypoint.sh), run in bash against
-throwaway folders: nothing here touches systemd, the network or the real ~/.config."""
+"""The shell scripts (scripts/linux_env.sh, setup.sh, install.sh, docker-entrypoint.sh), run in bash against
+throwaway folders: nothing here touches systemd, launchd, the network or the real ~/.config."""
+import glob
 import os
 import re
 import stat
@@ -100,6 +101,73 @@ class TestLinuxScripts(unittest.TestCase):
     def test_both_scripts_load_the_saved_settings(self):
         for script, fn in (("setup.sh", "setup_linux"), ("install.sh", "install_linux")):
             self.assertIn("load_saved_linux_env", _function(script, fn), script)
+
+    def test_variables_before_chinese_text_have_braces(self):
+        """macOS's bash 3.2 takes the first byte of `）` in "$URL）" for a part of the name, and stops there."""
+        for path in [os.path.join(ROOT, "install.sh"), *glob.glob(os.path.join(SCRIPTS, "*.sh"))]:
+            with open(path, encoding="utf-8") as f:
+                bad = re.findall(r"\$[A-Za-z_]\w*[^\x00-\x7f]", f.read(), re.A)
+            self.assertEqual(bad, [], f"{os.path.relpath(path, ROOT)}: write ${{NAME}}")
+
+    def _service_home(self, project: str, **env) -> subprocess.CompletedProcess:
+        funcs = "\n".join(_function("setup.sh", n) for n in ("service_home", "check_service_home"))
+        return self._bash(f"""packaged() {{ :; }}
+die() {{ printf '%s\\n' "$*" >&2; exit 1; }}
+SELF="uvx wechat-reply"
+{funcs}
+PROJECT="{project}"
+mkdir -p "$PROJECT"
+cd "$PROJECT"
+check_service_home setup
+echo went-on""", **env)
+
+    def test_setup_does_not_move_running_services_to_another_folder(self):
+        old, new = os.path.join(self.tmp, "my 100% bot"), os.path.join(self.tmp, "new")
+        self.assertEqual(self._service_home(new).stdout, "went-on\n")  # nothing installed yet
+        os.makedirs(os.path.join(old, "data"))
+        _executable(os.path.join(self.bin, "uname"), "echo Linux\n")
+        units = os.path.join(self.tmp, ".config", "systemd", "user")
+        os.makedirs(units)
+        for name in ("monitor", "panel"):
+            with open(os.path.join(units, f"wechat-{name}.service"), "w", encoding="utf-8") as f:
+                spec = old.replace("%", "%%")
+                f.write(f"StandardOutput=append:{spec}/data/{name}.out\nStandardError=append:{spec}/data/{name}.log\n")
+        for system in ("Linux", "Darwin"):
+            same, other = self._service_home(old), self._service_home(new)
+            self.assertEqual((same.returncode, same.stdout), (0, "went-on\n"), f"{system}: {same.stderr}")
+            self.assertEqual(other.returncode, 1, system)
+            self.assertIn(f'WECHAT_REPLY_DIR="{old}" uvx wechat-reply setup', other.stderr)
+            self.assertFalse(os.path.exists(new), "the empty folder just made is removed")
+            # the same on macOS, from the LaunchAgents
+            _executable(os.path.join(self.bin, "uname"), "echo Darwin\n")
+            agents = os.path.join(self.tmp, "Library", "LaunchAgents")
+            os.makedirs(agents, exist_ok=True)
+            for name in ("monitor", "panel"):
+                with open(os.path.join(agents, f"com.local.wechat-{name}.plist"), "w", encoding="utf-8") as f:
+                    f.write(f"  <key>StandardErrorPath</key><string>{old}/data/{name}.log</string>\n")
+
+    def test_docker_init_fills_a_folder_and_keeps_what_is_there(self):
+        out = os.path.join(self.tmp, "out")
+        os.makedirs(out)
+        with open(os.path.join(SCRIPTS, "docker-entrypoint.sh"), encoding="utf-8") as f:
+            src = f.read().replace("/app/", ROOT + "/").replace("out=/out", f'out="{out}"')
+        entry = os.path.join(self.tmp, "entry.sh")
+        with open(entry, "w", encoding="utf-8") as f:
+            f.write(src)
+        first = self._bash(f'bash "{entry}" init')
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(sorted(os.listdir(out)), [".env", "agent-wechat", "config", "data", "docker-compose.yml",
+                                                   "scripts", "secrets"])
+        with open(os.path.join(out, ".env"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), f"WXBOT_UID={os.getuid()}\nWXBOT_GID={os.getgid()}\n")
+        for d in ("data", "secrets", "agent-wechat"):
+            self.assertEqual(stat.S_IMODE(os.stat(os.path.join(out, d)).st_mode), 0o700, d)
+        with open(os.path.join(out, "docker-compose.yml"), "a", encoding="utf-8") as f:
+            f.write("# mine\n")
+        again = self._bash(f'bash "{entry}" init')
+        self.assertIn("已保留你的 docker-compose.yml", again.stdout)
+        with open(os.path.join(out, "docker-compose.yml"), encoding="utf-8") as f:
+            self.assertTrue(f.read().endswith("# mine\n"))
 
     def test_setup_goes_on_with_an_existing_ytdlp(self):
         run = ("die() { echo \"$*\" >&2; exit 1; }\n" + _function("setup.sh", "install_ytdlp")

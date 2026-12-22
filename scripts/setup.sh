@@ -1,10 +1,25 @@
 #!/bin/bash
-# Set wechat-reply up on this Mac in one go: tools, the agent-wechat daemon, config files and the background
+# Set wechat-reply up on this machine in one go: tools, the agent-wechat daemon, config files and the background
 # services (bot, panel, daemon); the bot account then signs in on the panel. Safe to run again at any time.
-#   scripts/setup.sh           set up, or repair / restart what is there
-#   scripts/setup.sh update    move to the newest release (or pull the current branch), then set up
+#   scripts/setup.sh             set up, or repair / restart what is there
+#   scripts/setup.sh update      move to the newest release (or pull the current branch), then set up
+#   scripts/setup.sh uninstall   stop and remove the services; config, keys, chats and the sign-in stay
+# Installed as a package it is `uvx wechat-reply setup | update | uninstall`: wechat_reply.py runs it with
+# WXBOT_PYTHON (the Python that has the package) and WECHAT_REPLY_DIR (the user's files) set.
 set -euo pipefail
-PROJECT="$(cd "$(dirname "$0")/.." && pwd)"
+SHIPPED="$(cd "$(dirname "$0")/.." && pwd)"  # config.toml, examples/, scripts/: the checkout, or inside the package
+if [ -n "${WXBOT_PYTHON:-}" ]; then
+  PROJECT="$WECHAT_REPLY_DIR"
+  VENV_PYTHON="$WXBOT_PYTHON"
+  SELF="uvx wechat-reply"
+  RERUN="$SELF setup"
+  mkdir -p "$PROJECT"
+else
+  PROJECT="$SHIPPED"
+  VENV_PYTHON="$PROJECT/.venv/bin/python"
+  SELF="scripts/setup.sh"
+  RERUN="$SELF"
+fi
 cd "$PROJECT"
 AGENT_WECHAT_VERSION=4.11.0  # the @agent-wechat/cli this version of wechat-reply is tested with
 MIN_NODE_VERSION=24.16.0     # @agent-wechat/cli engines requirement on Linux
@@ -13,11 +28,78 @@ PANEL_URL=http://127.0.0.1:8766/agent
 say() { printf '\n==> %s\n' "$*"; }
 die() { printf '\n%s\n' "$*" >&2; exit 1; }
 
+packaged() { [ -n "${WXBOT_PYTHON:-}" ]; }
+
+# Python with the project's packages, and the bot's command line. -P: $PROJECT may still hold an older checkout,
+# whose modules must not be imported from the current folder.
+py() {
+  if packaged; then "$WXBOT_PYTHON" -P "$@"; else uv run --frozen -q python -P "$@"; fi
+}
+bot() {
+  if packaged; then "$(dirname "$WXBOT_PYTHON")/wechat-reply" "$@"; else uv run --frozen -q monitor.py "$@"; fi
+}
+services() { /bin/bash "$SHIPPED/scripts/install.sh" "$@"; }
+
+# `uvx wechat-reply setup` runs from uv's cache, which uv may clear at any time, and without the packages that need
+# a compiler (scripts/build_wheel.py). Install it for good and go on from there, once those can be built.
+settle() {
+  packaged || return 0
+  local tool here
+  tool="$(uv tool dir)/wechat-reply"
+  here="$(cd "$(dirname "$WXBOT_PYTHON")/.." && pwd -P)"
+  if [ -d "$tool" ] && [ "$here" = "$(cd "$tool" && pwd -P)" ] && py -c 'import pilk' 2>/dev/null; then
+    return 0
+  fi
+  [ -z "${WXBOT_SETTLED:-}" ] \
+    || die "wechat-reply 没有装完整（${tool}）。请运行 uv tool uninstall wechat-reply，然后重试 ${RERUN}。"
+  say "安装 wechat-reply"
+  uv tool install --force --upgrade "wechat-reply[full]" || die "wechat-reply 安装失败，请按上面的提示处理后重新运行 ${RERUN}。"
+  WXBOT_SETTLED=1 exec "$tool/bin/wechat-reply" setup
+}
+
+# The folder whose config and data the installed background services use; nothing when none is installed.
+service_home() {
+  local name file home=""
+  for name in monitor panel; do
+    if [ "$(uname -s)" = Darwin ]; then
+      file="$HOME/Library/LaunchAgents/com.local.wechat-$name.plist"
+      [ ! -f "$file" ] || home="$(sed -n "s#^.*<string>\(.*\)/data/$name\.log</string>.*#\1#p" "$file")"
+    else
+      file="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/wechat-$name.service"
+      [ ! -f "$file" ] || home="$(sed -n "s#^StandardError=append:\(.*\)/data/$name\.log\$#\1#p" "$file" | sed 's/%%/%/g')"
+    fi
+    if [ -n "$home" ]; then
+      printf '%s\n' "$home"
+      return 0
+    fi
+  done
+}
+
+# Services moved to another folder would lose sight of their config, keys and chats: say so instead.
+check_service_home() {
+  packaged || return 0
+  local old
+  old="$(service_home)"
+  { [ -n "$old" ] && [ -d "$old" ]; } || return 0
+  [ "$(cd "$old" && pwd -P)" != "$(pwd -P)" ] || return 0
+  rmdir "$PROJECT" 2>/dev/null || true  # made just now, when it is empty
+  die "这台电脑上的后台服务用的是 $old 里的配置和聊天记录，不是 ${PROJECT}。
+  继续用原来的：WECHAT_REPLY_DIR=\"$old\" $SELF $1
+  换到新的位置：先运行 WECHAT_REPLY_DIR=\"$old\" $SELF uninstall，再重新安装"
+}
+
 latest_release() {
   git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true
 }
 
 update() {
+  if packaged; then
+    check_service_home update
+    settle
+    say "更新 wechat-reply"
+    uv tool upgrade wechat-reply || die "更新失败，请检查网络后重试。"
+    exec "$(dirname "$WXBOT_PYTHON")/wechat-reply" setup  # the new version's own setup
+  fi
   say "更新 wechat-reply"
   git diff --quiet HEAD -- || die "wechat-reply 自带的文件有本地改动，请先提交或 stash 后再更新。"
   if git symbolic-ref -q HEAD >/dev/null; then
@@ -32,10 +114,25 @@ update() {
   exec "$PROJECT/scripts/setup.sh"  # the new version's own setup
 }
 
+uninstall() {
+  check_service_home uninstall
+  say "移除后台服务"
+  services uninstall
+  services panel uninstall
+  services wx uninstall
+  if packaged && command -v uv >/dev/null 2>&1 && [ -d "$(uv tool dir)/wechat-reply" ]; then
+    say "移除程序"
+    uv tool uninstall wechat-reply
+  fi
+  printf '\n已卸载。配置、密钥和聊天记录还在 %s，不需要了可以自己删除。\n' "$PROJECT"
+  exit 0
+}
+
 case "$*" in
-  "") ;;
+  "") check_service_home setup ;;
   update) update ;;
-  *) die "用法：scripts/setup.sh [update]" ;;
+  uninstall) uninstall ;;
+  *) die "用法：${RERUN}，或 $SELF update、$SELF uninstall" ;;
 esac
 
 setup_darwin() {
@@ -58,23 +155,24 @@ setup_darwin() {
     # shellcheck disable=SC2086  # one word per tool
     brew install $missing
   fi
+  settle
 
   say "准备配置文件"
   mkdir -p secrets data
   chmod 700 secrets data
   if [ ! -e secrets/keys.toml ]; then
-    cp examples/keys.toml secrets/keys.toml
+    cp "$SHIPPED/examples/keys.toml" secrets/keys.toml
     chmod 600 secrets/keys.toml
     echo "已创建 secrets/keys.toml"
   fi
   if [ ! -e config.local.toml ]; then
-    cp examples/config.local.toml config.local.toml
+    cp "$SHIPPED/examples/config.local.toml" config.local.toml
     echo "已创建 config.local.toml"
   fi
 
-  say "准备 Python 环境（首次运行需下载依赖）"
-  uv run -q panel/server.py --help >/dev/null
-  TRANSPORT="$(uv run -q monitor.py transport)"
+  packaged || say "准备 Python 环境（首次运行需下载依赖）"
+  bot --version
+  TRANSPORT="$(bot transport)"
   KIND="${TRANSPORT%% *}"
   URL="${TRANSPORT#* }"
 
@@ -93,7 +191,7 @@ setup_darwin() {
           command -v wx >/dev/null \
             || die "wx 已安装但不在 PATH 中：请把 npm 的全局 bin 目录（$(npm prefix -g)/bin）加入 PATH，然后重新运行。"
         fi
-        WX_LISTEN="${HOSTPORT/localhost/127.0.0.1}" scripts/install.sh wx
+        WX_LISTEN="${HOSTPORT/localhost/127.0.0.1}" services wx
         ;;
       *) say "使用 config.local.toml 中设置的 agent-wechat 守护进程：$URL" ;;
     esac
@@ -112,12 +210,12 @@ setup_darwin() {
   if [ "$bot" = yes ]; then
     launchctl bootout "gui/$(id -u)/com.local.wechat-monitor" 2>/dev/null || true
   fi
-  uv run -q scripts/convert_config_tables.py config.local.toml \
+  py "$SHIPPED/scripts/convert_config_tables.py" \
     || echo "config.local.toml 没能自动转换，请按上面的提示修改；改好旧写法之前，机器人会先等着（管理面板也会显示）。"
   if [ "$bot" = yes ]; then
-    scripts/install.sh
+    services
   fi
-  scripts/install.sh panel
+  services panel
 
   ready() { curl -s -o /dev/null -m 2 "$PANEL_URL"; }
   for _ in $(seq 30); do
@@ -130,14 +228,15 @@ setup_darwin() {
     echo "管理面板暂未响应，请查看 data/panel.log"
   fi
 
-  VERSION="$(uv run -q monitor.py --version)"
+  VERSION="$(bot --version)"
   cat <<EOF
 
-${VERSION} 已安装，正在后台运行。接下来在管理面板（$PANEL_URL）中：
+${VERSION} 已安装，正在后台运行。接下来在管理面板（${PANEL_URL}）中：
   1. 用独立的备用微信号扫码登录助手号（已登录则自动进入面板）；
   2. 系统设定 › 模型与密钥：至少为一家模型厂商填入 API Key；
   3. 点「+」添加助手要回复的会话。
-日志：data/monitor.log（机器人）、data/panel.log（面板）。以后更新：scripts/setup.sh update
+配置和聊天记录：$PROJECT
+日志：data/monitor.log（机器人）、data/panel.log（面板）。以后更新：$SELF update
 EOF
 }
 
@@ -156,11 +255,11 @@ check_linux_glibc() {
     ver="$(printf '%s\n' "$first" | grep -oE '(^|[^0-9.])[0-9]+\.[0-9]+' | tail -n 1 | grep -oE '[0-9]+\.[0-9]+' || true)"
   fi
   [ -n "$ver" ] \
-    || die "无法识别系统 glibc 版本（ldd --version：$first）。请使用 Ubuntu 24.04+ / Debian 12+（glibc >= 2.36），或改用 Docker Compose 部署。"
+    || die "无法识别系统 glibc 版本（ldd --version：${first}）。请使用 Ubuntu 24.04+ / Debian 12+（glibc >= 2.36），或改用 Docker Compose 部署。"
   major="${ver%%.*}"
   minor="${ver#*.}"
   if (( 10#$major < 2 || (10#$major == 2 && 10#$minor < 36) )); then
-    die "当前系统 glibc 版本为 $ver，低于要求的 2.36（例如 Ubuntu 22.04 为 2.35）。请升级到 Ubuntu 24.04+ / Debian 12+，或改用 Docker Compose 部署。"
+    die "当前系统 glibc 版本为 ${ver}，低于要求的 2.36（例如 Ubuntu 22.04 为 2.35）。请升级到 Ubuntu 24.04+ / Debian 12+，或改用 Docker Compose 部署。"
   fi
 }
 
@@ -213,7 +312,7 @@ confirm_or_auto() {
 collect_missing_linux_pkgs() {
   MISSING_APT=()
   MISSING_DESC=()
-  command -v git >/dev/null 2>&1 || { MISSING_APT+=(git); MISSING_DESC+=("git"); }
+  packaged || command -v git >/dev/null 2>&1 || { MISSING_APT+=(git); MISSING_DESC+=("git"); }
   command -v curl >/dev/null 2>&1 || { MISSING_APT+=(curl); MISSING_DESC+=("curl"); }
   if ! command -v gcc >/dev/null 2>&1 || ! command -v g++ >/dev/null 2>&1; then
     MISSING_APT+=(build-essential)
@@ -231,7 +330,7 @@ collect_missing_linux_pkgs() {
 }
 
 playwright_chromium_bins() {
-  uv run --frozen -q python -c '
+  py -c '
 import glob, os, pathlib
 from playwright.sync_api import sync_playwright
 
@@ -279,7 +378,7 @@ for b in bins:
 }
 
 chromium_sandbox_check() {
-  uv run --frozen -q python -c '
+  py -c '
 import os
 from playwright.sync_api import sync_playwright
 
@@ -370,7 +469,7 @@ EOF
 }
 
 check_linux_node_for_local_wx() {
-  say "检查 Node.js 版本（本机 agent-wechat 守护进程需要 >= $MIN_NODE_VERSION）"
+  say "检查 Node.js 版本（本机 agent-wechat 守护进程需要 >= ${MIN_NODE_VERSION}）"
   local node_ver=""
   if command -v node >/dev/null 2>&1; then
     node_ver="$(node --version 2>/dev/null || true)"
@@ -382,7 +481,7 @@ check_linux_node_for_local_wx() {
 注意：Ubuntu 24.04 默认 apt 源里的 nodejs 为 18.19，版本过低，请勿使用 apt 默认 nodejs。
 （如果 agent-wechat 运行在远端或 Docker 中，可在 config.local.toml 中把 [wechat] agent_wechat_url 指向远端地址，无需在本机安装 Node.js。）
 
-请通过以下任一方式安装 Node.js 24 后重新运行 scripts/setup.sh：
+请通过以下任一方式安装 Node.js 24 后重新运行 ${RERUN}：
   1. NodeSource（推荐，全局可用）：
        curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
        sudo apt-get install -y nodejs
@@ -414,17 +513,17 @@ EOF
 }
 
 setup_linux() {
-  [ "$(id -u)" -ne 0 ] || die "请使用普通用户运行 scripts/setup.sh，不要直接以 root 执行（需要管理员权限的步骤会自动调用 sudo）。"
+  [ "$(id -u)" -ne 0 ] || die "请使用普通用户运行 ${RERUN}，不要直接以 root 执行（需要管理员权限的步骤会自动调用 sudo）。"
 
   local arch
   arch="$(uname -m)"
   case "$arch" in
     x86_64|aarch64) ;;
-    *) die "Linux 仅支持 x86_64 或 aarch64 架构（当前：$arch）。" ;;
+    *) die "Linux 仅支持 x86_64 或 aarch64 架构（当前：${arch}）。" ;;
   esac
   check_linux_glibc
   # shellcheck source=scripts/linux_env.sh
-  . "$PROJECT/scripts/linux_env.sh"
+  . "$SHIPPED/scripts/linux_env.sh"
   load_saved_linux_env
 
   export PATH="$HOME/.local/bin:$PATH"
@@ -452,7 +551,7 @@ setup_linux() {
 缺少以下系统依赖：
   ${MISSING_DESC[*]}
 
-请使用当前发行版的包管理器安装后再运行 scripts/setup.sh：
+请使用当前发行版的包管理器安装后再运行 ${RERUN}：
   - Debian / Ubuntu：sudo apt-get update && sudo apt-get install -y ca-certificates ${MISSING_APT[*]}
   - Fedora / RHEL：  sudo dnf install -y git curl gcc gcc-c++ python3 python3-devel ffmpeg fontconfig google-noto-sans-cjk-sc-fonts tzdata
   - Arch Linux：     sudo pacman -S --needed git curl base-devel python ffmpeg fontconfig noto-fonts-cjk tzdata
@@ -468,6 +567,7 @@ EOF
     hash -r
     command -v uv >/dev/null 2>&1 || die "uv 安装后未在 PATH 中找到（期望 ~/.local/bin/uv），请检查后重新运行。"
   fi
+  settle
   install_ytdlp
   if ! command -v deno >/dev/null 2>&1; then
     echo "未检测到 deno（yt-dlp 解析 YouTube 字幕/音轨需要 deno 作为 JS 运行时）。"
@@ -488,18 +588,18 @@ EOF
   mkdir -p secrets data "$(dirname "$local_cfg")"
   chmod 700 secrets data
   if [ ! -e secrets/keys.toml ]; then
-    cp examples/keys.toml secrets/keys.toml
+    cp "$SHIPPED/examples/keys.toml" secrets/keys.toml
     chmod 600 secrets/keys.toml
     echo "已创建 secrets/keys.toml"
   fi
   if [ ! -e "$local_cfg" ]; then
-    cp examples/config.local.toml "$local_cfg"
+    cp "$SHIPPED/examples/config.local.toml" "$local_cfg"
     echo "已创建 $local_cfg"
   fi
 
-  say "准备 Python 环境（首次运行需下载依赖）"
-  uv sync --frozen
-  TRANSPORT="$(uv run --frozen -q monitor.py transport)"
+  packaged || say "准备 Python 环境（首次运行需下载依赖）"
+  packaged || uv sync --frozen
+  TRANSPORT="$(bot transport)"
   KIND="${TRANSPORT%% *}"
   URL="${TRANSPORT#* }"
   if [ "$KIND" = local ]; then
@@ -521,19 +621,19 @@ EOF
   fi
 
   say "安装 Playwright Chromium 浏览器与沙箱配置"
-  uv run --frozen playwright install chromium
+  py -m playwright install chromium
   local missing_deps=no deps_installed=no chromium_bin=""
-  local install_deps_hint="sudo PYTHONDONTWRITEBYTECODE=1 \"$PROJECT/.venv/bin/python\" -B -m playwright install-deps chromium"
+  local install_deps_hint="sudo PYTHONDONTWRITEBYTECODE=1 \"$VENV_PYTHON\" -P -B -m playwright install-deps chromium"
   local aa_profile_path="/etc/apparmor.d/$(apparmor_profile_name)"
   while IFS= read -r chromium_bin; do
     if [ -n "$chromium_bin" ] && [ -x "$chromium_bin" ] && ldd "$chromium_bin" 2>/dev/null | grep -q 'not found'; then
-      echo "检测到 Chromium 缺少系统动态库（$chromium_bin）。"
+      echo "检测到 Chromium 缺少系统动态库（${chromium_bin}）。"
       missing_deps=yes
     fi
   done < <(playwright_chromium_bins)
   if [ "$missing_deps" = yes ]; then
     if command -v sudo >/dev/null 2>&1 && confirm_or_auto "是否运行 ${install_deps_hint}？"; then
-      sudo PYTHONDONTWRITEBYTECODE=1 "$PROJECT/.venv/bin/python" -B -m playwright install-deps chromium
+      sudo PYTHONDONTWRITEBYTECODE=1 "$VENV_PYTHON" -P -B -m playwright install-deps chromium
       deps_installed=yes
     else
       echo "请手动安装 Chromium 系统依赖：${install_deps_hint}"
@@ -548,7 +648,7 @@ EOF
   else
     if [ "$deps_installed" = no ] && command -v sudo >/dev/null 2>&1 \
        && confirm_or_auto "Chromium 沙箱自检未通过，是否尝试安装系统共享库（${install_deps_hint}）并重试？"; then
-      sudo PYTHONDONTWRITEBYTECODE=1 "$PROJECT/.venv/bin/python" -B -m playwright install-deps chromium
+      sudo PYTHONDONTWRITEBYTECODE=1 "$VENV_PYTHON" -P -B -m playwright install-deps chromium
       deps_installed=yes
     fi
     if chromium_sandbox_check; then
@@ -559,7 +659,7 @@ EOF
 请检查：
   1. 系统共享库：${install_deps_hint}
   2. Ubuntu 23.10+ AppArmor 规则：${aa_profile_path}（不要关闭全局 userns 限制）
-  3. 详细诊断：uv run scripts/verify_linux_phase0.py
+  3. 详细诊断："$VENV_PYTHON" "$SHIPPED/scripts/verify_linux_phase0.py"
 EOF
     fi
   fi
@@ -581,7 +681,7 @@ EOF
     fi
   fi
   if [ "$(loginctl show-user "$cur_user" -p Linger 2>/dev/null || true)" != "Linger=yes" ]; then
-    die "未能为用户 $cur_user 开启 systemd linger（loginctl show-user \"$cur_user\" -p Linger 不是 Linger=yes），退出 SSH 后后台服务会被终止。请先执行：sudo loginctl enable-linger \"$cur_user\"，然后重新运行 scripts/setup.sh。"
+    die "未能为用户 $cur_user 开启 systemd linger（loginctl show-user \"$cur_user\" -p Linger 不是 Linger=yes），退出 SSH 后后台服务会被终止。请先执行：sudo loginctl enable-linger \"$cur_user\"，然后重新运行 ${RERUN}。"
   fi
 
   if [ "$KIND" = agent-wechat ]; then
@@ -596,7 +696,7 @@ EOF
         command -v wx >/dev/null 2>&1 \
           || die "wx 已安装但不在 PATH 中：请把 $HOME/.local/bin 加入 PATH，然后重新运行。"
       fi
-      WX_LISTEN="${HOSTPORT/localhost/127.0.0.1}" scripts/install.sh wx
+      WX_LISTEN="${HOSTPORT/localhost/127.0.0.1}" services wx
     else
       say "使用 config.local.toml 中设置的 agent-wechat 守护进程：$URL"
     fi
@@ -606,10 +706,10 @@ EOF
   if systemctl --user is-active --quiet wechat-monitor.service 2>/dev/null; then
     systemctl --user stop wechat-monitor.service || true
   fi
-  uv run --frozen -q scripts/convert_config_tables.py \
+  py "$SHIPPED/scripts/convert_config_tables.py" \
     || echo "config.local.toml 没能自动转换，请按上面的提示修改；改好旧写法之前，机器人会先等着（管理面板也会显示）。"
-  scripts/install.sh
-  scripts/install.sh panel
+  services
+  services panel
 
   ready() { curl -s -o /dev/null -m 2 "$PANEL_URL"; }
   for _ in $(seq 30); do
@@ -620,7 +720,7 @@ EOF
     echo "管理面板暂未响应，请查看 data/panel.log 或运行：journalctl --user -u wechat-panel.service -n 50"
   fi
 
-  VERSION="$(uv run --frozen -q monitor.py --version)"
+  VERSION="$(bot --version)"
   cat <<EOF
 
 ${VERSION} 已安装，正在后台运行（systemd --user）。
@@ -635,7 +735,8 @@ ${VERSION} 已安装，正在后台运行（systemd --user）。
   3. 点「+」添加助手要回复的会话。
 
 说明：Linux 服务器无桌面通知，助手号掉线等状态请看管理面板或日志。
-日志：data/monitor.log（机器人）、data/panel.log（面板）。以后更新：scripts/setup.sh update
+配置和聊天记录：$PROJECT
+日志：data/monitor.log（机器人）、data/panel.log（面板）。以后更新：$SELF update
 EOF
 }
 

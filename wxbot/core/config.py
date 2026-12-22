@@ -10,7 +10,7 @@ from ai import registry as ai_registry
 
 from . import schema
 from .log import log
-from .paths import ROOT
+from .paths import HOME, ROOT
 
 _REPLACE_DICTS = {"location", "search_location"}
 CONFIG_LOCK = threading.RLock()
@@ -18,10 +18,11 @@ _HHMM_RE = re.compile(r"^\s*(\d{1,2}):(\d{2})\s*$")
 
 
 def local_config_path(base_path: str = os.path.join(ROOT, "config.toml")) -> str:
-    """`WECHAT_REPLY_LOCAL_CONFIG` when set for the repo's `config.toml`, else sibling `config.local.toml`."""
-    override = os.environ.get("WECHAT_REPLY_LOCAL_CONFIG", "").strip()
-    if override and os.path.abspath(base_path) == os.path.abspath(os.path.join(ROOT, "config.toml")):
-        return os.path.abspath(override)
+    """For the shipped `config.toml`: `WECHAT_REPLY_LOCAL_CONFIG` when set, else `config.local.toml` among the
+    user's files (paths.HOME). For any other: its sibling `config.local.toml`."""
+    if os.path.abspath(base_path) == os.path.abspath(os.path.join(ROOT, "config.toml")):
+        override = os.environ.get("WECHAT_REPLY_LOCAL_CONFIG", "").strip()
+        return os.path.abspath(override or os.path.join(HOME, "config.local.toml"))
     return os.path.join(os.path.dirname(os.path.abspath(base_path)), "config.local.toml")
 
 

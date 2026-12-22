@@ -3,6 +3,7 @@
 ```
 uv run panel/server.py serve     # http://127.0.0.1:8766/agent — local only
 scripts/install.sh panel         # or keep it running in the background under launchd (log: data/panel.log)
+uvx wechat-reply panel           # from the installed package; `setup` keeps it running in the background
 ```
 
 One sidebar, Agent管理面板: every recorded chat (newest first; + in the header opens a WeChat-style picker of the bot

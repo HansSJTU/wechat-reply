@@ -43,7 +43,7 @@ from ..core.config import (chat_llm_cfg, chat_members, chat_proactive_enabled, c
 from ..core.log import log
 from ..core.lunar import (calendar_table, day_start, event_date, in_quiet_hours, next_trigger_at, parse_local_iso,
                           quiet_end_timestamp)
-from ..core.paths import ROOT
+from ..core.paths import HOME
 from ..core.store import Store
 from ..features import chat_plugin_cfg
 from ..infra import llm
@@ -300,7 +300,7 @@ class ProactiveScheduler:
 
     # ---- helpers -----------------------------------------------------------
     def _stopped(self) -> bool:
-        return os.path.exists(os.path.join(ROOT, self.rcfg.get("stop_file", "data/STOP")))
+        return os.path.exists(os.path.join(HOME, self.rcfg.get("stop_file", "data/STOP")))
 
     def _can_deliver(self, chat: str) -> bool:
         return (not self._stopped()
