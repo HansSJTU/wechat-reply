@@ -17,3 +17,5 @@ __pycache__/
 /site/panel/index.html
 /site/panel/fixture.js
 /site/panel/static/
+# built packages (scripts/build_wheel.py)
+/dist/

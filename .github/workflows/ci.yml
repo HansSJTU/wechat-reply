@@ -40,6 +40,11 @@ jobs:
         run: uvx ruff==0.17.8 check .
       - name: Run offline test suite
         run: uv run --frozen tests/run.py
+      - name: The package installs and starts
+        run: |
+          uv run --frozen scripts/build_wheel.py --out wheels
+          uv tool install "$(ls "$PWD"/wheels/*.whl)[full]"
+          "$(uv tool dir)/wechat-reply/bin/wechat-reply" transport
 
   test-linux:
     name: Offline tests (Linux)
@@ -88,3 +93,8 @@ jobs:
         run: uvx ruff==0.17.8 check .
       - name: Run offline test suite
         run: uv run --frozen tests/run.py
+      - name: The package installs and starts
+        run: |
+          uv run --frozen scripts/build_wheel.py --out wheels
+          uv tool install "$(ls "$PWD"/wheels/*.whl)[full]"
+          "$(uv tool dir)/wechat-reply/bin/wechat-reply" transport

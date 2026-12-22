@@ -23,7 +23,7 @@ from ..core import schema
 from ..core.config import _check_hhmm, chat_llm_cfg, chat_profile, chat_quiet_hours, chat_timezone
 from ..core.log import log, log_throttled
 from ..core.lunar import WEEKDAYS, calendar_table, in_quiet_hours, parse_hhmm, parse_local_iso, quiet_end_timestamp
-from ..core.paths import ROOT
+from ..core.paths import HOME
 from ..infra import llm
 from . import ChatAttachable, Pusher, chat_plugin_cfg, register_attachable, register_pusher
 
@@ -75,7 +75,7 @@ def _qweather_jwt(project_id: str, key_id: str, pem_path: str, now: float | None
     cached = _JWT_CACHE.get(cache_key)
     if cached and cached[0] > now + 60:
         return cached[1]
-    with open(pem_path if os.path.isabs(pem_path) else os.path.join(ROOT, pem_path), "rb") as f:
+    with open(pem_path if os.path.isabs(pem_path) else os.path.join(HOME, pem_path), "rb") as f:
         pem = f.read()
     exp = int(now) + 900
     claims = {**({"iss": developer_id} if developer_id else {}), "sub": project_id, "iat": int(now) - 30, "exp": exp}

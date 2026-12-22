@@ -9,7 +9,7 @@
   <link rel="icon" href="favicon.svg">
   <link rel="stylesheet" href="night.css?v=7">
   <link rel="stylesheet" href="phone.css?v=4">
-  <script defer src="night.js?v=7"></script>
+  <script defer src="night.js?v=8"></script>
   <script defer src="particles.js?v=7"></script>
   <script defer src="panel/pair.js?v=3"></script>
   <script defer src="phone.js?v=4"></script>
@@ -149,12 +149,12 @@
               </div>
               <button type="button" id="copy" aria-label="复制安装命令" title="复制"><svg aria-hidden="true"><use href="#copy-icon"/></svg><svg class="done" aria-hidden="true" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg><span class="sr" aria-live="polite"></span></button>
             </div>
-            <pre><code id="command">curl -fsSL https://raw.githubusercontent.com/HansSJTU/wechat-reply/main/install.sh | bash</code></pre>
-            <template id="docker">mkdir -p wechat-reply/scripts &amp;&amp; cd wechat-reply
-curl -fsSLO https://raw.githubusercontent.com/HansSJTU/wechat-reply/main/docker-compose.yml
-curl -fsSL -o scripts/docker-seccomp.json https://raw.githubusercontent.com/HansSJTU/wechat-reply/main/scripts/docker-seccomp.json
-printf 'WXBOT_UID=%s\nWXBOT_GID=%s\n' "$(id -u)" "$(id -g)" &gt; .env
-mkdir -p -m 700 data secrets agent-wechat &amp;&amp; mkdir -p config
+            <pre><code id="command">brew install uv
+uvx wechat-reply setup</code></pre>
+            <template id="linux">curl -LsSf https://astral.sh/uv/install.sh | sh
+~/.local/bin/uvx wechat-reply setup</template>
+            <template id="docker">mkdir wechat-reply &amp;&amp; cd wechat-reply
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/out" ghcr.io/hanssjtu/wechat-reply init
 docker compose up -d</template>
             <p id="requirements">适用于 Apple 芯片的 Mac，需先安装 Homebrew。</p>
           </div>

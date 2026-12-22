@@ -26,6 +26,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from ..core import paths
 from ..core.log import log
 from . import native_helper, net
 
@@ -109,7 +110,7 @@ def ensure_chromium() -> str:
         if not os.path.isfile(_CHROMIUM_HELPER):
             raise RuntimeError("缺少远程登录辅助脚本（wxbot/infra/web_chromium.py）")
         if importlib.util.find_spec("playwright") is None:
-            raise RuntimeError("未安装 playwright，请运行 uv sync && uv run playwright install chromium")
+            raise RuntimeError(f"未安装 playwright，请{paths.SETUP_HINT}")
         _chromium_ok = True
         return _CHROMIUM_HELPER
 

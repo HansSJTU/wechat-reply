@@ -35,6 +35,44 @@ EOF
   fi
 }
 
+# `docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/out" IMAGE init`: put what `docker compose up -d` needs into the
+# folder mounted at /out. Files that are there already stay as they are.
+init_folder() {
+  local out=/out file target
+  if [ ! -d "$out" ] || [ ! -w "$out" ]; then
+    cat >&2 <<'EOF'
+请在一个新建的文件夹里运行，并把它挂载到 /out：
+  docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/out" ghcr.io/hanssjtu/wechat-reply init
+EOF
+    exit 1
+  fi
+  mkdir -p "$out/scripts" "$out/config"
+  for file in docker-compose.yml scripts/docker-seccomp.json; do
+    target="$out/$file"
+    if [ ! -e "$target" ]; then
+      cp "/app/$file" "$target"
+      chmod 644 "$target"
+      echo "已创建 $file"
+    elif ! cmp -s "/app/$file" "$target"; then
+      echo "已保留你的 ${file}（与这个版本自带的不同；要换成自带的，先删掉它再运行一次）"
+    fi
+  done
+  if [ ! -e "$out/.env" ]; then
+    printf 'WXBOT_UID=%s\nWXBOT_GID=%s\n' "$(id -u)" "$(id -g)" > "$out/.env"
+    echo "已创建 .env"
+  fi
+  for file in data secrets agent-wechat; do
+    mkdir -p "$out/$file"
+    chmod 700 "$out/$file"
+  done
+  printf '\n准备好了。启动：docker compose up -d\n'
+}
+
+if [ "${1:-}" = init ]; then
+  init_folder
+  exit 0
+fi
+
 if [ "${WXBOT_ROLE:-}" = "agent-wechat" ]; then
   wx_dir="${AGENT_WECHAT_DATA_DIR:-/var/lib/agent-wechat}"
   require_writable_dir "$wx_dir" ./agent-wechat

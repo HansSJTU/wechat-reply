@@ -10,6 +10,7 @@ import httpx
 
 from ...core.log import log, log_throttled
 from ...core.notify import notice
+from ...core.paths import BOT_CMD
 from ..base import BUILD_ATTEMPTS, NotReady, Unsupported, Watch, build_with_retry, deliver_event, ensure_media_dir
 from . import client as client_mod
 from . import media, messages, send, stickers
@@ -199,7 +200,7 @@ class AgentWeChat(Watch):
                 if self._reconnecting(acc):
                     why, status = "the account is reconnecting", "detached"
                 else:
-                    why, status = "the account is not signed in: run `uv run monitor.py login`", "needs_login"
+                    why, status = f"the account is not signed in: run `{BOT_CMD} login`", "needs_login"
             except NoAccountError as e:  # no account (yet): `monitor.py login` creates and signs it in
                 why, status = str(e), "needs_login"
             except ApiError as e:
@@ -376,7 +377,7 @@ class AgentWeChat(Watch):
             self._not_ready = f"account switched WeChat identity to {own!r}", "needs_login"
             return False
         if not acc.get("authenticated") or (self.me and own != self.me):
-            self._not_ready = "the account is signed out: run `uv run monitor.py login`", "needs_login"
+            self._not_ready = f"the account is signed out: run `{BOT_CMD} login`", "needs_login"
             return False
         self._identity_mismatch = False
         self._not_ready_said = ""

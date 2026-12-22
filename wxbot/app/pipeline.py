@@ -29,7 +29,7 @@ from .. import features
 from ..core.config import (chat_emoji_cfg, chat_group_cfg, chat_llm_cfg, chat_members, chat_models_cfg, chat_stt_terms,
                            chat_summary_cfg, chat_timezone, resolve_chat_profiles, switch_words)
 from ..core.log import log
-from ..core.paths import DATA, ROOT
+from ..core.paths import DATA, HOME
 from ..features import deep_analysis, files, links, red_packet
 from ..infra import llm, net, reply_steps, runtime
 from ..infra.net import card_url
@@ -178,7 +178,7 @@ class Pipeline:
 
     def _stopped(self):
         """`touch data/STOP` pauses every reply."""
-        return os.path.exists(os.path.join(ROOT, self.r.get("stop_file", "data/STOP")))
+        return os.path.exists(os.path.join(HOME, self.r.get("stop_file", "data/STOP")))
 
     def _fresh(self, ev):
         """Recent enough to act on: not backlog from before a restart."""

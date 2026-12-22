@@ -88,11 +88,11 @@
 
   const command = document.getElementById("command");
   const requirements = document.getElementById("requirements");
-  const shell = command.textContent;
+  const template = id => document.getElementById(id).content.textContent;
   const env = {
-    mac: [shell, requirements.textContent],
-    linux: [shell, "Linux 测试版，支持 x86_64 和 aarch64，需 glibc ≥ 2.36。"],
-    docker: [document.getElementById("docker").content.textContent, "需安装 Docker Compose，支持 x86-64 和 ARM64。请在新目录下运行。"]
+    mac: [command.textContent, requirements.textContent],
+    linux: [template("linux"), "Linux 测试版，支持 x86_64 和 aarch64，需 glibc ≥ 2.36，并先装好 Node.js 24.16 或更新版本。"],
+    docker: [template("docker"), "需安装 Docker Compose，支持 x86-64 和 ARM64。"]
   };
   const copy = document.getElementById("copy");
   const label = copy.querySelector("span");

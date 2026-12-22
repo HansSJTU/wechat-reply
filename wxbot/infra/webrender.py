@@ -114,7 +114,7 @@ def ensure_chromium() -> str:
     if not os.path.isfile(_CHROMIUM_HELPER):
         raise RenderError("缺少 Chromium 渲染器脚本（wxbot/infra/web_chromium.py）")
     if importlib.util.find_spec("playwright") is None:
-        raise RenderError("未安装 playwright，请运行 uv sync && uv run playwright install chromium")
+        raise RenderError(f"未安装 playwright，请{paths.SETUP_HINT}")
     _chromium_ok = True
     return _CHROMIUM_HELPER
 

@@ -23,7 +23,7 @@ function setupTodo(chats = mergedChats()) {
   if (!c || c.fetchError) return [];
   const out = [];
   if (c.error) out.push({ title: "配置文件有语法错误", detail: c.error });
-  if (!c.bot_running) out.push({ title: "机器人没在运行", detail: "打开 WeChat Monitor，或在项目目录运行 uv run monitor.py" });
+  if (!c.bot_running) out.push({ title: "机器人没在运行", detail: `${c.setup_hint}，它会重新启动` });
   else if (c.bot_reload_error) out.push({ title: "机器人没能加载最新的设置", detail: c.bot_reload_error });
   const snd = senderState(c), local = transportOf(c) === "local";
   const wx = !local && state.wxAuth?.transport === "agent-wechat" ? state.wxAuth : null;
@@ -37,7 +37,7 @@ function setupTodo(chats = mergedChats()) {
   } else if (wx?.state !== "reconnecting" && (snd === "detached" || wx?.state === "offline")) {
     out.push({ title: "没连上微信", detail: local
       ? "需要用 WeChat-debug 打开微信，机器人才能发送消息"
-      : "agent-wechat 没在运行：在项目目录运行 scripts/setup.sh 安装并启动它",
+      : `agent-wechat 没在运行：${c.setup_hint} 安装并启动它`,
       ...(local ? {} : { go: { label: "查看状态", act: "wx_login", arg: "" } }) });
   }
   const byProvider = new Map();

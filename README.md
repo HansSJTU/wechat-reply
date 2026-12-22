@@ -92,23 +92,26 @@ https://github.com/user-attachments/assets/00425c0c-0069-4ba0-b0e5-473a80d71c48
 ## 快速开始
 
 > [!NOTE]
-> 建议准备一个**独立的备用微信号**。密钥、配置和聊天记录均存在 `.gitignore` 忽略的 `secrets/`、`config.local.toml` 和 `data/` 中。
+> 建议准备一个**独立的备用微信号**。密钥、配置和聊天记录都存在本机的 `~/wechat-reply` 里，更新和卸载都不会动它们。
 
 支持 Apple Silicon 芯片的 Mac（需 [Homebrew](https://brew.sh)）与 **Linux 服务器**（见下方 [Linux 服务器部署](#linux-服务器部署)）。默认通过 [`agent-wechat`](https://github.com/thisnick/agent-wechat) 扫码接入微信。
 
-### 1. 一键安装
+### 1. 安装
+
+不用下载源码。用 [uv](https://docs.astral.sh/uv/) 运行 [PyPI 上的安装包](https://pypi.org/project/wechat-reply/)：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/HansSJTU/wechat-reply/main/install.sh | bash
+brew install uv            # 已经有 uv 就跳过
+uvx wechat-reply setup
 ```
 
-脚本把最新发行版下载到 `~/wechat-reply`（可用 `WECHAT_REPLY_DIR` 指定其他位置），然后：
+`setup` 会依次：
 
-- 用 Homebrew 补装缺少的 `uv`、`ffmpeg`、`node`、`yt-dlp`，并安装经过测试的 `@agent-wechat/cli`。
-- 创建 `secrets/keys.toml` 与 `config.local.toml`（已有则不动）。
+- 用 Homebrew 补装缺少的 `ffmpeg`、`node`、`yt-dlp`，并安装经过测试的 `@agent-wechat/cli`。
+- 在 `~/wechat-reply` 创建 `secrets/keys.toml` 与 `config.local.toml`（已有则不动）。想放在别处，先设好环境变量 `WECHAT_REPLY_DIR`，以后运行 `uvx wechat-reply` 时也要带上它。
 - 把 `agent-wechat` 守护进程、机器人和管理面板装成开机自启的后台服务，最后打开管理面板。
 
-中途出错时，按提示处理后在 `~/wechat-reply` 中运行 `scripts/setup.sh` 即可接着装，重复运行不会覆盖已有配置。
+中途出错时，按提示处理后再运行一次即可接着装，重复运行不会覆盖已有配置。
 
 ### 2. 开启第一个会话
 
@@ -126,12 +129,11 @@ curl -fsSL https://raw.githubusercontent.com/HansSJTU/wechat-reply/main/install.
 ### 3. 更新与卸载
 
 ```bash
-~/wechat-reply/scripts/setup.sh update   # 更新到最新发行版并重启服务
+uvx wechat-reply update      # 更新到最新版本并重启服务
+uvx wechat-reply uninstall   # 移除后台服务和程序，配置、聊天记录与助手号登录状态都会保留
 ```
 
-从 v0.1.x 升级也是这一条，旧配置会自动转换。手动升级、退回旧版等见 [v0.2.0 更新说明](docs/releases/v0.2.0.md)。
-
-卸载后台服务：依次运行 `scripts/install.sh uninstall`、`scripts/install.sh panel uninstall`、`scripts/install.sh wx uninstall`。配置、聊天记录与助手号登录状态都会保留。
+**以前用一键脚本装在 `~/wechat-reply` 的**，直接运行 `uvx wechat-reply setup` 就会换成安装包，并接着用原来的配置和聊天记录。装在其他目录的，运行 `WECHAT_REPLY_DIR=原来的目录 uvx wechat-reply setup`。换好以后，那个目录里只有 `config.local.toml`、`secrets/` 和 `data/` 还在使用。
 
 ### Linux 服务器部署
 
@@ -143,26 +145,30 @@ curl -fsSL https://raw.githubusercontent.com/HansSJTU/wechat-reply/main/install.
 
 #### 方式 A：原生部署（`systemd --user`，推荐）
 
-先以**普通用户**登录服务器（不要以 `root` 或 `sudo su` 直接执行），本机运行 `agent-wechat` 守护进程需提前安装 **Node.js ≥ 24.16.0**（不要用 Ubuntu 24.04 apt 默认的 Node 18.19，可用 [NodeSource 24.x](https://github.com/nodesource/distributions) / `nvm` / `fnm`；若连接远端或 Docker 中的 `agent-wechat`，则无需在本机安装 Node.js），然后运行一键安装：
+以**普通用户**登录服务器（不要以 `root` 或 `sudo su` 直接执行），先装好两样东西：
+
+- **[uv](https://docs.astral.sh/uv/getting-started/installation/)**：`curl -LsSf https://astral.sh/uv/install.sh | sh`，装完重新登录一次。
+- **Node.js ≥ 24.16.0**：本机运行 `agent-wechat` 守护进程需要。不要用 Ubuntu 24.04 apt 默认的 Node 18.19，可用 [NodeSource 24.x](https://github.com/nodesource/distributions) / `nvm` / `fnm`。若连接远端或 Docker 中的 `agent-wechat`，则不用装。
+
+然后运行：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/HansSJTU/wechat-reply/main/install.sh | bash
+uvx wechat-reply setup
 ```
 
-脚本会自动检查系统依赖、安装 `uv` / `yt-dlp` / Playwright Chromium（Ubuntu 23.10+ 会仅为当前用户的 Playwright Chromium 添加精确的 AppArmor `userns` 规则，不改动全局内核参数）和 `@agent-wechat/cli`，并注册 `agent-wechat.service`、`wechat-monitor.service`、`wechat-panel.service` 三个 `systemd --user` 服务（同时开启 `loginctl enable-linger`，防止退出 SSH 后服务被终止）。更新与卸载命令同 macOS（`scripts/setup.sh update`、`scripts/install.sh [panel|wx] uninstall`）。
+它会自动检查系统依赖、安装 `yt-dlp` / Playwright Chromium（Ubuntu 23.10+ 会仅为当前用户的 Playwright Chromium 添加精确的 AppArmor `userns` 规则，不改动全局内核参数）和 `@agent-wechat/cli`，并注册 `agent-wechat.service`、`wechat-monitor.service`、`wechat-panel.service` 三个 `systemd --user` 服务（同时开启 `loginctl enable-linger`，防止退出 SSH 后服务被终止）。更新与卸载命令同 macOS。
 
 #### 方式 B：Docker Compose 部署
 
-每次发版都会发布现成的镜像（`ghcr.io/hanssjtu/wechat-reply`，x86-64 与 ARM64），不用克隆仓库，也不用自己构建：
+每次发版都会发布现成的镜像（`ghcr.io/hanssjtu/wechat-reply`，x86-64 与 ARM64）。新建一个文件夹，让镜像写好部署文件，再启动：
 
 ```bash
-mkdir -p wechat-reply/scripts && cd wechat-reply
-curl -fsSLO https://raw.githubusercontent.com/HansSJTU/wechat-reply/main/docker-compose.yml
-curl -fsSL -o scripts/docker-seccomp.json https://raw.githubusercontent.com/HansSJTU/wechat-reply/main/scripts/docker-seccomp.json
-printf 'WXBOT_UID=%s\nWXBOT_GID=%s\n' "$(id -u)" "$(id -g)" > .env
-mkdir -p -m 700 data secrets agent-wechat && mkdir -p config
+mkdir wechat-reply && cd wechat-reply
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/out" ghcr.io/hanssjtu/wechat-reply init
 docker compose up -d
 ```
+
+`init` 会创建 `docker-compose.yml`、`scripts/docker-seccomp.json`、`.env` 和几个数据目录，已有的文件不会改动。
 
 镜像内置 `wx-native`、`uv`、`yt-dlp`、`deno` 与沙箱模式 Playwright Chromium，以非 root 用户配合自定义 seccomp（`scripts/docker-seccomp.json`）运行，不含密钥和运行数据。配置、密钥、数据与助手号登录状态都在当前目录的 `config/`、`secrets/`、`data/`、`agent-wechat/` 里。
 
@@ -185,11 +191,17 @@ ssh -L 8766:127.0.0.1:8766 <user>@<server-ip>
 > **单用户 / 专用服务器假设**：管理面板（`127.0.0.1:8766`）无内置登录鉴权，面向个人独享的专用 VPS；在多用户共享的 Linux 宿主机（或同机运行不信任的 `network_mode: host` 容器）上，其他本机用户可直接访问 `127.0.0.1:8766` 修改配置或操作远程登录会话。
 
 <details>
-<summary><b>手动安装</b></summary>
+<summary><b>从源码安装（开发，或使用 <code>local</code> 通道）</b></summary>
+
+```bash
+git clone https://github.com/HansSJTU/wechat-reply.git && cd wechat-reply
+scripts/setup.sh                  # 和 uvx wechat-reply setup 做同样的事，但直接运行这个目录里的代码
+```
+
+配置、密钥和聊天记录也存在这个目录里（`.gitignore` 已忽略）。更新用 `scripts/setup.sh update`，卸载用 `scripts/setup.sh uninstall`。后台服务也可以分开装：
 
 ```bash
 brew install uv ffmpeg node yt-dlp
-git clone https://github.com/HansSJTU/wechat-reply.git && cd wechat-reply
 npm install -g @agent-wechat/cli@4.11.0
 scripts/install.sh wx             # agent-wechat 守护进程（127.0.0.1:6174），开机自启
 mkdir -p -m 700 secrets && cp examples/keys.toml secrets/keys.toml && chmod 600 secrets/keys.toml
@@ -199,23 +211,25 @@ uv run monitor.py run --dry-run   # 试运行：只打日志不发送
 scripts/install.sh                # 机器人后台服务（日志：data/monitor.log）
 ```
 
-也可以不装后台服务，在前台运行 `uv run monitor.py run` 与 `uv run panel/server.py serve`。`agent-wechat` 跨机或 Docker 部署见 [`agent-wechat` 文档](https://thisnick.github.io/agent-wechat/)，并在 `secrets/keys.toml` 填 `agent_wechat_token`、`config.local.toml` 设 `[wechat] agent_wechat_url`；此时 `scripts/setup.sh` 不会在本机安装守护进程。
+也可以不装后台服务，在前台运行 `uv run monitor.py run` 与 `uv run panel/server.py serve`。`agent-wechat` 跨机或 Docker 部署见 [`agent-wechat` 文档](https://thisnick.github.io/agent-wechat/)，并在 `secrets/keys.toml` 填 `agent_wechat_token`、`config.local.toml` 设 `[wechat] agent_wechat_url`；此时 `setup` 不会在本机安装守护进程。
 
 </details>
 
 <details>
 <summary><b>常用命令行速查</b></summary>
 
+从源码运行时，把 `uvx wechat-reply` 换成 `uv run monitor.py`。
+
 | 命令 | 说明 |
 | :--- | :--- |
-| `uv run monitor.py run [--dry-run]` | 前台运行（`--dry-run` 仅记录日志、不发送） |
-| `uv run monitor.py login [--qr]` | 在终端登录助手号：扫描它保存的二维码图片（一般直接在面板扫码即可） |
-| `uv run monitor.py chats [关键词]` | 列出或搜索会话 ID |
-| `uv run monitor.py send --to <id> --text '你好'` | 发送测试文本 |
-| `uv run monitor.py sync-emoji` | 同步并标注收藏表情包 |
-| `uv run monitor.py send-emoji --to <id> --md5 <前缀>` | 发送指定表情包 |
-| `touch data/STOP` / `rm data/STOP` | 全局暂停 / 恢复回复 |
-| `uv run tests/run.py` | 运行全套离线单元测试 |
+| `uvx wechat-reply run [--dry-run]` | 前台运行（`--dry-run` 仅记录日志、不发送）；先停掉后台的机器人 |
+| `uvx wechat-reply login [--qr]` | 在终端登录助手号：扫描它保存的二维码图片（一般直接在面板扫码即可） |
+| `uvx wechat-reply chats [关键词]` | 列出或搜索会话 ID |
+| `uvx wechat-reply send --to <id> --text '你好'` | 发送测试文本 |
+| `uvx wechat-reply sync-emoji` | 同步并标注收藏表情包 |
+| `uvx wechat-reply send-emoji --to <id> --md5 <前缀>` | 发送指定表情包 |
+| `touch ~/wechat-reply/data/STOP` / `rm ~/wechat-reply/data/STOP` | 全局暂停 / 恢复回复 |
+| `uv run tests/run.py` | 运行全套离线单元测试（源码目录里） |
 
 </details>
 
@@ -523,13 +537,14 @@ macOS 官方微信不提供机器人 API，`local` 通道从桌面客户端两�
 
 | 目录 / 文件 | 职责 |
 | :--- | :--- |
-| `monitor.py` · `wxbot/app/` | 机器人入口与核心管线：收消息 → 多模态理解 → 门控与回复 → 记忆与主动服务；`bootstrap.py` 统一加载内置的读取器和功能 |
+| `wechat_reply.py` | 安装包的 `wechat-reply` 命令：安装、更新、卸载、前台运行面板，其余交给机器人的命令行 |
+| `monitor.py` · `wxbot/app/` | 从源码运行的机器人入口与核心管线：收消息 → 多模态理解 → 门控与回复 → 记忆与主动服务；`bootstrap.py` 统一加载内置的读取器和功能 |
 | `wxbot/core/` · `infra/` · `media/` · `readers/` | 下面几层：配置、存储、日程计算；联网、通用模型调用、运行状态；语音、图片、视频、文档的理解；各站点的链接读取。上层可以 import 下层，反过来不行（`tests/test_layers.py` 检查） |
 | `wxbot/transport/` | 微信传输层：`agent_wechat/`（默认守护进程）与 `local/`（原生解密、Frida 发送与 `setup/` 工具） |
 | `wxbot/features/` | 按会话挂载的功能：读链接、文件、表情、记忆，主动推送插件（天气、行情、资讯、PATH 通勤）、回复工具（高德地图、Google 地图、SVG 画图、深度分析、赛博算命）和技能（`data/skills/` 里每个技能一个）；分层见 [`docs/architecture-refactor.md`](docs/architecture-refactor.md) |
 | `ai/` | 模型调度层（`responses` / `chat` / `decisions` / `audio` / `gemini`）、密钥读取与用量统计 |
 | `panel/` | `/agent` 免构建原生管理面板（聊天、记忆、提醒、插件、系统设定、表情包、用量），详见 [`panel/README.md`](panel/README.md) |
-| `install.sh` · `scripts/` | 一键安装入口与 `setup.sh`、macOS LaunchAgent / Linux `systemd --user` 服务安装脚本、Docker 入口与 seccomp 配置、`verify_linux_phase0.py` 校验脚本 |
+| `install.sh` · `scripts/` | 没有 uv 时用的一键脚本、`setup.sh`、macOS LaunchAgent / Linux `systemd --user` 服务安装脚本、打安装包的 `build_wheel.py`、Docker 入口与 seccomp 配置、`verify_linux_phase0.py` 校验脚本 |
 | `Dockerfile` · `docker-compose.yml` | Linux 多阶段容器构建（含 `wx-native`、`deno`、`yt-dlp` 与沙箱 Chromium）及三服务编排 |
 | `examples/` | 个人配置模板 `config.local.toml`、密钥模板 `keys.toml` 与示例技能 `skills/svg-drawing/`、`skills/writing-help/` |
 | `tests/` | 离线单元测试，运行 `uv run tests/run.py` |
@@ -539,9 +554,9 @@ macOS 官方微信不提供机器人 API，`local` 通道从桌面客户端两�
 
 ## 版本与发布
 
-[GitHub Releases](https://github.com/HansSJTU/wechat-reply/releases) 提供各版本的中文更新说明和源码下载。运行 `uv run monitor.py --version` 可查看本地 wechat-reply 的版本。上面安装的 `@agent-wechat/cli` 有独立的版本号。
+[GitHub Releases](https://github.com/HansSJTU/wechat-reply/releases) 提供各版本的中文更新说明和源码下载。运行 `uvx wechat-reply --version` 可查看本地 wechat-reply 的版本。上面安装的 `@agent-wechat/cli` 有独立的版本号。
 
-维护者发布新版时，把 [`wxbot/__init__.py`](wxbot/__init__.py) 的 `__version__` 和 `pyproject.toml` 的 `version` 改成新版本号，运行 `uv lock` 让 `uv.lock` 跟上，在 `docs/releases/v主版本.次版本.修订号.md` 写好更新说明，再一起提交。推送对应的 Git 标签（如 `v0.1.0`）后，GitHub Actions 会核对这三处版本号并用该说明创建 Release。
+维护者发布新版时，把 [`wxbot/__init__.py`](wxbot/__init__.py) 的 `__version__` 和 `pyproject.toml` 的 `version` 改成新版本号，运行 `uv lock` 让 `uv.lock` 跟上，在 `docs/releases/v主版本.次版本.修订号.md` 写好更新说明，再一起提交。推送对应的 Git 标签（如 `v0.1.0`）后，GitHub Actions 会核对这三处版本号，用该说明创建 Release，再发布 PyPI 安装包和 Docker 镜像。PyPI 用可信发布（trusted publishing），不存密钥；同一个版本号只能发布一次。
 
 ## 开源协议
 

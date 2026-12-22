@@ -1,6 +1,7 @@
 name: Linux install
 
-# The README's one-line install on a clean Ubuntu machine: install, update, crash recovery, uninstall.
+# The README's install on a clean Ubuntu machine, with a package built from this commit instead of the one on PyPI:
+# install, update, crash recovery, uninstall.
 # Run by hand it also opens the sites' login pages from GitHub's data-centre address (a handful of requests).
 on:
   push:
@@ -8,6 +9,7 @@ on:
       - main
     paths:
       - install.sh
+      - wechat_reply.py
       - scripts/**
       - examples/**
       - pyproject.toml
@@ -19,6 +21,7 @@ on:
   pull_request:
     paths:
       - install.sh
+      - wechat_reply.py
       - scripts/**
       - examples/**
       - pyproject.toml
@@ -59,29 +62,35 @@ jobs:
       - uses: actions/checkout@v7
         with:
           path: source
-          fetch-depth: 0  # the installer clones this checkout
           persist-credentials: false
       - uses: actions/setup-node@v7.2.0
         with:
           node-version: '24'
 
+      - name: Build this commit as the newest release
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
+          uv run --frozen --project source source/scripts/build_wheel.py --version 99.0.0 --out wheels
+          rm -rf source/.venv
+          echo "UV_FIND_LINKS=$PWD/wheels" >> "$GITHUB_ENV"  # beside PyPI; the newest version wins
+
       - name: Install
         env:
           WXBOT_REMOTE_LOGIN_SITES: zhihu,weibo,douyin
         run: |
-          # install.sh takes the newest release: make this commit one
-          git -C source tag v99.0.0
-          export WECHAT_REPLY_REPO="$PWD/source"
           cat source/install.sh | bash 2>&1 | tee install.log
           grep -q 'Chromium 沙箱自检通过' install.log
+          uvx wechat-reply --version | grep -Fx 'wechat-reply 99.0.0'
       - name: The services run
         run: $CHECK up
       - name: A card renders
         run: $CHECK render
-      - name: The checkout is still clean, or the next update would refuse it
+      - name: Only the user's files are in ~/wechat-reply
         run: |
-          git -C ~/wechat-reply status --short
-          test -z "$(git -C ~/wechat-reply status --porcelain)"
+          ls -A ~/wechat-reply
+          test "$(ls -A ~/wechat-reply | sort | xargs)" = 'config.local.toml data secrets'
 
       - name: Open the sites' login pages
         if: github.event_name == 'workflow_dispatch'
@@ -97,7 +106,7 @@ jobs:
         continue-on-error: true
         env:
           DOUYIN_URL: ${{ inputs.douyin_url }}
-        run: cd ~/wechat-reply && .venv/bin/python scripts/verify_linux_phase0.py --runs 3 --douyin-url "$DOUYIN_URL"
+        run: '"$(uv tool dir)/wechat-reply/bin/python" source/scripts/verify_linux_phase0.py --runs 3 --douyin-url "$DOUYIN_URL"'
       - name: Keep what the login pages showed
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v7.0.2
@@ -110,11 +119,9 @@ jobs:
       - name: Update from a new shell
         run: |
           echo '# kept by the update' >> ~/wechat-reply/config.local.toml
-          git -C source -c user.name=ci -c user.email=ci@localhost commit -q --allow-empty -m 'next release'
-          git -C source tag v99.0.1
-          export WECHAT_REPLY_REPO="$PWD/source"
-          cat source/install.sh | bash
-          test "$(git -C ~/wechat-reply describe --tags --exact-match)" = v99.0.1
+          uv run --frozen --project source source/scripts/build_wheel.py --version 99.0.1 --out wheels
+          uvx wechat-reply update
+          uvx wechat-reply --version | grep -Fx 'wechat-reply 99.0.1'
           grep -q '# kept by the update' ~/wechat-reply/config.local.toml
           # an optional setting given only to the first install
           for unit in wechat-monitor wechat-panel; do
@@ -127,10 +134,9 @@ jobs:
 
       - name: Uninstall
         run: |
+          uvx wechat-reply uninstall
+          test ! -e "$(uv tool dir)/wechat-reply"
           cd ~/wechat-reply
-          scripts/install.sh uninstall
-          scripts/install.sh panel uninstall
-          scripts/install.sh wx uninstall
           test -z "$(ls ~/.config/systemd/user/*.service 2>/dev/null)"
           if curl -s -o /dev/null -m 2 http://127.0.0.1:8766/agent; then echo 'the panel still answers'; exit 1; fi
           test -f config.local.toml && test -f data/bot.db && test -f secrets/keys.toml

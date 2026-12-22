@@ -21,7 +21,7 @@ import zstandard
 
 from ...core.config import is_group_chat
 from ...core.log import log
-from ...core.paths import ROOT
+from ...core.paths import HOME
 from ...media import emoticons
 from ...media.images import image_kind
 from .. import base as transport_base
@@ -43,7 +43,7 @@ def account_dir():
 
 
 def load_keys():
-    with open(os.path.join(ROOT, "secrets", "wechat_keys.json")) as f:
+    with open(os.path.join(HOME, "secrets", "wechat_keys.json")) as f:
         return json.load(f)
 
 

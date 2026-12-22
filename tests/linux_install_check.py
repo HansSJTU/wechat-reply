@@ -6,7 +6,7 @@
   linux_install_check.py recover       systemd brings a killed bot back and the panel notices
   linux_install_check.py login SITE    open SITE's remote login in the panel and save what it shows (manual runs)
 
-Standard library only: it runs with the system's python3, outside the project's environment.
+Standard library only: it runs with the system's python3, outside the package's environment.
 """
 import base64
 import json
@@ -18,7 +18,6 @@ import time
 import urllib.request
 from urllib.parse import urlsplit
 
-PROJECT = os.environ.get("WECHAT_REPLY_DIR") or os.path.expanduser("~/wechat-reply")
 PANEL = "http://127.0.0.1:8766"
 UNITS = ("agent-wechat", "wechat-monitor", "wechat-panel")
 os.environ.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")  # CI has no login session to set it
@@ -69,14 +68,22 @@ def up() -> None:
     print("up:", after)
 
 
+def _python() -> str:
+    """The Python of the installed package."""
+    tools = subprocess.run(["uv", "tool", "dir"], capture_output=True, text=True, check=True).stdout.strip()
+    return os.path.join(tools, "wechat-reply", "bin", "python")
+
+
 def render() -> None:
+    helper = subprocess.run([_python(), "-P", "-c", "from wxbot.infra import webrender as w; print(w._CHROMIUM_HELPER)"],
+                            capture_output=True, text=True, check=True).stdout.strip()
     with tempfile.TemporaryDirectory() as d:
         src, dst = os.path.join(d, "card.html"), os.path.join(d, "card.png")
         with open(src, "w", encoding="utf-8") as f:
             f.write('<!doctype html><meta charset="utf-8"><div id="report-root" style="padding:20px;font-family:'
                     "'Noto Sans CJK SC'\">今日运势：宜部署</div>")
-        r = subprocess.run([os.path.join(PROJECT, ".venv/bin/python"), os.path.join(PROJECT, "wxbot/infra/web_chromium.py"),
-                            "render", "--input", src, "--output", dst], capture_output=True, text=True, timeout=90)
+        r = subprocess.run([_python(), helper, "render", "--input", src, "--output", dst],
+                           capture_output=True, text=True, timeout=90)
         print(r.stdout.strip(), r.stderr.strip())
         out = json.loads(r.stdout.strip().splitlines()[-1])
         if r.returncode or out.get("status") != "ok" or out.get("sandbox") is not True or not os.path.getsize(dst):

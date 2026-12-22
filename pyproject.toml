@@ -1,9 +1,14 @@
 # The bot, the panel, the tests and the scripts share one environment: `uv run monitor.py`, `uv run panel/server.py`
 # and `uv run tests/run.py` (from this folder) all use the locked .venv. After changing a dependency here, run
 # `uv lock` and commit uv.lock with it.
+# What users install (`uvx wechat-reply setup`) is the wheel scripts/build_wheel.py makes of this, with uv.lock's versions.
 [project]
 name = "wechat-reply"
 version = "0.7.1"  # the same as wxbot.__version__ (`monitor.py --version`); tests/test_packaging.py checks they agree
+description = "跑在自己 Mac 或 Linux 服务器上的微信 AI 助手：听得懂语音，看得懂图文与视频，只在恰当时机开口"
+readme = "docs/pypi.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE", "wxbot/transport/local/setup/LICENSE.native-send"]
 requires-python = ">=3.11"
 dependencies = [
     "cronsim",            # cron reminders
@@ -24,8 +29,31 @@ dependencies = [
     "zstandard",          # compressed WeChat message content
 ]
 
+[project.urls]
+Homepage = "https://hanssjtu.github.io/wechat-reply/"
+Source = "https://github.com/HansSJTU/wechat-reply"
+Changelog = "https://github.com/HansSJTU/wechat-reply/releases"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+include = ["/wechat_reply.py", "/wxbot", "/panel", "/ai"]
+
+# Beside the code in a checkout, inside the package in the wheel (wxbot/core/paths.py)
+[tool.hatch.build.targets.wheel.force-include]
+"config.toml" = "wxbot/shipped/config.toml"
+"examples" = "wxbot/shipped/examples"
+"scripts/setup.sh" = "wxbot/shipped/scripts/setup.sh"
+"scripts/install.sh" = "wxbot/shipped/scripts/install.sh"
+"scripts/linux_env.sh" = "wxbot/shipped/scripts/linux_env.sh"
+"scripts/service_launcher.c" = "wxbot/shipped/scripts/service_launcher.c"
+"scripts/convert_config_tables.py" = "wxbot/shipped/scripts/convert_config_tables.py"
+"scripts/verify_linux_phase0.py" = "wxbot/shipped/scripts/verify_linux_phase0.py"
+
 [tool.uv]
-package = false  # an app run from its folder, not a library to build and install
+package = false  # in a checkout: an app run from its folder, never built or installed into .venv
 
 [tool.ruff.lint]
 select = ["F", "E9"]
