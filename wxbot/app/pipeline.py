@@ -7,7 +7,8 @@ Each watched chat is switched on or off (persisted in data/bot.db): in a 1:1 cha
 in a group by "@<me> 开启" / "@<me> 关闭". Before the first switch, chats listed under `chats` / `mention`
 start on and `listen` ones off.
   on   voices are transcribed ([stt] provider: built-in gpt-transcribe or an external HTTP STT service);
-       results go to data/voice_stt.jsonl and into the conversation. 1:1 chats are answered every time.
+       results go into the conversation and, with the steps, to the message's row in bot.db's events.
+       1:1 chats are answered every time.
        Groups: an @ of this account (or a quoted reply to it) is always answered; with [group] auto the bot
        may also speak up unasked, but sparingly (see _judge).
   off  nothing leaves the machine: no cloud STT, no LLM, no reply; messages are only recorded. With
@@ -19,7 +20,6 @@ that was already going out is not written again (it may have arrived).
 """
 import contextlib
 import datetime
-import json
 import os
 import queue
 import re
@@ -34,7 +34,7 @@ from .. import features
 from ..core.config import (chat_emoji_cfg, chat_group_cfg, chat_llm_cfg, chat_members, chat_models_cfg, chat_stt_terms,
                            chat_summary_cfg, chat_timezone, resolve_chat_profiles, switch_words)
 from ..core.log import log
-from ..core.paths import DATA, HOME
+from ..core.paths import HOME
 from ..features import deep_analysis, files, links, red_packet
 from ..infra import llm, net, reply_steps, runtime
 from ..infra.net import card_url
@@ -53,13 +53,10 @@ AUTO_HINT = {"bot": "有人没 @ 你但在跟你说话，回应他。",
              "topic": "群里在聊{topics}这类话题，插一句有料的：最新的数字、来龙去脉，或者有依据的看法，"
                       "拿不准的先联网查准；别附和、别说教。",
              "other": ""}
-DECISIONS = os.path.join(DATA, "group_decisions.jsonl")  # every unprompted-turn verdict, for tuning
-_DECISIONS_LOCK = threading.Lock()
 TYPING_REFRESH_SECONDS = 5.0  # WeChat drops 正在输入… on its own after a while
-BRIEF = re.compile(r"\n简介(?:（[^）]*）)?：")  # what a message shares has been read (_read_shared)
 MAX_RESUMES = 3  # a message still unfinished after this many restarts may be what stops the bot: let it go
 # what the pipeline found out about an event that a restart needs again, besides the transport's own fields
-INBOX_KEPT = ("_row_id", "_text", "_heard", "_rp_handled")
+INBOX_KEPT = ("_event", "_row_id", "_text", "_heard", "_rp_handled")
 FOLLOW_UP_SECONDS = 120  # a group message this soon after the bot's reply to its sender is a follow-up: no wait
 
 
@@ -193,10 +190,8 @@ class Pipeline:
         """Put a new message in the inbox. False: it is there already (the transport gave it twice)."""
         if self.dry_run:  # a dry run beside the real bot must not touch what that one has to do
             return True
-        ident = [ev.get(k) for k in ("local_id", "server_id", "message_id")]
-        key = json.dumps([ev["chat"], *ident]) if any(ident) else uuid.uuid4().hex
         try:
-            ev["_inbox"] = self.store.inbox_add(key, ev["chat"], self._kept(ev))
+            ev["_inbox"] = self.store.inbox_add(self.store.event_key(ev) or uuid.uuid4().hex, ev["chat"], self._kept(ev))
         except Exception as e:  # answer it all the same; only a restart would lose it
             log(f"[{ev['chat']}] inbox: message {ev.get('local_id')} not kept: {type(e).__name__}: {e}")
             return True
@@ -272,11 +267,8 @@ class Pipeline:
         fresh = self._fresh(ev)
         done = links.describe(
             urls, lcfg, chat_models_cfg(self.cfg, chat, resolved=self.profiles),
-            lambda url, s, video_path=None: self.store.append_text(
-                row_id,
-                f"\n简介：{s}" if len(urls) == 1 else f"\n简介（{url[:40]}…）：{s}",
-                video_path=video_path,
-            ),
+            lambda url, s, video_path=None: self.store.add_brief(
+                row_id, s, about="" if len(urls) == 1 else f"{url[:40]}…", video_path=video_path),
             chat=chat, local_id=ev.get("local_id"), allow_video=not self.dry_run and fresh,
             steps=self._steps(row_id),
             article=(lambda: self.transport.read_article(ev["message_id"])) if c_url and ev.get("message_id") else None,
@@ -301,7 +293,7 @@ class Pipeline:
             return None
         return channels.describe(
             self.transport.finder_downloader(finder), chat, ev.get("local_id"), finder, chat_models_cfg(self.cfg, chat, resolved=self.profiles),
-            lambda s, path: self.store.append_text(row_id, f"\n简介：{s}", video_path=path),
+            lambda s, path: self.store.add_brief(row_id, s, video_path=path),
             steps=self._steps(row_id),
         )
 
@@ -319,9 +311,8 @@ class Pipeline:
             if not had_dur and dur > 0:
                 head = f"[视频（{dur}秒）]"
                 ev["_text"] = head
-                self.store.replace_text(row_id, prefix + f"{head}{media_quote_note(ev)}\n简介：{s}", video_path=path)
-            else:
-                self.store.append_text(row_id, f"\n简介：{s}", video_path=path)
+                self.store.replace_text(row_id, prefix + head + media_quote_note(ev))
+            self.store.add_brief(row_id, s, video_path=path)
 
         return videos.describe_video(self.transport.video_downloader(video), chat, ev.get("local_id"), video,
                                      chat_models_cfg(self.cfg, chat, resolved=self.profiles), on_done,
@@ -359,7 +350,8 @@ class Pipeline:
             updated = {**file_req, **{k: res[k] for k in ("pages", "slides", "sheets", "path", "size") if res.get(k)}}
             ev["file"] = updated
             ev["_text"] = disp = format_file(updated, summary=summary)
-            self.store.replace_text(row_id, prefix + disp, file=updated)
+            brief = " ".join((summary or "").split())
+            self.store.replace_text(row_id, prefix + disp, file=updated, briefs=[brief] if brief else None)
 
         done = files.describe(
             file_req, lcfg, mcfg, on_done,
@@ -477,6 +469,8 @@ class Pipeline:
         with self.store.transaction():
             row_id = self.store.add(chat, role, text, image, at=at, **meta)
             self._memorize(chat, row_id, at, role, text, is_on=is_on)
+            if ev.get("_event"):
+                self.store.event_recorded(ev["_event"], row_id)
             if ev.get("_inbox"):
                 self.store.inbox_update(ev["_inbox"], self._kept(ev, _row_id=row_id))
         return row_id
@@ -504,13 +498,20 @@ class Pipeline:
         with [stt] offline the local service listens for a spoken 开启 (spot_offline)."""
         try:
             seen = understand(ev, chat_models_cfg(self.cfg, chat, resolved=self.profiles) if on else None,
-                              self._stt_terms(chat))
+                              self._stt_terms(chat), on_heard=lambda rec: self._keep_heard(ev, rec))
             if not on and ev["type"] == "voice" and ev.get("voice_path"):
                 ev["_heard"] = spot_offline(ev, self.cfg)
             return seen
         except Exception as e:
             log(f"[{chat}] understand {ev.get('local_id')} failed: {type(e).__name__}: {e}")
             return f"[{ev['type']}]", None
+
+    def _keep_heard(self, ev, rec):
+        try:
+            if ev.get("_event"):
+                self.store.event_heard(ev["_event"], rec)
+        except Exception as e:  # bookkeeping must not cost the transcription
+            log(f"[{ev['chat']}] stt {ev.get('local_id')} not kept: {type(e).__name__}: {e}")
 
     def _at(self, chat, ev):
         """A message's time for the history: one that arrived right after 开启 within the same WeChat integer
@@ -556,7 +557,7 @@ class Pipeline:
     def _look_up_quote(self, chat, ev) -> dict:
         """What a photo, voice, video or sticker answers, when the transport found it nowhere: by now the messages
         before this one are in the history, transcribed, and a 开启 among them has set the floor. Returns the row's
-        `quoted`, which the chat view shows (messages.jsonl was written before this)."""
+        `quoted`, which the chat view shows (the event was kept before this)."""
         q = ev.get("quote") or {}
         if not q.get("server_id") or not (text := self.store.said(chat, q["server_id"])):
             return {}
@@ -591,7 +592,7 @@ class Pipeline:
     def _ingest(self, chat, ev):
         on = self._on(chat, ev)
         if ev.get("_resumed"):  # recorded before a restart: at most what it shares is still to be read
-            if BRIEF.search(self.store.message_text(ev["_row_id"])):
+            if self.store.briefs(ev["_row_id"]):
                 ev["_video_ok"] = ev.get("type") == "video"
             elif on:
                 self._read_shared(chat, ev)
@@ -1037,17 +1038,15 @@ class Pipeline:
         return ("之前的群聊：\n" + ("\n".join(old) or "（无）") + "\n\n新消息：\n" + "\n".join(new))
 
     def _record(self, chat, live, verdict, skipped, error=None):
-        """error: the judge itself failed (no verdict); recorded so the chat view can show it."""
-        rec = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "chat": chat, "ids": [ev.get("local_id") for ev in live],
-               "new": [ev.get("_text") for ev in live], "verdict": verdict, "skipped": skipped}
-        if error:
-            rec["error"] = error
+        """Keep the judge's verdict with the burst's last message, for the chat view and for tuning. error: the judge
+        itself failed (no verdict)."""
+        rec = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "ids": [ev.get("local_id") for ev in live],
+               "verdict": verdict, "skipped": skipped, **({"error": error} if error else {})}
         try:
-            with _DECISIONS_LOCK:
-                with open(DECISIONS, "a", encoding="utf-8") as f:
-                    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-        except OSError as e:
-            log(f"[{chat}] could not record decision: {e}")
+            if live[-1].get("_event"):
+                self.store.event_decided(live[-1]["_event"], rec)
+        except Exception as e:
+            log(f"[{chat}] could not record decision: {type(e).__name__}: {e}")
 
     def _parse_command(self, ev):
         """Return 'on' / 'off' / 'summary' if `ev` is a control command, else None."""

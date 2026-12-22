@@ -1,17 +1,17 @@
 """Data for the chat viewer (the 聊天 tab of the /agent panel, panel/server.py): what the WeChat bot saw, said and heard.
 
 Merges, per watched chat:
-  data/messages.jsonl         every recorded message (the source logs all watched chats)
-  data/bot.db                 the bot's replies (native sends never reach WeChat's DB) and the 开启/关闭 state
-  data/voice_stt.jsonl        the bot's transcription of each voice while the chat was 开启 (text, steps, optional candidates/meta)
+  data/bot.db events          every recorded message as it came, the transcription of a voice (text, steps, optional
+                              candidates/meta), and the judge's verdict on each burst nobody @-ed the bot in
+  data/bot.db messages        what the bot made of each (简介, files, steps), its replies; and the 开启/关闭 state
   data/voice_stt_live.json    voices still waiting for or going through that (wxbot/app/understand.py VOICE_LIVE)
   data/reply_live.json        a reply being written: its tool steps so far (wxbot/reply_steps.py REPLY_LIVE)
-  data/group_decisions.jsonl  the judge's verdict on each burst nobody @-ed the bot in (Decisions API probabilities)
   data/red_packet_live        touched when a red packet's steps (kept in bot.db) move (wxbot/features/red_packet.py LIVE)
 开启 / 关闭 markers are read back from the command messages, parsed as wxbot/app/pipeline.py does.
 Stdlib only (config via wxbot/core/config.py); everything stays on this machine.
 """
 import atexit
+import contextlib
 import json
 import os
 import re
@@ -39,57 +39,8 @@ from wxbot.features.deep_analysis import LIVE_KEEP as DEEP_ANALYSIS_KEEP
 from wxbot.infra.reply_steps import LIVE_KEEP, REPLY_LIVE
 from wxbot.infra.runtime import media_name, read_live
 
-VOICE_STT = os.path.join(DATA, "voice_stt.jsonl")
 VOICE_LIVE = os.path.join(DATA, "voice_stt_live.json")
 
-
-def _jsonl(path: str) -> list[dict]:
-    """Read a JSONL file, skipping blank or half-written lines (e.g. while monitor.py appends)."""
-    if not os.path.exists(path):
-        return []
-    out = []
-    with open(path, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                out.append(json.loads(line))
-            except json.JSONDecodeError:
-                continue
-    return out
-
-
-
-_JSONL_CACHE: dict[str, tuple[tuple[str, int, int, int], list[dict]]] = {}
-_JSONL_LOCK = threading.Lock()
-
-
-def _cached_jsonl(path: str) -> list[dict]:
-    """Read a JSONL file, reparsing only once its (path, inode, mtime_ns, size) changes.
-    Returns a shallow list copy; the row dicts are shared — read them, never mutate them."""
-    try:
-        st = os.stat(path)
-        sig = (path, st.st_ino, st.st_mtime_ns, st.st_size)
-    except OSError:
-        with _JSONL_LOCK:
-            _JSONL_CACHE.pop(path, None)
-        return []
-    with _JSONL_LOCK:
-        cached = _JSONL_CACHE.get(path)
-        if cached is None or cached[0] != sig:
-            cached = (sig, _jsonl(path))
-            _JSONL_CACHE[path] = cached
-        return list(cached[1])
-
-
-def _messages() -> list[dict]:
-    """data/messages.jsonl, parsed again only once the file changed (every panel request names chats by it).
-    The dicts are shared: read them, never change them."""
-    return _cached_jsonl(os.path.join(DATA, "messages.jsonl"))
-
-
-BRIEF = re.compile(r"\n简介(?:（[^）]*）)?：([^\n]+)")  # appended by wxbot/features/links.py
 
 def _db():
     p = os.path.join(DATA, "bot.db")
@@ -130,26 +81,36 @@ def resolve_profiles(cfg: dict, known_chats: dict[str, dict], bot_names: dict[st
 
 def chats(cfg: dict | None = None) -> list[dict]:
     cfg = cfg or load_config()
-    msgs = _messages()
-    by_chat = {}
-    for m in msgs:
-        c = by_chat.setdefault(m["chat"], {"chat": m["chat"], "name": m.get("chat_name") or m["chat"],
-                                           "is_group": m.get("is_group", False), "last": None, "count": 0})
-        c["count"] += 1
-        c["last"] = m
     out = []
-    con = _db()
-    try:
-        for c in by_chat.values():
-            row = con and _switch_row(con, c["chat"])
-            on = bool(row[0]) if row else _default_on(cfg, c["chat"], c["name"])
-            last = c.pop("last")
-            out.append({**c, "on": on, "switched_at": row[1] if row else None, "last_time": last["time"],
-                        "last_preview": _preview(last)})
-    finally:
-        if con is not None:
-            con.close()
+    if (con := _db()) is None:
+        return out
+    with contextlib.closing(con):
+        for chat, n, first, last in con.execute(
+                "select n.chat, n.n, a.event, b.event from (select chat, count(*) n, min(id) first, max(id) last "
+                "from events group by chat) n join events a on a.id = n.first join events b on b.id = n.last").fetchall():
+            first, last = json.loads(first), json.loads(last)
+            name, row = first.get("chat_name") or chat, _switch_row(con, chat)
+            out.append({"chat": chat, "name": name, "is_group": first.get("is_group", False), "count": n,
+                        "on": bool(row[0]) if row else _default_on(cfg, chat, name),
+                        "switched_at": row[1] if row else None, "last_time": last["time"], "last_preview": _preview(last)})
     return sorted(out, key=lambda c: -c["last_time"])
+
+
+def group_members(chat: str) -> dict[str, str]:
+    """{id: name} of everyone but the bot who spoke in a chat, by the newest name each had (the ID without one)."""
+    out: dict[str, str] = {}
+    if (con := _db()) is None:
+        return out
+    with contextlib.closing(con):
+        for sid, name in con.execute(
+                "select json_extract(event, '$.sender'), json_extract(event, '$.sender_name') from events "
+                "where chat = ? and not coalesce(json_extract(event, '$.is_self'), 0) order by id", (chat,)):
+            sid, name = str(sid or "").strip(), str(name or "").strip()
+            if name and name != sid:
+                out[sid] = name
+            else:
+                out.setdefault(sid, name or sid)
+    return out
 
 
 def _finder_info(m: dict) -> dict | None:
@@ -232,7 +193,7 @@ def _step(name, secs, state="ok", note=""):
 
 
 def stt_chain(r) -> dict | None:
-    """How the bot transcribed a voice, from its voice_stt.jsonl record: the steps it went through with their times,
+    """How the bot transcribed a voice, from the record kept with it (Store.event_heard): the steps it went through with their times,
     in the same shape as a link's `progress` (the chat view draws both the same way): the record's `steps`
     (wxbot/media/stt.py), or one 转写 step for a record without them."""
     if not r:
@@ -363,8 +324,7 @@ def stamp() -> str:
     every second and reloads the open chat only when it moved."""
     base_cfg = os.path.join(ROOT, "config.toml")
     out = []
-    for p in (os.path.join(DATA, "messages.jsonl"), VOICE_STT, VOICE_LIVE, REPLY_LIVE, DEEP_ANALYSIS_LIVE,
-              os.path.join(DATA, "group_decisions.jsonl"), RED_PACKET_LIVE, os.path.join(DATA, "media"),
+    for p in (VOICE_LIVE, REPLY_LIVE, DEEP_ANALYSIS_LIVE, RED_PACKET_LIVE, os.path.join(DATA, "media"),
               base_cfg, local_config_path(base_cfg)):
         try:
             st = os.stat(p)
@@ -375,27 +335,16 @@ def stamp() -> str:
     return "|".join(out)
 
 
-def _decisions(chat_id, msgs):
-    """The judge's verdicts for this chat, keyed by the local_id of the burst's last message. The `responses`
-    judge gives no facts, need or conf (wxbot/app/prompts.py judge); a failed judge gives only `error`."""
-    out = {}
-    for r in _cached_jsonl(os.path.join(DATA, "group_decisions.jsonl")):
-        if r.get("chat") != chat_id or not r.get("ids"):
-            continue
-        ids = r["ids"]
-        key, v = ids[-1], r.get("verdict")
-        if r.get("error"):  # the judge failed on this burst: no verdict, only why
-            out[key] = {"error": r["error"], "n": len(ids), "at": r["at"]}
-            continue
-        if v is None:  # "reply model backed out": a note on the verdict already shown
-            if key in out:
-                out[key]["skipped"] = r.get("skipped")
-            continue
-        out[key] = {"to": v["to"], "kind": v["kind"], "conf": v.get("conf") or {}, "facts": v.get("facts") or {},
-                    "need": v.get("need") or [], "rule": v.get("rule"), "p": v.get("p"), "th": v.get("th"),
-                    "voice": v.get("voice", False), "reply": v.get("reply"), "reason": v.get("reason"),
-                    "skipped": r.get("skipped"), "n": len(ids), "at": r["at"]}
-    return out
+def _decision(r: dict) -> dict:
+    """The judge's verdict on the burst that ends with a message (Store.event_decided) as its card shows it. The
+    `responses` judge gives no facts, need or conf (wxbot/app/prompts.py judge); a failed judge gives only `error`."""
+    v, n = r.get("verdict"), len(r["ids"])
+    if r.get("error") or not v:
+        return {"error": r.get("error"), "n": n, "at": r["at"]}
+    return {"to": v["to"], "kind": v["kind"], "conf": v.get("conf") or {}, "facts": v.get("facts") or {},
+            "need": v.get("need") or [], "rule": v.get("rule"), "p": v.get("p"), "th": v.get("th"),
+            "voice": v.get("voice", False), "reply": v.get("reply"), "reason": v.get("reason"),
+            "skipped": r.get("skipped"), "n": n, "at": r["at"]}
 
 
 def report_title(text: str) -> str:
@@ -407,65 +356,39 @@ def report_title(text: str) -> str:
 def chat(chat_id: str) -> dict:
     cfg = load_config()
     on_words, off_words = switch_words(cfg)
-    msgs = [m for m in _messages() if m["chat"] == chat_id]
-    stt = {r["key"]: r for r in _cached_jsonl(VOICE_STT) if r.get("chat") == chat_id}
+    msgs, bot_msgs, switch_row, stickers, bot_names, bot_ids = [], [], None, {}, {}, {}
     live = read_live(VOICE_LIVE)
-    bot_msgs, switch_row, briefs, video_paths, emoji_meta, file_meta, stickers, progress = [], None, {}, {}, {}, {}, {}, {}
-    quoted = {}  # local_id -> what a photo or sticker answers, found after messages.jsonl was written
-    rp_results = {}  # local_id -> how the bot's grab of that red packet ended (wxbot/features/red_packet.py)
-    con = _db()
-    if con:
-        try:
-            # 简介 and downloaded video_path of links / 视频号 / user videos / files (appended in bot.db)
-            for text, meta in con.execute(
-                "select text, meta from messages where chat = ? and (text like '%简介%' or meta like '%video_path%' or meta like '%progress%' or meta like '%emoji_%' or meta like '%\"file\"%' or meta like '%red_packet%' or meta like '%\"quoted\"%')",
-                (chat_id,),
-            ):
-                mm = json.loads(meta or "{}")
-                lid = mm.get("local_id")
-                if lid is None:
-                    continue
-                if (b := BRIEF.findall(text)):
-                    briefs[lid] = [s.strip() for s in b]
-                if mm.get("video_path"):
-                    video_paths[lid] = mm["video_path"]
-                if mm.get("progress"):
-                    progress[lid] = mm["progress"]
-                if mm.get("emoji_md5") or mm.get("emoji_path"):
-                    emoji_meta[lid] = mm
-                if isinstance(mm.get("file"), dict):
-                    file_meta[lid] = mm["file"]
-                if mm.get("quoted"):
-                    quoted[lid] = mm["quoted"]
-                if isinstance(mm.get("red_packet"), dict):
-                    rp_results[lid] = mm["red_packet"]
+    if (con := _db()):
+        with contextlib.closing(con):
+            # each message as it came, how its voice was heard, the judge's verdict, and the meta of its history row:
+            # 简介, video_path, file, steps, sticker, red packet, what it answers
+            msgs = [(json.loads(ev), json.loads(stt or "{}"), json.loads(decision or "null"), json.loads(meta or "{}"))
+                    for ev, stt, decision, meta in con.execute(
+                        "select e.event, e.stt, e.decision, m.meta from events e left join messages m on m.id = e.msg_id "
+                        "where e.chat = ? order by e.id", (chat_id,))]
             for md5, summary, odesc, mpath in con.execute("select md5, summary, official_desc, media_path from stickers"):
                 stickers[md5] = {"summary": summary or "", "official_desc": odesc or "", "media_path": mpath or ""}
-            # manual sends from the bot account (meta.manual) are in messages.jsonl already, as is_self
+            # manual sends from the bot account (meta.manual) are events already, as is_self
             bot_msgs = con.execute("select time, role, text, image_path, meta from messages where chat = ? "
                                    "and role = 'assistant' and json_extract(meta, '$.manual') is null",
                                    (chat_id,)).fetchall()
             switch_row = _switch_row(con, chat_id)
             bot_names = _state(con, "chat_names", {}) or {}
             bot_ids = _state(con, PROFILE_IDS_KEY, {}) or {}
-        finally:
-            con.close()
-    else:
-        bot_names, bot_ids = {}, {}
-    name = msgs[0].get("chat_name") if msgs else chat_id
+    first = msgs[0][0] if msgs else {}
+    name = first.get("chat_name") if msgs else chat_id
     g = chat_group_cfg(cfg, chat_id, resolved=resolve_profiles(cfg, {chat_id: {"name": name}}, bot_names, bot_ids))
     names = g.get("names") or []
     bot_name = names[0] if names else "机器人"
     bot_sender = f"{bot_name}（机器人）" if bot_name != "机器人" else "机器人"
-    decisions = _decisions(chat_id, msgs)
     is_group = is_group_chat(chat_id)
-    sender_names = {m["sender"]: m["sender_name"] for m in msgs
+    sender_names = {m["sender"]: m["sender_name"] for m, *_ in msgs
                     if m.get("sender") and m.get("sender_name") and m["sender_name"] != m["sender"]}
     items, switches = [], []
     # on or off before any switch: the chat's reply mode when its first message was recorded (the transport)
-    first_on = bool(msgs) and msgs[0]["reply"] in ("always", "mention")
+    first_on = bool(msgs) and first["reply"] in ("always", "mention")
     live_on = first_on  # the bot reads a spoken 开启 / 关闭 from the transcribed text while on
-    for m in msgs:
+    for m, r, decision, meta in msgs:
         if switch_row and m["time"] > switch_row[1]:  # the latest switch (also one set outside the chat)
             live_on = bool(switch_row[0])
         it = {"kind": "msg", "time": m["time"], "type": m["type"], "sender": m.get("sender_name") or m.get("sender"),
@@ -479,11 +402,10 @@ def chat(chat_id: str) -> dict:
                 who = bot_name
             elif sid and not is_group_chat(sid):
                 who = sender_names.get(sid) or ("" if who == sid else who)
-            it["quote"] = {"sender": who, "text": quoted.get(m.get("local_id")) or (q.get("text") or "").strip() or "[消息]"}
+            it["quote"] = {"sender": who, "text": meta.get("quoted") or (q.get("text") or "").strip() or "[消息]"}
         heard = None
         if m["type"] == "voice" and m.get("voice_path"):
             key = os.path.basename(m["voice_path"])
-            r = stt.get(key) or {}
             mandarin = r.get("text") or None
             it.update(key=key, seconds=round((m.get("voice_ms") or 0) / 1000, 1), mandarin=mandarin,
                       stt_error=r.get("error"), stt_meta=r.get("meta"), candidates=r.get("candidates") or {},
@@ -496,14 +418,13 @@ def chat(chat_id: str) -> dict:
             it["image"] = os.path.basename(m["image_path"])
         if m["type"] == "emoji":
             em_info = m.get("emoji") or {}
-            em_m = emoji_meta.get(m.get("local_id")) or {}
-            md5 = (em_info.get("md5") or em_m.get("emoji_md5") or "").lower()
+            md5 = (em_info.get("md5") or meta.get("emoji_md5") or "").lower()
             if not md5 and m.get("emoji_url"):
                 mm = re.search(r"[?&]m=([0-9a-f]{32})", m["emoji_url"], re.I)
                 if mm:
                     md5 = mm.group(1).lower()
             st_row = stickers.get(md5) or {}
-            epath = em_m.get("emoji_path") or st_row.get("media_path") or ""
+            epath = meta.get("emoji_path") or st_row.get("media_path") or ""
             if epath and os.path.isfile(epath):
                 it["emoji_img"] = os.path.basename(epath)
             desc = st_row.get("summary") or st_row.get("official_desc") or em_info.get("official_desc") or ""
@@ -515,30 +436,30 @@ def chat(chat_id: str) -> dict:
             if dur:
                 it["duration"] = dur
             it["text"] = f"[视频（{dur}秒）]" if dur else "[视频]"
-            if (vf := _find_video_file(chat_id, m, video_paths.get(m.get("local_id")))):
+            if (vf := _find_video_file(chat_id, m, meta.get("video_path"))):
                 it["video"] = vf
-        if m.get("local_id") in decisions:
-            it["decision"] = decisions[m["local_id"]]
+        if decision:
+            it["decision"] = _decision(decision)
         if m["type"] == "app":
             if (f := _finder_info(m)):
                 it["finder"] = {"author": f["author"], "desc": f["desc"], "duration": f["duration"]}
                 it["text"] = f["desc"] or (f"[视频号] {f['author']}" if f["author"] else "[视频号]")
-                if (vf := _find_video_file(chat_id, m, video_paths.get(m.get("local_id")))):
+                if (vf := _find_video_file(chat_id, m, meta.get("video_path"))):
                     it["video"] = vf
             elif m.get("app_type") == 51:
                 it["finder"] = {"author": "", "desc": "", "duration": 0}
                 it["text"] = "[视频号]"
-                if (vf := _find_video_file(chat_id, m, video_paths.get(m.get("local_id")))):
+                if (vf := _find_video_file(chat_id, m, meta.get("video_path"))):
                     it["video"] = vf
             elif m.get("file") or m.get("app_type") == 6:
-                finfo = file_meta.get(m.get("local_id")) or (m.get("file") if isinstance(m.get("file"), dict) else {"name": m.get("title") or ""})
+                finfo = meta.get("file") if isinstance(meta.get("file"), dict) else (m.get("file") if isinstance(m.get("file"), dict) else {"name": m.get("title") or ""})
                 it["text"] = format_file(finfo)
             elif m.get("red_packet") or m.get("app_type") == 2001:
                 it["text"] = format_red_packet_text(m)
                 rp = m.get("red_packet") if isinstance(m.get("red_packet"), dict) else {}
                 # the card: its cover's wishing, and how the bot's grab ended ({} = not tried / still waiting)
                 it["red_packet"] = {"wishing": clean_wishing(rp.get("wishing") or m.get("title") or m.get("text")),
-                                    **rp_results.get(m.get("local_id"), {})}
+                                    **(meta["red_packet"] if isinstance(meta.get("red_packet"), dict) else {})}
             elif "quote" in it:
                 it["text"] = m.get("text") or "[引用]"
             else:
@@ -554,13 +475,12 @@ def chat(chat_id: str) -> dict:
                     if src and src not in (title, desc):
                         body = f"{body}（{src}）" if body else src
                     it["text"] = body or "[链接/文件]"
-        if not it.get("video") and m.get("local_id") in video_paths:
-            if (vf := _find_video_file(chat_id, m, video_paths.get(m.get("local_id")))):
+        if not it.get("video") and meta.get("video_path"):
+            if (vf := _find_video_file(chat_id, m, meta.get("video_path"))):
                 it["video"] = vf
-        if m.get("local_id") in briefs:
-            it["briefs"] = briefs[m["local_id"]]
-        if m.get("local_id") in progress:
-            it["progress"] = progress[m["local_id"]]
+        for k in ("briefs", "progress"):
+            if meta.get(k):
+                it[k] = meta[k]
         items.append(it)
         cmd = command(m, heard, on_words, off_words, names)
         if cmd:

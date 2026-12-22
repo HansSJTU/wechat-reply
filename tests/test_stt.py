@@ -7,6 +7,7 @@ import unittest
 import wave
 from unittest.mock import patch
 
+from fake_history import record
 from fake_http import json_response, request
 from helpers import run_ui_js
 
@@ -276,22 +277,17 @@ class TestChatViewVoice(unittest.TestCase):
     def test_chat_view_voice_switch_named_and_meta(self):
         chat = "g@chatroom"
         with tempfile.TemporaryDirectory() as d:
-            with open(os.path.join(d, "messages.jsonl"), "w", encoding="utf-8") as f:
-                for i, t in enumerate([100, 110, 120]):
-                    wav = os.path.join(d, f"{i}_v.wav")
-                    open(wav, "wb").close()
-                    f.write(json.dumps({"chat": chat, "chat_name": "家", "is_group": True, "sender": "a",
-                                        "sender_name": "阿姨", "is_self": False, "time": t, "type": "voice",
-                                        "voice_path": wav, "voice_ms": 900, "local_id": i, "reply": "always"}) + "\n")
+            msgs = [{"chat": chat, "chat_name": "家", "is_group": True, "sender": "a", "sender_name": "阿姨",
+                     "is_self": False, "time": t, "type": "voice", "voice_path": os.path.join(d, f"{i}_v.wav"),
+                     "voice_ms": 900, "local_id": i, "reply": "always"} for i, t in enumerate([100, 110, 120])]
             meta = {"summary": "普通话 → GPT 转写", "ok": True,
                     "scores": [{"label": "普通话", "value": 0.85, "threshold": 0.7, "ok": True}]}
-            with open(os.path.join(d, "voice_stt.jsonl"), "w", encoding="utf-8") as f:
-                f.write(json.dumps({"chat": chat, "key": "0_v.wav", "text": "小助，今天天气怎么样", "meta": meta,
-                                    "steps": [{"name": "语音转写", "state": "ok", "seconds": 1.1, "note": "OpenAI"}]}) + "\n")
-                f.write(json.dumps({"chat": chat, "key": "1_v.wav", "text": "小助，关闭"}) + "\n")
+            record(d, msgs, stt=[
+                {"key": "0_v.wav", "text": "小助，今天天气怎么样", "meta": meta,
+                 "steps": [{"name": "语音转写", "state": "ok", "seconds": 1.1, "note": "OpenAI"}]},
+                {"key": "1_v.wav", "text": "小助，关闭"}])
             cfg = {"reply": {"on_words": ["开启"], "off_words": ["关闭"]}, "group": {"names": ["小助"]}}
             with patch.object(chat_view, "DATA", d), \
-                 patch.object(chat_view, "VOICE_STT", os.path.join(d, "voice_stt.jsonl")), \
                  patch.object(chat_view, "load_config", lambda: cfg):
                 res = chat_view.chat(chat)
         voices = {i["key"]: i for i in res["items"] if i.get("type") == "voice"}
@@ -303,15 +299,9 @@ class TestChatViewVoice(unittest.TestCase):
     def test_chat_view_shows_a_voice_on_its_way_and_the_stamp_moves(self):
         chat = "wxid_live"
         with tempfile.TemporaryDirectory() as d:
-            with open(os.path.join(d, "messages.jsonl"), "w", encoding="utf-8") as f:
-                for i in range(3):
-                    wav = os.path.join(d, f"{i}_v.wav")
-                    open(wav, "wb").close()
-                    f.write(json.dumps({"chat": chat, "chat_name": "老友", "is_group": False, "sender": chat,
-                                        "time": 100 + i, "type": "voice", "voice_path": wav, "voice_ms": 900,
-                                        "local_id": i, "reply": "always"}) + "\n")
-            with open(os.path.join(d, "voice_stt.jsonl"), "w", encoding="utf-8") as f:
-                f.write(json.dumps({"chat": chat, "key": "0_v.wav", "text": "好", "latency": 1.0}) + "\n")
+            record(d, [{"chat": chat, "chat_name": "老友", "is_group": False, "sender": chat, "time": 100 + i,
+                        "type": "voice", "voice_path": os.path.join(d, f"{i}_v.wav"), "voice_ms": 900, "local_id": i,
+                        "reply": "always"} for i in range(3)], stt=[{"key": "0_v.wav", "text": "好", "latency": 1.0}])
             live = {"0_v.wav": {"chat": chat, "since": 1, "at": 2, "steps": []},  # recorded already: the record wins
                     "1_v.wav": {"chat": chat, "since": 50.0, "at": 60.0, "steps": []},
                     "2_v.wav": {"chat": chat, "since": 50.0, "at": 61.0, "steps": [
@@ -322,7 +312,6 @@ class TestChatViewVoice(unittest.TestCase):
                 json.dump(live, f)
             cfg = {"chats": ["老友"], "reply": {"on_words": ["开启"], "off_words": ["关闭"]}}
             with patch.object(chat_view, "DATA", d), patch.object(chat_view, "VOICE_LIVE", live_p), \
-                 patch.object(chat_view, "VOICE_STT", os.path.join(d, "voice_stt.jsonl")), \
                  patch.object(chat_view, "load_config", lambda: cfg):
                 res = chat_view.chat(chat)
                 before = chat_view.stamp()

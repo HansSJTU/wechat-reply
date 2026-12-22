@@ -28,7 +28,7 @@ def get_store(db_path: str | None = None) -> Store:
 
 
 def chat_name_map(cfg: dict | None = None) -> dict[str, dict]:
-    """The chats of messages.jsonl by id. A config.local.toml with a syntax error (or a bad bot.db) leaves it
+    """The recorded chats by id. A config.local.toml with a syntax error (or a bad bot.db) leaves it
     empty rather than failing the request: config_view shows that error so it can be fixed in the panel."""
     try:
         return {c["chat"]: c for c in chat_view.chats(cfg)}

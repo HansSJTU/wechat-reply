@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pypdf
+from fake_history import record
 from fake_transport import fake_transport
 from helpers import close_panel_store
 
@@ -1136,10 +1137,8 @@ class TestWeChatFiles(unittest.TestCase):
 
         # 4. chat_view shows the file with page count, steps chain and 简介
         logged_ev = {k: v for k, v in ev_on.items() if not k.startswith("_")}
-        with open(os.path.join(self.tmp.name, "messages.jsonl"), "w", encoding="utf-8") as f:
-            f.write(json.dumps({**logged_ev, "chat_name": "甲"}, ensure_ascii=False) + "\n")
+        record(self.tmp.name, [{**logged_ev, "chat_name": "甲"}])
         with patch.object(chat_view, "DATA", self.tmp.name), \
-             patch.object(chat_view, "VOICE_STT", os.path.join(self.tmp.name, "voice_stt.jsonl")), \
              patch.object(chat_view, "load_config", lambda: {"reply": {}, "group": {}}):
             msg = [i for i in chat_view.chat(chat_on)["items"] if i["kind"] == "msg"][0]
         self.assertEqual(msg["text"], f"[文件] contract.pdf（2 页，{size} B）")

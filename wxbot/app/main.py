@@ -1,7 +1,6 @@
 """Command line: run the bot, sign in, list chats, or send one text by hand."""
 import argparse
 import errno
-import json
 import os
 import select
 import signal
@@ -21,26 +20,6 @@ from ..readers import sites
 from . import bootstrap
 
 
-def _last_self_sender() -> str:
-    """Most recent non-empty sender of an `is_self` message in data/messages.jsonl, or ''."""
-    path = os.path.join(DATA, "messages.jsonl")
-    if not os.path.isfile(path):
-        return ""
-    last = ""
-    try:
-        with open(path, encoding="utf-8") as f:
-            for line in f:
-                try:
-                    m = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(m, dict) and m.get("is_self") and m.get("sender"):
-                    last = str(m["sender"])
-    except OSError:
-        return ""
-    return last
-
-
 def _bind_bot_account(store, wechat, kind: str):
     """Ensure data/bot.db belongs to `wechat.me`, guarding against attaching an existing DB to the wrong account."""
     bound = store.get_state("bot_account")
@@ -52,7 +31,7 @@ def _bind_bot_account(store, wechat, kind: str):
             f"Sign in to {bound!r} (or set [wechat] agent_wechat_account), or back up/reset data/bot.db before switching accounts.")
     if wechat.me and not bound:
         if store.has_messages():
-            prev_self = _last_self_sender()
+            prev_self = store.last_self_sender()
             if (prev_self and prev_self != wechat.me) or store.has_chat(wechat.me):
                 wechat.close()
                 store.checkpoint()

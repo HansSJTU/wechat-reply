@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import httpx
+from fake_history import record
 from fake_http import json_response
 from fake_http import request as panel_request
 from fake_transport import fake_transport
@@ -944,33 +945,33 @@ class TestWebVideoView(unittest.TestCase):
             st = Store(os.path.join(d, "bot.db"))
             try:
                 m1 = st.add(chat, "user", "甲：[视频号（湖州发布，41秒）] 纳米海绵", at=100, local_id=109, type="app")
-                st.append_text(m1, "\n简介：提醒停用纳米海绵。")
+                st.add_brief(m1, "提醒停用纳米海绵。")
                 m2 = st.add(chat, "user", "甲：[视频（12秒）]", at=110, local_id=283, type="video")
-                st.append_text(m2, "\n简介：老奶奶在厨房炒小鱼。", video_path=vid_mp4)
+                st.add_brief(m2, "老奶奶在厨房炒小鱼。", video_path=vid_mp4)
             finally:
                 st.db.close()
 
-            with open(os.path.join(d, "messages.jsonl"), "w", encoding="utf-8") as f:
-                f.write(json.dumps({
+            record(d, [
+                {
                     "chat": chat, "chat_name": "测试群", "is_group": True, "sender": "u1", "sender_name": "甲",
                     "is_self": False, "time": 100, "type": "app", "app_type": 51, "local_id": 109, "reply": "mention",
                     "title": "当前微信版本不支持展示该内容",
                     "finder": {"object_id": "15061099739276512496", "biz_nickname": "湖州发布",
                                "desc": "别用纳米海绵", "duration": 41},
-                }, ensure_ascii=False) + "\n")
-                f.write(json.dumps({
+                },
+                {
                     "chat": chat, "chat_name": "测试群", "is_group": True, "sender": "u1", "sender_name": "甲",
                     "is_self": False, "time": 110, "type": "video", "local_id": 283, "reply": "mention",
                     "xml": VIDEO_XML,  # tests historical row without ev["video"] too
-                }, ensure_ascii=False) + "\n")
-                f.write(json.dumps({
+                },
+                {
                     "chat": chat, "chat_name": "测试群", "is_group": True, "sender": "u1", "sender_name": "甲",
                     "is_self": False, "time": 120, "type": "app", "app_type": 51, "local_id": 110, "reply": "mention",
                     "title": "当前微信版本不支持展示该内容",
-                }, ensure_ascii=False) + "\n")
+                },
+            ])
 
             with patch.object(chat_view, "DATA", d), \
-                 patch.object(chat_view, "VOICE_STT", os.path.join(d, "voice_stt.jsonl")), \
                  patch.object(chat_view, "load_config", lambda: {"reply": {}, "group": {}}):
                 res = chat_view.chat(chat)
 

@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
+from fake_history import record
 from fake_transport import fake_transport
 from helpers import close_panel_store, run_ui_js, temp_store
 from lunar_python import Solar
@@ -2349,7 +2350,7 @@ class TestPanelIntegration(unittest.TestCase):
         self.addCleanup(close_panel_store)
 
     def test_get_chat_detail_members_and_mutate_watch_edit_and_conflict(self):
-        # Group messages in messages.jsonl -> members extracted & deduplicated (excluding self)
+        # Recorded group messages -> members extracted & deduplicated (excluding self)
         fake_msgs = [
             {"chat": _CHAT_GRP, "sender": "wxid_bot", "sender_name": "小助", "is_self": True},
             {"chat": _CHAT_GRP, "sender": "wxid_bob", "sender_name": "鲍勃", "is_self": False},
@@ -2364,9 +2365,10 @@ class TestPanelIntegration(unittest.TestCase):
                 _CHAT_1V1: {"plugins": {"fortune": True}},
             },
         }
+        record(self.store, fake_msgs)
         with patch.object(shared, "get_store", return_value=self.store), \
              patch.object(shared, "chat_name_map", return_value={}), \
-             patch.object(chat_view, "_messages", return_value=fake_msgs):
+             patch.object(chat_view, "DATA", self.td):
             grp_detail = chats_api.get_chat_detail(_CHAT_GRP, cfg=cfg)
             dm_detail = chats_api.get_chat_detail(_CHAT_1V1, cfg=cfg)
 
@@ -2528,11 +2530,10 @@ class TestPanelIntegration(unittest.TestCase):
             **_default_config(),
             "chat_profiles": {_CHAT_GRP: {"plugins": {"fortune": True}}},
         }
+        record(self.store, [{"chat": _CHAT_GRP, "sender": "wxid_alice", "sender_name": "爱丽丝", "is_self": False}])
         with patch.object(shared, "get_store", return_value=self.store), \
              patch.object(shared, "chat_name_map", return_value={}), \
-             patch.object(chat_view, "_messages", return_value=[
-                 {"chat": _CHAT_GRP, "sender": "wxid_alice", "sender_name": "爱丽丝", "is_self": False},
-             ]):
+             patch.object(chat_view, "DATA", self.td):
             view = config_api.config_view(root=ROOT)
             detail = chats_api.get_chat_detail(_CHAT_GRP, cfg=cfg)
 

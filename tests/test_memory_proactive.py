@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from fake_history import record
 from fake_http import json_response
 from fake_transport import fake_transport
 from helpers import close_panel_store, temp_store
@@ -1700,13 +1701,10 @@ class TestAgentPanel(unittest.TestCase):
         d, st = temp_store(self)
         st.add("g@chatroom", "assistant", "机器人回复", at=101)
         st.add("g@chatroom", "assistant", "我手动发的", at=102, manual=True)
-        with open(os.path.join(d, "messages.jsonl"), "w", encoding="utf-8") as f:
-            f.write(json.dumps({"chat": "g@chatroom", "chat_name": "群", "is_group": True, "sender": "me",
-                                "sender_name": "小助", "is_self": True, "time": 102, "type": "text",
-                                "text": "我手动发的", "local_id": 1, "reply": "mention"}) + "\n")
+        record(d, [{"chat": "g@chatroom", "chat_name": "群", "is_group": True, "sender": "me", "sender_name": "小助",
+                    "is_self": True, "time": 102, "type": "text", "text": "我手动发的", "local_id": 1, "reply": "mention"}])
         cfg = {"group": {"names": ["小助"]}, "reply": {}}
         with patch.object(chat_view, "DATA", d), \
-             patch.object(chat_view, "VOICE_STT", os.path.join(d, "voice_stt.jsonl")), \
              patch.object(chat_view, "load_config", lambda: cfg):
             res = chat_view.chat("g@chatroom")
         texts = [i["text"] for i in res["items"] if i["kind"] == "msg"]

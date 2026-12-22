@@ -376,20 +376,16 @@ class TestPipeline(unittest.TestCase):
                 st.db.close()
 
     def test_failed_judge_is_recorded_for_the_chat_view(self):
-        """A judge that raises is still written to group_decisions.jsonl (with its error), and the bot stays quiet."""
-        import json
-        from wxbot.app import pipeline
+        """A judge that raises is still kept with the message (with its error), and the bot stays quiet."""
         with tempfile.TemporaryDirectory() as d:
             st = Store(os.path.join(d, "bot.db"))
             try:
                 pipe = self._make_pipe(st, [])
-                path = os.path.join(d, "group_decisions.jsonl")
                 ev = {"chat": "g1@chatroom", "local_id": 7, "type": "text", "_text": "大家好"}
-                with patch.object(pipeline, "DECISIONS", path), \
-                     patch("wxbot.app.pipeline.prompts.judge", side_effect=TimeoutError("slow")):
+                ev["_event"] = st.event_add(ev)
+                with patch("wxbot.app.pipeline.prompts.judge", side_effect=TimeoutError("slow")):
                     self.assertIsNone(pipe._judge("g1@chatroom", [ev], [], int(time.time())))
-                with open(path, encoding="utf-8") as f:
-                    rec = json.loads(f.readline())
+                rec = json.loads(st.db.execute("select decision from events").fetchone()[0])
                 self.assertEqual((rec["ids"], rec["verdict"], rec["error"]), ([7], None, "TimeoutError: slow"))
             finally:
                 st.db.close()
@@ -748,14 +744,14 @@ class TestPipeline(unittest.TestCase):
             finally:
                 st.db.close()
 
-    def test_understand_records_voice_stt_and_passes_terms(self):
+    def test_understand_hands_over_how_a_voice_was_heard_and_passes_terms(self):
         import json
 
         from wxbot.app import understand as und
         from wxbot.media import stt
         with tempfile.TemporaryDirectory() as d:
-            stt_p, live_p = os.path.join(d, "voice_stt.jsonl"), os.path.join(d, "voice_stt_live.json")
-            seen = {}
+            live_p = os.path.join(d, "voice_stt_live.json")
+            seen, heard = {}, []
 
             def live():
                 with open(live_p, encoding="utf-8") as f:
@@ -771,10 +767,11 @@ class TestPipeline(unittest.TestCase):
                                          "candidates": {"openai": "出师表你会背吗"}})
 
             ev = {"chat": "wxid_a", "local_id": 3, "type": "voice", "voice_path": os.path.join(d, "3_voice.wav")}
-            with patch.object(und, "VOICE_STT", stt_p), patch.object(und, "VOICE_LIVE", live_p), \
+            with patch.object(und, "VOICE_LIVE", live_p), \
                  patch.object(stt, "transcribe", fake_transcribe), patch.object(und, "log", lambda *_: None):
                 und.voice_waiting(ev)
-                self.assertEqual(und.understand(ev, {"stt": {"provider": "http"}}, ["丽华"]), ("[语音] 出师表你会背吗", None))
+                self.assertEqual(und.understand(ev, {"stt": {"provider": "http"}}, ["丽华"], on_heard=heard.append),
+                                 ("[语音] 出师表你会背吗", None))
                 self.assertEqual(live(), {})  # recorded: no longer on its way
                 und.voice_waiting(ev)
                 self.assertEqual(und.understand(ev, None), ("[语音]", None))  # 关闭 by its turn: not transcribed
@@ -782,9 +779,8 @@ class TestPipeline(unittest.TestCase):
             self.assertEqual((seen["provider"], seen["terms"], seen["waiting"]), ("http", ["丽华"], []))
             self.assertEqual((seen["live"]["chat"], seen["live"]["local_id"], seen["live"]["steps"][0]["start"]),
                              ("wxid_a", 3, 99.0))
-            with open(stt_p, encoding="utf-8") as f:
-                rec = json.loads(f.read())
-            self.assertEqual(rec["candidates"], {"openai": "出师表你会背吗"})
+            rec, = heard
+            self.assertEqual((rec["key"], rec["candidates"]), ("3_voice.wav", {"openai": "出师表你会背吗"}))
             self.assertEqual(rec["steps"][0]["name"], "语音转写")
 
     def test_stt_terms_are_the_bot_names_then_the_chat_names(self):

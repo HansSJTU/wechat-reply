@@ -548,7 +548,8 @@ class AgentWeChat(Watch):
         built = build_with_retry(f"agent-wechat: message {mid_s}", lambda: self.build(msg))
         if built is None:
             return False
-        deliver_event(built, on_message, written_at=epoch(ev["createdAt"]) if ev.get("createdAt") else None)
+        deliver_event(built, on_message, self.store,
+                      written_at=epoch(ev["createdAt"]) if ev.get("createdAt") else None)
         self._remember_seen(mid_s)
         return True
 

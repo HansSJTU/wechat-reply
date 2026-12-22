@@ -1,4 +1,5 @@
 """A restart loses no message: the inbox (Store.inbox_add), Pipeline.resume and what Delivery does to a turn."""
+import json
 import os
 import signal
 import subprocess
@@ -15,6 +16,7 @@ from wxbot.app.pipeline import MAX_RESUMES, Pipeline
 from wxbot.core.paths import ROOT
 from wxbot.core.store import Store
 from wxbot.transport import NotReady
+from wxbot.transport.base import deliver_event
 
 CHAT = "wxid_demo"
 REPLY = "wxbot.app.pipeline.prompts.reply"
@@ -270,10 +272,11 @@ class TestResume(unittest.TestCase):
         voice = self.msg(1, type="voice", voice_path="/nowhere/1_voice.wav")
         with patch("wxbot.app.pipeline.understand", return_value=("[语音] 看看这个 https://example.com/a", None)):
             self.stopped_while_writing(voice)
-        for brief, reads in (("", 1), ("\n简介：一篇文章", 0)):
+        for brief, reads in (("", 1), ("一篇文章", 0)):
             with self.subTest(brief=brief):
                 st = Store(self.db)
-                st.append_text(1, brief)
+                if brief:
+                    st.add_brief(1, brief)
                 st.db.close()
                 pipe = self.bot([])
                 with patch("wxbot.app.pipeline.understand") as understand, patch(REPLY, return_value=""), \
@@ -285,6 +288,44 @@ class TestResume(unittest.TestCase):
                         time.sleep(0.15)
                 understand.assert_not_called()
                 self.assertEqual(read.call_count, reads)
+
+    def test_everything_about_a_message_is_kept_with_it(self):
+        """The message as it came, how it was heard, the judge's verdict and its 简介: one row of events and the history
+        row it points to, also when a restart came in between."""
+        chat, heard = "g1@chatroom", {"key": "1_v.wav", "text": "看看这个", "steps": []}
+        voice = self.msg(1, chat=chat, is_group=True, sender_name="甲", type="voice", voice_path="/nowhere/1_v.wav")
+        self.cfg["group"] = {"auto": True, "wait_seconds": 0.05}
+        first = self.bot([])
+
+        def hear(ev, cfg, terms, on_heard):
+            on_heard(heard)
+            return "[语音] 看看这个", None
+        with patch("wxbot.app.pipeline.understand", side_effect=hear), patch.object(first, "_respond"), \
+                patch.object(first.delivery, "settle"):
+            deliver_event(voice, first.on_message, first.store)
+            self.assertTrue(wait_until(lambda: first._respond.called))
+        verdict = {"to": "group", "kind": "chat", "rule": None, "reply": False, "reason": "no"}
+        pipe = self.bot([])
+        with patch("wxbot.app.pipeline.prompts.judge", return_value=verdict):
+            pipe.resume()
+            self.settled()
+        (event, msg_id, stt, decision), = pipe.store.db.execute("select event, msg_id, stt, decision from events").fetchall()
+        self.assertEqual(json.loads(event)["voice_path"], "/nowhere/1_v.wav")
+        self.assertFalse([k for k in json.loads(event) if k.startswith("_")])
+        self.assertEqual(json.loads(stt), heard)
+        self.assertEqual((json.loads(decision)["ids"], json.loads(decision)["verdict"]), ([1], verdict))
+        pipe.store.add_brief(msg_id, "一篇文章")
+        pipe.store.add_brief(msg_id, "另一篇", about="https://b.example/2…")
+        self.assertEqual(pipe.store.briefs(msg_id), ["一篇文章", "另一篇"])
+        self.assertEqual(pipe.store.history(chat, 0)[0]["text"],
+                         "甲：[语音] 看看这个\n简介：一篇文章\n简介（https://b.example/2…）：另一篇")
+
+    def test_a_message_that_cannot_be_kept_for_the_chat_view_is_still_answered(self):
+        sent = []
+        pipe = self.bot(sent)
+        with patch.object(pipe.store, "event_add", side_effect=OSError("database is locked")), patch(REPLY, return_value="在"):
+            deliver_event(self.msg(1), pipe.on_message, pipe.store)
+            self.assertTrue(wait_until(lambda: sent))
 
     def test_switching_off_is_confirmed_once(self):
         """The confirmation went out, and the bot was killed before it cleared the message."""

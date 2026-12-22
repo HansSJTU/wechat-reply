@@ -1,13 +1,12 @@
 """A message's background reading reports its steps (runtime.Steps) and a final note, shown as a chain in the
 /agent chat view; a video over a cap is a skipped step, not a failure."""
-import json
-import os
 import tempfile
 import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from fake_history import record
 from fake_http import json_response
 from helpers import MP4_BYTES, run_ui_js, temp_store
 
@@ -275,12 +274,10 @@ class TestErrorsAndChatView(unittest.TestCase):
         steps = Pipeline._steps(SimpleNamespace(store=st), mid)
         steps.start("读取链接")
         steps.finish("没有字幕，视频没有下载")
-        with open(os.path.join(d, "messages.jsonl"), "w", encoding="utf-8") as f:
-            f.write(json.dumps({"chat": cid, "chat_name": "甲", "is_group": False, "sender": cid, "sender_name": "甲",
-                                "is_self": False, "time": 100, "type": "app", "app_type": 5, "local_id": 42,
-                                "title": "中国航展30年", "url": URL, "reply": "always"}, ensure_ascii=False) + "\n")
+        record(d, [{"chat": cid, "chat_name": "甲", "is_group": False, "sender": cid, "sender_name": "甲",
+                    "is_self": False, "time": 100, "type": "app", "app_type": 5, "local_id": 42,
+                    "title": "中国航展30年", "url": URL, "reply": "always"}])
         with patch.object(chat_view, "DATA", d), \
-             patch.object(chat_view, "VOICE_STT", os.path.join(d, "voice_stt.jsonl")), \
              patch.object(chat_view, "load_config", lambda: {"reply": {}, "group": {}}):
             msg = [i for i in chat_view.chat(cid)["items"] if i["kind"] == "msg"][0]
         self.assertEqual({k: msg["progress"].get(k) for k in ("state", "note")}, {"state": "done", "note": "没有字幕，视频没有下载"})
@@ -318,7 +315,7 @@ must(fmtDur(65) === "1分05秒" && fmtDur(0.84) === "0.8s" && fmtDur(119.6) === 
 
 
 class TestVoiceChain(unittest.TestCase):
-    """A voice's chain comes from its voice_stt.jsonl record (panel.chat_view.stt_chain): generic steps from
+    """A voice's chain comes from the record kept with it (panel.chat_view.stt_chain): generic steps from
     built-in or external HTTP STT providers, or a synthesized single step."""
 
     def chain_of(self, rec):

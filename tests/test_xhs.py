@@ -7,6 +7,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from fake_history import record
 from fake_http import StreamResponse
 from fake_transport import fake_transport
 from helpers import JPEG_BYTES, MP4_BYTES, temp_store
@@ -590,18 +591,16 @@ class TestXhsPipelineAndChatView(unittest.TestCase):
 
         mid = st.add(cid, "user", "[链接] 赚钱有多难 https://www.xiaohongshu.com/discovery/item/6b053ede",
                      at=100, local_id=42, type="app")
-        st.append_text(mid, "\n简介：吐槽今年攒钱难。", video_path=vfile)
+        st.add_brief(mid, "吐槽今年攒钱难。", video_path=vfile)
 
-        with open(os.path.join(d, "messages.jsonl"), "w", encoding="utf-8") as f:
-            f.write(json.dumps({
+        record(d, [{
                 "chat": cid, "chat_name": "朋友甲", "is_group": False, "sender": cid, "sender_name": "朋友甲",
                 "is_self": False, "time": 100, "type": "app", "app_type": 4, "local_id": 42, "reply": "always",
                 "title": "赚钱有多难", "description": "@小陈",
                 "url": "https://www.xiaohongshu.com/discovery/item/6b053ede",
-            }, ensure_ascii=False) + "\n")
+        }])
 
         with patch.object(chat_view, "DATA", d), \
-             patch.object(chat_view, "VOICE_STT", os.path.join(d, "voice_stt.jsonl")), \
              patch.object(chat_view, "load_config", lambda: {"reply": {}, "group": {}}):
             res = chat_view.chat(cid)
 

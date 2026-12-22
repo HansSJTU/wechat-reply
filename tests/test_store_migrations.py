@@ -1,5 +1,6 @@
 """Tests for Store's PRAGMA user_version schema migration runner (wxbot/core/store.py)."""
 import hashlib
+import json
 import os
 import sqlite3
 import tempfile
@@ -334,8 +335,8 @@ class TestStoreMigrations(unittest.TestCase):
     def test_concurrent_upgrade_rechecks_version_under_begin_immediate(self):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "bot.db")
-            st1 = Store(p)
-            st2 = Store(p)
+            st1 = _v1_store(p)
+            st2 = _v1_store(p)
             st1.add("c1", "user", "hello", at=1.0)
 
             lock_acquired = threading.Event()
@@ -533,13 +534,54 @@ class TestStoreMigrations(unittest.TestCase):
                 finally:
                     st.db.close()
 
+    def test_v2_database_takes_the_old_jsonl_files_over(self):
+        """v2 kept each message in messages.jsonl, its transcription and the judge's verdicts in two more files."""
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "bot.db")
+            with patch.object(store_mod, "MIGRATIONS", (_migrate_v1, store_mod._migrate_v2)):
+                st = Store(p)
+            m1 = st.add("g@chatroom", "user", "甲：[链接] 两篇\n简介（https://a.example/1…）：第一篇\n简介（https://b.example/2…）：第二篇 ",
+                        local_id=1)
+            m2 = st.add("g@chatroom", "user", "甲：[语音] 你好", local_id="v2")
+            st.db.execute("drop table events")
+            st.db.close()
+            voice = {"chat": "g@chatroom", "local_id": "v2", "type": "voice", "voice_path": "/x/v2_voice.wav", "time": 2}
+            verdict = {"to": "none", "kind": "chat", "reply": True}
+            files = {
+                "messages.jsonl": [{"chat": "g@chatroom", "local_id": 1, "type": "app", "time": 1}, voice, voice,
+                                   {"chat": "g@chatroom", "local_id": 3, "type": "text", "text": "一\u2028二", "time": 3}],
+                "voice_stt.jsonl": [{"chat": "g@chatroom", "key": "v2_voice.wav", "text": "你好"}],
+                "group_decisions.jsonl": [
+                    {"at": "1", "chat": "g@chatroom", "ids": [1, "v2"], "new": ["", "你好"], "verdict": verdict, "skipped": None},
+                    {"at": "2", "chat": "g@chatroom", "ids": ["v2"], "verdict": None, "skipped": "reply model backed out"}],
+            }
+            for name, rows in files.items():
+                with open(os.path.join(d, name), "wb") as f:
+                    f.write(b"\xff\n" + "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows).encode()
+                            + b'{"cut off by a cra')
+            for _ in range(2):  # the second start takes nothing over again
+                st = Store(p)
+                try:
+                    got = [(json.loads(ev).get("local_id"), mid, json.loads(stt or "{}").get("text"), json.loads(dec or "null"))
+                           for ev, mid, stt, dec in st.db.execute("select event, msg_id, stt, decision from events order by id")]
+                    self.assertEqual(got, [
+                        (1, m1, None, None),
+                        ("v2", m2, "你好", {"at": "1", "ids": [1, "v2"], "verdict": verdict, "skipped": "reply model backed out"}),
+                        (3, None, None, None)])
+                    self.assertEqual(st.briefs(m1), ["第一篇", "第二篇"])
+                    self.assertEqual(st.db.execute("select json_extract(event, '$.text') from events where id = "
+                                                   "(select max(id) from events)").fetchone()[0], "一\u2028二")
+                finally:
+                    st.db.close()
+            self.assertEqual(sorted(os.listdir(d))[-3:], ["group_decisions.jsonl", "messages.jsonl", "voice_stt.jsonl"])
+
     def test_schema_hash_matches_schema_version(self):
         # Store skips re-running SCHEMA once user_version == SCHEMA_VERSION, so any edit to SCHEMA
         # must also append a migration to store.MIGRATIONS (bumping SCHEMA_VERSION) and update this pin.
         digest = hashlib.sha256(SCHEMA.encode()).hexdigest()[:16]
         self.assertEqual(
             (SCHEMA_VERSION, digest),
-            (2, "3d52ee77db885484"),
+            (3, "bc9e9508fdf71dd7"),
             "SCHEMA changed: append a migration to wxbot/core/store.py MIGRATIONS (bumping SCHEMA_VERSION) "
             "and update this expected (SCHEMA_VERSION, digest) pin.",
         )

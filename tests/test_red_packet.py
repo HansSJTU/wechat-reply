@@ -403,8 +403,7 @@ console.log(msgHtml({ kind: "msg", sender: "Hans", time: 100, type: "app",
         now = time.time()
         ev1 = self._event("dm_hb1", chat="wxid_alice", sender="wxid_alice", sender_name="Alice",
                           wishing="发财", at=now, is_group=False, reply="always")
-        with open(os.path.join(td, "messages.jsonl"), "w", encoding="utf-8") as f:  # as the source logs it
-            f.write(json.dumps(ev1, ensure_ascii=False) + "\n")
+        ev1["_event"] = st.event_add(ev1)  # as the transport does
         with patch("wxbot.app.prompts.reply", return_value="不该发出的回复") as mock_llm:
             pipe.on_message(ev1)
             self.assertTrue(opened_ev.wait(2.0))

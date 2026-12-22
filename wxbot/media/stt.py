@@ -45,7 +45,7 @@ class Result:
     text: str = ""
     error: str = ""
     latency: float = 0.0
-    extra: dict = field(default_factory=dict)  # steps, candidates, meta (voice_stt.jsonl, the chat view)
+    extra: dict = field(default_factory=dict)  # steps, candidates, meta (kept with the message, for the chat view)
 
 
 def settings(cfg) -> dict:

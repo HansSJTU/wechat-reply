@@ -13,7 +13,6 @@ on_status(status) with "attached" | "ready" | "detached" | "needs_login" for the
 import datetime
 import hashlib
 import ipaddress
-import json
 import os
 import threading
 import time
@@ -367,18 +366,15 @@ def build_with_retry(label: str, fn):
     return None
 
 
-def log_event(ev):
-    """Append one event to data/messages.jsonl (every watched message, whatever the transport)."""
-    with open(os.path.join(DATA, "messages.jsonl"), "a") as f:
-        f.write(json.dumps(ev, ensure_ascii=False) + "\n")
-
-
-def deliver_event(ev: dict, on_message, *, written_at: float | None = None):
-    """Stamp latency metrics, append to messages.jsonl, and dispatch `ev` to the pipeline."""
+def deliver_event(ev: dict, on_message, store, *, written_at: float | None = None):
+    """Stamp latency metrics, keep `ev` in bot.db (`_event`: its row in events), and dispatch it to the pipeline."""
     now = time.time()
     ev["latency_ms"] = int((now - ev["time"]) * 1000)
     ev["pipeline_ms"] = int((now - written_at) * 1000) if written_at is not None else None
-    log_event(ev)
+    try:
+        ev["_event"] = store.event_add(ev)
+    except Exception as e:  # it is answered all the same; only the chat view misses it
+        log(f"[{ev['chat']}] message {ev.get('local_id')} not kept for the chat view: {type(e).__name__}: {e}")
     on_message(ev)
 
 

@@ -9,6 +9,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from fake_history import record
 from fake_http import json_response
 from helpers import run_ui_js
 
@@ -252,11 +253,9 @@ class TestChatView(unittest.TestCase):
             finally:
                 st.db.close()
             live_path = os.path.join(d, "reply_live.json")
-            with open(os.path.join(d, "messages.jsonl"), "w", encoding="utf-8") as f:
-                f.write(json.dumps({"chat": "c1", "chat_name": "妈", "type": "text", "sender": "c1", "time": 990,
-                                    "local_id": 1, "reply": "always", "text": "那附近有什么素斋"}, ensure_ascii=False) + "\n")
+            record(d, [{"chat": "c1", "chat_name": "妈", "type": "text", "sender": "c1", "time": 990, "local_id": 1,
+                        "reply": "always", "text": "那附近有什么素斋"}])
             with patch.object(chat_view, "DATA", d), patch.object(chat_view, "REPLY_LIVE", live_path), \
-                 patch.object(chat_view, "VOICE_STT", os.path.join(d, "voice_stt.jsonl")), \
                  patch.object(chat_view, "VOICE_LIVE", os.path.join(d, "voice_stt_live.json")), \
                  patch.object(chat_view, "load_config", return_value={}), \
                  patch.object(chat_view, "_db", side_effect=lambda: sqlite3.connect(os.path.join(d, "bot.db"))), \

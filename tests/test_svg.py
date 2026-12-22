@@ -9,6 +9,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from fake_history import record
 from fake_transport import fake_transport
 from helpers import isolate_keys, run_ui_js, temp_store
 
@@ -593,10 +594,9 @@ must(!amapPage.includes("两个地图都加了"), "enabling SVG 画图 does not 
         # Verify panel/chat_view.py + chatlog.js render sent SVG images as image bubbles
         with patch("wxbot.media.svg.DATA", td), patch("panel.chat_view.DATA", td):
             os.makedirs(os.path.join(td, "media"), exist_ok=True)
-            with open(os.path.join(td, "messages.jsonl"), "w", encoding="utf-8") as f:
-                f.write(json.dumps({"chat": CHAT, "chat_name": "设计群", "is_group": True, "is_self": False,
-                                    "time": 100.0, "type": "text", "text": "画张图", "sender": "u1",
-                                    "sender_name": "甲", "local_id": 1, "reply": "mention"}) + "\n")
+            record(td, [{"chat": CHAT, "chat_name": "设计群", "is_group": True, "is_self": False, "time": 100.0,
+                         "type": "text", "text": "画张图", "sender": "u1", "sender_name": "甲", "local_id": 1,
+                         "reply": "mention"}])
             rendered = svg_media.render_svg(FRAME_SVG)
             png_path = svg_media.save_svg_png(rendered.png)
             st.add(CHAT, "assistant", "[图片] 双横梁草图", png_path, at=102.0, type="image", client_msg_id="img1")

@@ -100,25 +100,13 @@ def profile_key_for(chat: str, local_profiles: dict, st: Store, known: dict, bot
 
 
 def _group_members(chat: str) -> list[dict]:
-    """Distinct non-self speakers recorded in `data/messages.jsonl` for a group chat, sorted by display name."""
+    """Everyone else who spoke in a group chat, sorted by display name."""
     try:
-        msgs = chat_view._messages()
+        members = chat_view.group_members(chat)
     except Exception:
         return []
-    members: dict[str, str] = {}
-    for m in msgs:
-        if m.get("chat") != chat or m.get("is_self"):
-            continue
-        sid = str(m.get("sender") or "").strip()
-        if not sid or is_group_chat(sid):
-            continue
-        sname = str(m.get("sender_name") or "").strip()
-        if sname and sname != sid:
-            members[sid] = sname
-        elif sid not in members:
-            members[sid] = sname or sid
     return sorted(
-        [{"id": sid, "name": sname} for sid, sname in members.items()],
+        [{"id": sid, "name": sname} for sid, sname in members.items() if sid and not is_group_chat(sid)],
         key=lambda x: (x["name"].lower(), x["id"]),
     )
 

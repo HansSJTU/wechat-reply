@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
+from fake_history import record
 from fake_transport import fake_transport
 from helpers import MP4_BYTES
 
@@ -548,8 +549,8 @@ class TestRun(Base):
         self.assertNotIn(("GET", f"/accounts/{A}/messages/x"), [(m, p) for m, p, _ in self.fake.calls])
         stream = [kw for m, p, kw in self.fake.calls if p == f"/accounts/{A}/events/stream"][0]
         self.assertEqual(stream["params"], {"after": "4"})  # first run: from the newest event, not "newest=true"
-        with open(os.path.join(self.tmp.name, "messages.jsonl")) as f:
-            self.assertEqual(json.loads(f.readline())["message_id"], "m1")
+        kept = t.store.db.execute("select id, json_extract(event, '$.message_id') from events").fetchall()
+        self.assertEqual(kept, [(got[0]["_event"], "m1")])
 
     def test_clean_eof_then_reopen_says_ready_again(self):
         t = self.make(base_routes({("GET", f"/accounts/{A}/events/stream"): Resp(lines=[])}))
@@ -1665,15 +1666,14 @@ class TestCrossCutting(unittest.TestCase):
             st = Store(os.path.join(d, "bot.db"))
             try:
                 st.add("wxid_mom", "user", "hi", at=100)
-                with open(os.path.join(d, "messages.jsonl"), "w", encoding="utf-8") as f:
-                    f.write(json.dumps({"is_self": True, "sender": "wxid_old_bot"}) + "\n")
+                st.event_add({"chat": "wxid_mom", "is_self": True, "sender": "wxid_old_bot"})
                 class DummyW:
                     def __init__(self, me):
                         self.me = me
                     def close(self):
                         pass
                 with patch.object(wxmain, "DATA", d):
-                    # Different from messages.jsonl prior is_self sender -> SystemExit
+                    # Different from the sender of what was sent by hand before -> SystemExit
                     with self.assertRaises(SystemExit):
                         wxmain._bind_bot_account(st, DummyW("wxid_wrong_bot"), "agent-wechat")
                     # Peer chat collision (logged in as watched friend!) -> SystemExit
@@ -1703,7 +1703,6 @@ class TestCrossCutting(unittest.TestCase):
             finally:
                 st.db.close()
             with patch.object(chat_view, "DATA", d), \
-                 patch.object(chat_view, "VOICE_STT", os.path.join(d, "voice_stt.jsonl")), \
                  patch.object(chat_view, "VOICE_LIVE", os.path.join(d, "voice_stt_live.json")), \
                  patch.object(chat_view, "load_config", return_value={}), \
                  patch.object(chat_view, "_db", side_effect=lambda: sqlite3.connect(os.path.join(d, "bot.db"))):
@@ -1711,12 +1710,11 @@ class TestCrossCutting(unittest.TestCase):
                     "work@im.chatroom",
                     {"type": "video", "local_id": 42, "video": {"md5": "missingmd5", "new_md5": "newmd5val"}})
                 self.assertEqual(hit, fname)
-                with open(os.path.join(d, "messages.jsonl"), "w", encoding="utf-8") as f:
-                    f.write(json.dumps({
+                record(d, [{
                         "chat": "work@im.chatroom", "chat_name": "工作群", "type": "app", "app_type": 33,
                         "sender": "u1", "sender_name": "同事", "time": 1000, "local_id": "mp1",
                         "reply": "mention", "title": "视频标题", "description": "简介", "source_name": "哔哩哔哩"
-                    }, ensure_ascii=False) + "\n")
+                    }])
                 data = chat_view.chat("work@im.chatroom")
                 self.assertTrue(data["is_group"])
                 self.assertEqual(data["items"][0]["text"], "视频标题 — 简介（哔哩哔哩）")

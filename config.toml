@@ -3,7 +3,7 @@
 #
 # Watched chats: remark, nickname, alias, or username (wxid_… / …@chatroom).
 # `uv run monitor.py chats` lists them. Messages this account sends itself are ignored. Every message is
-# recorded (data/messages.jsonl; voices as wav in data/media/).
+# recorded (data/bot.db; voices as wav in data/media/).
 # Each chat is switched with 开启 / 关闭 (1:1: send the word; group: "@<me> 开启"), kept in data/bot.db:
 #   开启  voices are transcribed with [stt] provider; 1:1 chats get a reply to every message, groups when
 #         a message @-mentions this account (or quotes it) and, with [group] auto, now and then unasked
@@ -303,7 +303,7 @@ names = []                  # what people call the bot besides its WeChat nickna
 # Who is who in a group: `members` in its [chat_profiles] table (config.local.toml), added to the reply
 # and judge prompts, so “问妈” or “小明” resolve to a member. Messages show a member as 原名（群昵称）: write
 # `members` with 原名 (their own WeChat name, or the bot account's remark for them), which stays put.
-# Unprompted turns, cheapest check first; every verdict goes to data/group_decisions.jsonl:
+# Unprompted turns, cheapest check first; every verdict is kept with its message (data/bot.db, events):
 #  1. free rule: some new message is text, a transcribed voice or a photo, and does not @ someone else
 #     or quote someone else (emoji, links, @所有人 never count)
 #  2. wait_seconds after the last message, so people answer each other first (what they say joins the batch)

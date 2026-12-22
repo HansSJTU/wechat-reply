@@ -15,6 +15,7 @@ from unittest.mock import MagicMock, patch
 
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from fake_history import record
 from fake_transport import fake_transport
 from helpers import close_panel_store, run_ui_js, temp_store
 
@@ -348,10 +349,9 @@ class TestConfigAndPanel(unittest.TestCase):
         self.assertGreater(item["created_at"], 0)
         self.assertIn("attached_text", item)
 
-        with open(os.path.join(d, "messages.jsonl"), "w", encoding="utf-8") as f:
-            f.write(json.dumps({"chat": "c1", "chat_name": "测试", "is_group": False, "sender": "c1",
-                                "sender_name": "测试", "is_self": False, "time": 999.0, "type": "emoji",
-                                "local_id": 1, "emoji": {"md5": MD5_GIF}, "reply": "always"}) + "\n")
+        record(d, [{"chat": "c1", "chat_name": "测试", "is_group": False, "sender": "c1", "sender_name": "测试",
+                    "is_self": False, "time": 999.0, "type": "emoji", "local_id": 1, "emoji": {"md5": MD5_GIF},
+                    "reply": "always"}])
         with patch.object(chat_view, "DATA", d), patch.object(chat_view, "load_config", return_value={}):
             msgs = [i for i in chat_view.chat("c1")["items"] if i["kind"] == "msg"]
         self.assertEqual([(m["emoji_img"], m["emoji_desc"]) for m in msgs], [(os.path.basename(img), "猫猫 点赞")] * 2)

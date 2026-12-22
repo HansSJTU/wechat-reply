@@ -1,8 +1,6 @@
 """Turn one source event into what the LLM sees: a line of text plus an optional image."""
-import json
 import os
 import re
-import threading
 import time
 
 from ai import usage
@@ -14,10 +12,7 @@ from ..infra import runtime, textutil
 from ..infra.net import card_url
 from ..media import emoticons, stt
 
-# Every transcribed voice: final text, steps, optional candidates / meta (shown in the /agent chat view)
-VOICE_STT = os.path.join(DATA, "voice_stt.jsonl")
-_VOICE_STT_LOCK = threading.Lock()
-# Voices on their way to that file, for the chat view's live chain: {key: {chat, local_id, since, at, steps}}.
+# Voices being transcribed, for the chat view's live chain: {key: {chat, local_id, since, at, steps}}.
 # since: queued (voice_waiting), at: the last change, steps: stt.transcribe's progress (none yet: waiting).
 # A voice leaves once understand() is done with it; one left behind by a crash goes after VOICE_LIVE_KEEP.
 VOICE_LIVE = os.path.join(DATA, "voice_stt_live.json")
@@ -122,9 +117,10 @@ def media_quote_note(ev: dict) -> str:
     return "" if ev.get("type") == "app" else quote_note(ev)
 
 
-def understand(ev, cfg=None, terms=()):
+def understand(ev, cfg=None, terms=(), on_heard=None):
     """Returns (text, image_path) or None for events the bot should ignore. cfg: the whole config, for the
-    voice's [stt] (None: no STT). terms: names said in this chat, spelling hints for the speech step."""
+    voice's [stt] (None: no STT). terms: names said in this chat, spelling hints for the speech step.
+    on_heard(record): how a voice was transcribed (final text, steps, optional candidates / meta), to be kept."""
     kind = ev["type"]
     if kind == "system":
         return None
@@ -134,8 +130,8 @@ def understand(ev, cfg=None, terms=()):
         if not ev.get("voice_path"):
             return "[语音，未能提取]", None
         try:
-            return _voice(ev, cfg, terms), None
-        finally:  # written to VOICE_STT, or not transcribed after all (关闭 by now, an error)
+            return _voice(ev, cfg, terms, on_heard), None
+        finally:  # kept, or not transcribed after all (关闭 by now, an error)
             _live(os.path.basename(ev["voice_path"]), None)
     if kind == "image":
         path, fmt = ev.get("image_path"), ev.get("image_format")
@@ -177,9 +173,8 @@ def understand(ev, cfg=None, terms=()):
     return (f"{head} {text}" if text else head), None
 
 
-def _voice(ev, cfg, terms) -> str:
-    """A voice's text for the LLM; transcribed (with its steps live in VOICE_LIVE) and recorded in VOICE_STT
-    when cfg is given."""
+def _voice(ev, cfg, terms, on_heard) -> str:
+    """A voice's text for the LLM; transcribed (with its steps live in VOICE_LIVE) when cfg is given."""
     if cfg is None:
         return "[语音]"
     key = os.path.basename(ev["voice_path"])
@@ -193,10 +188,7 @@ def _voice(ev, cfg, terms) -> str:
                            progress=moved)
     how = (r.extra.get("meta") or {}).get("summary")
     log(f"stt {ev['local_id']}: {r.text or r.error} ({r.latency}s)" + (f" [{how}]" if how else ""))
-    rec = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "chat": ev["chat"], "local_id": ev["local_id"],
-           "key": key, "provider": r.provider, "text": r.text,
-           "error": r.error, "latency": r.latency, **r.extra}
-    with _VOICE_STT_LOCK:
-        with open(VOICE_STT, "a", encoding="utf-8") as f:
-            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    if on_heard:
+        on_heard({"at": time.strftime("%Y-%m-%d %H:%M:%S"), "key": key, "provider": r.provider, "text": r.text,
+                  "error": r.error, "latency": r.latency, **r.extra})
     return f"[语音] {r.text}" if r.text else "[语音，无法识别]"

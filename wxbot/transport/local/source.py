@@ -218,7 +218,7 @@ class Source(Watch):
                 log(f"event {r[0]} dropped for this run; cursor not advanced")
                 continue
             try:
-                deliver_event(ev, self.on_message, written_at=written)
+                deliver_event(ev, self.on_message, self.store, written_at=written)
             except Exception as e:
                 log(f"event failed: {e!r}")
             try:  # advance even if on_message raised: it may already have replied, a replay would reply twice

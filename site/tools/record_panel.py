@@ -79,7 +79,7 @@ def done(*steps):
 
 
 def seed(root: Path, prompts):
-    """The invented chats. messages.jsonl, voice_stt.jsonl, group_decisions.jsonl and bot.db as the bot writes them."""
+    """The invented chats, in bot.db as the bot writes them."""
     from wxbot.core.store import CONFIG_APPLIED_KEY, SENDER_STATUS_KEY, Store
     from wxbot.features.fortune import profiles
     data = root / "data"
@@ -90,7 +90,7 @@ def seed(root: Path, prompts):
     st = Store(str(data / "bot.db"))
     show = json.loads((OUT / "showcase.js").read_text("utf-8").removeprefix("window.SHOW=").rstrip(";\n"))
     sticker = lambda f: hashlib.md5(f.encode()).hexdigest()  # noqa: E731
-    msgs, stt, decisions, lid = [], [], [], 100
+    msgs, lid = [], 100  # msgs: (event, its history row, how it was heard, the judge's verdict)
     th = {"answerable": .4, "life_chat": .65, "can_comment": .5, "opening": .8}
     base = dict(needs_response=.05, answerable=.04, share_to_group=.06, can_comment=.05, unanswered=.96, hot_topic=.02,
                 opening=.1, life_chat=.4)
@@ -98,6 +98,7 @@ def seed(root: Path, prompts):
     def say(chat, t, who, text="", kind="text", judge=None, brief=None, progress=None, row=None, **kw):
         nonlocal lid
         lid += 1
+        mid = heard = decision = None
         group = chat.endswith("@chatroom")
         m = {"chat": chat, "chat_name": NAMES[chat], "is_group": group, "time": t, "type": kind, "sender": f"wxid_{who}",
              "sender_name": who, "is_self": False, "text": text, "mentions_me": "@助手" in text, "local_id": lid,
@@ -106,13 +107,13 @@ def seed(root: Path, prompts):
             key = f"demo_{lid}.wav"
             m.update(text="", voice_path=str(media / key), voice_ms=int(1000 * max(2, round(len(text) / 4.2))))
             secs = round(.5 + len(text) / 60, 2)
-            stt.append({"chat": chat, "local_id": lid, "key": key, "provider": "openai", "text": text, "error": None,
-                        "latency": secs, "steps": [{"name": "语音转写", "state": "ok", "seconds": secs, "note": ""}]})
-        msgs.append(m)
+            heard = {"key": key, "provider": "openai", "text": text, "error": None,
+                     "latency": secs, "steps": [{"name": "语音转写", "state": "ok", "seconds": secs, "note": ""}]}
+        if brief or row:
+            mid = st.add(chat, "user", f"[{who}] {m.get('title') or kind}" if brief else text, at=t, local_id=lid,
+                         progress=progress, **(row or {}))
         if brief:
-            st.add(chat, "user", f"[{who}] {m.get('title') or kind}\n简介：{brief}", at=t, local_id=lid, progress=progress, **(row or {}))
-        elif row:
-            st.add(chat, "user", text, at=t, local_id=lid, progress=progress, **row)
+            st.add_brief(mid, brief)
         if judge:
             to, k, facts, skipped = judge
             facts = {**base, **facts}
@@ -120,12 +121,13 @@ def seed(root: Path, prompts):
             reply, rule = prompts.policy(to, k, facts, limits)
             need = prompts.WAYS[rule]["facts"] if rule else []
             weak = min(need, key=lambda f: facts[f] - limits[f], default=None)
-            decisions.append({"at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t + 21)), "chat": chat, "ids": [lid],
-                              "new": [text], "skipped": skipped if reply else "judge: no", "verdict": {
-                                  "api": "decisions", "to": to, "kind": k, "reply": reply, "rule": rule, "reason": "",
-                                  "facts": facts, "need": need, "p": facts[weak] if weak else None,
-                                  "th": limits[weak] if weak else None, "voice": kind == "voice",
-                                  "conf": {"to": .99, "kind": .98}}})
+            decision = {"at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t + 21)), "ids": [lid],
+                        "skipped": skipped if reply else "judge: no", "verdict": {
+                            "api": "decisions", "to": to, "kind": k, "reply": reply, "rule": rule, "reason": "",
+                            "facts": facts, "need": need, "p": facts[weak] if weak else None,
+                            "th": limits[weak] if weak else None, "voice": kind == "voice",
+                            "conf": {"to": .99, "kind": .98}}}
+        msgs.append((m, mid, heard, decision))
 
     def reply(chat, t, text, *steps, **meta):
         st.add(chat, "assistant", text, at=t, client_msg_id=f"demo{t}", **({"progress": done(*steps)} if steps else {}), **meta)
@@ -199,8 +201,14 @@ def seed(root: Path, prompts):
     say(OLD, at(10, "08:13"), "大宇", "好久不见！")
     say(VEG, at(10, "07:19"), "陈叔", "小番茄红了")
 
-    for name, rows in (("messages", sorted(msgs, key=lambda m: m["time"])), ("voice_stt", stt), ("group_decisions", decisions)):
-        (data / f"{name}.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), "utf-8")
+    for m, mid, heard, decision in sorted(msgs, key=lambda x: x[0]["time"]):
+        eid = st.event_add(m)
+        if mid:
+            st.event_recorded(eid, mid)
+        if heard:
+            st.event_heard(eid, heard)
+        if decision:
+            st.event_decided(eid, decision)
 
     # memory, reminders, logs
     for chat, rows in {

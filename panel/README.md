@@ -33,7 +33,7 @@ bot.db: each sticker's description, tags and whether the bot may send it) and �
 | `server.py` | the HTTP server (`/agent`, `/static/*`, `/api/agent/*`, `/api/chat(s)`, `/media/*`) |
 | `api/` | data and actions behind the tabs, one module per resource: `config` (系统设定 and a chat's 设置, saved to config.local.toml), `chats`, `memory`, `reminders`, `plugins`, `skills`, `models`, `credentials` (keys, site logins), `wechat` (assistant WeChat account status, inline QR login and sign-out), `stickers`, `usage`; `shared` holds what they all use. Each declares its `GET` / `POST` routes, `api/__init__.py` gathers them for `server.py` |
 | `toml_edit.py` | editing config.local.toml in place, keeping its comments |
-| `chat_view.py` | data for the 聊天 tab: messages.jsonl + bot.db + transcripts, merged per chat |
+| `chat_view.py` | data for the 聊天 tab: a chat's events and history from bot.db, with what is in progress |
 | `usage_stats.py` | the 统计 aggregation over `model_usage` in bot.db |
 | `ui/index.html`, `ui/style.css` | the page |
 | `ui/*.js` | the page's scripts, loaded in the order `index.html` lists them (`SCRIPTS` in `server.py` reads it): `core`, `stats`, `tabs`, `schema`, the settings (`logos`, `widgets`, `nav`, `autosave`, `config`, `qr`, `wxlogin`, `contacts`), `skills`, `overview`, `stickers`, `chatlog`, `actions`, `main` (start-up, last) |

@@ -15,6 +15,7 @@ import time
 from collections.abc import Callable
 
 from .config import is_group_chat
+from .log import log
 
 SCHEMA = """
 create table if not exists cursors (key text primary key, local_id integer not null);
@@ -28,6 +29,19 @@ create table if not exists messages (
   meta text
 );
 create index if not exists messages_chat_time on messages (chat, time);
+
+-- Every message of a watched chat as the transport gave it (JSON), with what the bot made of it: its transcription,
+-- the group judge's verdict (on the last message of a burst), and its row in `messages`, the line the model reads
+create table if not exists events (
+  id integer primary key,
+  key text unique,
+  chat text not null,
+  event text not null,
+  msg_id integer,
+  stt text,
+  decision text
+);
+create index if not exists events_chat on events (chat, id);
 create table if not exists history_floor (chat text primary key, since real not null);
 create table if not exists switches (chat text primary key, on_ integer not null, at real not null);
 
@@ -295,7 +309,77 @@ def _migrate_v2(db: sqlite3.Connection) -> None:
     """v2 adds the `inbox` table, which SCHEMA creates; no existing table changes."""
 
 
-MIGRATIONS = (_migrate_v1, _migrate_v2)
+_BRIEF_LINE = re.compile(r"\n简介(?:（[^）]*）)?：([^\n]+)")
+
+
+def _read_jsonl(path: str) -> list[dict]:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:  # one damaged byte must not stop the upgrade
+            lines = f.read().split("\n")  # not splitlines(): a message may hold a U+2028
+    except FileNotFoundError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            r = json.loads(line)
+        except ValueError:  # blank, or cut off by a crash
+            continue
+        if isinstance(r, dict):
+            out.append(r)
+    return out
+
+
+def _migrate_v3(db: sqlite3.Connection) -> None:
+    """v3 keeps in `events` what messages.jsonl, voice_stt.jsonl and group_decisions.jsonl held, and a message's 简介
+    in its meta (`briefs`) besides its text. Takes the files beside this database over, once; they stay as they are,
+    and nothing reads or writes them any more."""
+    path = next((f for _, name, f in db.execute("pragma database_list") if name == "main"), "")
+    folder = os.path.dirname(path) if path else None
+    for mid, text, meta in db.execute("select id, text, meta from messages where text like '%简介%' "
+                                      "and (meta is null or json_valid(meta))").fetchall():
+        if briefs := [b.strip() for b in _BRIEF_LINE.findall(text)]:
+            db.execute("update messages set meta = ? where id = ?",
+                       (json.dumps({**json.loads(meta or "{}"), "briefs": briefs}, ensure_ascii=False), mid))
+    if folder is None:
+        return
+    rows = {}  # (chat, local_id) -> its row in messages
+    for mid, chat, lid in db.execute("select id, chat, json_extract(meta, '$.local_id') from messages "
+                                     "where json_valid(meta)").fetchall():
+        if lid is not None:
+            rows[chat, str(lid)] = mid
+    stt = {r["key"]: r for r in _read_jsonl(os.path.join(folder, "voice_stt.jsonl")) if r.get("key")}
+    decisions: dict[tuple, dict] = {}
+    for r in _read_jsonl(os.path.join(folder, "group_decisions.jsonl")):
+        if r.get("chat") and r.get("ids"):
+            at = r["chat"], str(r["ids"][-1])
+            if (d := _decided(decisions.get(at), {k: v for k, v in r.items() if k not in ("chat", "new")})):
+                decisions[at] = d
+    n = 0
+    dump = lambda v: json.dumps(v, ensure_ascii=False) if v else None
+    for ev in _read_jsonl(os.path.join(folder, "messages.jsonl")):
+        if not ev.get("chat"):
+            continue
+        at = ev["chat"], str(ev.get("local_id"))
+        heard = stt.get(os.path.basename(ev["voice_path"])) if ev.get("voice_path") else None
+        n += db.execute("insert into events (key, chat, event, msg_id, stt, decision) values (?, ?, ?, ?, ?, ?) "
+                        "on conflict(key) do nothing",
+                        (Store.event_key(ev), ev["chat"], dump(ev), rows.get(at),
+                         dump(heard if heard and heard.get("chat") == ev["chat"] else None),
+                         dump(decisions.get(at)))).rowcount
+    if n:
+        log(f"bot.db: took over {n} messages from messages.jsonl, with their transcriptions and verdicts; "
+            "the .jsonl files are no longer used")
+
+
+def _decided(cur: dict | None, new: dict) -> dict | None:
+    """The judge's verdict on a burst after `new`: a verdict, or an error, stands by itself; a bare `skipped` (the reply
+    model backed out) is said of the verdict before it."""
+    if new.get("verdict") is None and not new.get("error"):
+        return {**cur, "skipped": new.get("skipped")} if cur else None
+    return new
+
+
+MIGRATIONS = (_migrate_v1, _migrate_v2, _migrate_v3)
 SCHEMA_VERSION = len(MIGRATIONS)
 
 
@@ -445,11 +529,53 @@ class Store:
                                    json.dumps(meta, ensure_ascii=False) if meta else None))
             return cur.lastrowid
 
-    def message_text(self, msg_id) -> str:
-        """The text of one message as it is now (with the 简介 appended since), '' when there is none."""
+    def briefs(self, msg_id) -> list[str]:
+        """The 简介 a message has so far (add_brief)."""
         with self.lock:
-            row = self.db.execute("select text from messages where id = ?", (msg_id,)).fetchone()
-        return row[0] if row else ""
+            row = self.db.execute("select json_extract(meta, '$.briefs') from messages where id = ?", (msg_id,)).fetchone()
+        return json.loads(row[0]) if row and row[0] else []
+
+    # ---- events: every message as it came, with what the bot made of it --------
+    @staticmethod
+    def event_key(ev: dict) -> str | None:
+        """What tells a message from every other one; None when the transport gave it no ID."""
+        ident = [ev.get(k) for k in ("local_id", "server_id", "message_id")]
+        return json.dumps([ev["chat"], *ident], ensure_ascii=False) if any(ident) else None
+
+    def event_add(self, ev: dict) -> int:
+        """Keep a message as the transport gave it (its keys starting with _ are the pipeline's); the one there when
+        it comes again."""
+        key = self.event_key(ev)
+        with self.lock:
+            cur = self.db.execute("insert into events (key, chat, event) values (?, ?, ?) on conflict(key) do nothing",
+                                  (key, ev["chat"], json.dumps({k: v for k, v in ev.items() if not k.startswith("_")},
+                                                               ensure_ascii=False)))
+            if cur.rowcount == 1:
+                return cur.lastrowid
+            return self.db.execute("select id from events where key = ?", (key,)).fetchone()[0]
+
+    def event_recorded(self, eid: int, msg_id: int) -> None:
+        with self.lock:
+            self.db.execute("update events set msg_id = ? where id = ?", (msg_id, eid))
+
+    def event_heard(self, eid: int, stt: dict) -> None:
+        """How a voice was transcribed: text, error, steps, optional candidates / meta (wxbot/media/stt.py)."""
+        with self.lock:
+            self.db.execute("update events set stt = ? where id = ?", (json.dumps(stt, ensure_ascii=False), eid))
+
+    def event_decided(self, eid: int, decision: dict) -> None:
+        """The judge's verdict on the burst that ends with this message."""
+        with self.transaction():
+            row = self.db.execute("select decision from events where id = ?", (eid,)).fetchone()
+            if row and (d := _decided(json.loads(row[0]) if row[0] else None, decision)):
+                self.db.execute("update events set decision = ? where id = ?", (json.dumps(d, ensure_ascii=False), eid))
+
+    def last_self_sender(self) -> str:
+        """The account the newest message sent by hand came from, '' when there is none."""
+        with self.lock:
+            row = self.db.execute("select json_extract(event, '$.sender') from events where json_extract(event, '$.is_self') "
+                                  "and coalesce(json_extract(event, '$.sender'), '') != '' order by id desc limit 1").fetchone()
+        return str(row[0]) if row else ""
 
     # ---- inbox: messages whose turn is not over ------------------------------
     # queued: to be answered (or only recorded) · held: its reply waits until the transport can send · sending: its
@@ -553,6 +679,13 @@ class Store:
                     cur.update(extra)
                     self.db.execute("update messages set meta = ? where id = ?",
                                     (json.dumps(cur, ensure_ascii=False), msg_id))
+
+    def add_brief(self, msg_id, brief: str, about: str = "", **meta):
+        """The 简介 of what a message shares: a line of its text, for the model, and one of its meta `briefs`, for the
+        chat view. about: which of several links it is of."""
+        with self.transaction():
+            self.append_text(msg_id, f"\n简介{f'（{about}）' if about else ''}：{brief}",
+                             briefs=[*self.briefs(msg_id), brief], **meta)
 
     def has_messages(self) -> bool:
         with self.lock:
