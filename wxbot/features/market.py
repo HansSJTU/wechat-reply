@@ -314,6 +314,9 @@ class MarketPlugin(ChatAttachable, Pusher):
         "poll_minutes": {"label": "行情轮询间隔", "unit": "分钟", "advanced": True},
     }
 
+    def set_up(self, cfg: dict, store, chat: str, profiles: dict[str, dict]) -> bool:
+        return bool(_chat_watch_specs(store, chat, chat_plugin_cfg(cfg, chat, self.id, resolved=profiles)))
+
     def validate_config(self, mcfg: dict, pfx: str) -> None:
         if "symbols" in mcfg:
             schema.check_str_list(mcfg["symbols"], f"{pfx}.symbols")

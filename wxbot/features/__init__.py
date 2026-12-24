@@ -95,6 +95,10 @@ class Pusher:
         cap = chat_plugin_cfg(cfg, chat, self.id, resolved=profiles).get("max_per_day")
         return None if cap is None else int(cap)
 
+    def set_up(self, cfg: dict, store, chat: str, profiles: dict[str, dict]) -> bool:
+        """Whether an enabled chat has what `check` needs before it can ever say anything (a place, a watch list)."""
+        return True
+
     def check(self, cfg: dict, store, profiles: dict[str, dict], is_chat_on, now: float | None = None,
               force: bool = False, sent_statuses: tuple[str, ...] = ("sent",)) -> list[dict]:
         """Poll and return events to say right away (`{chat, source, dedup_key, payload, ...}`). A pusher that
@@ -348,7 +352,7 @@ def register_ability(a: Ability) -> Ability:
 def _pusher_ability(p: Pusher) -> Ability:
     return Ability(p.id, p.name, p.ability, auto=True,
                    on=lambda ctx: chat_plugin_cfg(ctx.cfg, ctx.chat, p.id, resolved=ctx.profiles)["enabled"]
-                   and attachable(p.id).secrets_ready())
+                   and attachable(p.id).secrets_ready() and p.set_up(ctx.cfg, ctx.store, ctx.chat, ctx.profiles))
 
 
 def all_abilities() -> list[Ability]:

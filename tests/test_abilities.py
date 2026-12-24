@@ -19,8 +19,8 @@ with open(os.path.join(os.path.dirname(__file__), "..", "config.toml"), "rb") as
     SHIPPED = tomllib.load(f)  # not the config.local.toml of whoever runs this
 
 GROUP, DM = "g1@chatroom", "wxid_friend"
-EVERYTHING = {"memory": True, "proactive": True, "red_packet": True, "plugins": {
-    "weather": True, "market": True, "news": True, "path": True, "amap": True, "google_maps": True, "svg": True,
+EVERYTHING = {"memory": True, "proactive": True, "red_packet": True, "location": {"location_id": "101010100"}, "plugins": {
+    "weather": True, "market": {"symbols": ["VOO"]}, "news": True, "path": True, "amap": True, "google_maps": True, "svg": True,
     "deep_analysis": True, "fortune": True}}
 
 
@@ -134,6 +134,15 @@ class TestAbilities(unittest.TestCase):
         only_packets = self.parts(self.ctx({**EVERYTHING, "red_packet": False}))["quiet"]
         self.assertIn("抢红包", only_packets)
         self.assertNotIn("天气", only_packets)
+
+    def test_a_push_with_nothing_to_watch_is_not_promised(self):
+        plugins = {**EVERYTHING["plugins"], "market": True}
+        p = self.parts(self.ctx({**EVERYTHING, "location": {"name": "北京"}, "plugins": plugins}))
+        self.assertIn("和风天气", p["quiet"])  # a name alone is no place to ask QWeather about
+        self.assertIn("股市异动", p["quiet"])  # no symbols
+        self.assertNotIn("重大新闻", p["quiet"])
+        self.store.upsert_watch_item(GROUP, "market", "sh600519", "茅台", {})
+        self.assertIn("股票", self.parts(self.ctx({**EVERYTHING, "plugins": plugins}))["auto"])
 
     def test_stickers_are_offered_once_there_are_some(self):
         self.assertIn("发表情包", self.parts(self.ctx(EVERYTHING))["off"])
