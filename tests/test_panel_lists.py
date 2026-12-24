@@ -224,7 +224,7 @@ must(plugSel(state.detail) === PLUG_ADD, "even the first one added does not open
 await addChatPlugin("b", {});
 must(plugSel(state.detail) === PLUG_ADD && dotted().join() === "a,b", "both are marked: " + dotted());
 const item = plugNavHtml(state.detail, PLUG_ADD).split("<button").find(x => x.includes('data-plug="a"'));
-must(/dot new"[^>]*><\\/span>甲插件</.test(item), "the dot is right before the name: " + item);
+must(/dot new"[^>]*><\\/span><span class="truncate">甲插件</.test(item), "the dot is right before the name: " + item);
 must(!viewPluginCatalog(state.detail).includes("addChatPlugin('a'"), "and they have left the catalog");
 await plugNavClick("a");
 must(plugSel(state.detail) === "a" && dotted().join() === "b", "opening one clears its dot only: " + dotted());
@@ -233,20 +233,18 @@ await setTab("plugins");
 must(!dotted().length, "gone after another tab");
 """))
 
-    def test_a_missing_key_is_marked_in_the_same_place(self):
+    def test_how_one_stands_is_said_in_words_and_the_only_dot_is_a_new_one(self):
         run_ui_js(self, SETUP + self.PLUGINS + fail("""
-state.detail.plugins = { a: { name: "甲插件", raw_enabled: true, secrets_ready: false }, b: { name: "乙插件", raw_enabled: true },
-  c: { name: "丙插件", raw_enabled: false } };
-plugNew.add("b");
+state.detail.plugins = {
+  a: { name: "甲地图", raw_enabled: true, secrets_ready: false, reply_tool: true }, b: { name: "乙天气", raw_enabled: true, secrets_ready: false },
+  c: { name: "丙插件", raw_enabled: false, secrets_ready: false }, d: { name: "丁插件", raw_enabled: true } };
 const item = id => plugNavHtml(state.detail, PLUG_ADD).split("<button").find(x => x.includes(`data-plug="${id}"`));
-const name = id => item(id).match(/<span class="plug-nm[^>]*>(.*?)<\\/span>(?=<|\\s*<)/s)[0];
-const dots = id => item(id).split('class="dot').length - 1;
-must(name("a").includes('class="dot orange"') && name("b").includes('class="dot new"'), "both stand before the name: " + name("a"));
-must(name("a").indexOf('class="dot') < name("a").lastIndexOf("甲插件"), "before, not after");
-must(dots("a") === 1 && dots("b") === 1 && dots("c") === 0, "one dot a row");
+const note = id => (item(id).match(/class="sb-n[^>]*>([^<]*)/) || [])[1] || "";
+must([..."abcd"].map(note).join() === "缺 Key,缺凭据,已暂停,", "said at the right: " + [..."abcd"].map(note));
+must(![..."abcd"].some(id => item(id).includes('class="dot')), "no dot for how it stands");
 plugNew.add("a");
-must(dots("a") === 1 && name("a").includes('class="dot new"') && name("a").includes("还缺凭据"),
-  "just added and without its key: one dot that says both");
+must(item("a").split('class="dot').length === 2 && item("a").includes("dot new") && note("a") === "缺 Key", "new and without its key");
+must(!item("d").includes("class=\\"dot") && !note("d"), "nothing at all while it simply works");
 """))
 
     def test_the_marks_go_with_another_chat_and_with_the_settings(self):

@@ -480,7 +480,7 @@ function sourceRowSummary(src) {
   if (src.attention) return stateHtml("bad", "需要处理");
   const tool = (state.config?.available_plugins || []).find(p => p.id === src.id && p.reply_tool);
   if (isKeyAuth(src) && !src.auth.set) {
-    return stateHtml(tool && pluginUsers(src.id).length ? "warn" : "idle", "未填 Key");
+    return tool && pluginUsers(src.id).length ? stateHtml("warn", "缺 Key") : stateHtml("idle", "未填 Key");
   }
   if (tool) {  // a reply tool that is on: how many chats have it
     const n = pluginUsers(src.id).length;

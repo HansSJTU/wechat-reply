@@ -234,17 +234,18 @@ button.plus:hover, .phone-back:hover { color: var(--accent); background: var(--c
 .nav-row-btn { height: 46px; padding: 0 14px; font-size: 14px; font-weight: 550; border-radius: 15px; }
 .nav-row-btn > svg { width: 18px; height: 18px; stroke-width: 1.8; flex: none; }
 .nav-row-btn .nm { flex: 1; }
-:is(.nav-row-btn, .citem, .sys-nav-item):hover, .tabs button:hover { background: var(--nav-hover); }
-.nav-row-btn.sel, .citem.sel, .sys-nav-item.on, .tabs button.on {
+:is(.nav-row-btn, .citem):hover, .tabs button:hover { background: var(--nav-hover); }
+.nav-row-btn.sel, .citem.sel, .tabs button.on {
   background: linear-gradient(155deg, var(--wash), transparent 68%), var(--nav-active);
   box-shadow: var(--selected);
 }
-.nav-row-btn.sel, .sys-nav-item.on, .tabs button.on { color: var(--accent); font-weight: 600; }
+.nav-row-btn.sel, .tabs button.on { color: var(--accent); font-weight: 600; }
 :is(.nav-row-btn, .citem, .sys-nav-item, button.plus, .phone-back, .shortcut, .tabs button):focus-visible {
   outline: 2px solid var(--accent); outline-offset: 1px;
 }
 
 .sq { width: 22px; height: 22px; border-radius: 5.5px; flex: none; display: inline-flex; align-items: center; justify-content: center;
+  background: var(--tint);
   overflow: hidden; color: #fff; box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.28), 0 0.5px 1px rgba(0, 0, 0, 0.12); }
 .sq.md { width: 26px; height: 26px; border-radius: 6.5px; }
 .sq.light { box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 0.5px 1px rgba(0, 0, 0, 0.1); }
@@ -287,7 +288,7 @@ button.plus:hover, .phone-back:hover { color: var(--accent); background: var(--c
 /* The one dot (dotHtml, core.js): 7px everywhere, 6px before the words it is about */
 .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; display: inline-block; }
 .dot.green { background: var(--on); }
-.dot.orange { background: var(--orange); }
+.dot.orange { background: light-dark(#F08C1A, #FFB650); }  /* brighter than --orange, which has to be readable as text */
 .dot.red { background: var(--warn); }
 .dot.gray { background: var(--chevron); }
 .dot.new { background: light-dark(#3FAEFF, #5CBEFF); }  /* a plugin just added, as iOS marks a new app */
@@ -452,43 +453,35 @@ mark.cv-hl {
 #body.formmode { padding-block: 26px 52px; }
 .empty { color: var(--muted); padding: 40px 24px; text-align: center; font-size: 13px; }
 
-/* System settings and a chat's plugin categories */
+/* A list on the left and the page it opens: 系统设定's categories, a chat's plugins */
 .sys-shell { display: flex; flex: 1; min-width: 0; min-height: 0; }
 .sys-nav {
-  width: clamp(206px, 16.8vw, 242px); flex: none; display: flex; flex-direction: column; gap: 4px;
-  padding: 18px max(4px, 13px - var(--rail));
-  background: var(--wash); border-right: 1px solid var(--line); overflow-y: auto;
+  width: clamp(206px, 18.2vw, 258px); flex: none; display: flex; flex-direction: column; gap: 17px;
+  padding: 20px max(4px, 13px - var(--rail));
+  background: light-dark(#f3f3f96e, #12132033); border-right: 1px solid var(--line); overflow-y: auto;
   position: relative; z-index: 5; /* above the pane during navTransition */
 }
-.sys-nav-item { flex: none; height: 41px; padding: 0 13px; border-radius: 13px; color: var(--label-2); font-weight: 500; }
 .sys-scroll { flex: 1; min-width: 0; overflow-y: auto;
   padding: clamp(20px, 2.5vw, 44px) calc(clamp(20px, 3vw, 52px) - var(--rail)) 56px; }
 .min-w-0 { min-width: 0; }
 .ios-wrap { container-type: inline-size; max-width: 724px; margin: 0 auto; }
 .ios-wrap.wide { max-width: 1180px; }  /* 表情包库's grid, 用量统计's charts */
-.sys-nav-item > .sb-n { margin-left: auto; font-size: 11.5px; color: var(--muted); font-weight: 400; flex: none; }
-/* a plugin's dot has its place before the name in every row, so the names line up with or without one */
-.plug-nm { position: relative; margin-left: -5px; padding-left: 13px; }
-.plug-nm > .dot { position: absolute; left: 0; top: calc(50% - 3.5px); }
-.sys-nav-item > .sq.md { width: 22px; height: 22px; border-radius: 5.5px; }
-.sys-nav-sep { height: 1px; background: var(--line); margin: 9px 12px; flex: none; }
 
-/* System categories use inset groups. Plugin rows retain their own logos and trailing status. */
-.sys-group .sq {
-  width: 27px; height: 27px; border-radius: 7.5px;
+/* Its rows (sideRowHtml, core.js) stand in inset groups: an icon, the name, how it stands, an arrow */
+.side-nm { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.sys-group .sb-n { margin-left: auto; font-size: 12px; color: var(--muted); font-weight: 400; flex: none; }
+.sys-group .sb-n.warn { color: var(--orange); }
+.sys-group .sq { width: 27px; height: 27px; border-radius: 7.5px; }
+.sys-group .sq:not(.light) {
   background: linear-gradient(170deg, #ffffff45, transparent 62%, #0000000c), var(--tint);
   box-shadow: inset 0 1px 1px #ffffff52, inset 0 -1px 1px #0000000a, 0 1px 2px #17163614;
 }
-.sys-group .sq svg { width: 17px; height: 17px; stroke-width: 2.1; }
+.sys-group .sq:not(.light) svg { width: 17px; height: 17px; stroke-width: 2.1; }  /* a brand's own logo keeps its size */
 .sys-group .symbol-overview rect { fill: currentColor; stroke: none; }
 .sys-group :is(.symbol-chat, .symbol-group, .symbol-models, .symbol-proactive) path:first-child { fill: currentColor; }
 .sys-group .symbol-stats line { stroke-width: 3.5; }
-.sys-group .chev-svg { margin-left: auto; color: light-dark(#B9BAC1, #85858F); }
-.sys-group .sb-badge + .chev-svg { margin-left: -3px; }
-.sys-categories {
-  gap: 17px; padding-block: 20px;
-  background: light-dark(#f3f3f96e, #12132033);
-}
+.sys-group .chev-svg { margin-left: auto; }
+.sys-group :is(.sb-badge, .sb-n) + .chev-svg { margin-left: -3px; }
 .sys-group {
   flex: none; border-radius: 17px; overflow: hidden;
   background: var(--card); box-shadow: var(--card-shadow);
@@ -508,8 +501,8 @@ mark.cv-hl {
     border-radius: 16px; color: white; font-weight: 550;
   }
   .sys-group .sys-nav-item.on::before, .sys-group .on + .sys-nav-item::before { display: none; }
-  .sys-group .on .chev-svg { color: #ffffffcf; }
-  .sys-group .on .sq { background: #ffffff30; box-shadow: inset 0 1px 1px #ffffff54; }
+  .sys-group .on :is(.chev-svg, .sb-n) { color: #ffffffcf; }
+  .sys-group .on .sq:not(.light) { background: #ffffff30; box-shadow: inset 0 1px 1px #ffffff54; }
   .sys-group .sys-nav-item:focus-visible { outline-offset: -3px; outline-color: var(--ink); }
   .sys-group .sys-nav-item.on:focus-visible { outline-color: white; }
 }
@@ -1573,7 +1566,8 @@ tr.day-row.sel { background: var(--soft); }
 .tbl-scroll.more-l.more-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent), linear-gradient(to top, #000 10px, transparent 10px);
   mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent), linear-gradient(to top, #000 10px, transparent 10px); }
 /* 最近调用 (stats.js): one grid per call. Wide: a row of 6 columns. Narrow: 时间 and 会话 down the left,
-   then two lines, 功能 · 输入/输出 over 模型 · 耗时. Every row is its own grid, so the tracks are fixed or fr. */
+   then two lines, 功能 · 输入/输出 over 模型 · 耗时; on a phone three lines. Every row is its own grid, so the tracks are
+   fixed or fr. */
 .calls { container: calls / inline-size; font-size: 13px; }
 .call { display: grid; align-items: center; gap: 0 12px; padding: 8px; border-bottom: 0.5px solid var(--line);
   grid-template-columns: 84px minmax(0, .8fr) minmax(0, 1.4fr) minmax(0, 1.1fr) 92px 56px; }
@@ -1600,6 +1594,18 @@ tr.day-row.sel { background: var(--soft); }
   .call .c-tok { grid-area: 1 / 4; }
   .call .c-model { grid-area: 2 / 3; font-size: 12px; }
   .call .c-lat { grid-area: 2 / 4; font-size: 12px; }
+}
+/* a phone: 时间, 会话 and 输入/输出 on one line, then 功能 with 耗时, then 模型 */
+@container calls (max-width: 420px) {
+  .call { grid-template-columns: 67px minmax(0, 1fr) auto; }
+  .calls.dated .call { grid-template-columns: 87px minmax(0, 1fr) auto; }
+  .call .c-time { grid-area: 1 / 1; }
+  .call .c-chat { grid-area: 1 / 2; }
+  .call .c-tok { grid-area: 1 / 3; }
+  .call .c-feat { grid-area: 2 / 1 / 3 / 3; }
+  .call .c-lat { grid-area: 2 / 3; }
+  .call .c-model { grid-area: 3 / 1 / 4 / 4; }
+  .call :is(.c-feat, .c-model) { padding-left: 13px; }  /* under the time, not under its dot */
 }
 /* one line per cell: a narrow card scrolls the table sideways instead of breaking names and times apart */
 .tbl-scroll :is(th, td) { white-space: nowrap; }
@@ -1687,6 +1693,7 @@ tr.day-row.sel { background: var(--soft); }
   .ios-seg button { flex: 1 1 auto; white-space: normal; height: auto; min-height: 30px; padding: 5px 7px; line-height: 1.35; }
   .set-row[data-type="str"] .ios-inline-wrap { width: 100%; margin: 0; background: var(--field-bg); }
   .set-row[data-type="str"] .ios-inline-in { flex: 1; min-width: 0; max-width: none; height: 34px; text-align: left; }
+  .set-row[data-type="str"] .clear-x { order: 1; }  /* after the text, so a changed value starts where the others do */
   .set-help, .set-key { overflow-wrap: anywhere; }
 }
 @media (min-width: 761px) and (max-width: 1000px) {
@@ -1739,7 +1746,7 @@ tr.day-row.sel { background: var(--soft); }
   .sys-group, .tabs { border-radius: 21px; }
   .tabs { flex-direction: column; align-items: stretch; gap: 0; margin: 6px 0 24px; padding: 0;
     overflow: hidden; background: var(--card); box-shadow: var(--card-shadow); }
-  .sys-group .sys-nav-item, .sys-nav .sys-nav-item.on, .tabs button, .tabs button.on, .sys-nav-item {
+  .sys-group .sys-nav-item, .tabs button, .tabs button.on {
     position: relative; display: flex; align-items: center; height: 53px; padding-inline: 14px 16px; gap: 12px;
     font-size: 16px; font-weight: 430; color: var(--ink); border-radius: 0; background: transparent; box-shadow: none;
   }
@@ -1748,17 +1755,16 @@ tr.day-row.sel { background: var(--soft); }
   }
   .sys-nav .sys-nav-item:active, .tabs button:active { background: var(--hover-pill); }
   .tabs button.on { -webkit-backdrop-filter: none; backdrop-filter: none; }
-  .sys-group .sq, .sys-nav-item > .sq.md, .phone-symbol {
+  .sys-group .sq, .phone-symbol {
     display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px;
   }
   .phone-symbol { color: white; background: linear-gradient(170deg, #ffffff45, transparent 62%), var(--tint, #007AFF); }
-  .phone-symbol svg, .sys-group .sq svg { width: 19px; height: 19px; }
+  .phone-symbol svg, .sys-group .sq:not(.light) svg { width: 19px; height: 19px; }
+  .sys-group .sq.light svg { scale: 1.15; }
   .tabs .chev-svg { display: block; margin-left: auto; }
   .tabs .tab-count, .tabs .on .tab-count { margin-left: auto; font-size: 14px; color: var(--muted); }
+  .sys-group .sb-n { font-size: 14px; }
   .tab-count + .chev-svg { margin-left: -3px; }
-  .sys-nav:not(.sys-categories) { gap: 1px; }
-  .sys-nav:not(.sys-categories) .sys-nav-item { background: var(--card); border-radius: 16px; }
-  .sys-nav-sep { background: transparent; margin: 7px 0; }
   /* a list's rows stack: a phone is too narrow for their columns. What a row is about (.main) has a line of its own */
   .card > table, .card > table > tbody, .card > table td { display: block; }
   .card > table tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 10px; padding: 11px 0; border-bottom: 0.5px solid var(--line); }
