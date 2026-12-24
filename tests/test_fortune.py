@@ -2160,7 +2160,7 @@ class TestConfigAndDegradation(unittest.TestCase):
         for style in fortune.STYLES:
             how = fortune._how_to_read(style)
             self.assertIn(fortune.STYLE_PROMPTS[style], how)
-            for want in ("只断气势、倾向和时机", "不拆自己的台", "看病", "打官司", "投资", "彩票赌博", "轻生"):
+            for want in ("只断气势、倾向和时机", "不拆自己的台", "按传统命理读", "不写办事步骤", "看病", "打官司", "投资", "彩票赌博", "轻生"):
                 self.assertIn(want, how)
         c = fortune.build_turn(_make_ctx(self.store, chat=_CHAT_1V1, can_send_images=False))
         self.assertEqual(c.guide, "")  # nothing rides along in a reply that has no fortune in it
