@@ -15,40 +15,6 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: Offline tests (macOS)
-    # not when release.yml calls this for a tag: main has run it on the same code, and a release must not wait for
-    # one of GitHub's macOS machines (none came for 15 minutes, twice, for v0.8.1)
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v10.4.2
-        with:
-          version: "0.6.6"
-          enable-cache: true
-          python-version: '3.12'
-      - name: Ensure ffmpeg is installed
-        run: |
-          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
-            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ffmpeg
-          fi
-      - name: Install dependencies
-        run: uv sync --frozen
-      - name: Lint with ruff
-        run: uvx ruff==0.17.8 check .
-      - name: Run offline test suite
-        run: uv run --frozen tests/run.py
-      - name: The package installs and starts
-        run: |
-          uv run --frozen scripts/build_wheel.py --out wheels
-          uv tool install "$(ls "$PWD"/wheels/*.whl)[full]"
-          "$(uv tool dir)/wechat-reply/bin/wechat-reply" transport
-
   test-linux:
     name: Offline tests (Linux)
     runs-on: ubuntu-24.04

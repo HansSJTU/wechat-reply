@@ -1,0 +1,49 @@
+name: macOS
+
+# The offline tests on a Mac, apart from CI: GitHub often has no macOS machine free and gives up after 15 minutes
+# without running a step, which must fail neither CI nor a release (release.yml calls ci.yml). A failure here with
+# no steps is that; one with steps is real.
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Offline tests (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.6.6"
+          enable-cache: true
+          python-version: '3.12'
+      - name: Ensure ffmpeg is installed
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ffmpeg
+          fi
+      - name: Install dependencies
+        run: uv sync --frozen
+      - name: Lint with ruff
+        run: uvx ruff==0.17.8 check .
+      - name: Run offline test suite
+        run: uv run --frozen tests/run.py
+      - name: The package installs and starts
+        run: |
+          uv run --frozen scripts/build_wheel.py --out wheels
+          uv tool install "$(ls "$PWD"/wheels/*.whl)[full]"
+          "$(uv tool dir)/wechat-reply/bin/wechat-reply" transport
