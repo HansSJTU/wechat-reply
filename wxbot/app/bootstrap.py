@@ -18,10 +18,12 @@ from ..transport import base as transport_base
 # Every module that registers something on import. A new reader, feature or config table goes here.
 BUILTIN = (
     "wxbot.readers.web",        # 链接解析 and 公众号; the [links] table (readers/sites.py)
+    "wxbot.features.abilities",  # what the reply model is told it can do here
     "wxbot.features.links",     # 链接阅读回复工具 (read_link)
     "wxbot.features.files",     # 文件; [files]
     *(f"wxbot.features.{m}" for m in ("weather", "market", "news", "path")),  # the pushers, in the 插件 page's order
     "wxbot.features.maps",      # 高德 / Google 地图: Configurables, chat attachables, their tools; [amap], [google_maps]
+    "wxbot.features.weather_place",  # set_weather_place: moving the weather alerts from the chat (uses the maps)
     "wxbot.features.svg",       # SVG 画图: Configurable, chat attachable, send_svg tool; [svg]
     "wxbot.features.deep_analysis",  # 深度分析: Configurable, chat attachable, deep_analyze tool; [deep_analysis]
     "wxbot.features.fortune",   # 赛博算命: Configurable, chat attachable, fortune / almanac / birth_profile; [fortune]

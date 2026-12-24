@@ -5,6 +5,7 @@ Polls only during the target market's trading hours; triggers on step thresholds
 """
 import datetime
 import json
+import math
 import re
 import time
 from zoneinfo import ZoneInfo
@@ -13,7 +14,9 @@ import httpx
 
 from ..core import schema
 from ..core.log import log
-from . import ChatAttachable, Pusher, chat_plugin_cfg, register_attachable, register_pusher
+from ..infra import reply_steps
+from . import (Ability, ChatAttachable, Pusher, TurnContext, TurnContribution, chat_plugin_cfg, register_attachable,
+               register_pusher, register_reply_feature)
 
 TZ_CN = ZoneInfo("Asia/Shanghai")
 TZ_HK = ZoneInfo("Asia/Hong_Kong")
@@ -199,15 +202,18 @@ def fetch_quotes(symbols: list[str]) -> dict[str, dict]:
 
 
 def _chat_watch_specs(store, chat: str, mcfg: dict) -> list[dict]:
-    """Merge Web-UI watch_items with any static symbols listed in config."""
+    """The chat's watch_items (added in the panel or by manage_watchlist) over the symbols listed in its config; a
+    switched-off item also switches off the same symbol from the config, which a chat cannot take out itself."""
     specs: dict[str, dict] = {}
     for sym in mcfg.get("symbols") or []:
         mkt, norm = normalize_symbol(str(sym))
         if norm:
             specs[norm] = {"symbol": norm, "market": mkt, "label": "", "params": {}}
-    for item in store.list_watch_items(chat, watcher="market", enabled_only=True):
+    for item in store.list_watch_items(chat, watcher="market") if store is not None else ():
         mkt, norm = normalize_symbol(item["item_key"])
-        if norm:
+        if norm and not item["enabled"]:
+            specs.pop(norm, None)
+        elif norm:
             specs[norm] = {"symbol": norm, "market": mkt, "label": item["label"], "params": item["params"]}
     return list(specs.values())
 
@@ -295,6 +301,7 @@ class MarketPlugin(ChatAttachable, Pusher):
     name = "股市异动"
     description = "A股 / 港股 / 美股盘中行情监控，达到阶梯涨跌幅或目标价时联网查明原因提醒"
     category = "财经"
+    ability = "自选的股票和指数大涨大跌、到目标价时，主动说一声并查原因"
     supports_watch_items = True
     supports_test = True
     defaults = {
@@ -312,6 +319,9 @@ class MarketPlugin(ChatAttachable, Pusher):
         "max_per_day": {"label": "每日推送上限", "unit": "条"},
         "poll_minutes": {"label": "行情轮询间隔", "unit": "分钟", "advanced": True},
     }
+
+    def lacks(self, cfg: dict, store, chat: str, profiles: dict[str, dict]) -> str:
+        return "" if _chat_watch_specs(store, chat, chat_plugin_cfg(cfg, chat, self.id, resolved=profiles)) else "还没加自选股，有人说一声就能加"
 
     def validate_config(self, mcfg: dict, pfx: str) -> None:
         if "symbols" in mcfg:
@@ -365,3 +375,115 @@ class MarketPlugin(ChatAttachable, Pusher):
 PLUGIN = MarketPlugin()
 register_attachable(PLUGIN)
 register_pusher(PLUGIN)
+
+
+# ---- manage_watchlist: the same watch_items as the panel's, changed by whoever asks in the chat ----
+WATCH_MAX = 30  # per chat
+_RULES = {"change_pct": 100.0, "target_above": None, "target_below": None}  # a watch item's params -> the most it may be
+
+WATCH_SPEC = {
+    "type": "function", "name": "manage_watchlist", "strict": True,
+    "description": "有人明确要求盯着、不再盯某只股票或指数，或改它的提醒条件时调用。一次改一只。",
+    "parameters": {
+        "type": "object", "additionalProperties": False,
+        "required": ["action", "symbol", "change_pct", "target_above", "target_below"],
+        "properties": {
+            "action": {"type": "string", "enum": ["set", "remove"], "description": "set 加上，或改已有的提醒条件；remove 不再盯"},
+            "symbol": {"type": "string", "description": "代码：A股 sh600519 / sz000001，港股 hk00700，美股 NVDA，指数 sh000001、^GSPC"},
+            "change_pct": {"type": ["number", "null"], "description": "涨或跌超过百分之几就提醒，如 5；没说传 null，改回默认传 0"},
+            "target_above": {"type": ["number", "null"], "description": "涨到这个价就提醒；没说传 null，取消传 0"},
+            "target_below": {"type": ["number", "null"], "description": "跌到这个价就提醒；没说传 null，取消传 0"},
+        },
+    },
+}
+
+
+def _rule_text(params: dict) -> str:
+    return "，".join([f"涨跌 {params['change_pct']:g}%" if params.get("change_pct") else "默认幅度",
+                     *([f"涨到 {params['target_above']:g}"] if params.get("target_above") else []),
+                     *([f"跌到 {params['target_below']:g}"] if params.get("target_below") else [])])
+
+
+def change_watchlist(store, chat: str, mcfg: dict, action: str, symbol: str, **rules) -> dict:
+    """manage_watchlist's work. A new symbol must have a quote: the model writes codes from memory."""
+    _, sym = normalize_symbol(symbol)
+    if not sym:
+        return {"ok": False, "error": "要给出股票代码"}
+    specs = {s["symbol"]: s for s in _chat_watch_specs(store, chat, mcfg)}
+    row = next((i for i in store.list_watch_items(chat, watcher="market") if normalize_symbol(i["item_key"])[1] == sym), None)
+    if action == "remove":
+        if sym not in specs:
+            return {"ok": False, "error": f"自选股里没有 {sym}"}
+        name = specs[sym]["label"] or sym
+        if sym in {normalize_symbol(str(s))[1] for s in mcfg.get("symbols") or []}:
+            store.upsert_watch_item(chat, "market", row["item_key"] if row else sym, label=specs[sym]["label"],
+                                    params=specs[sym]["params"], enabled=False)
+        else:
+            store.delete_watch_item(row["id"])
+        return {"ok": True, "removed": name, "symbol": sym}
+    if action != "set":
+        raise ValueError(f"unknown action {action}")
+    params = dict(specs[sym]["params"] or {}) if sym in specs else {}
+    for k, v in rules.items():
+        if v is None:
+            continue
+        v, most = float(v), _RULES[k]
+        if not math.isfinite(v) or v < 0 or (most and v > most):
+            return {"ok": False, "error": f"没有改：{k} 不对（{v:g}）"}
+        if v:
+            params[k] = v
+        else:
+            params.pop(k, None)
+    above, below = params.get("target_above"), params.get("target_below")
+    if above and below and above <= below:  # one of them is always true: it would go off at once, every day
+        return {"ok": False, "error": f"没有改：涨到 {above:g} 提醒、跌到 {below:g} 提醒，上面的价要比下面的高；不要的那个传 0"}
+    label = specs[sym]["label"] if sym in specs else ""
+    if sym not in specs and len(specs) >= WATCH_MAX:
+        return {"ok": False, "error": f"自选股最多 {WATCH_MAX} 只，要先去掉几只"}
+    quote = fetch_quotes([sym]).get(sym)
+    if quote is None and sym not in specs:
+        return {"ok": False, "error": f"查不到 {sym} 的行情，没有加；核对代码再试"}
+    label = label or (quote or {}).get("name") or ""
+    store.upsert_watch_item(chat, "market", row["item_key"] if row else sym, label=label, params=params)
+    return {"ok": True, "name": label or sym, "symbol": sym, "rule": _rule_text(params),
+            **({"price": quote["price"], "today_pct": quote["change_pct"]} if quote else {})}
+
+
+def _watch_on(ctx: TurnContext) -> bool | None:
+    """Where stock alerts are on; elsewhere there is nothing to say (股市异动 is already listed as off)."""
+    return (chat_plugin_cfg(ctx.cfg, ctx.chat, "market", resolved=ctx.profiles)["enabled"]
+            and ctx.store is not None and not ctx.dry_run) or None
+
+
+class _WatchlistFeature:
+    id = "watchlist"
+    order = 62
+    abilities = (Ability("watchlist", "加减自选股", "加减这里盯着的股票和指数，改提醒的涨跌幅、目标价", asked=True, on=_watch_on,
+                         tools=("manage_watchlist",)),)
+
+    def prepare_turn(self, ctx: TurnContext) -> TurnContribution:
+        if not ctx.asked or not _watch_on(ctx):
+            return TurnContribution()
+        mcfg = chat_plugin_cfg(ctx.cfg, ctx.chat, "market", resolved=ctx.profiles)
+
+        def manage_watchlist(action: str, symbol: str, change_pct=None, target_above=None, target_below=None):
+            res = change_watchlist(ctx.store, ctx.chat, mcfg, action, symbol, change_pct=change_pct,
+                                   target_above=target_above, target_below=target_below)
+            log(f"[{ctx.chat}] watch list, asked in the chat: {action} {symbol} -> {res.get('symbol') or res.get('error')}")
+            return res
+
+        specs = _chat_watch_specs(ctx.store, ctx.chat, mcfg)
+        rows = [f"- {s['label'] or s['symbol']}（{s['symbol']}）：{_rule_text(s['params'] or {})}" for s in specs]
+        return TurnContribution(
+            specs=[WATCH_SPEC],
+            handlers={"manage_watchlist": reply_steps.label(
+                manage_watchlist, lambda a: {"name": f"{'不再盯' if a.get('action') == 'remove' else '盯着'} {reply_steps.short(a.get('symbol'))}"},
+                lambda res: res.get("name") or res.get("removed") or res.get("error") or "")},
+            guide="有人要你盯着、不再盯某只股票，或改提醒条件，就调用 manage_watchlist，成功了再确认。返回的 name 不是对方说的那只，"
+                  "就把它去掉、换个代码重来，别将错就错。没说幅度就用默认："
+                  f"个股 {float(mcfg['default_change_pct']):g}%，指数 {float(mcfg['index_change_pct']):g}%。",
+            context="【这里盯着的股票】\n" + "\n".join(rows) if rows else "",
+        )
+
+
+register_reply_feature(_WatchlistFeature())

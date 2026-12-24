@@ -146,6 +146,17 @@ def _find(query: str, s: dict, limit: int, fields: tuple, bounds: dict | None = 
     return [p for p in data.get("places") or [] if isinstance(p, dict)]
 
 
+def locate(place: str, region: str = "", cfg=None) -> list[dict]:
+    """The places `place` in `region` may be, best match first: [{area, lat, lon}], [] for none."""
+    out = []
+    for p in _find(_where(place, region), settings(cfg), 5, ("places.displayName", "places.formattedAddress", "places.location")):
+        loc = p.get("location") or {}
+        if num(loc.get("latitude")) is not None and num(loc.get("longitude")) is not None:
+            out.append({"area": _text(p.get("formattedAddress")) or _text(p.get("displayName")) or place,
+                        "lat": float(loc["latitude"]), "lon": float(loc["longitude"])})
+    return out
+
+
 def _box(center: dict, radius: float) -> dict:
     """The rectangle around a circle (Text Search restricts only to a rectangle)."""
     dlat = radius / 111320

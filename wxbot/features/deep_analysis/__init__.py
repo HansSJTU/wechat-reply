@@ -6,7 +6,7 @@ category 回复工具; needs no 主动消息). Globally: `[deep_analysis]` (`Con
 Model & reasoning effort live directly inside `[deep_analysis]` (self-contained reply tool, no extra `[models.*]` role).
 
 Flow when enabled on an image-capable transport:
-  1. The fast `[models.reply]` gets `deep_analyze(url, file_name, topic, focus)` (not on unprompted group turns).
+  1. The fast `[models.reply]` gets `deep_analyze(url, file_name, topic, focus)` (not when the bot cuts in on its own).
   2. Calling `deep_analyze` validates the target and model key immediately and queues a background job; the fast
      model sends a brief natural confirmation right away so the chat stays responsive.
   3. The background worker loads the full unclipped article / document / Bilibili or YouTube transcript (falling
@@ -26,7 +26,7 @@ from urllib.parse import urlsplit
 
 from ...core import schema
 from ...infra import reply_steps
-from .. import (ChatAttachable, TurnContext, TurnContribution, TurnOutcome,
+from .. import (Ability, ChatAttachable, TurnContext, TurnContribution, TurnOutcome,
                 register_attachable, register_reply_feature)
 from .common import (
     _ACTIVE_CHATS,
@@ -286,6 +286,9 @@ register_attachable(DeepAnalysisPlugin())
 class _DeepAnalysisFeature:
     id = ID
     order = 60
+    abilities = (Ability(ID, NAME, "深度分析长文章、文件、B站/YouTube 视频或一个话题：后台查几分钟，发一张长图报告", asked=True,
+                         tools=("deep_analyze",),
+                         on=lambda ctx: enabled(ctx.cfg, ctx.chat, resolved=ctx.profiles, can_send=ctx.can_send_images)),)
 
     def prepare_turn(self, ctx: TurnContext) -> TurnContribution:
         da_tools, da_handlers, da_guide, planned_analyses = build_tools(
@@ -294,7 +297,7 @@ class _DeepAnalysisFeature:
             resolved=ctx.profiles,
             can_send=ctx.can_send_images,
             history=ctx.history,
-            unprompted=ctx.unprompted,
+            unprompted=not ctx.asked,
             media_downloader=ctx.media_downloader,
             live_batch=ctx.live_batch,
             tz=ctx.tz,
@@ -303,7 +306,7 @@ class _DeepAnalysisFeature:
             return TurnContribution()
 
         def finish(outcome: TurnOutcome, declined: bool) -> None:
-            analyses = [] if (declined or ctx.unprompted) else list(planned_analyses)
+            analyses = [] if (declined or not ctx.asked) else list(planned_analyses)
             hooks = ctx.delivery
             if not analyses or hooks is None:
                 return

@@ -15,7 +15,7 @@ from ...core import schema
 from ...core.config import chat_profile
 from ...core.log import log
 from ...infra.reply_steps import label, short
-from .. import ChatAttachable, chat_plugin_cfg, register_attachable, register_tools
+from .. import Ability, ChatAttachable, chat_plugin_cfg, register_attachable, register_tools
 from . import amap, google
 from .common import MODES, MapError
 
@@ -28,6 +28,20 @@ def providers(cfg, chat: str, resolved=None) -> list:
     """The provider modules `chat` uses now: its plugin attached and not paused, on in 系统插件, and with a key."""
     return [m for pid, m in PROVIDERS.items()
             if chat_plugin_cfg(cfg, chat, pid, resolved=resolved)["enabled"] and m.available(cfg)]
+
+
+def locate(cfg, chat: str, place: str, region: str, in_china: bool, resolved=None) -> list[dict]:
+    """Where `place` is by the first of `chat`'s maps that knows it: [{area, lat, lon}], several for a name that is
+    not unique, [] when none does. 高德 is not asked about places abroad: it answers 东京 with villages in China."""
+    for m in providers(cfg, chat, resolved=resolved):
+        if m is amap and not in_china:
+            continue
+        try:
+            if hits := m.locate(place, region, cfg):
+                return hits
+        except MapError as e:
+            log(f"[{chat}] {m.ID} locate: {e}")
+    return []
 
 
 MODE_NAMES = {"driving": "驾车", "transit": "公交", "walking": "步行"}
@@ -185,10 +199,18 @@ class MapPlugin(ChatAttachable):
         return bool(keys.get(self.provider.KEY))
 
 
+def _ability_text(ctx) -> str:
+    where = {("amap",): "国内", ("google_maps",): "国外"}.get(
+        tuple(p.ID for p in providers(ctx.cfg, ctx.chat, resolved=ctx.profiles)), "国内外")
+    return f"查{where}地图：地点、附近的店、开车公交步行怎么走要多久"
+
+
 class _MapTools:
     id = "maps"
     order = 30
     tool_rounds = 0
+    abilities = (Ability("maps", "查地图", _ability_text, tools=("map_search", "map_route"), covers=tuple(PROVIDERS),
+                         on=lambda ctx: bool(providers(ctx.cfg, ctx.chat, resolved=ctx.profiles))),)
 
     def tools(self, cfg, chat: str, resolved=None):
         return tools(cfg, chat, resolved=resolved)

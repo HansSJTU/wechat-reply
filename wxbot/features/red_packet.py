@@ -22,7 +22,8 @@ from ..core.config import chat_red_packet_cfg, chat_timezone, check_quiet_hours,
 from ..core.log import log
 from ..core.paths import DATA
 from ..infra import runtime
-from ..transport import NotReady, Unsupported
+from ..transport import NotReady, Unsupported, kind
+from . import Ability, register_ability
 
 SECTION = "red_packet"
 LIVE = os.path.join(DATA, "red_packet_live")  # touched on every step change: the /agent chat view's stamp
@@ -528,3 +529,9 @@ schema.register(schema.Section(
 ))
 schema.register_check(_check_merged)
 del F
+
+
+register_ability(Ability(
+    SECTION, "抢红包", "看到红包自动抢（只能收，不能发红包、转账）", auto=True,
+    on=lambda ctx: chat_active(ctx.cfg, ctx.chat, is_chat_on=True, transport_kind=kind(ctx.cfg), resolved=ctx.profiles)
+    if kind(ctx.cfg) == "agent-wechat" else None))

@@ -492,9 +492,10 @@ class TestMemoryManager(unittest.TestCase):
             return "好的，明早八点提醒你"
 
         with patch("wxbot.app.pipeline.prompts.reply", side_effect=fake_reply), \
+             patch("wxbot.features.weather._qweather_configured", return_value=True), \
              patch("wxbot.app.pipeline.time.time", return_value=now):
             pipe._respond(chat, [ev])
-        self.assertEqual([t["name"] for t in seen["tools"]], ["manage_reminder"])
+        self.assertEqual([t["name"] for t in seen["tools"]], ["manage_reminder", "manage_watchlist", "set_weather_place"])
         self.assertTrue(seen["tool_res"]["ok"])
         self.assertEqual(len(st.list_reminders(chat)), 1)
         self.assertEqual(st.unextracted_raw(chat), [])

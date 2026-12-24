@@ -24,6 +24,7 @@ from ...core import schema
 from ...core.log import log
 from ...infra import reply_steps, runtime
 from .. import (
+    Ability,
     ChatAttachable,
     TurnContext,
     TurnContribution,
@@ -518,7 +519,7 @@ def build_turn(ctx: TurnContext) -> TurnContribution:
     """Build tools, handlers, instructions and finish hook for one reply turn."""
     if not enabled(ctx.cfg, ctx.chat, resolved=ctx.profiles):
         return TurnContribution()
-    if ctx.unprompted and not ctx.to_bot:
+    if not ctx.asked:
         return TurnContribution(guide=_UNPROMPTED_GUIDE)
 
     eff = chat_plugin_cfg(ctx.cfg, ctx.chat, ID, resolved=ctx.profiles)
@@ -1136,6 +1137,9 @@ register_attachable(FortunePlugin())
 class _FortuneFeature:
     id = ID
     order = 65
+    abilities = (Ability(ID, "算命", "算命：八字排盘、今日运势、周易起卦、塔罗、老黄历", asked=True,
+                         tools=("fortune", "almanac", "birth_profile"),
+                         on=lambda ctx: enabled(ctx.cfg, ctx.chat, resolved=ctx.profiles)),)
 
     def prepare_turn(self, ctx: TurnContext) -> TurnContribution:
         return build_turn(ctx)

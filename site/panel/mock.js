@@ -107,7 +107,7 @@ function detail(chat) {
   const g = section(chat, "group"), role = c.models.roles.find(r => r.id === "reply");
   const order = {member: 1, fact: 0, ongoing: 2, preference: 3};
   d.facts.sort((a, b) => (a.status === "active" ? 0 : 1) - (b.status === "active" ? 0 : 1) || order[a.category] - order[b.category] || b.updated_at - a.updated_at);
-  Object.assign(d, {profile: prof, memory_enabled: !!prof.memory, proactive_enabled: !!prof.proactive, on: S.logs[chat].on,
+  Object.assign(d, {profile: prof, weather_place: prof.location || {}, memory_enabled: !!prof.memory, proactive_enabled: !!prof.proactive, on: S.logs[chat].on,
     timezone: prof.timezone || c.shared.proactive.timezone, quiet_hours: prof.quiet_hours || c.shared.proactive.quiet_hours, bot_names: g.names || [],
     red_packet_enabled: !!(S.logs[chat].on && section(chat, "red_packet").enabled), plugins: plugins(chat),
     reply_role: prof.models?.reply ? roleRow(role, prof.models.reply, {...c.shared.models}) : {...role}});

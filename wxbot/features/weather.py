@@ -175,6 +175,38 @@ def _location_param(loc: dict) -> tuple[str, str]:
     return "", name
 
 
+def place(cfg, store, chat: str, profiles) -> dict:
+    """Where `chat`'s weather is asked, as {name, lat, lon} or {name, location_id}: its [chat_profiles.<chat>.location],
+    or the place somebody set in the chat (weather_place.py) until that location is changed."""
+    loc = chat_profile(cfg, chat, resolved=profiles).get("location") or {}
+    said = (store.get_state(f"weather:place:{chat}") if store is not None else None) or {}
+    return said["place"] if said and said["over"] == loc else loc
+
+
+def set_place(cfg, store, chat: str, profiles, new: dict | None):
+    """`new` = {name, lat, lon} in place of the configured location; None: back to that one."""
+    over = chat_profile(cfg, chat, resolved=profiles).get("location") or {}
+    store.set_state(f"weather:place:{chat}", {"place": new, "over": over} if new else None)
+    if _location_param(new or over)[0] != asked_at(store, chat):
+        drop_pending(store, chat)  # check_weather does it too, but one may be due before that runs
+
+
+def asked_at(store, chat: str) -> str:
+    """The coordinates the chat's weather was last asked for ("" before the first time): what is scheduled is about there."""
+    for key in ("state", "snapshot"):  # a state from before it kept its coord: the snapshot saved with it has one
+        if coord := (store.get_state(f"weather:{key}:{chat}", {}) or {}).get("coord"):
+            return coord
+    return ""
+
+
+def drop_pending(store, chat: str, at: float | None = None):
+    """The chat's weather is asked elsewhere now: what was scheduled for the old place is not said. The rows go
+    altogether (none was sent), so moving back schedules them again."""
+    for r in store.delete_source_reminders(chat, "weather"):
+        log(f"[{chat}] weather #{r['id']} {r['source_key']} dropped: the place changed")
+        store.log_proactive(chat, "weather", r["source_key"], "cancelled_by_source", r["title"], "天气地点改了", at=at)
+
+
 def fetch_weather_snapshot(loc: dict, include_forecast: bool = True) -> dict:
     """Fetch alerts + minutely precipitation (+ optional 3-day forecast) for one location."""
     auth = _qweather_auth()
@@ -397,8 +429,13 @@ def evaluate_weather(chat: str, loc_name: str, snap: dict, wcfg: dict, prev_stat
     Each non-transient event carries `start_at` (when the weather begins; None = already) and `notify_at`
     (when to say it), chosen the way a secretary would (`plan_timing`): Thursday's gale on Thursday
     morning, a 1 am gale at bedtime the evening before, tomorrow's cold early tomorrow morning. `planner`
-    is the LLM secretary (`make_timing_planner`); each event's plan is cached in the state, so it runs once."""
+    is the LLM secretary (`make_timing_planner`); each event's plan is cached in the state, so it runs once.
+
+    `prev_state` says where the chat's weather is asked (`coord`) and where it was first (`home`). Keys made
+    anywhere but home name the place: tomorrow's cold snap here is not the one already said for another city."""
     events: list[dict] = []
+    coord = (prev_state or {}).get("coord") or ""
+    at_place = "" if coord == ((prev_state or {}).get("home") or coord) else f"{coord}:"
     next_state = dict(prev_state or {})
     min_rank = SEVERITY_RANK.get(str(wcfg.get("alert_min_severity", "Blue")).strip().lower(), 1)
     rain_th = float(wcfg.get("rain_threshold_mm", 0.4))
@@ -433,7 +470,7 @@ def evaluate_weather(chat: str, loc_name: str, snap: dict, wcfg: dict, prev_stat
         events.append({
             "chat": chat,
             "source": "weather",
-            "dedup_key": f"warning:{spell}",
+            "dedup_key": f"warning:{at_place}{spell}",
             "start_at": onset if exact else None,
             "start_exact": exact,
             "urgent": urgent,  # Orange / Red arriving overnight may be said in quiet hours (guard_notify)
@@ -476,7 +513,7 @@ def evaluate_weather(chat: str, loc_name: str, snap: dict, wcfg: dict, prev_stat
                 "source": "weather",
                 # one constant key: the cooldown window alone decides (a time-bucketed key re-fired
                 # across bucket boundaries, e.g. 11:50 and 12:10)
-                "dedup_key": "rain",
+                "dedup_key": f"rain:{coord}" if at_place else "rain",
                 "dedup_window_hours": float(wcfg.get("rain_cooldown_hours", 4)),
                 "transient": True,  # said right away by the scheduler, never scheduled (or replayed at 6 AM)
                 "kind": "minutely_rain",
@@ -505,13 +542,14 @@ def evaluate_weather(chat: str, loc_name: str, snap: dict, wcfg: dict, prev_stat
             drop_min, drop_max = 0.0, 0.0
         max_drop = max(drop_min, drop_max)
         day_start = parse_local_iso(fx_date, tz, default_hour=8) if fx_date else None  # the day, not the hour
-        for key in (f"temp_drop:{fx_date}", f"severe_forecast:{fx_date}"):
+        drop_key, severe_key = f"temp_drop:{at_place}{fx_date}", f"severe_forecast:{at_place}{fx_date}"
+        for key in (drop_key, severe_key):
             pending.pop(key, None)  # re-decided from the latest forecast for that day
         if max_drop >= drop_th and fx_date:
-            pending[f"temp_drop:{fx_date}"] = {
+            pending[drop_key] = {
                 "chat": chat,
                 "source": "weather",
-                "dedup_key": f"temp_drop:{fx_date}",
+                "dedup_key": drop_key,
                 "start_at": day_start,
                 "kind": "temp_drop",
                 "location": loc_name,
@@ -528,10 +566,10 @@ def evaluate_weather(chat: str, loc_name: str, snap: dict, wcfg: dict, prev_stat
         wind_max = max(_max_wind_scale(tmrw.get("windScaleDay")), _max_wind_scale(tmrw.get("windScaleNight")))
         severe_hit = [w for w in SEVERE_WEATHER_WORDS if w in t_text]
         if (severe_hit or wind_max >= 7) and fx_date:
-            pending[f"severe_forecast:{fx_date}"] = {
+            pending[severe_key] = {
                 "chat": chat,
                 "source": "weather",
-                "dedup_key": f"severe_forecast:{fx_date}",
+                "dedup_key": severe_key,
                 "start_at": day_start,
                 "kind": "severe_forecast",
                 "location": loc_name,
@@ -614,13 +652,14 @@ def sync_weather_reminders(store, chat: str, events: list[dict], fetched_alerts:
 def save_snapshot(store, chat: str, snap: dict, at: float | None = None):
     """What the panel shows of the latest fetch; a fetch without the forecast keeps the last one."""
     key = f"weather:snapshot:{chat}"
+    last = store.get_state(key, {}) or {}
     store.set_state(key, {
         "location": snap["location"],
         "coord": snap["coord"],
         "fetched_at": snap["fetched_at"],
         "warnings": snap.get("warnings") or [],
         "minutely_summary": (snap.get("minutely") or {}).get("summary") or "",
-        "daily": (snap.get("daily") or [])[:3] or (store.get_state(key, {}) or {}).get("daily") or [],
+        "daily": (snap.get("daily") or [])[:3] or (last.get("daily") if last.get("coord") == snap["coord"] else None) or [],
     }, at=at)
 
 
@@ -644,16 +683,22 @@ def check_weather(cfg, store, profiles: dict[str, dict], is_chat_on, now: float 
             continue
         if not force and not is_chat_on(chat):
             continue
-        prof = chat_profile(cfg, chat, resolved=profiles)
-        loc = prof.get("location") or {}
+        loc = place(cfg, store, chat, profiles)
         coord, loc_name = _location_param(loc)
-        if not coord:
+        if not coord:  # none, or none any more
+            drop_pending(store, chat, at=now)
             continue
 
         poll_sec = float(wcfg.get("poll_minutes", 20)) * 60.0
         fc_sec = float(wcfg.get("forecast_poll_minutes", 180)) * 60.0
         st_key = f"weather:state:{chat}"
         prev = store.get_state(st_key, {}) or {}
+        was = asked_at(store, chat) or coord
+        home = prev.get("home") or was
+        if was != coord:  # what was seen elsewhere says nothing about here: ask now, forecast included
+            drop_pending(store, chat, at=now)
+            prev = {}
+        prev = {**prev, "coord": coord, "home": home}
         last_poll = float(prev.get("last_poll", 0.0))
         if not force and (now - last_poll) < poll_sec:
             continue
@@ -697,6 +742,7 @@ class WeatherPlugin(ChatAttachable, Pusher):
     name = "和风天气"
     description = "官方气象预警、未来 2 小时临近降雨、次日剧烈降温与大风预警（按作息择机提醒）"
     category = "天气"
+    ability = "有官方气象预警、马上要下雨、明显降温或刮大风时，主动提醒"
     supports_test = True
     defaults = {
         "poll_minutes": 20,
@@ -735,6 +781,9 @@ class WeatherPlugin(ChatAttachable, Pusher):
 
     def secrets_ready(self) -> bool:
         return _qweather_configured()
+
+    def lacks(self, cfg: dict, store, chat: str, profiles: dict[str, dict]) -> str:
+        return "" if _location_param(place(cfg, store, chat, profiles))[0] else "还没设这里的位置，有人说一声就能设"
 
     def validate_config(self, wcfg: dict, pfx: str) -> None:
         for k in ("morning", "bedtime"):
@@ -809,7 +858,7 @@ class WeatherPlugin(ChatAttachable, Pusher):
         return scheduler.generate(chat, instructions, user_text)
 
     def test_chat(self, cfg: dict, store, chat: str, profiles: dict[str, dict]) -> dict:
-        loc = chat_profile(cfg, chat, resolved=profiles).get("location") or {}
+        loc = place(cfg, store, chat, profiles)
         wcfg = chat_plugin_cfg(cfg, chat, "weather", resolved=profiles)
         tz = chat_timezone(cfg, chat, resolved=profiles)
         snap = fetch_weather_snapshot(loc, include_forecast=True)

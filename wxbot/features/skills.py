@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from ..core import paths
 from ..core.config import chat_profile
 from ..infra import reply_steps, runtime
-from . import ChatAttachable, chat_plugin_cfg, register_attachables, register_tools
+from . import Ability, ChatAttachable, chat_plugin_cfg, register_attachables, register_tools
 
 PREFIX = "skill-"                      # plugin id = PREFIX + name
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -474,6 +474,9 @@ class _SkillTools:
     id = "skills"
     order = 40
     tool_rounds = TOOL_ROUNDS  # opening a skill takes a tool round of its own
+    abilities = (Ability("skills", "技能", on=lambda ctx: bool(attached(ctx.cfg, ctx.chat, resolved=ctx.profiles)) or None,
+                         text=lambda ctx: "主人准备的技能：" + "、".join(
+                             sk.label for sk, _ in attached(ctx.cfg, ctx.chat, resolved=ctx.profiles))),)
 
     def tools(self, cfg, chat: str, resolved=None):
         return tools(cfg, chat, resolved=resolved)

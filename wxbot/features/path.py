@@ -517,6 +517,7 @@ class PathPlugin(ChatAttachable, Pusher):
     description = ("工作日通勤时段监控纽约/新泽西 PATH 地铁官方警报（默认早去曼哈顿、晚回新泽西，排除美国法定假日，"
                    "可限定起点站），仅在严重延误或停运时通知")
     category = "交通"
+    ability = "工作日通勤时段 PATH 地铁严重延误或停运时，主动提醒"
     min_gap = False  # a disrupted commute is said right away, whatever was said a minute ago
     supports_test = True
     defaults = {

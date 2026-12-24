@@ -335,6 +335,7 @@ class NewsPlugin(ChatAttachable, Pusher):
     name = "重大新闻"
     description = "华尔街见闻 / 财联社加红电报 + 精选 RSS，严格 AI 门控只推送真正重磅突发"
     category = "资讯"
+    ability = "有真正重大的新闻时，主动发过来"
     supports_watch_items = True
     defaults = {
         "poll_minutes": 30,
