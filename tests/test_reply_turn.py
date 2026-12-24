@@ -24,7 +24,7 @@ class TestReplyTurnProtocol(unittest.TestCase):
         registered = features.reply_features()
         self.assertEqual(
             [f.id for f in registered],
-            ["links", "files", "maps", "skills", "svg", "deep_analysis", "fortune", "emoji"],
+            ["abilities", "links", "files", "maps", "skills", "svg", "deep_analysis", "fortune", "emoji"],
         )
         for feat in registered:
             self.assertIs(type(feat.order), int, f"{feat.id} must declare an explicit int order")
@@ -42,6 +42,7 @@ class TestReplyTurnProtocol(unittest.TestCase):
         class _Late:
             id = "late_feat"
             order = 90
+            abilities = ()
 
             def prepare_turn(self, ctx):
                 return features.TurnContribution()
@@ -49,6 +50,7 @@ class TestReplyTurnProtocol(unittest.TestCase):
         class _Early:
             id = "early_feat"
             order = 5
+            abilities = ()
 
             def prepare_turn(self, ctx):
                 return features.TurnContribution()
@@ -70,6 +72,7 @@ class TestReplyTurnProtocol(unittest.TestCase):
         class CustomToolProvider:
             id = "custom_tp"
             order = 35
+            abilities = ()
             tool_rounds = 6
 
             def __init__(self, active: bool):
@@ -256,6 +259,7 @@ class TestReplyTurnProtocol(unittest.TestCase):
         class CustomReplyFeature:
             id = "custom_reply"
             order = 80
+            abilities = ()
 
             def prepare_turn(self, ctx: features.TurnContext) -> features.TurnContribution:
                 called = []
@@ -446,7 +450,8 @@ class TestReplyTurnProtocol(unittest.TestCase):
         }
         simple_svg = '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80"><rect width="120" height="80" fill="#fff"/><text x="10" y="40">ok</text></svg>'
 
-        def run_case(raw_text: str, *, call_svg: bool, call_sticker: bool, call_da: bool, unprompted: bool = False):
+        def run_case(raw_text: str, *, call_svg: bool, call_sticker: bool, call_da: bool, unprompted: bool = False,
+                     to_bot: bool = False):
             hooks = features.DeliveryHooks(
                 deliver_images=lambda *a, **kw: 1,
                 deliver_text=lambda *a, **kw: None,
@@ -456,7 +461,7 @@ class TestReplyTurnProtocol(unittest.TestCase):
             ctx = features.TurnContext(
                 cfg=cfg, lcfg=cfg["llm"], chat="wxid_edge", profiles=cfg["chat_profiles"],
                 history=[], live_batch=[], is_group=unprompted, addressed=not unprompted, unprompted=unprompted,
-                now=now, store=st, can_send_images=True, can_send_stickers=True, delivery=hooks,
+                to_bot=to_bot, now=now, store=st, can_send_images=True, can_send_stickers=True, delivery=hooks,
             )
             contribs = [f.prepare_turn(ctx) for f in features.reply_features()]
             assembled = features.assemble_turn(contribs)
@@ -488,6 +493,11 @@ class TestReplyTurnProtocol(unittest.TestCase):
         self.assertEqual(out_u.text, "")
         self.assertEqual(len(out_u.images), 1)
         self.assertEqual(len(out_u.stickers), 1)
+
+        # Spoken to without an @: somebody waits for it, so a drawing with no text goes out and an analysis starts
+        self.assertEqual(len(run_case("", call_svg=True, call_sticker=False, call_da=False, unprompted=True).images), 0)
+        out_t = run_case("", call_svg=True, call_sticker=False, call_da=True, unprompted=True, to_bot=True)
+        self.assertEqual((len(out_t.images), len(out_t.after_send)), (1, 1))
 
 
 if __name__ == "__main__":

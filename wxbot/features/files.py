@@ -20,7 +20,7 @@ from ..core import schema
 from ..core.log import log
 from ..infra import llm, reply_steps, runtime, textutil
 from ..media import docs
-from . import TurnContext, TurnContribution, register_reply_feature
+from . import Ability, TurnContext, TurnContribution, register_reply_feature
 
 DEFAULTS = {
     "enabled": True,
@@ -676,6 +676,8 @@ CONFIG = schema.register_configurable(schema.Configurable(
 class _FilesFeature:
     id = "files"
     order = 20
+    abilities = (Ability("files", "读文件", "读聊天里发的文件：PDF、Word、PPT、Excel、纯文本",
+                         on=lambda ctx: bool(settings(ctx.cfg)["enabled"])),)
 
     def prepare_turn(self, ctx: TurnContext) -> TurnContribution:
         fspec, read_file = tool([h["file"] for h in ctx.history if h.get("file")], ctx.cfg)

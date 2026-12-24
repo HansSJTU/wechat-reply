@@ -5,7 +5,7 @@ import re
 import time
 
 from ..core.config import chat_emoji_cfg
-from . import TurnContext, TurnContribution, TurnOutcome, register_reply_feature
+from . import Ability, TurnContext, TurnContribution, TurnOutcome, register_reply_feature
 
 EMOJI_ONLY = "[仅表情]"
 # a line copying how the bot's own sent stickers appear in the history ("[表情包] …"): never sent as text
@@ -133,9 +133,15 @@ def chat_send_cfg(cfg, chat: str, *, resolved=None, can_send: bool = True) -> di
     return ecfg if can_send else {**ecfg, "send_enabled": False}
 
 
+def _sends(ctx: TurnContext) -> bool:
+    ecfg = chat_send_cfg(ctx.cfg, ctx.chat, resolved=ctx.profiles, can_send=ctx.can_send_stickers)
+    return bool(ecfg["enabled"] and ecfg["send_enabled"])
+
+
 class _EmojiFeature:
     id = "emoji"
     order = 70
+    abilities = (Ability("emoji", "发表情包", "发微信表情包", on=_sends),)
 
     def prepare_turn(self, ctx: TurnContext) -> TurnContribution:
         ecfg = chat_send_cfg(ctx.cfg, ctx.chat, resolved=ctx.profiles, can_send=ctx.can_send_stickers)

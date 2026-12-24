@@ -8,6 +8,10 @@
                   into a ReplyFeature when registered
   ReplyFeature    participates in a reply turn (`prepare_turn(ctx: TurnContext) -> TurnContribution`), owning
                   its tools, instructions, background context, and post-LLM `finish(outcome, declined)` hook
+  Ability         one line telling the reply model what the bot can do here (features/abilities.py lists them by the
+                  chat's switches). Required, so a new feature cannot leave the model guessing: a reply feature or
+                  tool provider has `abilities`, a pusher `ability`, anything else calls register_ability(), and
+                  check_slices() refuses to start while a chat plugin or a config table is in none of them
 
 A feature registers each slice it has under one id (the weather: attachable and pusher; 高德地图: attachable,
 with the maps' tools and its Configurable in core/schema.py). This module defines the slices and their
@@ -67,9 +71,23 @@ class ChatAttachable:
                 "reply_tool": not is_pusher(self.id), "secrets_ready": self.secrets_ready()}
 
 
+@dataclass(frozen=True)
+class Ability:
+    """One thing the bot can do, as the reply model is told of it (features/abilities.py)."""
+    id: str
+    name: str                                 # a few words, all that is said of it where it is off
+    text: "str | Callable[[TurnContext], str]"  # what it does, with the limits people run into
+    on: "Callable[[TurnContext], bool | None]"  # has the chat got it; None: it means nothing there, leave it out
+    asked: bool = False                       # only in a turn where somebody speaks to the bot (TurnContext.asked)
+    auto: bool = False                        # the bot does it by itself, not when asked
+    tools: tuple[str, ...] = ()               # the reply tools behind it, there whenever it can be done
+    covers: tuple[str, ...] = ()              # the config tables / chat plugins it speaks for (its id always is)
+
+
 class Pusher:
     """A feature that says things unprompted (a base with the defaults)."""
     id: str = ""
+    ability: str = ""     # when it speaks up, for its Ability (required)
     min_gap: bool = True  # False: urgent pushes neither wait for [proactive] min_gap_minutes nor hold others back
 
     def daily_cap(self, cfg: dict, chat: str, profiles: dict[str, dict] | None = None) -> int | None:
@@ -99,6 +117,7 @@ class ToolProvider(Protocol):
     id: str
     order: int
     tool_rounds: int
+    abilities: tuple[Ability, ...]
 
     def tools(self, cfg, chat: str, resolved=None) -> tuple[list, dict, str]: ...
 
@@ -137,6 +156,12 @@ class TurnContext:
     member_names: Callable[[str], Iterable[str]] | None = None
     bot_names: tuple[str, ...] = ()
 
+    @property
+    def asked(self) -> bool:
+        """Somebody is speaking to the bot, @-ed or not; False when it cuts in on its own. The one test for tools
+        that act on a request (set a reminder, start an analysis) and for whether anyone waits for the answer."""
+        return not self.is_group or self.addressed or self.to_bot
+
 
 @dataclass
 class TurnOutcome:
@@ -168,6 +193,7 @@ class ReplyFeature(Protocol):
     `order` determines deterministic prompt/tool assembly order (independent of module import order)."""
     id: str
     order: int
+    abilities: tuple[Ability, ...]
 
     def prepare_turn(self, ctx: TurnContext) -> TurnContribution: ...
 
@@ -183,6 +209,14 @@ def _require_order(obj: Any) -> int:
     return order
 
 
+def _require_abilities(obj: Any) -> tuple[Ability, ...]:
+    """What a ReplyFeature / ToolProvider says the bot can do with it; () for one that adds nothing to say."""
+    abilities = getattr(obj, "abilities", None)
+    if not isinstance(abilities, tuple) or not all(isinstance(a, Ability) for a in abilities):
+        raise TypeError(f"{getattr(obj, 'id', type(obj).__name__)!r}: must declare 'abilities', a tuple of Ability")
+    return abilities
+
+
 class _ToolProviderAdapter:
     """Transparent adapter exposing a `ToolProvider` through the `ReplyFeature` turn protocol."""
 
@@ -190,6 +224,7 @@ class _ToolProviderAdapter:
         self.provider = provider
         self.id = provider.id
         self.order = _require_order(provider)
+        self.abilities = _require_abilities(provider)
 
     def prepare_turn(self, ctx: TurnContext) -> TurnContribution:
         specs, handlers, guide = self.provider.tools(ctx.cfg, ctx.chat, resolved=ctx.profiles)
@@ -259,6 +294,11 @@ _MORE_ATTACHABLE: list[Callable[[], dict[str, ChatAttachable]]] = []  # sets tha
 _PUSHERS: dict[str, Pusher] = {}
 _TOOLS: dict[str, ToolProvider] = {}
 _REPLY_FEATURES: dict[str, ReplyFeature] = {}
+_ABILITIES: dict[str, Ability] = {}  # of what is neither a reply feature nor a pusher
+NO_ABILITY = {  # config tables that are not something the bot does for a chat
+    "wechat": "how WeChat is reached", "media": "fetching media", "reply": "when and how it answers",
+    "group": "when it speaks up in a group", "housekeeping": "logs and old files",
+}
 
 
 def register_attachable(a: ChatAttachable) -> ChatAttachable:
@@ -273,6 +313,8 @@ def register_attachables(current: Callable[[], dict[str, ChatAttachable]]) -> No
 
 
 def register_pusher(p: Pusher) -> Pusher:
+    if not p.ability:
+        raise TypeError(f"{p.id!r}: a pusher must say in 'ability' when it speaks up")
     _PUSHERS[p.id] = p
     return p
 
@@ -282,6 +324,7 @@ def register_tools(t: ToolProvider) -> ToolProvider:
         raise ValueError(f"reply feature id {t.id!r} already registered via register_reply_feature")
     adapted = _adapt_tool_provider(t)
     _require_order(adapted)
+    _require_abilities(adapted)
     _TOOLS[t.id] = t
     _REPLY_FEATURES[t.id] = adapted
     return t
@@ -291,8 +334,26 @@ def register_reply_feature(f: ReplyFeature) -> ReplyFeature:
     if f.id in _TOOLS:
         raise ValueError(f"reply feature id {f.id!r} already registered via register_tools")
     _require_order(f)
+    _require_abilities(f)
     _REPLY_FEATURES[f.id] = f
     return f
+
+
+def register_ability(a: Ability) -> Ability:
+    """An ability of something that is neither a reply feature nor a pusher (抢红包, 语音总结, 看图)."""
+    _ABILITIES[a.id] = a
+    return a
+
+
+def _pusher_ability(p: Pusher) -> Ability:
+    return Ability(p.id, p.name, p.ability, auto=True,
+                   on=lambda ctx: chat_plugin_cfg(ctx.cfg, ctx.chat, p.id, resolved=ctx.profiles)["enabled"])
+
+
+def all_abilities() -> list[Ability]:
+    """Everything the bot can do: the registered ones, the reply features' in their order, the pushers'."""
+    return [*_ABILITIES.values(), *(a for f in reply_features() for a in f.abilities),
+            *(_pusher_ability(p) for p in _PUSHERS.values())]
 
 
 def attachables() -> dict[str, ChatAttachable]:
@@ -335,13 +396,19 @@ def reply_feature(fid: str) -> ReplyFeature | None:
 
 def check_slices() -> None:
     """Slices sharing an id describe one feature: a pusher is also attachable, and an attachable named like a
-    Configurable of the same id carries its name (the panel joins them by id)."""
+    Configurable of the same id carries its name (the panel joins them by id). And the reply model is told of
+    everything: each built-in attachable and each config table belongs to an ability, or to NO_ABILITY."""
     for pid in _PUSHERS:
         if pid not in _ATTACHABLE:
             raise ValueError(f"pusher {pid!r} has no ChatAttachable")
     for aid, a in _ATTACHABLE.items():
         if (c := schema.configurable(aid)) is not None and c.name != a.name:
             raise ValueError(f"{aid!r}: the 系统插件 calls it {c.name!r}, the chat plugin {a.name!r}")
+    told = {x for a in all_abilities() for x in (a.id, *a.covers)}
+    tables = {path.split(".")[0] for path in schema.sections()}
+    if missing := sorted((set(_ATTACHABLE) | tables) - told - set(NO_ABILITY)):
+        raise ValueError(f"no Ability tells the reply model about {', '.join(missing)}: declare one "
+                         "(features.Ability), or list a table that is no ability in features.NO_ABILITY")
 
 
 # ---- a feature's settings: global [plugins.<id>], a chat's own [chat_profiles.<chat>.plugins.<id>] ----

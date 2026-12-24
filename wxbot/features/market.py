@@ -295,6 +295,7 @@ class MarketPlugin(ChatAttachable, Pusher):
     name = "股市异动"
     description = "A股 / 港股 / 美股盘中行情监控，达到阶梯涨跌幅或目标价时联网查明原因提醒"
     category = "财经"
+    ability = "自选的股票和指数大涨大跌、到目标价时，主动说一声并查原因"
     supports_watch_items = True
     supports_test = True
     defaults = {

@@ -15,7 +15,7 @@ from ...core import schema
 from ...core.config import chat_profile
 from ...core.log import log
 from ...infra.reply_steps import label, short
-from .. import ChatAttachable, chat_plugin_cfg, register_attachable, register_tools
+from .. import Ability, ChatAttachable, chat_plugin_cfg, register_attachable, register_tools
 from . import amap, google
 from .common import MODES, MapError
 
@@ -185,10 +185,18 @@ class MapPlugin(ChatAttachable):
         return bool(keys.get(self.provider.KEY))
 
 
+def _ability_text(ctx) -> str:
+    where = {("amap",): "国内", ("google_maps",): "国外"}.get(
+        tuple(p.ID for p in providers(ctx.cfg, ctx.chat, resolved=ctx.profiles)), "国内外")
+    return f"查{where}地图：地点、附近的店、开车公交步行怎么走要多久"
+
+
 class _MapTools:
     id = "maps"
     order = 30
     tool_rounds = 0
+    abilities = (Ability("maps", "查地图", _ability_text, tools=("map_search", "map_route"), covers=tuple(PROVIDERS),
+                         on=lambda ctx: bool(providers(ctx.cfg, ctx.chat, resolved=ctx.profiles))),)
 
     def tools(self, cfg, chat: str, resolved=None):
         return tools(cfg, chat, resolved=resolved)

@@ -697,6 +697,7 @@ class WeatherPlugin(ChatAttachable, Pusher):
     name = "和风天气"
     description = "官方气象预警、未来 2 小时临近降雨、次日剧烈降温与大风预警（按作息择机提醒）"
     category = "天气"
+    ability = "有官方气象预警、马上要下雨、明显降温或刮大风时，主动提醒"
     supports_test = True
     defaults = {
         "poll_minutes": 20,
