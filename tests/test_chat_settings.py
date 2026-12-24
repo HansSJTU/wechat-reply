@@ -8,9 +8,10 @@ import unittest
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
-from helpers import temp_store
+from helpers import close_panel_store, temp_store
 
 from panel.api import config as config_api
+from panel.api import reminders as reminders_api
 from wxbot import features
 from wxbot.app.scheduler import _DryRunStore
 from wxbot.core.config import resolve_chat_profiles
@@ -59,8 +60,7 @@ class TestWatchlist(_Case):
         return self.turn("watchlist", ctx).handlers["manage_watchlist"](action=action, symbol=symbol, **rules)
 
     def specs(self, ctx):
-        mcfg = features.chat_plugin_cfg(ctx.cfg, CHAT, "market", resolved=ctx.profiles)
-        return {s["symbol"]: s["params"] for s in market._chat_watch_specs(self.store, CHAT, mcfg)}
+        return {s["symbol"]: s["params"] for s in market._chat_watch_specs(self.store, CHAT)}
 
     def test_add_change_and_remove(self):
         ctx = self.ctx({"market": True})
@@ -96,12 +96,26 @@ class TestWatchlist(_Case):
         self.assertTrue(self.call(ctx, "set", "NVDA", target_above=0, target_below=170)["ok"])
         self.assertEqual(self.specs(ctx), {"usNVDA": {"target_below": 170.0}})
 
-    def test_a_stock_from_the_config_can_be_dropped_and_taken_back(self):
-        ctx = self.ctx({"market": {"symbols": ["NVDA", "hk00700"]}})
+    def test_the_panel_and_the_chat_change_the_same_list(self):
+        ctx = self.ctx({"market": True})
+        db = os.path.join(self.dir, "bot.db")
+        panel = lambda **b: reminders_api.mutate_watch({"chat": CHAT, "watcher": "market", **b}, db_path=db)
+        rows = lambda: [(i["item_key"], i["enabled"]) for i in self.store.list_watch_items(CHAT, "market")]
+        self.addCleanup(close_panel_store)
+        wid = panel(action="upsert", item_key="NVDA", label="英伟达", params={"change_pct": 6})["id"]
+        self.assertIn("英伟达（usNVDA）：涨跌 6%", self.turn("watchlist", ctx).context)
+        self.call(ctx, "set", "NVDA", change_pct=8)
+        self.assertEqual(self.specs(ctx), {"usNVDA": {"change_pct": 8.0}})
+        panel(action="upsert", item_key="usNVDA", label="英伟达", params={"change_pct": 3}, enabled=False)  # 编辑
+        self.assertEqual((rows(), self.specs(ctx)), ([("usNVDA", False)], {}))
+        self.assertFalse(self.call(ctx, "remove", "NVDA")["ok"])  # switched off in the panel: not watched, and it stays there
+        panel(action="toggle", id=wid, enabled=True)
+        self.assertEqual(self.specs(ctx), {"usNVDA": {"change_pct": 3}})
         self.assertTrue(self.call(ctx, "remove", "NVDA")["ok"])
-        self.assertEqual(set(self.specs(ctx)), {"hk00700"})
-        self.assertTrue(self.call(ctx, "set", "NVDA")["ok"])
-        self.assertEqual(set(self.specs(ctx)), {"hk00700", "usNVDA"})
+        self.assertEqual(rows(), [])  # gone from the panel's table too, not a switched-off row in it
+        self.call(ctx, "set", "hk00700")
+        self.assertTrue(panel(action="delete", id=self.store.list_watch_items(CHAT, "market")[0]["id"])["ok"])
+        self.assertEqual(self.specs(ctx), {})
 
 
 class TestWeatherPlace(_Case):

@@ -13,9 +13,9 @@ def list_plugins() -> list[dict]:
 
 
 def plugin_defaults(cfg: dict, pid: str) -> dict:
-    """What a chat's `plugins.<pid>` table falls back to: global plugin settings plus per-chat-only defaults."""
+    """What a chat's `plugins.<pid>` table falls back to: the global settings, without those no chat has its own of."""
     plug = features.attachable(pid)
-    return {**plugin_global_cfg(cfg, pid), **(plug.chat_extra_defaults if plug else {})}
+    return {k: v for k, v in plugin_global_cfg(cfg, pid).items() if not plug or k not in plug.global_only}
 
 
 def chat_plugins(cfg: dict, chat: str, prof: dict, profiles: dict[str, dict], st: Store | None = None) -> dict:

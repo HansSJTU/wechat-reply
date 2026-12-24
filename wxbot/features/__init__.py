@@ -34,7 +34,7 @@ class ChatAttachable:
     description: str = ""
     category: str = ""
     defaults: dict = {}             # global settings; `[plugins.<id>]` overrides them
-    chat_extra_defaults: dict = {}  # per-chat-only settings (static watch lists) shown in /agent
+    global_only: tuple = ()         # keys of `defaults` that are the same for every chat: a chat cannot set its own
     param_meta: dict[str, dict] = {}
     secrets: tuple = ()             # ({key, label, help[, advanced]}): its credentials in secrets/keys.toml
     settings_page: str = ""         # where its global settings are when not under 提醒与插件 (a 系统设定 sub-page)
@@ -66,8 +66,8 @@ class ChatAttachable:
     def descriptor(self) -> dict:
         """Metadata for the /agent frontend (`reply_tool`: it never pushes, so a chat needs no 主动消息)."""
         return {**{k: getattr(self, k) for k in ("id", "name", "description", "category", "defaults",
-                                                 "chat_extra_defaults", "param_meta", "secrets", "supports_test",
-                                                 "supports_watch_items", "settings_page")},
+                                                 "param_meta", "secrets", "supports_test", "supports_watch_items",
+                                                 "settings_page")},
                 "reply_tool": not is_pusher(self.id), "secrets_ready": self.secrets_ready()}
 
 
@@ -479,6 +479,9 @@ def check_config(cfg: dict) -> None:
                     if "enabled" in fv and not isinstance(fv["enabled"], bool):
                         raise ValueError(f"{pfx}.plugins.{pid}.enabled 必须是布尔值")
                     if pid in reg:
+                        for k in reg[pid].global_only:
+                            if k in fv:
+                                raise ValueError(f"{pfx}.plugins.{pid}.{k} 不能按会话设，只能在 [plugins.{pid}] 里设")
                         reg[pid].validate_config(_merge(plugin_global_cfg(cfg, pid), fv), f"{pfx}.plugins.{pid}")
                 elif not isinstance(fv, bool):
                     raise ValueError(f"{pfx}.plugins.{pid} 必须是布尔值或表")

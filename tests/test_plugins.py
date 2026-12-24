@@ -547,7 +547,7 @@ timezone = "Asia/Shanghai"
 
 [chat_profiles."family@chatroom".plugins]
 weather = true
-market = { enabled = true, symbols = ["VOO"] }
+market = { enabled = true, max_per_day = 5 }
 """
         with open(local_p, "w", encoding="utf-8") as f:
             f.write(local_toml)
@@ -636,7 +636,9 @@ market = { enabled = true, symbols = ["VOO"] }
         """A chat's 配置 and 插件 tabs in node: every field is a settings row with a known editor, switches for
         booleans, the chat's own values marked."""
         with tempfile.TemporaryDirectory() as d:
-            base_p, _, dbp = self._setup(d)
+            base_p, local_p, dbp = self._setup(d)
+            with open(local_p, "a", encoding="utf-8") as f:
+                f.write("news = true\n")
             known = {"family@chatroom": {"chat": "family@chatroom", "name": "亲友群", "is_group": True, "on": True}}
             with patch("panel.api.shared.chat_name_map", return_value=known):
                 detail = chats_api.get_chat_detail("family@chatroom", cfg=config.load_config(base_p), db_path=dbp)
@@ -687,7 +689,11 @@ for (const [, p, orig] of fresh.matchAll(/data-path="([^"]+)"[^>]*data-orig="([^
 state.detail = {json.dumps(detail, ensure_ascii=False)};
 const plug = viewPlugins(state.detail);
 must(plug.includes("toggleChatPlugin('weather', this)") && plug.includes("toggleChatPlugin('market', this)"), "plugin switches");
-must(row(plug, "plugins.market.symbols").includes(" ov") && !row(plug, "plugins.weather.morning").includes(" ov"), "own vs inherited");
+must(row(plug, "plugins.market.max_per_day").includes(" ov") && !row(plug, "plugins.weather.morning").includes(" ov"), "own vs inherited");
+for (const p of ["market.symbols", "news.topics", "news.rss_urls"])
+  must(!plug.includes(`data-path="plugins.${{p}}"`), p + ": the table is the one list");
+pluginPage(state.config.available_plugins.find(p => p.id === "news"));
+must(_folds.get("plugins|news").body.includes('data-path="plugins.news.rss_urls"'), "the feeds every chat reads: 系统设定");
 must(plug.includes('data-path="plugins.weather.morning" data-type="time"'), "HH:MM is a time picker");
 must(plug.includes('data-path="plugins.weather.alert_min_severity" data-type="enum"'), "param_meta enum");
 must(row(plug, "location") && plug.includes('data-type="geo"'), "the weather card has its place");

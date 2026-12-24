@@ -540,18 +540,15 @@ function renderPluginBody(d, pid, p) {
   if (pid === "market") {
     const mItems = (d.watch_items || []).filter(x => x.watcher === "market");
     const mSnap = p.snapshot || {};
-    const staticSyms = p.params?.symbols?.value || [];
-    const staticNote = staticSyms.length
-      ? `<div class="muted" style="margin-bottom:8px">下面「自选股」一栏里填的也在盯：${staticSyms.map(s => tagHtml(s)).join("")}</div>` : "";
     return `
-      ${staticNote}
       <div class="form" style="margin-bottom:10px">
-        <input id="mSym" class="grow" placeholder="代码如 sh600519 / hk00700 / NVDA">
+        <input id="mSym" class="grow" style="min-width:140px" placeholder="代码如 sh600519 / hk00700 / NVDA">
         <input id="mLbl" placeholder="简称（可选）" style="width:95px">
         <input id="mPct" type="number" step="0.5" placeholder="阈值%" style="width:75px">
         <input id="mAbove" type="number" step="0.1" placeholder="涨破价" style="width:80px">
         <input id="mBelow" type="number" step="0.1" placeholder="跌破价" style="width:80px">
-        <button type="button" class="ios-btn pri" onclick="addMarket()">添加</button>
+        <button type="button" class="ios-btn" id="mCancel" onclick="renderTab()" hidden>取消</button>
+        <button type="button" class="ios-btn pri" id="mSave" onclick="saveMarket()">添加</button>
       </div>
       ${mItems.length ? `<table><tr><th>标的</th><th>规则</th><th>最新行情</th><th class="ops">操作</th></tr>
         ${mItems.map(x => {
@@ -562,7 +559,7 @@ function renderPluginBody(d, pid, p) {
             <td><b>${esc(x.label || x.item_key)}</b><div class="muted">${esc(x.item_key)}</div></td>
             <td class="muted">${esc(rule)}</td>
             <td class="muted">${q ? `${q.price} (${q.change_pct > 0 ? '+' : ''}${q.change_pct}%)` : '—'}</td>
-            ${watchOps(x)}
+            ${watchOps(x, rowBtn("编辑", `editMarket(${x.id})`))}
           </tr>`;
         }).join("")}</table>` : '<div class="muted">暂无自选标的（支持 A股/港股/美股）</div>'}`;
   }

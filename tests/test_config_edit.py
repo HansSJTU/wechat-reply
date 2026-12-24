@@ -66,7 +66,7 @@ stt_terms = ["丽华：王建国的小名", "李晨",
 
 [chat_profiles."10001@chatroom".plugins]
 weather = true
-market = { enabled = true, symbols = ["VOO", "QQQ"], default_change_pct = 2.0 }
+market = { enabled = true, max_per_day = 5, default_change_pct = 2.0 }
 
 [chat_profiles."wxid_alice"]       # Alice
 memory = true
@@ -544,7 +544,7 @@ class TestWebConfigEditing(unittest.TestCase):
                 self.assertEqual(r3["detail"]["profile"]["summary"]["min_voices"], 8)
                 disk3 = tomllib.loads(open(local_p, encoding="utf-8").read())
                 self.assertEqual(disk3["chat_profiles"]["10001@chatroom"]["plugins"]["market"]["enabled"], False)
-                self.assertEqual(disk3["chat_profiles"]["10001@chatroom"]["plugins"]["market"]["symbols"], ["VOO", "QQQ"])
+                self.assertEqual(disk3["chat_profiles"]["10001@chatroom"]["plugins"]["market"]["max_per_day"], 5)
 
                 # 5) Brand-new chat (wxid_bob had no profile yet): creates [chat_profiles."wxid_bob"] # Bob
                 r4 = config_api.save_chat_config({

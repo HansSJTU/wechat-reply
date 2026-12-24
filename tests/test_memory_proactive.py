@@ -1625,6 +1625,19 @@ class TestMarketAndNews(unittest.TestCase):
         self.assertEqual([e["chat"] for e in evs], ["chatA"])
         self.assertEqual(mock_judge.call_count, 1)
 
+    def test_what_a_chat_follows_is_its_list_and_the_feeds_every_chat_reads(self):
+        _, st = temp_store(self)
+        cfg = _base_cfg("chatA")
+        cfg["plugins"]["news"]["rss_urls"] = ["https://all.example/rss.xml"]
+        for key, on in (("降息", True), ("https://a.example/rss.xml", True), ("芯片", False), ("https://all.example/rss.xml", True)):
+            st.upsert_watch_item("chatA", "news", key, enabled=on)
+        ncfg = features.chat_plugin_cfg(cfg, "chatA", "news")
+        self.assertEqual(news._chat_news_filters(st, "chatA", ncfg),
+                         (["降息"], ["https://all.example/rss.xml", "https://a.example/rss.xml"]))
+        cfg["chat_profiles"]["chatA"]["plugins"]["news"] = {"rss_urls": []}
+        with self.assertRaisesRegex(ValueError, "rss_urls 不能按会话设"):
+            features.check_config(cfg)
+
     def test_news_pick_held_by_min_gap_is_offered_again(self):
         d, st = temp_store(self)
         chat = "g1@chatroom"
