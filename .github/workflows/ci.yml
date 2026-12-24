@@ -17,6 +17,9 @@ permissions:
 jobs:
   test:
     name: Offline tests (macOS)
+    # not when release.yml calls this for a tag: main has run it on the same code, and a release must not wait for
+    # one of GitHub's macOS machines (none came for 15 minutes, twice, for v0.8.1)
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
