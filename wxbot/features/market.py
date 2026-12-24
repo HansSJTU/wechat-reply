@@ -208,13 +208,21 @@ def _chat_watch_specs(store, chat: str) -> list[dict]:
             for i in (store.list_watch_items(chat, watcher="market", enabled_only=True) if store is not None else ())]
 
 
+def move_threshold(params: dict, sym: str, mcfg: dict) -> float:
+    """The % move that alerts: the item's own, else the default; 0 (none) where only target prices were set."""
+    if params.get("change_pct"):
+        return float(params["change_pct"])
+    if params.get("target_above") or params.get("target_below"):
+        return 0.0
+    return float(mcfg.get("index_change_pct", 2.0) if is_index(sym) else mcfg.get("default_change_pct", 4.0))
+
+
 def evaluate_quote(chat: str, spec: dict, quote: dict, mcfg: dict, trade_day: str) -> list[dict]:
-    """Pure anomaly evaluation: step-level % move + optional target_above / target_below."""
+    """Pure anomaly evaluation: step-level % move (move_threshold) + optional target_above / target_below."""
     sym = spec["symbol"]
     name = spec["label"] or quote["name"] or sym
     params = spec.get("params") or {}
-    default_th = float(mcfg.get("index_change_pct", 2.0) if is_index(sym) else mcfg.get("default_change_pct", 4.0))
-    th = float(params.get("change_pct") or default_th)
+    th = move_threshold(params, sym, mcfg)
     pct = float(quote["change_pct"])
     price = float(quote["price"])
 
@@ -378,7 +386,7 @@ WATCH_SPEC = {
         "properties": {
             "action": {"type": "string", "enum": ["set", "remove"], "description": "set 加上，或改已有的提醒条件；remove 不再盯"},
             "symbol": {"type": "string", "description": "代码：A股 sh600519 / sz000001，港股 hk00700，美股 NVDA，指数 sh000001、^GSPC"},
-            "change_pct": {"type": ["number", "null"], "description": "涨或跌超过百分之几就提醒，如 5；没说传 null，改回默认传 0"},
+            "change_pct": {"type": ["number", "null"], "description": "涨或跌超过百分之几就提醒，如 5；没说传 null：只说了价格就只按价格提醒，都没说就按默认幅度。不要幅度或改回默认传 0"},
             "target_above": {"type": ["number", "null"], "description": "涨到这个价就提醒；没说传 null，取消传 0"},
             "target_below": {"type": ["number", "null"], "description": "跌到这个价就提醒；没说传 null，取消传 0"},
         },
@@ -386,13 +394,14 @@ WATCH_SPEC = {
 }
 
 
-def _rule_text(params: dict) -> str:
-    return "，".join([f"涨跌 {params['change_pct']:g}%" if params.get("change_pct") else "默认幅度",
+def _rule_text(params: dict, sym: str, mcfg: dict) -> str:
+    pct = move_threshold(params, sym, mcfg)
+    return "，".join([*([f"涨跌 {pct:g}%" + ("" if params.get("change_pct") else "（默认幅度）")] if pct else []),
                      *([f"涨到 {params['target_above']:g}"] if params.get("target_above") else []),
-                     *([f"跌到 {params['target_below']:g}"] if params.get("target_below") else [])])
+                     *([f"跌到 {params['target_below']:g}"] if params.get("target_below") else [])]) or "没有提醒条件"
 
 
-def change_watchlist(store, chat: str, action: str, symbol: str, **rules) -> dict:
+def change_watchlist(store, chat: str, mcfg: dict, action: str, symbol: str, **rules) -> dict:
     """manage_watchlist's work. A new symbol must have a quote: the model writes codes from memory."""
     _, sym = normalize_symbol(symbol)
     if not sym:
@@ -406,6 +415,7 @@ def change_watchlist(store, chat: str, action: str, symbol: str, **rules) -> dic
     if action != "set":
         raise ValueError(f"unknown action {action}")
     params = dict(specs[sym]["params"] or {}) if sym in specs else {}
+    by_default = sym in specs and not params
     for k, v in rules.items():
         if v is None:
             continue
@@ -426,8 +436,10 @@ def change_watchlist(store, chat: str, action: str, symbol: str, **rules) -> dic
     if quote is None and sym not in specs:
         return {"ok": False, "error": f"查不到 {sym} 的行情，没有加；核对代码再试"}
     label = label or (quote or {}).get("name") or ""
+    if by_default and params and rules.get("change_pct") is None:  # a price now comes on top of the default move
+        params["change_pct"] = move_threshold({}, sym, mcfg)
     store.upsert_watch_item(chat, "market", sym, label=label, params=params)
-    return {"ok": True, "name": label or sym, "symbol": sym, "rule": _rule_text(params),
+    return {"ok": True, "name": label or sym, "symbol": sym, "rule": _rule_text(params, sym, mcfg),
             **({"price": quote["price"], "today_pct": quote["change_pct"]} if quote else {})}
 
 
@@ -449,15 +461,13 @@ class _WatchlistFeature:
         mcfg = chat_plugin_cfg(ctx.cfg, ctx.chat, "market", resolved=ctx.profiles)
 
         def manage_watchlist(action: str, symbol: str, change_pct=None, target_above=None, target_below=None):
-            res = change_watchlist(ctx.store, ctx.chat, action, symbol, change_pct=change_pct,
+            res = change_watchlist(ctx.store, ctx.chat, mcfg, action, symbol, change_pct=change_pct,
                                    target_above=target_above, target_below=target_below)
-            if "默认幅度" in res.get("rule", ""):
-                res["default_pct"] = f"个股 {float(mcfg['default_change_pct']):g}%，指数 {float(mcfg['index_change_pct']):g}%"
             log(f"[{ctx.chat}] watch list, asked in the chat: {action} {symbol} -> {res.get('symbol') or res.get('error')}")
             return res
 
         specs = _chat_watch_specs(ctx.store, ctx.chat)
-        rows = [f"- {s['label'] or s['symbol']}（{s['symbol']}）：{_rule_text(s['params'] or {})}" for s in specs]
+        rows = [f"- {s['label'] or s['symbol']}（{s['symbol']}）：{_rule_text(s['params'] or {}, s['symbol'], mcfg)}" for s in specs]
         return TurnContribution(
             specs=[WATCH_SPEC],
             handlers={"manage_watchlist": reply_steps.label(

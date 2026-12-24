@@ -572,11 +572,12 @@ function renderPluginBody(d, pid, p) {
         <button type="button" class="ios-btn" id="mCancel" onclick="renderTab()" hidden>取消</button>
         <button type="button" class="ios-btn pri" id="mSave" onclick="saveMarket()">添加</button>
       </div>
+      <div class="muted" style="margin-bottom:10px">只填价格就只在到价时提醒；阈值和价格都不填，按默认阈值提醒。</div>
       ${mItems.length ? `<table><tr><th>标的</th><th>规则</th><th>最新行情</th><th class="ops">操作</th></tr>
         ${mItems.map(x => {
           const q = mSnap[x.item_key];
           const pr = x.params || {};
-          const rule = [pr.change_pct ? `±${pr.change_pct}%` : '默认阈值', pr.target_above ? `≥${pr.target_above}` : '', pr.target_below ? `≤${pr.target_below}` : ''].filter(Boolean).join(" / ");
+          const rule = [pr.change_pct ? `±${pr.change_pct}%` : pr.target_above || pr.target_below ? '' : '默认阈值', pr.target_above ? `≥${pr.target_above}` : '', pr.target_below ? `≤${pr.target_below}` : ''].filter(Boolean).join(" / ");
           return `<tr class="${x.enabled ? "" : "off"}">
             <td><b>${esc(x.label || x.item_key)}</b><div class="muted">${esc(x.item_key)}</div></td>
             <td class="muted">${esc(rule)}</td>

@@ -76,6 +76,22 @@ class TestWatchlist(_Case):
         self.assertEqual(self.specs(ctx), {})
         self.assertFalse(self.call(ctx, "remove", "600519")["ok"])
 
+    def test_a_price_alone_is_the_only_alert(self):
+        ctx = self.ctx({"market": True})
+        mcfg = {"default_change_pct": 4.0, "index_change_pct": 2.0}
+        def alerts(price, pct):
+            spec = market._chat_watch_specs(self.store, CHAT)[0]
+            return [e["payload"]["trigger"] for e in market.evaluate_quote(
+                CHAT, spec, {"name": "x", "price": price, "prev_close": 1, "change_pct": pct}, mcfg, "2026-12-24")]
+        self.assertEqual(self.call(ctx, "set", "NVDA", target_below=100)["rule"], "跌到 100")
+        self.assertEqual(alerts(120, -9.0), [])
+        self.assertEqual(len(alerts(99, -9.0)), 1)
+        self.assertEqual(self.call(ctx, "set", "NVDA", target_below=0)["rule"], "涨跌 4%（默认幅度）")
+        self.assertEqual(len(alerts(120, -9.0)), 1)
+        # already watched by the default move: a price comes on top of it, unless the move is taken away
+        self.assertEqual(self.call(ctx, "set", "NVDA", target_below=100)["rule"], "涨跌 4%，跌到 100")
+        self.assertEqual(self.call(ctx, "set", "NVDA", change_pct=0)["rule"], "跌到 100")
+
     def test_a_code_without_a_quote_and_bad_numbers_change_nothing(self):
         ctx = self.ctx({"market": True})
         self.assertIn("查不到", self.call(ctx, "set", "sz999999")["error"])
