@@ -21,6 +21,14 @@ def clean_reply(text: str) -> str:
 SEARCH_HITS = 10  # stickers one search offers
 
 
+def on_cooldown(chat: str, store, ecfg: dict, live_batch: list[dict] | None, now: float) -> bool:
+    """Too soon after the chat's last sticker, or the hour's stickers are used up."""
+    replying_to_sticker = any(ev.get("type") == "emoji" for ev in (live_batch or ()))
+    min_gap = float(ecfg["reply_to_sticker_cooldown_seconds" if replying_to_sticker else "min_gap_seconds"])
+    sent, last_sent = store.sticker_sends(chat, now - 3600)
+    return sent >= int(ecfg["max_per_hour"]) or now - last_sent < min_gap
+
+
 def build_tools(chat: str, store, ecfg: dict, live_batch: list[dict] | None = None,
                 now: float | None = None) -> tuple[list[dict], dict, list[dict]]:
     """Return `(tools, handlers, planned_stickers)` for one reply turn: no tools when sending is disabled, on cooldown,
@@ -29,11 +37,8 @@ def build_tools(chat: str, store, ecfg: dict, live_batch: list[dict] | None = No
     if not ecfg["enabled"] or not ecfg["send_enabled"]:
         return none
     now = time.time() if now is None else now
-    replying_to_sticker = any(ev.get("type") == "emoji" for ev in (live_batch or ()))
-    min_gap = float(ecfg["reply_to_sticker_cooldown_seconds" if replying_to_sticker else "min_gap_seconds"])
     max_per_turn = int(ecfg["max_per_turn"])
-    sent, last_sent = store.sticker_sends(chat, now - 3600)
-    if sent >= int(ecfg["max_per_hour"]) or now - last_sent < min_gap:
+    if on_cooldown(chat, store, ecfg, live_batch, now):
         return none
 
     all_ready = store.list_stickers(sendable_only=True, ready_only=True, limit=500)
@@ -118,10 +123,17 @@ def _sends(ctx: TurnContext) -> bool:
                 and ctx.store.list_stickers(sendable_only=True, ready_only=True, limit=1))
 
 
+def _ability_text(ctx: TurnContext) -> str:
+    """Says so while the tools are held back, or the model promises a sticker it cannot send."""
+    ecfg = chat_send_cfg(ctx.cfg, ctx.chat, resolved=ctx.profiles, can_send=ctx.can_send_stickers)
+    wait = on_cooldown(ctx.chat, ctx.store, ecfg, ctx.live_batch, ctx.now)
+    return "发微信表情包" + ("（刚发过，这一轮发不了；有人要就说过会儿再发）" if wait else "")
+
+
 class _EmojiFeature:
     id = "emoji"
     order = 70
-    abilities = (Ability("emoji", "发表情包", "发微信表情包", on=_sends),)
+    abilities = (Ability("emoji", "发表情包", _ability_text, on=_sends),)
 
     def prepare_turn(self, ctx: TurnContext) -> TurnContribution:
         ecfg = chat_send_cfg(ctx.cfg, ctx.chat, resolved=ctx.profiles, can_send=ctx.can_send_stickers)

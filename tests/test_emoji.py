@@ -23,6 +23,7 @@ from panel import chat_view
 from panel.api import config as config_api
 from panel.api import shared
 from panel.api import stickers as stickers_api
+from wxbot import features
 from wxbot.app.pipeline import Pipeline
 from wxbot.app.understand import understand
 from wxbot.core import config as wxcfg
@@ -190,6 +191,23 @@ class TestCatalog(unittest.TestCase):
         self.assertTrue(build([{"type": "emoji"}], now + 60))
         st.add("c1", "assistant", "[表情包] 小猫狂笑拍桌", at=now + 65, type="emoji", emoji_md5=MD5_GIF)
         self.assertEqual(build([{"type": "emoji"}], now + 120), [])
+
+    def test_the_list_of_abilities_says_when_it_has_to_wait(self):
+        _, st = temp_store(self)
+        st.upsert_sticker(MD5_PNG, file_len=120, summary="熊猫头捂脸无奈")
+        now = 10000.0
+
+        def turn(at, kind="text"):
+            ctx = features.TurnContext(cfg={"emoji": dict(emoticons.DEFAULTS)}, lcfg={}, chat="c1", profiles={}, history=[],
+                                       live_batch=[{"type": kind}], now=at, store=st, can_send_stickers=True)
+            feat = features.reply_feature("emoji")
+            return "刚发过" in feat.abilities[0].text(ctx), bool(feat.prepare_turn(ctx).specs)
+
+        self.assertEqual(turn(now), (False, True))
+        st.add("c1", "assistant", "[表情包] 熊猫头捂脸无奈", at=now, type="emoji", emoji_md5=MD5_PNG)
+        self.assertEqual(turn(now + 60), (True, False))
+        self.assertEqual(turn(now + 60, "emoji"), (False, True))
+        self.assertEqual(turn(now + 200), (False, True))
 
     def test_emoticon_db_sync_imports_favorites_only(self):
         d, st = temp_store(self)
