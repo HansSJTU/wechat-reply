@@ -306,172 +306,79 @@ _CARD_SPEC: dict[str, Any] = {
         "additionalProperties": False,
         "required": ["summary", "sections", "advice"],
         "properties": {
-            "summary": {
-                "type": "string",
-                "description": "一句话总断，40 字以内：直接亮出核心卦气/牌意定调，入戏好懂，别写成行动口号",
-            },
+            "summary": {"type": "string", "description": "一句话总断，40 字以内"},
             "sections": {
                 "type": "array",
                 "description": (
-                    "2～5 段解读。塔罗每张牌一段，标题用牌位（过去/现在/未来）；周易按本卦动爻与变卦走势直断所问之事；"
-                    "八字写命局底色、五行气势与大运流年；老黄历写今日气场与趋避。直接以象断事，不要自拆台、免责腔或说教清单"
+                    "2～5 段解读。塔罗每张牌一段，标题用牌位（过去/现在/未来）；周易照动爻与变卦走势断所问之事；"
+                    "八字写命局底色、五行气势与大运流年；老黄历写当天气场与趋避"
                 ),
                 "items": {
                     "type": "object",
                     "additionalProperties": False,
                     "required": ["title", "text"],
                     "properties": {
-                        "title": {"type": "string", "description": "小标题，10 字以内"},
-                        "text": {"type": "string", "description": "这一段的解读，60～180 字，纯文本，好读好懂、保持当前解盘风格"},
+                        "title": {"type": "string", "description": "10 字以内"},
+                        "text": {"type": "string", "description": "60～180 字，纯文本"},
                     },
                 },
             },
-            "advice": {
-                "type": "string",
-                "description": "一句趋避点拨或锦囊（80 字以内，卡片上按盘面标为锦囊/提点/指引）：紧扣卦气、牌意或盘面节奏，点出宜顺宜守之处，不写说教或待办步骤",
-            },
+            "advice": {"type": "string", "description": "一句趋吉避凶的点拨，80 字以内"},
         },
     },
 }
 
 
+def _nullable(kind: str, description: str) -> dict[str, Any]:
+    return {"type": [kind, "null"], "description": description}
+
+
+# a birth, as both `fortune` and `birth_profile` take it
+_BIRTH_PROPS: dict[str, Any] = {
+    "calendar": _nullable("string", "solar 公历 / lunar 农历；给了生日就必填，没说清楚先问"),
+    "birth_date": _nullable("string", "生日 YYYY-MM-DD"),
+    "birth_time": _nullable("string", "出生时间 HH:MM"),
+    "is_leap": _nullable("boolean", "农历闰月传 true"),
+    "gender": _nullable("string", "male / female / unknown"),
+    "birth_place": _nullable("string", "出生城市，如 上海、纽约，也可填 IANA 时区"),
+}
+
+
+def _spec(name: str, description: str, props: dict[str, Any]) -> dict[str, Any]:
+    return {"type": "function", "name": name, "description": description, "strict": True,
+            "parameters": {"type": "object", "additionalProperties": False, "required": list(props), "properties": props}}
+
+
 def _tool_specs(*, with_card: bool) -> list[dict[str, Any]]:
     return [
-        {
-            "type": "function",
-            "name": "fortune",
-            "description": (
-                "算命：今日运势、八字排盘、周易起卦、塔罗抽牌。有人要算、要抽，或问本命年、犯太岁、流年、今年明年运势怎么样时用，"
-                "别当家常话随口叮嘱；只是闲聊里提到的，照常聊。"
-                "牌和卦由程序真随机抽取，干支按历法算，只能用它返回的，不许自己编；怎么解读看返回的 how_to_read。"
-                "八字要有生辰，没有就先问生日（公历还是农历、几点生、性别），对方不想给或记不清，再改用塔罗。"
-                "替别人算，直接传那个人的生辰（不会保存）。"
-            ),
-            "strict": True,
-            "parameters": {
-                "type": "object",
-                "additionalProperties": False,
-                "required": [
-                    "kind", "who", "question", "spread", "year",
-                    "calendar", "birth_date", "birth_time", "is_leap", "gender", "birth_place",
-                ],
-                "properties": {
-                    "kind": {
-                        "type": "string",
-                        "enum": ["daily", "bazi", "iching", "tarot"],
-                        "description": "daily 今日运势；bazi 八字排盘（含本命年、流年、某一年的运势）；iching 周易三铜钱起卦；tarot 塔罗牌阵",
-                    },
-                    "who": {
-                        "type": ["string", "null"],
-                        "description": "按姓名、群内微信昵称或 @ 称呼查询本会话允许查询的已存档案（或替他人临时算时的称呼）；查本人传 null",
-                    },
-                    "question": {
-                        "type": ["string", "null"],
-                        "description": "对方具体问的事（用于塔罗/周易，如“下半年跳槽顺不顺”）；无具体问题传 null",
-                    },
-                    "spread": {
-                        "type": ["string", "null"],
-                        "description": "仅 kind='tarot' 有效：'single'（单张指引）或 'three_card'（三牌阵：过去/现在/未来，默认）；其他传 null",
-                    },
-                    "year": {
-                        "type": ["integer", "null"],
-                        "description": "仅 kind='bazi' 有效：要看流年的公历年份，如问明年就传明年的年份；看今年或其他 kind 传 null",
-                    },
-                    "calendar": {
-                        "type": ["string", "null"],
-                        "description": "临时生辰历法：'solar'（公历）或 'lunar'（农历），传了 birth_date 就必填，对方没说清楚先问；不传临时生辰时传 null",
-                    },
-                    "birth_date": {
-                        "type": ["string", "null"],
-                        "description": "临时生辰日期 YYYY-MM-DD（不会写入档案）；使用已存档案或无需生辰时传 null",
-                    },
-                    "birth_time": {
-                        "type": ["string", "null"],
-                        "description": "临时生辰时间 HH:MM（24小时制）；未知或不传临时生辰时传 null",
-                    },
-                    "is_leap": {
-                        "type": ["boolean", "null"],
-                        "description": "仅临时农历生辰为闰月时传 true，否则传 false 或 null",
-                    },
-                    "gender": {
-                        "type": ["string", "null"],
-                        "description": "临时生辰性别：'male'、'female' 或 'unknown'；未知或不传临时生辰时传 null",
-                    },
-                    "birth_place": {
-                        "type": ["string", "null"],
-                        "description": "临时生辰出生地城市/地区或 IANA 时区（如 上海、香港、纽约、America/New_York）；未知或默认传 null",
-                    },
-                },
-            },
-        },
-        {
-            "type": "function",
-            "name": "almanac",
-            "description": "查某天的老黄历：农历、干支、节气、宜忌、冲煞、吉神方位、时辰吉凶，不限次数。有人问黄历、宜忌或挑日子时用，别自己编。",
-            "strict": True,
-            "parameters": {
-                "type": "object",
-                "additionalProperties": False,
-                "required": ["date"],
-                "properties": {
-                    "date": {
-                        "type": ["string", "null"],
-                        "description": "公历日期 YYYY-MM-DD；查今天传 null",
-                    },
-                },
-            },
-        },
-        {
-            "type": "function",
-            "name": "birth_profile",
-            "description": (
-                "管理提问人本人在本会话的生辰档案：get 查看本人档案；save 保存或更新本人生辰（仅在本人明确提供自己生辰并希望记住时调用，绝不保存他人生辰）；"
-                "delete 删除本人生辰（如用户说“忘掉我的八字”）。"
-            ),
-            "strict": True,
-            "parameters": {
-                "type": "object",
-                "additionalProperties": False,
-                "required": [
-                    "action", "name", "calendar", "birth_date", "birth_time", "is_leap", "gender", "birth_place",
-                ],
-                "properties": {
-                    "action": {
-                        "type": "string",
-                        "enum": ["get", "save", "delete"],
-                        "description": "get 查看；save 保存或更新本人档案；delete 删除本人档案",
-                    },
-                    "name": {
-                        "type": ["string", "null"],
-                        "description": "档案展示称呼（save 时可选，留空沿用已有称呼或当前昵称）；get/delete 传 null",
-                    },
-                    "calendar": {
-                        "type": ["string", "null"],
-                        "description": "历法：'solar'（公历）或 'lunar'（农历）；get/delete 传 null",
-                    },
-                    "birth_date": {
-                        "type": ["string", "null"],
-                        "description": "出生日期 YYYY-MM-DD；get/delete 或仅微调其他字段时可传 null",
-                    },
-                    "birth_time": {
-                        "type": ["string", "null"],
-                        "description": "出生时间 HH:MM（24小时制）；更新已有档案时传 null 会保留原有时辰，若要改为时辰未知请传 '未知'；新建无时辰档案或 get/delete 时传 null",
-                    },
-                    "is_leap": {
-                        "type": ["boolean", "null"],
-                        "description": "仅农历闰月时传 true，否则传 false 或 null",
-                    },
-                    "gender": {
-                        "type": ["string", "null"],
-                        "description": "性别：'male'、'female' 或 'unknown'；未知或 get/delete 时传 null",
-                    },
-                    "birth_place": {
-                        "type": ["string", "null"],
-                        "description": "出生地城市/地区或 IANA 时区（如 上海、香港、纽约）；未知或 get/delete 时传 null",
-                    },
-                },
-            },
-        },
+        _spec("fortune",
+              "算命。有人要算、要抽，或问本命年、犯太岁、流年、今年明年运势怎么样时用，别当家常话随口叮嘱；只是闲聊里提到的，照常聊。"
+              "牌和卦由程序真随机抽取，干支按历法算，只能用它返回的，不许自己编；怎么解读看返回的 how_to_read。"
+              "八字要有生辰，没有就先问生日（公历还是农历、几点生、性别），对方不想给或记不清，再改用塔罗。"
+              "替别人算，直接传那个人的生辰（不会保存）。用不上、不知道的参数传 null。",
+              {
+                  "kind": {
+                      "type": "string",
+                      "enum": ["daily", "bazi", "iching", "tarot"],
+                      "description": "daily 今日运势；bazi 八字（含本命年、流年、某一年的运势）；iching 周易起卦；tarot 塔罗",
+                  },
+                  "who": _nullable("string", "算谁：姓名、群昵称或 @ 的称呼；算本人传 null"),
+                  "question": _nullable("string", "塔罗、周易要问的事，如“下半年跳槽顺不顺”"),
+                  "spread": _nullable("string", "塔罗：single 单张，three_card 过去/现在/未来（默认）"),
+                  "year": _nullable("integer", "八字：看哪一年的流年，公历年份；今年传 null"),
+                  **_BIRTH_PROPS,
+              }),
+        _spec("almanac",
+              "查某天的老黄历：农历、干支、节气、宜忌、冲煞、吉神方位、时辰吉凶，不限次数。有人问黄历、宜忌或挑日子时用，别自己编。",
+              {"date": _nullable("string", "公历日期 YYYY-MM-DD；今天传 null")}),
+        _spec("birth_profile",
+              "提问人本人的生辰档案：get 查看；save 保存或更新，只在本人给出自己的生辰并希望记住时用，绝不存别人的；"
+              "delete 删除（如“忘掉我的八字”）。用不上的参数传 null；更新时传 null 的保持原样，时辰要改成不知道就传“未知”。",
+              {
+                  "action": {"type": "string", "enum": ["get", "save", "delete"]},
+                  "name": _nullable("string", "档案上的称呼，可不填"),
+                  **_BIRTH_PROPS,
+              }),
         *([_CARD_SPEC] if with_card else []),
     ]
 

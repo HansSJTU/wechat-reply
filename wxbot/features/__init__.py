@@ -38,6 +38,7 @@ class ChatAttachable:
     param_meta: dict[str, dict] = {}
     secrets: tuple = ()             # ({key, label, help[, advanced]}): its credentials in secrets/keys.toml
     settings_page: str = ""         # where its global settings are when not under 提醒与插件 (a 系统设定 sub-page)
+    brings: str = ""                # the reply feature whose tools come with it, when that is not the one of its id
     supports_test: bool = False
     supports_watch_items: bool = False
 
@@ -395,6 +396,12 @@ def tool_providers() -> list[ToolProvider]:
 def reply_features() -> list[ReplyFeature]:
     """Registered reply features in explicit `order` (ties broken by registration order), including ToolProviders."""
     return [feat for _, feat in sorted(enumerate(_REPLY_FEATURES.values()), key=lambda x: (x[1].order, x[0]))]
+
+
+def brought_by(ctx: TurnContext, fid: str) -> list[str]:
+    """The names of the chat's plugins that reply feature `fid`'s tools come from; [] for a built-in one."""
+    return [a.name for aid, a in attachables().items() if (a.brings or aid) == fid and a.secrets_ready()
+            and chat_plugin_cfg(ctx.cfg, ctx.chat, aid, resolved=ctx.profiles)["enabled"]]
 
 
 def reply_feature(fid: str) -> ReplyFeature | None:

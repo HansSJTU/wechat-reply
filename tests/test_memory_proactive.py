@@ -1714,7 +1714,10 @@ class TestAgentPanel(unittest.TestCase):
                 self.assertIn("茅台", detail["prompt_preview"]["context"])
                 self.assertIn("〔manage_reminder〕", detail["prompt_preview"]["guide"])
                 self.assertIn("〔manage_watchlist〕", detail["prompt_preview"]["guide"])
-                self.assertIn("manage_watchlist", [t["name"] for t in detail["prompt_preview"]["tools"]])
+                # the tools under the plugin that brings them; what comes with the bot is under none
+                brought = {g["plugin"]: [t["name"] for t in g["specs"]] for g in detail["prompt_preview"]["tools"]}
+                self.assertEqual(brought["股市异动"], ["manage_watchlist"])
+                self.assertEqual(brought[""][:2], ["search_memory", "manage_reminder"])
                 # one broken feature costs the preview, not the page its settings are on
                 with patch.object(features.reply_feature("watchlist"), "prepare_turn", side_effect=OSError("disk"), create=True):
                     broken = chats_api.get_chat_detail(chat, cfg=cfg, db_path=dbp)

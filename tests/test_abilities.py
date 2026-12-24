@@ -105,7 +105,7 @@ class TestAbilities(unittest.TestCase):
         turn = self.turn(self.ctx(EVERYTHING))
         self.assertIn("search_stickers", turn.handlers)
         told = turn.guide + turn.context + json.dumps(turn.specs, ensure_ascii=False)
-        for word in ("小猫拍桌", "血光之灾", "现代命理师", "趋吉避凶"):
+        for word in ("小猫拍桌", "血光之灾", "现代命理师", "不拆自己的台"):
             self.assertNotIn(word, told)
         self.assertLess(len(turn.guide), 1600)
 
@@ -150,6 +150,14 @@ class TestAbilities(unittest.TestCase):
         self.assertNotIn("股票", p["auto"])
         self.store.upsert_watch_item(GROUP, "market", "sh600519", "茅台", {})
         self.assertIn("股票", self.parts(self.ctx(EVERYTHING))["auto"])
+
+    def test_every_tool_is_traced_to_the_plugin_that_brings_it(self):
+        ctx = self.ctx(EVERYTHING)
+        by = {s["name"]: "、".join(features.brought_by(ctx, f.id)) for f in features.reply_features()
+              for s in f.prepare_turn(ctx).specs}
+        self.assertEqual({by[t] for t in ("fortune", "almanac", "birth_profile", "fortune_card")}, {"赛博算命"})
+        self.assertEqual((by["map_route"], by["send_svg"], by["set_weather_place"], by["manage_watchlist"], by["deep_analyze"]),
+                         ("高德地图、Google 地图", "SVG 画图", "和风天气", "股市异动", "深度分析"))
 
     def test_stickers_are_offered_once_there_are_some(self):
         self.assertNotIn("表情包", self.parts(self.ctx(EVERYTHING))["can"])

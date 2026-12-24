@@ -151,15 +151,25 @@ const promptPart = (key, title, text, open = false) => `
   <details class="def" ${panelAttrs(`prompt|${key}`, open)}>
     <summary>${title}（${text.length} 字）</summary><div class="pre tall">${esc(text || "（空）")}</div></details>`;
 
-// the tools' definitions, each folded, the longest first: counted as they are sent, shown with line breaks
-const promptTools = specs => {
-  const rows = specs.map(s => ({ s, n: JSON.stringify(s).length })).sort((a, b) => b.n - a.n);
+// the tools' definitions by the plugin that brings them, the longest first: counted as they are sent, shown with
+// line breaks. A plugin with one tool is one line.
+const promptTools = groups => {
+  const size = list => list.reduce((sum, x) => sum + x.n, 0);
+  const byLength = (a, b) => b.n - a.n;
+  const tool = ({ s, n }, plugin = "") => `<details class="def sub" ${panelAttrs(`prompt|tool|${s.name}`)}>
+    <summary>${plugin ? `${esc(plugin)} · ` : ""}${esc(s.name)}（${n} 字）</summary>
+    <div class="pre tall">${esc(JSON.stringify(s, null, 2))}</div></details>`;
+  const rows = groups.map(g => {
+    const tools = g.specs.map(s => ({ s, n: JSON.stringify(s).length })).sort(byLength);
+    return { name: g.plugin || "自带功能", tools, n: size(tools) };
+  }).sort(byLength);
   return `
   <details class="def" ${panelAttrs("prompt|tools")}>
-    <summary>工具定义（${rows.length} 个，${rows.reduce((sum, r) => sum + r.n, 0)} 字）</summary>
-    ${rows.length ? rows.map(({ s, n }) => `<details class="def sub" ${panelAttrs(`prompt|tool|${s.name}`)}>
-      <summary>${esc(s.name)}（${n} 字）</summary><div class="pre tall">${esc(JSON.stringify(s, null, 2))}</div></details>`).join("")
-    : '<div class="pre">（空）</div>'}</details>`;
+    <summary>工具定义（${rows.reduce((sum, g) => sum + g.tools.length, 0)} 个，${size(rows)} 字）</summary>
+    ${rows.map(g => g.tools.length === 1 ? tool(g.tools[0], g.name)
+      : `<details class="def sub" ${panelAttrs(`prompt|tools|${g.name}`)}>
+        <summary>${esc(g.name)}（${g.tools.length} 个，${g.n} 字）</summary>${g.tools.map(t => tool(t)).join("")}</details>`).join("")
+    || '<div class="pre">（空）</div>'}</details>`;
 };
 
 function viewFacts(d) {

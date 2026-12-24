@@ -115,19 +115,25 @@ def _group_members(chat: str) -> list[dict]:
 def _prompt_preview(cfg: dict, st: Store, profiles: dict, chat: str, is_group: bool, bot_names: list) -> dict:
     """What a reply to somebody who speaks to the bot here carries besides its persona and the chat log, put together as
     Pipeline._run_turn does: `guide`, what it can do and how to use its tools; `context`, what it remembers and the
-    lists the tools work on; `tools`, each tool's definition as the model is sent it (they cost tokens too). A link or a file in the chat adds how to read those. A feature that fails here says so in
-    the preview only: the chat's page is where its settings are put right."""
+    lists the tools work on; `tools`, the tools' definitions as the model is sent them (they cost tokens too), by the
+    plugins that bring them ("" for the built-in ones). A link or a file in the chat adds how to read those. A feature
+    that fails here says so in the preview only: the chat's page is where its settings are put right."""
     ctx = features.TurnContext(
         cfg=cfg, lcfg=chat_llm_cfg(cfg, chat, resolved=profiles), chat=chat, profiles=profiles, history=[], is_group=is_group,
         now=time.time(), tz=chat_timezone(cfg, chat, resolved=profiles), store=st, bot_names=tuple(bot_names),
         can_send_images=transport.kind(cfg) == "agent-wechat", can_send_stickers=True)
     try:
-        turn = features.assemble_turn([f.prepare_turn(ctx) for f in (MemoryManager(cfg, st, profiles=profiles),
-                                                                     *features.reply_features())])
+        turns = [(f.id, f.prepare_turn(ctx)) for f in (MemoryManager(cfg, st, profiles=profiles), *features.reply_features())]
+        turn = features.assemble_turn([t for _, t in turns])
+        tools: dict[str, list] = {}
+        for fid, t in turns:
+            if t.specs:
+                name = ("技能：" if fid == "skills" else "") + "、".join(features.brought_by(ctx, fid))
+                tools.setdefault(name, []).extend(t.specs)
     except Exception as e:
         log(f"panel: prompt preview of {chat}: {type(e).__name__}: {e}")
         return {"guide": f"（没能生成：{type(e).__name__}: {e}）", "context": "", "tools": []}
-    return {"guide": turn.guide, "context": turn.context, "tools": turn.specs}
+    return {"guide": turn.guide, "context": turn.context, "tools": [{"plugin": name, "specs": specs} for name, specs in tools.items()]}
 
 
 def get_chat_detail(chat: str, cfg: dict | None = None, db_path: str | None = None) -> dict:

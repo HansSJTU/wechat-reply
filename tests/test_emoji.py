@@ -176,10 +176,10 @@ class TestCatalog(unittest.TestCase):
         tools, handlers, planned = emoji.build_tools("c1", st, ecfg, live_batch=[], now=now)
         self.assertEqual({t["name"] for t in tools}, {"send_sticker", "search_stickers"})
         self.assertNotIn(MD5_GIF[:8], str(tools))  # searched, never listed
-        self.assertIn("换几个近义词", handlers["search_stickers"](query="没有的词", limit=5)["note"])
-        self.assertEqual(handlers["search_stickers"](query="捂脸", limit=5)["stickers"][0]["id"], MD5_PNG[:8])
-        self.assertTrue(handlers["send_sticker"](sticker_id=MD5_PNG[:8], reason="无奈")["ok"])
-        self.assertFalse(handlers["send_sticker"](sticker_id=MD5_GIF[:8], reason="再来")["ok"])  # max_per_turn
+        self.assertIn("换几个近义词", handlers["search_stickers"](query="没有的词")["note"])
+        self.assertEqual(handlers["search_stickers"](query="捂脸")["stickers"][0]["id"], MD5_PNG[:8])
+        self.assertTrue(handlers["send_sticker"](sticker_id=MD5_PNG[:8])["ok"])
+        self.assertFalse(handlers["send_sticker"](sticker_id=MD5_GIF[:8])["ok"])  # max_per_turn
         self.assertEqual(planned[0]["md5"], MD5_PNG)
 
         # 180s gap for plain text, 30s when replying to a sticker; 2 per hour at most
@@ -263,7 +263,7 @@ class TestPipelineEmojiFlow(unittest.TestCase):
 
         def run(ev, reply_text):
             def fake_reply(lcfg, history, **kw):
-                kw["tool_handlers"]["send_sticker"](sticker_id=MD5_GIF[:8], reason="回敬")
+                kw["tool_handlers"]["send_sticker"](sticker_id=MD5_GIF[:8])
                 return reply_text(history)
 
             send_text.reset_mock()

@@ -469,7 +469,7 @@ class TestReplyTurnProtocol(unittest.TestCase):
             if call_svg:
                 self.assertTrue(assembled.handlers["send_svg"](svg=simple_svg, title="草图")["ok"])
             if call_sticker:
-                self.assertTrue(assembled.handlers["send_sticker"](sticker_id="a" * 8, reason="开心")["ok"])
+                self.assertTrue(assembled.handlers["send_sticker"](sticker_id="a" * 8)["ok"])
             if call_da:
                 with patch.object(deep_analysis, "_check_model_ready", return_value=(type("M", (), {"label": "m"})(), "", "")):
                     self.assertTrue(assembled.handlers["deep_analyze"](

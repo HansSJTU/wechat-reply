@@ -291,7 +291,7 @@ def tool(urls, cfg=None, llm_cfg=None):
         return res
 
     spec = {"type": "function", "name": "read_link",
-            "description": "打开聊天里有人分享的链接（公众号文章、小红书、抖音、知乎、B站/YouTube视频字幕、微博博文/文章、豆瓣、今日头条、腾讯新闻、新闻等），返回标题、来源、发布时间和正文。只能打开聊天中出现过的网址。",
+            "description": "打开聊天里有人分享的链接，返回标题、来源、发布时间和正文。只能打开聊天中出现过的网址。",
             "parameters": {"type": "object", "additionalProperties": False, "required": ["url", "question"],
                            "properties": {"url": {"type": "string", "description": "聊天里出现的完整网址"},
                                           "question": {"type": ["string", "null"], "description":

@@ -442,6 +442,7 @@ LOAD = {"auto": "按需", "always": "总是"}
 
 class SkillPlugin(ChatAttachable):
     category = "技能"
+    brings = "skills"
     defaults = {"load": "auto"}
     param_meta = {"load": {"label": "加载方式", "enum": LOAD, "seg": True,
                            "help": "按需：模型觉得用得上才打开（多一轮工具调用）；总是：正文直接放进每次回复的提示词，"

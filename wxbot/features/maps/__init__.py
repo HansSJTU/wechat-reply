@@ -81,8 +81,8 @@ def places_guide(places: dict) -> str:
             + "\n".join(f"- {k}：{v}" for k, v in places.items()))
 
 
-_PLACE = "地名、店名或地址（如“上海虹桥站”“人民广场”“XX路100号”），常用地点的名字，或 “经度,纬度”"
-_CITY = {"type": ["string", "null"], "description": "城市名，如“上海”“London”；知道就填，能避免同名地点查错；不知道传 null"}
+_PLACE = "地名、店名、地址、常用地点的名字，或“经度,纬度”"
+_CITY = {"type": ["string", "null"], "description": "城市名，知道就填，免得查到同名地点；不知道传 null"}
 _IN_CHINA = {"type": "boolean", "description": "地点在中国大陆吗：true 查高德，false（港澳台、国外）查 Google 地图"}
 
 
@@ -115,12 +115,12 @@ def tools(cfg, chat: str, resolved=None):
                    city or "")
 
     extra = {"in_china": _IN_CHINA} if both else {}
-    search_props = {"query": {"type": "string", "description": "要找的东西：店名、地名或类别（如“川菜”“药店”“加油站”）"},
+    search_props = {"query": {"type": "string", "description": "店名、地名或类别（如“川菜”“药店”）"},
                     "city": _CITY,
-                    "near": {"type": ["string", "null"], "description": "可选：找这个地点附近的；不需要传 null。" + _PLACE},
+                    "near": {"type": ["string", "null"], "description": "找这个地点附近的，填法：" + _PLACE + "；不需要传 null"},
                     **extra}
-    route_props = {"origin": {"type": "string", "description": "起点。" + _PLACE},
-                   "destination": {"type": "string", "description": "终点。" + _PLACE},
+    route_props = {"origin": {"type": "string", "description": "起点：" + _PLACE},
+                   "destination": {"type": "string", "description": "终点，填法同起点"},
                    "mode": {"type": "string", "enum": list(MODES), "description": "driving 开车/打车，transit 公交地铁，walking 步行"},
                    "city": _CITY, **extra}
     specs = [
@@ -177,6 +177,7 @@ class MapPlugin(ChatAttachable):
     settings stay with the provider ([amap] / [google_maps], 系统设定 → 提醒与插件 → 回复工具); a chat's 常用地点 is
     its `places`, edited on this plugin's page."""
     category = "回复工具"
+    brings = "maps"
 
     def __init__(self, provider, description: str):
         self.provider = provider  # wxbot/features/maps/amap.py or google.py

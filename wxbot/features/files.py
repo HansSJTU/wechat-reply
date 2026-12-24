@@ -626,7 +626,7 @@ def tool(chat_files, cfg=None):
     spec = {
         "type": "function",
         "name": "read_file",
-        "description": "读取当前聊天记录里有人发送的文件（PDF、Word、PPT、Excel、纯文本等），返回提取的正文文本。只能读取聊天中出现过的文件。",
+        "description": "读聊天里有人发的文件，返回正文。只能读取聊天中出现过的文件。",
         "parameters": {
             "type": "object",
             "additionalProperties": False,

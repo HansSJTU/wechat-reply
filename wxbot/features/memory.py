@@ -372,8 +372,8 @@ class MemoryManager:
                     "required": ["query", "speaker", "days_back"],
                     "properties": {
                         "query": {"type": "string", "description": "用空格分隔的关键词，如 '医院 复查' 或 '杭州 酒店'"},
-                        "speaker": {"type": "string", "description": "可选，发言人名字，不需要筛选则传空字符串"},
-                        "days_back": {"type": ["integer", "null"], "description": "可选，只查最近 N 天，全部历史传 null"},
+                        "speaker": {"type": "string", "description": "只看谁说的；不限传空字符串"},
+                        "days_back": {"type": ["integer", "null"], "description": "只查最近几天；不限传 null"},
                     },
                 },
             })
@@ -525,23 +525,20 @@ class MemoryManager:
                                  "repeat_type", "calendar_type", "context_note", "cron_expr"],
                     "properties": {
                         "action": {"type": "string", "enum": ["add", "cancel", "update"]},
-                        "title": {"type": "string", "description": "提醒事项内容"},
-                        "trigger_local_iso": {"type": "string", "description": f"本会话当地时间（{tz_name}）YYYY-MM-DD HH:MM（calendar_type='lunar' 时直接填农历年月日如 '2026-08-15 08:00' 或 '2025-闰06-15 08:00'，由系统换算公历；cancel 时传空字符串）"},
-                        "target_who": {"type": "string", "description": "提醒对象，如某群成员名或 '全群'"},
-                        "reminder_id": {"type": ["integer", "null"], "description": "cancel/update 时的提醒 ID（见参考资料里的提醒列表）"},
+                        "title": {"type": "string", "description": "提醒什么"},
+                        "trigger_local_iso": {"type": "string", "description": f"YYYY-MM-DD HH:MM（{tz_name}）；calendar_type='lunar' 时直接填农历，如 '2026-08-15 08:00'、'2025-闰06-15 08:00'；cancel 或 cron 时传空字符串"},
+                        "target_who": {"type": "string", "description": "提醒谁：成员名或 '全群'"},
+                        "reminder_id": {"type": ["integer", "null"], "description": "cancel/update 时填，见参考资料里的提醒列表"},
                         "repeat_type": {"type": "string",
                                         "enum": ["", "none", "daily", "weekly", "monthly", "yearly", "cron"],
-                                        "description": "重复周期：add 时 '' 或 'none' 为一次性；update 时 '' 保留原周期"
-                                                       "（同时给了新时间则整个周期改到新的时刻/日期），'none' 改为一次性（清除周期）；"
-                                                       "'cron' 按 cron_expr 重复（daily/weekly/monthly/yearly 表达不了的规律才用）"},
+                                        "description": "add 时 '' 或 'none' 只提醒一次；update 时 '' 保留原周期（给了新时间就整个周期改到新时间），"
+                                                       "'none' 改成一次性；'cron' 只用于前几种表达不了的规律"},
                         "cron_expr": {"type": "string",
-                                      "description": f"repeat_type='cron' 时填 5 段 cron 表达式「分 时 日 月 周」，按本会话当地时间（{tz_name}）；"
-                                                     "周 0 或 7=周日、1=周一；支持 * , - /。例：工作日早 8 点 '0 8 * * 1-5'，"
-                                                     "每周一三五 19:30 '30 19 * * 1,3,5'，每月 1 号和 15 号 9 点 '0 9 1,15 * *'，"
-                                                     f"白天每 2 小时 '0 8-20/2 * * *'（两次间隔不少于 {cron_gap:g} 分钟）。"
-                                                     "只支持公历；此时 trigger_local_iso 传空字符串。其他情况传空字符串"},
+                                      "description": "repeat_type='cron' 时填「分 时 日 月 周」（周 0 或 7=周日），支持 * , - /，"
+                                                     "如工作日早 8 点 '0 8 * * 1-5'，白天每 2 小时 '0 8-20/2 * * *'；"
+                                                     f"两次间隔不少于 {cron_gap:g} 分钟，只支持公历。其他情况传空字符串"},
                         "calendar_type": {"type": "string", "enum": ["solar", "lunar"]},
-                        "context_note": {"type": "string", "description": "简短背景说明"},
+                        "context_note": {"type": "string", "description": "简短背景"},
                     },
                 },
             })

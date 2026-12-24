@@ -18,6 +18,9 @@ def clean_reply(text: str) -> str:
 
 
 # ---- LLM sticker selection tools & cooldown gate -----------------------------
+SEARCH_HITS = 10  # stickers one search offers
+
+
 def build_tools(chat: str, store, ecfg: dict, live_batch: list[dict] | None = None,
                 now: float | None = None) -> tuple[list[dict], dict, list[dict]]:
     """Return `(tools, handlers, planned_stickers)` for one reply turn: no tools when sending is disabled, on cooldown,
@@ -45,7 +48,7 @@ def build_tools(chat: str, store, ecfg: dict, live_batch: list[dict] | None = No
         hits = [st for m, st in by_md5.items() if m.startswith(key)] if key else []
         return hits[0] if len(hits) == 1 else None
 
-    def _send_sticker(sticker_id: str, reason: str = ""):
+    def _send_sticker(sticker_id: str):
         if len(planned) >= max_per_turn:
             return {"ok": False, "error": f"每次回复最多只能发送 {max_per_turn} 个表情包，本轮已选满。"}
         st = _resolve_id(sticker_id)
@@ -71,16 +74,15 @@ def build_tools(chat: str, store, ecfg: dict, live_batch: list[dict] | None = No
         "parameters": {
             "type": "object",
             "additionalProperties": False,
-            "required": ["sticker_id", "reason"],
+            "required": ["sticker_id"],
             "properties": {
                 "sticker_id": {"type": "string", "description": "search_stickers 返回的 id"},
-                "reason": {"type": "string", "description": "简短说明为什么选这个表情包"},
             },
         },
     }]
 
-    def _search_stickers(query: str = "", limit: int = 10):
-        hits = store.search_stickers(query, limit=max(1, min(20, int(limit or 10))))
+    def _search_stickers(query: str = ""):
+        hits = store.search_stickers(query, limit=SEARCH_HITS)
         if not hits:
             return {"stickers": [], "note": "没有对得上的：换几个近义词再搜一次，还没有就别发表情包"}
         return {"stickers": [{"id": h["md5"][:8], "summary": h["summary"] or h["official_desc"], "tags": h["tags"]}
@@ -93,10 +95,9 @@ def build_tools(chat: str, store, ecfg: dict, live_batch: list[dict] | None = No
         "parameters": {
             "type": "object",
             "additionalProperties": False,
-            "required": ["query", "limit"],
+            "required": ["query"],
             "properties": {
                 "query": {"type": "string", "description": "几个情绪或场景的近义词，用空格分隔，如 '大笑 开心' 或 '无语 摸鱼'"},
-                "limit": {"type": "integer", "description": "返回数量上限（1-20）"},
             },
         },
     })
