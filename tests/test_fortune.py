@@ -767,7 +767,7 @@ class TestPrivacyAndProfiles(unittest.TestCase):
                 self.assertFalse(r_disallowed["ok"])
                 self.assertEqual(r_disallowed["code"], "no_profile")
                 self.assertEqual(r_disallowed["error"], "没有可用的生辰")
-                self.assertEqual(r_disallowed["group_mention_hint"], is_group)
+                self.assertEqual("引用我这条消息" in r_disallowed["note"], is_group)
 
             # Tarot/IChing with disallowed vs missing `who` also return identical uniform profile_note
             with patch.object(tarot, "draw_tarot", return_value={"question": "", "spread": "single", "spread_zh": "单张指引", "cards": []}):
@@ -2129,18 +2129,19 @@ class TestConfigAndDegradation(unittest.TestCase):
             self.assertTrue(res["card_ready"])
             self.assertFalse(_call_card(c.handlers)["card_attached"])
 
-    def test_guide_stays_in_character_but_keeps_its_limits(self):
+    def test_how_to_read_comes_with_the_first_result_only(self):
         for style in fortune.STYLES:
-            for send_card in (True, False):
-                guide = fortune._build_guide(style, is_group=False, send_card=send_card, can_send=True)
-                self.assertIn(fortune.STYLE_PROMPTS[style], guide)
-                self.assertIn("只断势，不断具体结果", guide)
-                self.assertIn("严禁自拆台与免责腔（下面的安全底线除外）", guide)
-                self.assertIn("出卡片时底部已有娱乐参考声明", guide)  # a text-only reply has no such line
-                for ask in ("本命年", "犯太岁", "流年", "明年运势"):
-                    self.assertIn(ask, guide)
-                for topic in ("医疗诊疗", "法律诉讼", "投资买卖", "彩票赌博", "轻生"):
-                    self.assertIn(topic, guide)
+            how = fortune._how_to_read(style)
+            self.assertIn(fortune.STYLE_PROMPTS[style], how)
+            for want in ("只断气势、倾向和时机", "不拆自己的台", "看病", "打官司", "投资", "彩票赌博", "轻生"):
+                self.assertIn(want, how)
+        c = fortune.build_turn(_make_ctx(self.store, chat=_CHAT_1V1, can_send_images=False))
+        self.assertEqual(c.guide, "")  # nothing rides along in a reply that has no fortune in it
+        for ask in ("本命年", "犯太岁", "流年", "明年运势"):
+            self.assertIn(ask, c.specs[0]["description"])
+        self.assertNotIn("how_to_read", _call_fortune(c.handlers, "bazi", who="没存过的人"))  # nothing to read out
+        self.assertIn("how_to_read", _call_fortune(c.handlers, "tarot", spread="single"))
+        self.assertNotIn("how_to_read", c.handlers["almanac"](date="2026-12-19"))
 
     def test_strict_json_schema_and_all_card_html_builders(self):
         ctx = _make_ctx(self.store, chat=_CHAT_1V1, can_send_images=False)

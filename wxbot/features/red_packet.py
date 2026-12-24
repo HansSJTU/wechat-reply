@@ -533,5 +533,5 @@ del F
 
 register_ability(Ability(
     SECTION, "抢红包", "看到红包自动抢（只能收，不能发红包、转账）", auto=True,
-    on=lambda ctx: chat_active(ctx.cfg, ctx.chat, is_chat_on=True, transport_kind=kind(ctx.cfg), resolved=ctx.profiles)
-    if kind(ctx.cfg) == "agent-wechat" else None))
+    on=lambda ctx: kind(ctx.cfg) == "agent-wechat" and chat_active(
+        ctx.cfg, ctx.chat, is_chat_on=True, transport_kind=kind(ctx.cfg), resolved=ctx.profiles)))

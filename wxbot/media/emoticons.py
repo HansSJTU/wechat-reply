@@ -41,7 +41,6 @@ DEFAULTS = {
     "reply_to_sticker_cooldown_seconds": 30,
     "max_per_hour": 6,
     "max_per_turn": 1,
-    "inline_catalog_limit": 25,
     "download_timeout_seconds": 12,
     "vision_timeout_seconds": 30,
     "wait_seconds": 12,
@@ -409,6 +408,6 @@ schema.register(schema.Section("emoji", (
     *(schema.Field(k, "bool") for k in ("enabled", "send_enabled", "auto_judge", "sync_emoticon_db", "collect_received")),
     *(schema.Field(k, "num", lo=lo) for k, lo in (
         ("min_gap_seconds", 0), ("reply_to_sticker_cooldown_seconds", 0), ("max_per_hour", 0), ("max_per_turn", 1),
-        ("inline_catalog_limit", 1), ("download_timeout_seconds", 1), ("vision_timeout_seconds", 1),
+        ("download_timeout_seconds", 1), ("vision_timeout_seconds", 1),
         ("wait_seconds", 0), ("max_bytes", 1024)))),
     defaults=DEFAULTS, per_chat="emoji", per_chat_bool=True, per_chat_switch="send_enabled"))

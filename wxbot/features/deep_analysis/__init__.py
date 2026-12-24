@@ -104,17 +104,6 @@ LABELS = {
     },
 }
 
-TOOL_INSTRUCTIONS = (
-    "本会话已开启「深度分析」高思考研报长图工具（deep_analyze）："
-    "当对方分享了长文章、公众号、PDF/文档、B站或 YouTube 演讲视频、视频号或聊天里的视频，并要求深度总结、详细分析、拆解核心观点、"
-    "整理成报告/长图，或者提出需要系统联网调研与数据对比的复杂问题时，调用 deep_analyze 启动后台高思考分析。"
-    "调用后工具会立即返回，按工具结果里 note 的说法，自然简短地回复一句“收到，我仔细读完整理成研报长图发你，稍等一两分钟”之类的话"
-    "（提不提查资料以 note 里那句为准：那句没说要查，就别说要查背景、查数据）"
-    "（不要自己再用文字大段总结一遍，也不要说发不了长图）。"
-    "注意：平时闲聊、一句话能答完的简单事实查询，或对方只是随口问一句“这讲啥的”，不要调用 deep_analyze，直接简短回复即可。"
-)
-
-
 def build_tools(
     cfg: dict,
     chat: str,
@@ -126,11 +115,11 @@ def build_tools(
     media_downloader=None,
     live_batch: list[dict] | None = None,
     tz=None,
-) -> tuple[list[dict], dict, str, list[AnalysisRequest]]:
-    """Return `(tools, handlers, instructions, planned_requests)` for one reply turn. media_downloader(kind, handle):
+) -> tuple[list[dict], dict, list[AnalysisRequest]]:
+    """Return `(tools, handlers, planned_requests)` for one reply turn. media_downloader(kind, handle):
     the transport's downloader for a 视频号 ("finder") or chat video ("video"), or None. tz: the chat's timezone."""
     if unprompted or not enabled(cfg, chat, resolved=resolved, can_send=can_send):
-        return [], {}, "", []
+        return [], {}, []
 
     s = settings(cfg, chat, resolved=resolved)
     planned: list[AnalysisRequest] = []
@@ -180,7 +169,7 @@ def build_tools(
             "启动后台高思考深度分析，把内容整理成研报长图，完成后直接发到微信。"
             "适用于对方丢来长文章、PDF/文档、B站/YouTube 演讲视频、视频号或聊天里的视频，并要求深度总结/分析/整理研报；"
             "或要求系统联网调研对比某主题。对方引用了一条消息说“深度分析一下”时，分析的就是被引用的那条，不能换成别的。"
-            "拿不准对方指哪一条时先问，不要猜。"
+            "拿不准对方指哪一条时先问，不要猜。闲聊、一句话能答完的，或只是随口问一句“这讲啥的”，直接回答，别用它。"
         ),
         "strict": True,
         "parameters": {
@@ -220,7 +209,7 @@ def build_tools(
         },
         lambda res: f"已派发（{res['model']}）" if res.get("queued") else (res.get("error") or ""),
     )
-    return [spec], {"deep_analyze": wrapped}, TOOL_INSTRUCTIONS, planned
+    return [spec], {"deep_analyze": wrapped}, planned
 
 
 def _validate_table(tbl: dict, label: str) -> None:
@@ -290,7 +279,7 @@ class _DeepAnalysisFeature:
                          on=lambda ctx: enabled(ctx.cfg, ctx.chat, resolved=ctx.profiles, can_send=ctx.can_send_images)),)
 
     def prepare_turn(self, ctx: TurnContext) -> TurnContribution:
-        da_tools, da_handlers, da_guide, planned_analyses = build_tools(
+        da_tools, da_handlers, planned_analyses = build_tools(
             ctx.cfg,
             ctx.chat,
             resolved=ctx.profiles,
@@ -327,7 +316,6 @@ class _DeepAnalysisFeature:
         return TurnContribution(
             specs=da_tools,
             handlers=da_handlers,
-            guide=da_guide,
             shown_in_steps=True,
             finish=finish,
             finish_order=10,

@@ -162,7 +162,7 @@ ADDRESS_MAX_NAME = 16
 
 
 ADDRESS_HEAD = "【称呼】"
-ADDRESS_GUIDE = f"参考资料里的{ADDRESS_HEAD}是成员希望被怎么叫，称呼他们时照着叫。"
+ADDRESS_GUIDE = f"{ADDRESS_HEAD}参考资料的这一段是成员希望被怎么叫，称呼他们时照着叫。"
 
 
 def _address_target(subject: str) -> str | None:
@@ -847,7 +847,7 @@ schema.register(schema.Section("memory", (
 
 
 register_ability(Ability(
-    "memory", "记住聊过的事", "记住这里聊过的事，翻以前的聊天记录", tools=("search_memory",),
+    "memory", "记住聊过的事", "以前聊过的事：重要的会自动记住，也能翻旧聊天记录", group="find", tools=("search_memory",),
     on=lambda ctx: chat_memory_enabled(ctx.cfg, ctx.chat, resolved=ctx.profiles)))
 def _reminder_text(ctx: TurnContext) -> str:
     text = "设提醒，到点在这里发消息：一次性、每天每周每月、农历生日都行，也能改和取消；只能按时间，不能盯着网页等有变化再说"

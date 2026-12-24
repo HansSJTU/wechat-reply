@@ -171,11 +171,12 @@ class TestCatalog(unittest.TestCase):
         st.upsert_sticker(MD5_PNG, file_len=120, summary="熊猫头捂脸无奈", tags="捂脸 无奈")
         st.upsert_sticker(MD5_GIF, file_len=500, source="wechat_fav", summary="小猫狂笑拍桌", tags="大笑 开心")
         self.assertEqual([h["md5"] for h in st.search_stickers("拍桌 开心")], [MD5_GIF])
-        ecfg = {**emoticons.DEFAULTS, "max_per_hour": 2, "inline_catalog_limit": 1}
+        ecfg = {**emoticons.DEFAULTS, "max_per_hour": 2}
         now = 10000.0
-        tools, handlers, _, ctx, planned = emoji.build_tools("c1", st, ecfg, live_batch=[], now=now)
+        tools, handlers, planned = emoji.build_tools("c1", st, ecfg, live_batch=[], now=now)
         self.assertEqual({t["name"] for t in tools}, {"send_sticker", "search_stickers"})
-        self.assertIn(MD5_GIF[:8], ctx)
+        self.assertNotIn(MD5_GIF[:8], str(tools))  # searched, never listed
+        self.assertIn("换几个近义词", handlers["search_stickers"](query="没有的词", limit=5)["note"])
         self.assertEqual(handlers["search_stickers"](query="捂脸", limit=5)["stickers"][0]["id"], MD5_PNG[:8])
         self.assertTrue(handlers["send_sticker"](sticker_id=MD5_PNG[:8], reason="无奈")["ok"])
         self.assertFalse(handlers["send_sticker"](sticker_id=MD5_GIF[:8], reason="再来")["ok"])  # max_per_turn

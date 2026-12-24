@@ -380,7 +380,7 @@ class TestSvgPipeline(unittest.TestCase):
         self.assertEqual(img_rows[0]["text"], "[图片] 双横梁草图")
         self.assertIn("<svg", img_rows[0]["svg"])
         # Next turn gets recent SVG in background context for iterative edits
-        _, _, _, ctx, _ = svg.build_tools(pipe.cfg, CHAT, resolved=pipe.profiles, history=hist)
+        _, _, ctx, _ = svg.build_tools(pipe.cfg, CHAT, resolved=pipe.profiles, history=hist)
         self.assertIn("双横梁草图", ctx)
         # Disabled chat: no image sent, text untouched
         other_texts = [t for c, t in texts if c == OTHER]

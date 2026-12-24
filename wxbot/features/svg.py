@@ -50,17 +50,6 @@ LABELS = {
     },
 }
 
-SEND_INSTRUCTIONS = (
-    "本会话已开启 SVG 自动渲染发图：需要画示意图、流程图、结构草图、对比图、信息卡，或对方要求画图、把 SVG 转成图片时，"
-    "调用 send_svg 提交完整的 <svg>...</svg>，系统会直接渲染成高清 PNG 图片发到微信。"
-    "严禁在回复文字里粘贴任何 <svg> 源码或代码块，不要让对方“存成 .svg 文件用浏览器打开”，也不要说“我发不了图片/JPG”。"
-    "SVG 写法：带 xmlns=\"http://www.w3.org/2000/svg\"、明确的 viewBox 与 width/height，底层铺浅色背景 <rect>，"
-    "中文设 font-family=\"sans-serif\"，文字只用 <text>/<tspan>（不支持 <foreignObject> 和外部图片链接）；"
-    "若 send_svg 报错，按错误提示修正后重新调用。"
-    "可以先写一两句自然简短的说明配合图片发送；若无需额外文字只发图，调用 send_svg 后直接只输出 [仅图片]。"
-)
-
-
 def image_desc(title: str) -> str:
     """How a sent drawing reads in the chat history."""
     return f"[图片] {title}".strip()
@@ -110,10 +99,10 @@ def build_tools(
     resolved=None,
     can_send: bool = True,
     history: list[dict] | None = None,
-) -> tuple[list[dict], dict, str, str, list[RenderedSvg]]:
-    """Return `(tools, handlers, instructions, svg_context, planned_images)` for one reply turn."""
+) -> tuple[list[dict], dict, str, list[RenderedSvg]]:
+    """Return `(tools, handlers, svg_context, planned_images)` for one reply turn."""
     if not enabled(cfg, chat, resolved=resolved, can_send=can_send):
-        return [], {}, "", "", []
+        return [], {}, "", []
     s = settings(cfg)
     max_per_turn = max(1, int(s["max_per_turn"]))
     scale = float(s["scale"])
@@ -141,7 +130,11 @@ def build_tools(
     spec = {
         "type": "function",
         "name": "send_svg",
-        "description": "将一段完整的 <svg>...</svg> 渲染为高清 PNG 图片随本次回复发送（示意图、结构草图、流程图、对比卡等）。",
+        "description": (
+            "把一段完整的 <svg>...</svg> 渲染成高清图片，随本次回复发出。要画示意图、流程图、结构草图、对比图、信息卡，"
+            "或对方要你画图、把 SVG 转成图片时用。别把 SVG 源码写进回复文字，也别让对方自己存成文件去打开；"
+            "报错就按提示改好再调一次。"
+        ),
         "strict": True,
         "parameters": {
             "type": "object",
@@ -150,7 +143,10 @@ def build_tools(
             "properties": {
                 "svg": {
                     "type": "string",
-                    "description": "完整的标准 <svg xmlns=\"http://www.w3.org/2000/svg\" ...>...</svg> 源码（不含 <foreignObject> 或外部图片链接）",
+                    "description": (
+                        "完整源码：带 xmlns=\"http://www.w3.org/2000/svg\"、viewBox 和 width/height，底层铺浅色背景 <rect>，"
+                        "中文设 font-family=\"sans-serif\"，文字只用 <text>/<tspan>（不支持 <foreignObject> 和外部图片链接）"
+                    ),
                 },
                 "title": {
                     "type": "string",
@@ -164,7 +160,7 @@ def build_tools(
         lambda a: {"name": f"画图 {short(a.get('title'))}".strip(), "tag": "SVG", "kind": "skill"},
         lambda res: f"{res['width']}×{res['height']}" if res.get("width") else "",
     )
-    return [spec], {"send_svg": wrapped}, SEND_INSTRUCTIONS, _recent_svg_context(history), planned
+    return [spec], {"send_svg": wrapped}, _recent_svg_context(history), planned
 
 
 def finish_reply(
@@ -255,7 +251,7 @@ class _SvgFeature:
 
     def prepare_turn(self, ctx: TurnContext) -> TurnContribution:
         svg_on = enabled(ctx.cfg, ctx.chat, resolved=ctx.profiles, can_send=ctx.can_send_images)
-        s_tools, s_handlers, s_guide, s_ctx, planned_svgs = build_tools(
+        s_tools, s_handlers, s_ctx, planned_svgs = build_tools(
             ctx.cfg, ctx.chat, resolved=ctx.profiles, can_send=ctx.can_send_images, history=ctx.history,
         )
 
@@ -274,7 +270,6 @@ class _SvgFeature:
         return TurnContribution(
             specs=s_tools,
             handlers=s_handlers,
-            guide=s_guide,
             context=s_ctx,
             shown_in_steps=True,
             allow_silent_marker=bool(s_tools),

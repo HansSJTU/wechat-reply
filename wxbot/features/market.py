@@ -369,7 +369,8 @@ _RULES = {"change_pct": 100.0, "target_above": None, "target_below": None}  # a 
 
 WATCH_SPEC = {
     "type": "function", "name": "manage_watchlist", "strict": True,
-    "description": "有人明确要求盯着、不再盯某只股票或指数，或改它的提醒条件时调用。一次改一只。",
+    "description": "有人明确要求盯着、不再盯某只股票或指数，或改它的提醒条件时调用。一次改一只。"
+                   "返回的 name 不是对方说的那只，就把它去掉、换个代码重来，别将错就错。",
     "parameters": {
         "type": "object", "additionalProperties": False,
         "required": ["action", "symbol", "change_pct", "target_above", "target_below"],
@@ -429,10 +430,10 @@ def change_watchlist(store, chat: str, action: str, symbol: str, **rules) -> dic
             **({"price": quote["price"], "today_pct": quote["change_pct"]} if quote else {})}
 
 
-def _watch_on(ctx: TurnContext) -> bool | None:
-    """Where stock alerts are on; elsewhere there is nothing to say (股市异动 is already listed as off)."""
+def _watch_on(ctx: TurnContext) -> bool:
+    """Where stock alerts are on."""
     return (chat_plugin_cfg(ctx.cfg, ctx.chat, "market", resolved=ctx.profiles)["enabled"]
-            and ctx.store is not None and not ctx.dry_run) or None
+            and ctx.store is not None and not ctx.dry_run)
 
 
 class _WatchlistFeature:
@@ -449,6 +450,8 @@ class _WatchlistFeature:
         def manage_watchlist(action: str, symbol: str, change_pct=None, target_above=None, target_below=None):
             res = change_watchlist(ctx.store, ctx.chat, action, symbol, change_pct=change_pct,
                                    target_above=target_above, target_below=target_below)
+            if "默认幅度" in res.get("rule", ""):
+                res["default_pct"] = f"个股 {float(mcfg['default_change_pct']):g}%，指数 {float(mcfg['index_change_pct']):g}%"
             log(f"[{ctx.chat}] watch list, asked in the chat: {action} {symbol} -> {res.get('symbol') or res.get('error')}")
             return res
 
@@ -459,8 +462,6 @@ class _WatchlistFeature:
             handlers={"manage_watchlist": reply_steps.label(
                 manage_watchlist, lambda a: {"name": f"{'不再盯' if a.get('action') == 'remove' else '盯着'} {reply_steps.short(a.get('symbol'))}"},
                 lambda res: res.get("name") or res.get("removed") or res.get("error") or "")},
-            guide="manage_watchlist 返回的 name 不是对方说的那只，就把它去掉、换个代码重来，别将错就错。没说幅度就用默认："
-                  f"个股 {float(mcfg['default_change_pct']):g}%，指数 {float(mcfg['index_change_pct']):g}%。",
             context="【这里盯着的股票】\n" + "\n".join(rows) if rows else "",
         )
 

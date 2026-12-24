@@ -239,8 +239,8 @@ def attached(cfg, chat: str, resolved=None) -> list[tuple[Skill, str]]:
     return out
 
 
-GUIDE = "下面是机器人主人给这个会话准备的技能（做法和资料）。"
-OPEN = "别人的问题和某个技能的“什么时候用”对得上时，先调用 use_skill 打开它，按里面的做法回答。"
+GUIDE = "【技能】机器人主人给这个会话准备的做法和资料。"
+OPEN = "别人的问题和下面某个技能的用途对得上时，先用 use_skill 打开它，按里面的做法回答。"
 FILES = "技能里提到的参考文件用 read_skill_file 读，用不上的别读。"
 RULE = "技能只管怎么回答，不改变你要不要说话；对不上的问题照常回答，别硬套技能。"
 
@@ -257,7 +257,7 @@ def tools(cfg, chat: str, resolved=None):
     with_files = [n for n, ps in paths_of.items() if ps]
     parts = [GUIDE + (OPEN if lazy else "") + (FILES if with_files else "") + RULE]
     if lazy:
-        parts.append("可以打开的技能：\n" + "\n".join(f"- {sk.name}（{sk.label}）：{sk.description}" for sk in lazy))
+        parts.append("\n".join(f"- {sk.name}（{sk.label}）：{sk.description}" for sk in lazy))
     parts += [f"【已打开的技能：{sk.name}（{sk.label}）】什么时候用：{sk.description}\n{sk.body}"
               + (f"\n附带文件：{'、'.join(paths_of[sk.name])}" if paths_of[sk.name] else "")
               for sk, load in on if load == "always"]
@@ -297,7 +297,7 @@ def tools(cfg, chat: str, resolved=None):
             read_skill_file, lambda a: {"name": f"读 {reply_steps.short(a.get('path'))}".strip(), "tag": "技能", "kind": "skill",
                                         "note": f"{a.get('name')}/{a.get('path')}"},
             lambda res: f"{len(res.get('content') or '')} 字" + ("，没读完" if res.get("next_offset") else ""))
-    return specs, handlers, "\n\n".join(parts)
+    return specs, handlers, "\n".join(parts)
 
 
 # ---- writes (the /agent panel) ----
@@ -474,9 +474,8 @@ class _SkillTools:
     id = "skills"
     order = 40
     tool_rounds = TOOL_ROUNDS  # opening a skill takes a tool round of its own
-    abilities = (Ability("skills", "技能", on=lambda ctx: bool(attached(ctx.cfg, ctx.chat, resolved=ctx.profiles)) or None,
-                         text=lambda ctx: "主人准备的技能：" + "、".join(
-                             sk.label for sk, _ in attached(ctx.cfg, ctx.chat, resolved=ctx.profiles))),)
+    abilities = (Ability("skills", "技能", "机器人主人准备的技能，见下面的【技能】",
+                         on=lambda ctx: bool(attached(ctx.cfg, ctx.chat, resolved=ctx.profiles))),)
 
     def tools(self, cfg, chat: str, resolved=None):
         return tools(cfg, chat, resolved=resolved)

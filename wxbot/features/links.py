@@ -235,7 +235,7 @@ def describe(urls, llm_cfg, cfg, on_summary, *, chat="", local_id=None, allow_vi
     return done
 
 
-INSTRUCTIONS = ("聊天里有人分享了链接、公众号文章、小红书、抖音、知乎、B站、YouTube、微博、豆瓣、今日头条或腾讯新闻（[链接] 开头的消息，或消息里的网址）时，"
+INSTRUCTIONS = ("【链接】聊天里有人分享了链接、公众号文章、小红书、抖音、知乎、B站、YouTube、微博、豆瓣、今日头条或腾讯新闻（[链接] 开头的消息，或消息里的网址）时，"
                 "要谈它的内容就先看已附带的简介，需要原文细节再调用 read_link 工具读原文，不要只凭标题猜；"
                 "读不到就照实说，必要时再上网搜索。"
                 "图文笔记（小红书、抖音图文、微博配图等）的内容在图片里，简介只是概括：要谈简介里没有的图中细节，"
@@ -332,7 +332,7 @@ def ask_images(reader, res: dict, question: str, llm_cfg: dict, cfg=None) -> Non
 class _LinksFeature:
     id = "links"
     order = 10
-    abilities = (Ability("links", "读链接", "读聊天里分享的链接：公众号、小红书、抖音、B站、知乎、微博、YouTube、新闻网页等",
+    abilities = (Ability("links", "读链接", "聊天里分享的链接：公众号、小红书、抖音、B站、知乎、微博、YouTube、新闻网页等", group="see",
                          on=lambda ctx: bool(sites.settings(ctx.cfg)["enabled"])),)
 
     def prepare_turn(self, ctx: TurnContext) -> TurnContribution:

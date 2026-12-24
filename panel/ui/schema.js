@@ -153,7 +153,7 @@ const SYS_PAGES = {
         f("emoji.sync_emoticon_db", "同步收藏表情", { when: EMOJI_ON, help: "启动时导入机器人微信号收藏的表情和表情商店的包" }),
         f("emoji.auto_judge", "表情包触发发言", { when: EMOJI_ON, help: "群里有梗的表情包可能让机器人接一句或斗图" }),
       ] },
-      { title: "高级图片与表情包设置", folded: true, summary: "原图超时、表情包冷却与上限、候选数量与文件大小限制", fields: [
+      { title: "高级图片与表情包设置", folded: true, summary: "原图超时、表情包冷却与上限、文件大小限制", fields: [
         f("media.fetch_timeout_seconds", "原图下载超时", { unit: "秒", when: { "media.fetch_full": true }, help: "超时就用缩略图" }),
         f("media.image_wait_seconds", "原图等待时间", { unit: "秒", when: LOCAL }),
         f("emoji.min_gap_seconds", "发送冷却时间", { unit: "秒", when: EMOJI_SEND }),
@@ -161,8 +161,6 @@ const SYS_PAGES = {
           help: "对方刚发了表情包时，用这个更短的间隔" }),
         f("emoji.max_per_hour", "每小时发送上限", { unit: "个", when: EMOJI_SEND }),
         f("emoji.max_per_turn", "单次回复上限", { unit: "个", when: EMOJI_SEND }),
-        f("emoji.inline_catalog_limit", "候选表情数量", { unit: "个", when: EMOJI_SEND,
-          help: "直接列给模型挑的表情包数量，更多的按描述搜索" }),
         f("emoji.wait_seconds", "识别等待时间", { unit: "秒", when: EMOJI_ON }),
         f("emoji.download_timeout_seconds", "下载超时", { unit: "秒", when: EMOJI_ON }),
         f("emoji.vision_timeout_seconds", "识别超时", { unit: "秒", when: EMOJI_ON }),

@@ -399,7 +399,6 @@ min_gap_seconds = 180       # per-chat cooldown between bot stickers during norm
 reply_to_sticker_cooldown_seconds = 30  # shorter cooldown when replying to a burst that contains a sticker
 max_per_hour = 6            # hard hourly cap per chat
 max_per_turn = 1            # max stickers per reply turn
-inline_catalog_limit = 25   # show up to N stickers inline; larger catalogs also expose search_stickers tool
 download_timeout_seconds = 12
 vision_timeout_seconds = 30
 wait_seconds = 12           # max wait for in-flight sticker recognition before judging / replying

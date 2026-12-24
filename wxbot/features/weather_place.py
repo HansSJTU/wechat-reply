@@ -12,15 +12,16 @@ from .maps.common import meters_between
 NEAR_METERS = 150_000  # a map's place this far from where the model puts it is another one of the same name
 
 
-def _on(ctx: TurnContext) -> bool | None:
-    """Where weather alerts are on; elsewhere there is nothing to say (和风天气 is already listed as off)."""
+def _on(ctx: TurnContext) -> bool:
+    """Where weather alerts are on."""
     return (chat_plugin_cfg(ctx.cfg, ctx.chat, "weather", resolved=ctx.profiles)["enabled"]
-            and weather.PLUGIN.secrets_ready() and ctx.store is not None and not ctx.dry_run) or None
+            and weather.PLUGIN.secrets_ready() and ctx.store is not None and not ctx.dry_run)
 
 
 SPEC = {
     "type": "function", "name": "set_weather_place", "strict": True,
-    "description": "有人明确要求把这里的天气提醒换成别的地方时调用。只改天气提醒查哪里，一个会话只有一个地方。",
+    "description": "有人明确要求把这里的天气提醒换成别的地方时调用。只改天气提醒查哪里，一个会话只有一个地方。"
+                   "改好后照返回的 area 说清是哪个省市或国家的，好让对方发现不对。",
     "parameters": {
         "type": "object", "additionalProperties": False, "required": ["place", "region", "in_china", "lat", "lon"],
         "properties": {
@@ -69,7 +70,6 @@ class _WeatherPlaceFeature:
             handlers={"set_weather_place": reply_steps.label(
                 set_weather_place, lambda a: {"name": f"改天气位置 {reply_steps.short(a.get('place'))}"},
                 lambda res: res.get("area") or res.get("error") or "")},
-            guide="set_weather_place 改好后，照返回的 area 说清是哪个省市或国家的，好让对方发现不对。",
             context=f"【天气提醒现在查的地方】{now}" if now else "",
         )
 

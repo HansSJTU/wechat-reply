@@ -264,9 +264,7 @@ class TestGoogleMaps(unittest.TestCase):
         return f
 
     def handlers(self):
-        specs, handlers, guide = maps.tools(self.cfg, CHAT, resolved=self.profiles)
-        self.assertIn("Google", guide)
-        return handlers
+        return maps.tools(self.cfg, CHAT, resolved=self.profiles)[1]
 
     def test_search_asks_only_pro_fields_unless_details_is_on(self):
         f = self.fake(places=json_response({"places": [gplace("Dishoom", 51.51, -0.12, rating=4.7,
@@ -375,7 +373,6 @@ class TestBothAndPlaces(unittest.TestCase):
             self.assertEqual(spec["parameters"]["properties"]["in_china"]["type"], "boolean")
             self.assertIn("in_china", spec["parameters"]["required"])
         self.assertIn("外婆家：XX县梅花镇", guide)
-        self.assertIn("in_china", guide)
         with patch.object(amap, "route", return_value={"ok": "amap"}) as a, \
              patch.object(google, "route", return_value={"ok": "google"}) as g:
             self.assertEqual(h["map_route"]("家（爸妈）", "外婆家", "driving", None, True), {"ok": "amap"})
@@ -394,9 +391,8 @@ class TestBothAndPlaces(unittest.TestCase):
 
     def test_both_with_one_key_is_that_one_alone(self):
         keys.set_value("google_maps_key", "")
-        specs, _, guide = maps.tools(self.cfg, CHAT, resolved=self.profiles)
+        specs = maps.tools(self.cfg, CHAT, resolved=self.profiles)[0]
         self.assertNotIn("in_china", specs[0]["parameters"]["properties"])
-        self.assertIn("高德", guide)
 
     def test_both_providers_are_off_by_default(self):
         self.assertEqual(maps.tools({}, CHAT, resolved=self.profiles), ([], {}, ""))  # keys set, plugins attached

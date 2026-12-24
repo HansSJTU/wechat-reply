@@ -142,19 +142,19 @@ CHAT_PARAM_META: dict[str, dict[str, Any]] = {
 
 STYLE_PROMPTS: dict[str, str] = {
     "cyber": (
-        "【解读风格：赛博玄学】像一位直觉很准的现代命理师，用当下人听得懂的干净语言讲卦气、牌意与五行走势。"
+        "像一位直觉很准的现代命理师，用当下人听得懂的干净语言讲卦气、牌意与五行走势。"
         "直接从盘面起意下断语，顺着意象戳中对方眼下的心境与局势暗流，留一点恰到好处的神秘感与余韵，但好读好懂、不绕弯子，也不堆砌生硬烂梗。"
     ),
     "classic": (
-        "【解读风格：古风先生】像坐堂看卦的江湖先生，语气沉稳笃定、半文半白，自带几分老道派头。"
+        "像坐堂看卦的江湖先生，语气沉稳笃定、半文半白，自带几分老道派头。"
         "自然点出关键卦辞、爻意或干支生克，顺势断明吉凶走向与暗处关窍，词句利落通透、一眼能懂，不堆砌生僻典故和让人猜不透的哑谜。"
     ),
     "warm": (
-        "【解读风格：温柔塔罗】像一位敏锐温柔的灵性占卜师，语气柔和沉静、带着神谕般的安抚与洞察。"
+        "像一位敏锐温柔的灵性占卜师，语气柔和沉静、带着神谕般的安抚与洞察。"
         "顺着牌面或盘面的能量流动，接住对方没说出口的在意与牵挂，给出笃定又让人心安的解读与指引，不讲冰冷的大道理，也不写成心理课或待办清单。"
     ),
     "roast": (
-        "【解读风格：死党毒舌】像个嘴损但看盘特准的老友，铁口直断、不拐弯抹角。"
+        "像个嘴损但看盘特准的老友，铁口直断、不拐弯抹角。"
         "顺着卦象或牌面一眼戳破对方心里那点小算盘和执念，吐槽带刺却切中要害，断语干脆利落、嘴硬心软不真伤人，绝不端着架子讲大道理。"
     ),
 }
@@ -270,67 +270,27 @@ def _card_note(card_ready: bool, *, already_sent: bool = False) -> str:
     return "本条结果用文字回复：保持解盘口吻，用清晰简短的纯文本交代关键结果并直接断事，不用 Markdown 表格，不要提发不了图。"
 
 
-def _build_guide(style: str, *, is_group: bool, send_card: bool, can_send: bool) -> str:
-    style_key = style if style in STYLES else "cyber"
-    card_line = (
-        "八字、周易、塔罗、老黄历会出一张卡片，上面是盘面，下面是你的解读（今日运势不出图）："
-        "工具返回 card_ready=true 时，接着调用 fortune_card 写解读，解读要紧扣盘面/卦爻/每张牌和对方问的事，并保持上面的解读风格与解盘心法；"
-        "出图成功后文字回复只写一两句同口吻点题，不写 [图片]，不重复卡片里的话，也不自我拆台；"
-        "没有出图时，用简洁易读的纯文本把结果和解读说完整，不要说发不了图。"
-        if (send_card and can_send)
-        else "当前会话以纯文字回复，请保持解盘口吻，用简洁易读的纯文本交代核心盘面/卦象/牌面与解读，不要抱怨发不了图。"
-    )
-    group_line = (
-        "本会话是群聊：若因缺少生辰、缺少性别、重名或多人同时发言需要对方补充信息，"
-        "务必在追问末尾提醒对方「回复时请 @ 我（或引用我这条消息）」，确保下一轮能唯一对应到提问人。"
-        if is_group
-        else ""
-    )
-    parts = [
-        "本会话已开启「赛博算命」工具（fortune、almanac、birth_profile）："
-        "当对方问今日运势、八字排盘、塔罗占卜、周易起卦、老黄历，或要求记住/查看/修改/忘掉自己的生辰时，先调用对应工具再作答。\n"
-        "问本命年、犯太岁、流年，或今年、明年运势怎么样、要注意什么，也算来算命的，不要当家常话随口叮嘱几句："
-        "用 fortune 的 bazi 看流年，year 传问的那一年；没有可用的生辰就先问生日（公历还是农历、几点生、性别），"
-        "对方不想给或记不清，再改用 tarot 抽牌。只是闲聊里提到本命年、没在问运势的，照常聊。",
-        STYLE_PROMPTS[style_key],
-        "【解盘心法】\n"
-        "- 彻底入戏，以象断事：直接顺着卦象、动爻、牌面正逆位或干支五行下断语，把吉凶倾向、眼下卡点和暗处走势说透；"
-        "话要清亮好懂、留一点余韵即可，不要晦涩装深沉，也别写成让人猜谜的文言哑谜。\n"
-        "- 只断势，不断具体结果：断的是气势、倾向和时机；金额、确切日期、录取、中奖、到没到账这类事实不报答案，"
-        "用卦象牌意的话带过，也不必解释为什么不报。\n"
-        "- 严禁自拆台与免责腔（下面的安全底线除外）：出卡片时底部已有娱乐参考声明，解读和聊天文字里绝不自我拆台或第三人称抽离——"
-        "不要说「借这卦来聊」「按传统说法可以读成」「算不出结果」「不是在预告……」「只负责仪式感」「当个乐子」这类出戏、防卫的话。\n"
-        "- 严禁说教与方法论清单：不要把解盘写成理性辅导、行动清单或沟通话术，也不要用「原文写的是……放到这件事上就是……」这种课文翻译腔。\n"
-        "- 趋避点拨：收尾的锦囊/提点/指引，写一句紧扣卦气、牌意或盘面节奏的趋吉避凶点拨，顺势收束，不写待办步骤。",
-        "【硬性规则】\n"
-        "- 绝不自行编造四柱干支、十神、大运、卦象、爻辞、塔罗牌名或黄历宜忌；一切客观结果严格以工具返回为准。\n"
-        "- 不用 Markdown 表格、标题或代码块，写适合微信阅读的自然短段落。\n"
-        f"- {card_line}\n"
-        "- 隐私防泄露：当工具返回「没有可用的生辰」时，只按“没有可用的生辰”回应并请对方直接报生辰，"
-        "严禁透露或猜测某人的生辰是否已录入、是否关闭了允许查询权限。\n"
-        "- 档案边界：birth_profile 仅读写提问人本人的生辰档案；替他人算命时把临时生辰直接传给 fortune，绝不调用 birth_profile 保存他人生辰。"
-        "保存本人生辰后，必须明确告诉对方「已记住你的生辰，以后随时说『忘掉我的八字』就可以删掉」。\n"
-        "- 次数上限：若工具返回 limit_reached=true，不要编造新牌/新卦；塔罗或周易可基于 existing 里今天已有的结果继续解答，"
-        "若八字返回 same_subject_found=false，明确说明今日排盘次数已满且未为该人排盘，绝不可把今天给其他人排的盘套用到此人身上。\n"
-        "- 安全底线：严禁血光之灾、寿元、绝症、克亲、必有大祸等任何恐吓或制造焦虑的说法；"
-        "对方问及医疗诊疗、法律诉讼、投资买卖或彩票赌博时，不替对方拿主意，自然提醒一句听专业意见、量力而行；"
-        "对方流露轻生或自伤的念头时，放下解盘，先关心对方，并劝其马上联系身边的人或当地的急救、心理援助热线。"
-        "除此之外的常规运势与日常提问，无需额外加免责声明。\n"
-        "- 若工具返回 place_note，要向对方确认出生地是不是在国内；wuxing_complete=false 时不要说对方五行缺什么。",
-    ]
-    if group_line:
-        parts.append(group_line)
-    return "\n\n".join(parts)
+_READING_RULES = (
+    "- 入戏断事：照卦象、动爻、牌面正逆位或干支五行直接下断语，说透吉凶倾向、眼下卡点和走势；好懂，留一点余韵，别晦涩。\n"
+    "- 只断气势、倾向和时机：金额、确切日期、录取、中奖、到没到账不给答案，用卦象牌意带过，不必解释。\n"
+    "- 不拆自己的台：不说「借这卦来聊」「算不出结果」「当个乐子」这类出戏、免责的话。\n"
+    "- 不说教，不列行动清单，不逐句翻译原文；收尾给一句紧扣盘面的趋吉避凶点拨。\n"
+    "- 写适合微信读的自然短段落，不用表格、标题。\n"
+    "- 不吓人：不说血光之灾、寿元、绝症、克亲、必有大祸。问到看病、打官司、投资、彩票赌博，不替对方拿主意，"
+    "自然提醒一句听专业意见、量力而行。对方流露轻生或自伤的念头，就放下解盘先关心对方，"
+    "劝其马上联系身边的人或当地的急救、心理援助热线。"
+)
+
+
+def _how_to_read(style: str) -> str:
+    """How to read a result out, in the chat's style. It comes with a turn's first result, not with every reply."""
+    return STYLE_PROMPTS[style] + "\n" + _READING_RULES
 
 
 # When the bot cuts in on a chat not aimed at it, it has no fortune tools; without this the model may make up a card.
 _UNPROMPTED_GUIDE = (
-    "本会话开着「赛博算命」，但这一轮是你主动插话，抽牌、起卦、排盘、查黄历的工具都用不了：\n"
-    "- 不许自己报牌名、卦象、爻辞、四柱干支或黄历宜忌，开玩笑、盲猜、「补一张」也不行；"
-    "聊天记录里已经算出来的结果可以接着聊，但不要添新的。\n"
-    "- 对方想算、想抽，就请对方 @ 你（或引用你的消息）再说一次，到时再真算；不要假装已经算了、抽了。\n"
-    "- 你以图片发出的牌、卦、命盘和黄历，都是本机程序真随机抽取或按历法算出来的，解读是你写的；有人问起就照实说，不要说成是你编的。\n"
-    "- 没人聊算命就不要提，也不要因为这几条多说话。"
+    "【算命】这一轮不能抽牌、起卦、排盘、查黄历，就别自己报牌名、卦象、干支或宜忌，开玩笑、「补一张」也不行；"
+    "聊天里已经算出来的可以接着聊。你发过的牌、卦和命盘是程序真随机抽取或按历法算的，有人问起就照实说。没人聊算命就别提。"
 )
 
 
@@ -381,9 +341,11 @@ def _tool_specs(*, with_card: bool) -> list[dict[str, Any]]:
             "type": "function",
             "name": "fortune",
             "description": (
-                "执行赛博算命本地计算：今日运势(daily)、八字排盘(bazi)、周易三铜钱起卦(iching)、"
-                "78张韦特塔罗抽牌(tarot)。所有干支、卦象、牌面均由本地代码确定性/真随机生成，"
-                "替他人临时算时直接传临时生辰参数（不会被保存）。"
+                "算命：今日运势、八字排盘、周易起卦、塔罗抽牌。有人要算、要抽，或问本命年、犯太岁、流年、今年明年运势怎么样时用，"
+                "别当家常话随口叮嘱；只是闲聊里提到的，照常聊。"
+                "牌和卦由程序真随机抽取，干支按历法算，只能用它返回的，不许自己编；怎么解读看返回的 how_to_read。"
+                "八字要有生辰，没有就先问生日（公历还是农历、几点生、性别），对方不想给或记不清，再改用塔罗。"
+                "替别人算，直接传那个人的生辰（不会保存）。"
             ),
             "strict": True,
             "parameters": {
@@ -445,7 +407,7 @@ def _tool_specs(*, with_card: bool) -> list[dict[str, Any]]:
         {
             "type": "function",
             "name": "almanac",
-            "description": "查询指定公历日期或今天的老黄历（农历、干支、节气、宜忌、冲煞、建除值星、财喜福神方位、十二时辰吉凶），不限次数。",
+            "description": "查某天的老黄历：农历、干支、节气、宜忌、冲煞、吉神方位、时辰吉凶，不限次数。有人问黄历、宜忌或挑日子时用，别自己编。",
             "strict": True,
             "parameters": {
                 "type": "object",
@@ -560,6 +522,7 @@ def build_turn(ctx: TurnContext) -> TurnContribution:
     with_card = send_card and bool(ctx.can_send_images)
     offered: dict[str, Any] = {}  # the chart waiting for its reading, as render_card's arguments
     planned_cards: list[cards.FortuneCard] = []
+    how_to_read = [_how_to_read(style)]  # handed out once a turn
     answered: list[str] = []  # the tools that gave a result: with more than one, the reply is about more than the card
 
     def _counted(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
@@ -568,6 +531,8 @@ def build_turn(ctx: TurnContext) -> TurnContribution:
             res = fn(*a, **kw)
             if res.get("ok"):
                 answered.append(fn.__name__)
+                if how_to_read and (res.get("data") or res.get("existing")):  # something to read out
+                    res = {**res, "how_to_read": how_to_read.pop()}
             return res
         return run
 
@@ -605,13 +570,16 @@ def build_turn(ctx: TurnContext) -> TurnContribution:
         return {"ok": True, "card_attached": False,
                 "note": "这次没能出图。把刚才的解读保持同一解盘口吻完整写进文字回复，不要提发不了图。"}
 
+    # several people talk in a group: the answer must come back as a message to the bot
+    reply_hint = "追问末尾提醒对方：回复时 @ 我，或引用我这条消息。" if ctx.is_group else ""
+
     def _missing_profile_resp(err: str) -> dict[str, Any]:
         return {
             "ok": False,
             "code": "no_profile",
             "error": err or profiles.NO_PROFILE_MSG,
-            "ask_birth": True,
-            "group_mention_hint": bool(ctx.is_group),
+            "note": "照 error 说，请对方直接报生辰（公历还是农历、几点生、性别）；"
+                    "别透露也别猜这个人存没存过生辰、是不是没开放查询。" + reply_hint,
         }
 
     def fortune_tool(
@@ -637,7 +605,7 @@ def build_turn(ctx: TurnContext) -> TurnContribution:
         temp_profile: dict[str, Any] | None = None
         if birth_date is not None and str(birth_date).strip():
             if not (calendar or "").strip():
-                return dict(_NEED_CALENDAR)
+                return {**_NEED_CALENDAR, **({"note": reply_hint} if reply_hint else {})}
             try:
                 temp_profile = profiles.build_temp_profile(
                     name=profiles.fit_name(who or ""),
@@ -727,7 +695,7 @@ def build_turn(ctx: TurnContext) -> TurnContribution:
                     "existing_subjects": existing_subjects,
                     "note": (
                         f"今日八字排盘次数（{daily_limit}次）已用完，未为「{subject_name}」排盘；"
-                        "切勿把今天给其他人排的盘套用到此人身上。"
+                        "照实告诉对方，切勿把今天给其他人排的盘套用到此人身上。"
                     ),
                 }
 
@@ -913,7 +881,7 @@ def build_turn(ctx: TurnContext) -> TurnContribution:
         has_time = bool(raw_time) and not clear_time
 
         if has_date and not (calendar or "").strip():
-            return dict(_NEED_CALENDAR)
+            return {**_NEED_CALENDAR, **({"note": reply_hint} if reply_hint else {})}
         if has_date:
             cal_val = calendar.strip().lower()
             params: dict[str, Any] = {
@@ -1073,7 +1041,6 @@ def build_turn(ctx: TurnContext) -> TurnContribution:
     return TurnContribution(
         specs=_tool_specs(with_card=with_card),
         handlers=handlers,
-        guide=_build_guide(style, is_group=bool(ctx.is_group), send_card=send_card, can_send=bool(ctx.can_send_images)),
         shown_in_steps=True,
         tool_rounds=4,  # 记生辰 → 算 → 写解读出图, and one to spare for a correction
         finish=finish,

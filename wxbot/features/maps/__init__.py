@@ -72,25 +72,13 @@ def _lookup(places: dict, value: str) -> str:
     return places[hits[0]] if len(hits) == 1 else v
 
 
-def instructions(provs: list, places: dict) -> str:
-    names = [p.ID for p in provs]
-    parts = ["有人问去某个地方怎么走、要多久、多远、打车大概多少钱，或者想找某类店、某个地点在哪、附近有什么时，"
-             "调用 map_search / map_route 查地图再回答，别凭印象编路线、距离和店名。"
-             "不知道在哪个城市、起点在哪就先问一句，别乱猜。"
-             "回答时说清你查的是哪个地点（同名的地方很多），只挑最有用的一两条，像发微信一样简短。"
-             "时间是地图的估算，开车要考虑路况，说成“大概”。"]
-    if names == ["amap"]:
-        parts.append("地图用的是高德，只覆盖中国（主要是大陆）。")
-    elif names == ["google_maps"]:
-        parts.append("地图用的是 Google 地图，查中国大陆以外的地方；大陆的数据很差，别拿它查国内。")
-    else:
-        parts.append("地点在中国大陆就传 in_china=true（查高德），港澳台和国外传 false（查 Google 地图）。")
-    if places:
-        rows = "\n".join(f"- {k}：{v}" for k, v in places.items())
-        parts.append("这个会话的常用地点（名字可以原样当 origin / destination / near 传，工具会换成地址）：\n" + rows
-                     + "\n有人说“回家”“去外婆家”这类话就用这些，不用再问地址；有好几个“家”时看是谁说的"
-                       "（名字后括号里写了是谁的），拿不准再问。回答里不用把整条地址念出来。")
-    return "\n".join(parts)
+def places_guide(places: dict) -> str:
+    """This chat's 常用地点, for the reply model."""
+    if not places:
+        return ""
+    return ("【常用地点】有人说“回家”“去外婆家”这类话就用这些，不用再问地址，查地图时原样填名字；"
+            "有好几个“家”时看是谁说的（名字后括号里写了是谁的），拿不准再问。回答里不用把整条地址念出来。\n"
+            + "\n".join(f"- {k}：{v}" for k, v in places.items()))
 
 
 _PLACE = "地名、店名或地址（如“上海虹桥站”“人民广场”“XX路100号”），常用地点的名字，或 “经度,纬度”"
@@ -138,12 +126,14 @@ def tools(cfg, chat: str, resolved=None):
     specs = [
         {"type": "function", "name": "map_search",
          "description": "在地图上找地点：在某个城市按关键词搜（如“上海 迪士尼”“杭州 西湖边的杭帮菜”），"
-                        "或者找某个地点附近的东西（near，按距离由近到远）。返回名称、地址、距离等。",
+                        "或者找某个地点附近的东西（near，按距离由近到远）。有人想找某类店、问某个地点在哪或附近有什么时用，"
+                        "别凭印象编店名和地址；不知道在哪个城市先问。同名的地方很多，回答时说清是哪个，只挑最有用的一两条。",
          "parameters": {"type": "object", "additionalProperties": False, "required": list(search_props),
                         "properties": search_props},
          "strict": True},
         {"type": "function", "name": "map_route",
-         "description": "算两个地点之间的路线：开车（距离、时间）、公交地铁（最多 3 个方案，含线路、站点和车次）或步行。",
+         "description": "算两个地点之间的路线：开车（距离、时间）、公交地铁（最多 3 个方案，含线路、站点和车次）或步行。"
+                        "有人问怎么走、要多久、多远、打车大概多少钱时用，别凭印象编；起点在哪不清楚先问。时间是估算，说成“大概”。",
          "parameters": {"type": "object", "additionalProperties": False, "required": list(route_props),
                         "properties": route_props},
          "strict": True},
@@ -171,7 +161,7 @@ def tools(cfg, chat: str, resolved=None):
             or res.get("note") or ""
 
     return specs, {"map_search": label(map_search, search_step, search_result),
-                   "map_route": label(map_route, route_step, route_result)}, instructions(provs, places)
+                   "map_route": label(map_route, route_step, route_result)}, places_guide(places)
 
 
 for _sec in ("amap", "google_maps"):  # each provider's table (the key is in secrets/keys.toml)
@@ -200,16 +190,16 @@ class MapPlugin(ChatAttachable):
 
 
 def _ability_text(ctx) -> str:
-    where = {("amap",): "国内", ("google_maps",): "国外"}.get(
-        tuple(p.ID for p in providers(ctx.cfg, ctx.chat, resolved=ctx.profiles)), "国内外")
-    return f"查{where}地图：地点、附近的店、开车公交步行怎么走要多久"
+    where, note = {("amap",): ("国内", ""), ("google_maps",): ("国外", "（大陆的数据很差，别拿它查国内）")}.get(
+        tuple(p.ID for p in providers(ctx.cfg, ctx.chat, resolved=ctx.profiles)), ("国内外", ""))
+    return f"{where}地图{note}：地点、附近的店、开车公交步行怎么走要多久"
 
 
 class _MapTools:
     id = "maps"
     order = 30
     tool_rounds = 0
-    abilities = (Ability("maps", "查地图", _ability_text, tools=("map_search", "map_route"), covers=tuple(PROVIDERS),
+    abilities = (Ability("maps", "查地图", _ability_text, group="find", tools=("map_search", "map_route"), covers=tuple(PROVIDERS),
                          on=lambda ctx: bool(providers(ctx.cfg, ctx.chat, resolved=ctx.profiles))),)
 
     def tools(self, cfg, chat: str, resolved=None):

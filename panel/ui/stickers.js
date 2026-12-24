@@ -3,7 +3,7 @@
 const STK_SOURCES = { wechat_fav: "收藏", wechat_store: "商店", received: "收到" };
 const STK_FILTERS = [["all", "全部"], ["sendable", "可发送"], ["off", "已停用"], ["nodesc", "缺描述"], ["nofile", "缺原图"],
                      ["wechat_fav", "收藏"], ["wechat_store", "商店"], ["received", "收到"]];
-const STK_SORTS = [["default", "默认（与机器人一致）"], ["seen", "收到次数"], ["sent", "发送次数"],
+const STK_SORTS = [["default", "默认"], ["seen", "收到次数"], ["sent", "发送次数"],
                    ["recent", "最近收到"], ["new", "最近加入"]];
 const STK_GAPS = {
   nodesc: ["缺描述", "还没有描述，机器人不知道它是什么，不会发它：在下面写一句描述即可"],
@@ -14,7 +14,6 @@ const stkNorm = v => String(v ?? "").replace(/\s+/g, " ").trim();
 const stkGaps = s => [!(s.summary || s.official_desc) && "nodesc", !(s.file_len > 0) && "nofile"].filter(Boolean);
 const stkList = () => Array.isArray(state.stickers) ? state.stickers : [];
 const stkRow = md5 => stkList().find(s => s.md5 === md5);
-const stkInlineLimit = () => String(state.config?.shared?.emoji?.inline_catalog_limit ?? 25);
 const stkDirty = () => Boolean(document.querySelector(".stk[data-dirty='1']"));
 
 async function loadStickers() {
@@ -59,8 +58,7 @@ function stkCatalogHtml() {
       </div>
       <div class="stk-tools" id="stkChips"></div>
       <div class="muted">「收藏」「商店」是机器人微信号自己的表情（启动时同步），「收到」是开启的会话里别人发的。
-        回复时模型能直接看到按「默认」顺序的前 <span id="stkInlineLimit">${stkInlineLimit()}</span> 个，其余的按描述和标签搜索。
-        描述和标签改完立即生效。</div>
+        机器人想发表情包时，按描述和标签搜出几个来挑，改完立即生效。</div>
     </div>
     <div id="stkGrid" class="stk-grid">${all.map(stkCardHtml).join("")}</div>
     <div id="stkEmpty" class="empty" hidden></div>`;

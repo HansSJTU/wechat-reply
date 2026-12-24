@@ -593,7 +593,7 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
 
         # Verify guard rejects unknown URLs and unprompted turns hide the tool
         self.assertEqual(deep_analysis.build_tools(cfg, CHAT, can_send=True, unprompted=True)[0], [])
-        specs, handlers, _, planned = deep_analysis.build_tools(
+        specs, handlers, planned = deep_analysis.build_tools(
             cfg, CHAT, can_send=True, history=store.history(CHAT, 0),
         )
         self.assertEqual(len(specs), 1)
@@ -801,10 +801,10 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
         cfg["chat_profiles"] = {GROUP: {"plugins": {"deep_analysis": True}}}
         asked = []
         dl = lambda handle, out, vcfg: {"path": out, "size": 1, "duration": 246}
-        specs, handlers, guide, planned = deep_analysis.build_tools(
+        specs, handlers, planned = deep_analysis.build_tools(
             cfg, GROUP, can_send=True, history=hist,
             media_downloader=lambda kind, handle: asked.append((kind, handle["message_id"])) or dl)
-        self.assertIn("视频号", guide)
+        self.assertIn("视频号", specs[0]["description"])
         self.assertIn("video", specs[0]["parameters"]["required"])
         res = handlers["deep_analyze"](url=None, file_name=None, video=None, topic=None, focus=None)
         self.assertTrue(res["ok"], res)
@@ -853,7 +853,7 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
         long_audio._TRANSCRIPT_CACHE.clear()
 
         # named by its title, or "最近"
-        _, h2, _, planned2 = deep_analysis.build_tools(cfg, GROUP, can_send=True, history=hist)
+        _, h2, planned2 = deep_analysis.build_tools(cfg, GROUP, can_send=True, history=hist)
         self.assertTrue(h2["deep_analyze"](url=None, file_name=None, video="小窍门", topic=None, focus=None)["ok"])
         self.assertEqual(planned2[0].media["title"], "家常菜的三个小窍门")
         self.assertIsNone(planned2[0].download)  # no transport downloader offered
@@ -876,7 +876,7 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
         dl = lambda h, out, c: {"path": out}
 
         def tool(history, downloader=lambda k, h: dl, live_batch=None):
-            _, h, _, planned = deep_analysis.build_tools(cfg, GROUP, can_send=True, history=history,
+            _, h, planned = deep_analysis.build_tools(cfg, GROUP, can_send=True, history=history,
                                                          media_downloader=downloader, live_batch=live_batch)
             return h["deep_analyze"], planned
 
@@ -965,7 +965,7 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
         self.assertIn("没法重新下载", res["error"])
         # 视频号 switched off in 系统设定
         cfg_off = {**cfg, "links": {**cfg["links"], "finder": {**cfg["links"]["finder"], "enabled": False}}}
-        _, h, _, _ = deep_analysis.build_tools(cfg_off, GROUP, can_send=True, history=[a, ask],
+        _, h, _ = deep_analysis.build_tools(cfg_off, GROUP, can_send=True, history=[a, ask],
                                                media_downloader=lambda k, h: dl)
         self.assertIn("关闭了「视频号」", h["deep_analyze"](url=None, file_name=None, video="最近", topic=None, focus=None)["error"])
 
@@ -978,7 +978,7 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
         # must not match an unrelated query, while copying the listed label picks the right one
         v2 = {**v, "id": 6, "text": "甲：[视频（20秒）]\n简介：游泳池里蝶泳训练",
               "media": {"kind": "video", "message_id": "v6"}}
-        _, h, _, p_v = deep_analysis.build_tools(cfg, GROUP, can_send=True, history=[v, v2, ask],
+        _, h, p_v = deep_analysis.build_tools(cfg, GROUP, can_send=True, history=[v, v2, ask],
                                                  media_downloader=lambda k, h: dl)
         res = h["deep_analyze"](url=None, file_name=None, video="骑车", topic=None, focus=None)
         self.assertEqual(res["available_videos"], ["聊天视频 · 跑步", "聊天视频 · 游泳池里蝶泳训练"])
@@ -992,7 +992,7 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
         """(result, planned request or None) of one deep_analyze call."""
         cfg = load_config()
         cfg["chat_profiles"] = {chat: {"plugins": {"deep_analysis": True}}}
-        _, h, _, planned = deep_analysis.build_tools(cfg, chat, can_send=True, history=history, live_batch=live_batch,
+        _, h, planned = deep_analysis.build_tools(cfg, chat, can_send=True, history=history, live_batch=live_batch,
                                                      media_downloader=lambda k, hd: lambda *a: {})
         res = h["deep_analyze"](**{"url": None, "file_name": None, "video": None, "topic": None, "focus": None, **args})
         self.assertEqual(bool(res["ok"]), bool(planned), res)
@@ -1174,8 +1174,6 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
         self.assertIn("查查《潮汐发电》的资料", common.confirmation(req))
         req.settings = {**req.settings, "web_search": False}
         self.assertNotIn("查", common.confirmation(req))
-        # the standing instructions leave it to the note
-        self.assertNotIn("分析链接或文件时别说", deep_analysis.TOOL_INSTRUCTIONS)
 
     def test_a_mismatched_transcript_of_a_link_is_made_anew(self):
         cfg = load_config()

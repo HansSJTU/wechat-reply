@@ -42,7 +42,7 @@ SUMMARY_PROMPT = (
 )
 
 INSTRUCTIONS = (
-    "聊天里有人发了文件（[文件] 开头的消息）时，要谈它的内容就先看已附带的简介，需要原文细节、"
+    "【文件】聊天里有人发了文件（[文件] 开头的消息）时，要谈它的内容就先看已附带的简介，需要原文细节、"
     "具体条款、表格数据或某页内容时再调用 read_file 工具读正文，不要只凭文件名猜；"
     "读不到、未下载或扫描件就照实说。"
 )
@@ -675,7 +675,7 @@ CONFIG = schema.register_configurable(schema.Configurable(
 class _FilesFeature:
     id = "files"
     order = 20
-    abilities = (Ability("files", "读文件", "读聊天里发的文件：PDF、Word、PPT、Excel、纯文本",
+    abilities = (Ability("files", "读文件", "聊天里发的文件：PDF、Word、PPT、Excel、纯文本", group="see",
                          on=lambda ctx: bool(settings(ctx.cfg)["enabled"])),)
 
     def prepare_turn(self, ctx: TurnContext) -> TurnContribution:

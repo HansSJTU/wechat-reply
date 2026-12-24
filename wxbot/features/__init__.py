@@ -75,9 +75,10 @@ class ChatAttachable:
 class Ability:
     """One thing the bot can do, as the reply model is told of it (features/abilities.py)."""
     id: str
-    name: str                                 # a few words, all that is said of it where it is off
+    name: str                                 # a few words, for a line that only names it (not set up, needs asking)
     text: "str | Callable[[TurnContext], str]"  # what it does, with the limits people run into
-    on: "Callable[[TurnContext], bool | None]"  # has the chat got it; None: it means nothing there, leave it out
+    on: "Callable[[TurnContext], bool]"       # has the chat got it; where it has not, nothing is said of it
+    group: str = "do"                         # the heading it is listed under (abilities.GROUPS); `auto` has its own
     lacks: "Callable[[TurnContext], str] | None" = None  # on, but what is still to be set before it works ("": nothing)
     asked: bool = False                       # only in a turn where somebody speaks to the bot (TurnContext.asked)
     auto: bool = False                        # the bot does it by itself, not when asked
@@ -183,7 +184,7 @@ class TurnContribution:
     """One feature's contribution to a reply turn."""
     specs: list[dict] = field(default_factory=list)  # each `description` says when to call it
     handlers: dict[str, Callable] = field(default_factory=dict)
-    guide: str = ""    # only what is special about its tools: what they all share is in abilities.RULES
+    guide: str = ""    # 【a heading】 and what this chat has set up for its tools (places, skills), not how to use a tool
     context: str = ""
     shown_in_steps: bool = True
     tool_rounds: int = 0

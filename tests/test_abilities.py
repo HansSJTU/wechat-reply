@@ -1,6 +1,7 @@
 """What the reply model is told it can do (features/abilities.py): the list follows the chat's switches and the turn,
 agrees with the tools really given, and no feature can be added without saying what it does."""
 import dataclasses
+import json
 import os
 import time
 import tomllib
@@ -48,12 +49,12 @@ class TestAbilities(unittest.TestCase):
         return features.assemble_turn([p.prepare_turn(ctx) for p in [mem, *features.reply_features()]])
 
     def parts(self, ctx):
-        """The list as {"now" / "ask" / "auto" / "off" / "unset" / "quiet": text}, '' for a part it leaves out."""
-        heads = {"now": "现在就能做：", "ask": "这一轮是你自己插话", "auto": "你会自己做", "off": "这里没开：", "unset": "这里开着，但还缺设置",
-                 "quiet": "这里没开、不会主动做的："}
-        out, cur = dict.fromkeys(heads, ""), None
+        """The list as {"can" / "ask" / "auto" / "unset": text}, '' for a part it leaves out."""
+        heads = {**{h: "can" for h in abilities.GROUPS.values()}, abilities.AUTO: "auto", "这一轮是你自己插话": "ask",
+                 "开着、但还缺设置": "unset"}
+        out, cur = dict.fromkeys(("can", "ask", "auto", "unset"), ""), None
         for line in abilities.guide(ctx).removesuffix(abilities.rules(ctx)).splitlines():
-            cur = next((k for k, h in heads.items() if line.startswith(h)), cur)
+            cur = next((k for h, k in heads.items() if line.startswith(h)), cur)
             if cur:
                 out[cur] += line + "\n"
         return out
@@ -73,45 +74,54 @@ class TestAbilities(unittest.TestCase):
         self.assertFalse(asked & {s["name"] for s in self.turn(cut_in).specs})
         self.assertLessEqual(asked, {s["name"] for s in self.turn(dataclasses.replace(cut_in, to_bot=True)).specs})
 
-    def test_what_is_on_off_automatic_or_needs_asking(self):
+    def test_what_is_on_automatic_or_needs_asking(self):
         p = self.parts(self.ctx(EVERYTHING))
-        for word in ("上网搜索", "设提醒", "查国内外地图", "画示意图", "深度分析", "算命", "翻以前的聊天"):
-            self.assertIn(word, p["now"])
+        for word in ("上网搜索", "设提醒", "国内外地图", "画示意图", "深度分析", "算命", "旧聊天记录"):
+            self.assertIn(word, p["can"])
         for word in ("抢", "气象预警", "股票", "重大的新闻", "PATH", "文字总结"):
             self.assertIn(word, p["auto"])
-        self.assertEqual((p["ask"], p["off"].strip(), p["quiet"]), ("", "这里没开：发表情包", ""))  # no stickers yet
+        self.assertEqual(p["ask"], "")
+        self.assertNotIn("表情包", p["can"])  # no stickers yet
 
         p = self.parts(self.cut_in(EVERYTHING))
         self.assertIn("设提醒、深度分析、加减自选股、改天气提醒的位置、算命", p["ask"])
-        self.assertNotIn("提醒", p["now"])
-        off = abilities.guide(self.ctx({"memory": True}))
-        self.assertNotIn("加减自选股", off)  # 股市异动 being off says it
+        self.assertNotIn("提醒", p["can"])
 
-        p = self.parts(self.ctx({"memory": True}))
-        for word in ("设提醒", "查地图", "画图", "深度分析", "算命"):
-            self.assertIn(word, p["off"])
-        self.assertIn("天气", p["now"])  # it can still look the weather up: only the alerts are off
-        self.assertNotIn("天气", p["off"])
-        self.assertIn("和风天气", p["quiet"])
+    def test_what_a_chat_has_not_turned_on_is_not_mentioned_anywhere(self):
+        """Not in the list, not as 没开, not in a tool, in the @-ed reply or when it cuts in."""
+        words = ("红包", "和风", "气象预警", "股", "重大", "PATH", "提醒", "地图", "画图", "示意图", "深度分析", "算命", "塔罗", "没开")
+        for ctx in (self.ctx({"memory": True}), self.cut_in({"memory": True}), self.ctx({"memory": True}, chat=DM)):
+            turn = self.turn(ctx)
+            told = turn.guide + turn.context + json.dumps(turn.specs, ensure_ascii=False)
+            for word in words:
+                self.assertNotIn(word, told)
+            self.assertIn("天气", self.parts(ctx)["can"])  # it can still look the weather up: only the alerts are off
+        self.assertNotIn("文字总结", abilities.guide(self.ctx({"memory": True}, chat=DM)))  # groups only
 
-        dm = abilities.guide(self.ctx({"memory": True}, chat=DM))
-        self.assertNotIn("语音总结", dm)  # groups only: neither on nor off in a 1:1 chat
-        self.assertNotIn("技能", dm)  # none made for this chat: nothing to say
+    def test_a_reply_does_not_carry_what_only_a_called_tool_needs(self):
+        """How to read a card comes with the card, and stickers are searched: neither is paid for in every reply."""
+        for i in range(30):
+            self.store.upsert_sticker(f"{i:032x}", source="wechat_fav", file_len=9, summary=f"小猫拍桌第{i}号", tags="开心")
+        turn = self.turn(self.ctx(EVERYTHING))
+        self.assertIn("search_stickers", turn.handlers)
+        told = turn.guide + turn.context + json.dumps(turn.specs, ensure_ascii=False)
+        for word in ("小猫拍桌", "血光之灾", "现代命理师", "趋吉避凶"):
+            self.assertNotIn(word, told)
+        self.assertLess(len(turn.guide), 1600)
 
     def test_the_list_follows_keys_models_and_the_transport(self):
         ctx = self.ctx(EVERYTHING, can_send_images=False)
         p = self.parts(ctx)
-        self.assertIn("画图", p["off"])
-        self.assertIn("深度分析", p["off"])
+        self.assertNotIn("示意图", p["can"])
+        self.assertNotIn("深度分析", p["can"])
         local = {**ctx.cfg, "wechat": {**(ctx.cfg.get("wechat") or {}), "transport": "local"}}
         self.assertNotIn("红包", abilities.guide(dataclasses.replace(ctx, cfg=local)))
         lcfg = {**ctx.lcfg, "web_search": False}
-        self.assertIn("上网搜索", self.parts(dataclasses.replace(ctx, lcfg=lcfg))["off"])
+        self.assertNotIn("上网搜索", abilities.guide(dataclasses.replace(ctx, lcfg=lcfg)))
         with patch("ai.keys.get", return_value=""):
             p = self.parts(ctx)
-        self.assertIn("查地图", p["off"])
-        self.assertIn("听语音", p["off"])
-        self.assertIn("看视频", p["off"])
+        for word in ("地图", "语音：", "视频："):
+            self.assertNotIn(word, p["can"])
         self.assertIn("和风天气（还没填凭据，要机器人主人在面板里填）", p["unset"])
         self.assertNotIn("气象预警", p["auto"])
 
@@ -120,46 +130,36 @@ class TestAbilities(unittest.TestCase):
             return patch("ai.keys.get", side_effect=lambda k: "k" if k in names else "")
         own = {**EVERYTHING, "models": {"stt": {"use": "deepseek/some-asr"}, "video": {"use": "deepseek/some-video"}}}
         with only("deepseek_api_key"):
-            now = self.parts(self.ctx(own))["now"]
-            self.assertIn("听语音", now)
-            self.assertIn("看视频", now)
+            can = self.parts(self.ctx(own))["can"]
+            self.assertIn("语音：", can)
+            self.assertIn("视频：", can)
         with only("openai_api_key", "ark_api_key", "gemini_api_key", "openrouter_api_key"):
-            off = self.parts(self.ctx(own))["off"]
-            self.assertIn("听语音", off)
-            self.assertIn("看视频", off)
+            can = self.parts(self.ctx(own))["can"]
+            self.assertNotIn("语音：", can)
+            self.assertNotIn("视频：", can)
         broken = {**EVERYTHING, "models": {"video": {"use": "nobody/x"}}}
-        self.assertIn("看视频", self.parts(self.ctx(broken))["off"])
-
-    def test_what_is_off_never_promises_a_search_it_does_not_have(self):
-        ctx = self.ctx({"memory": True})
-        text = abilities.guide(dataclasses.replace(ctx, lcfg={**ctx.lcfg, "web_search": False}))
-        self.assertIn("上网搜索", text.split("这里没开：")[1].splitlines()[0])
-        self.assertNotIn("现查", text)
-        only_packets = self.parts(self.ctx({**EVERYTHING, "red_packet": False}))["quiet"]
-        self.assertIn("抢红包", only_packets)
-        self.assertNotIn("天气", only_packets)
+        self.assertNotIn("视频：", self.parts(self.ctx(broken))["can"])
 
     def test_a_push_that_is_on_but_not_set_up_says_what_is_missing(self):
         self.store.delete_watch_item(self.watched[0])
         p = self.parts(self.ctx({**EVERYTHING, "location": {"name": "北京"}}))
         self.assertIn("和风天气（还没设这里的位置，有人说一声就能设）", p["unset"])  # a name alone is no place to ask QWeather about
         self.assertIn("股市异动（还没加自选股，有人说一声就能加）", p["unset"])
-        self.assertIn("〔manage_watchlist〕", p["now"])  # and it can
-        self.assertIn("〔set_weather_place〕", p["now"])
-        self.assertEqual(p["quiet"], "")  # they are on
+        self.assertIn("〔manage_watchlist〕", p["can"])  # and it can
+        self.assertIn("〔set_weather_place〕", p["can"])
         self.assertNotIn("股票", p["auto"])
         self.store.upsert_watch_item(GROUP, "market", "sh600519", "茅台", {})
         self.assertIn("股票", self.parts(self.ctx(EVERYTHING))["auto"])
 
     def test_stickers_are_offered_once_there_are_some(self):
-        self.assertIn("发表情包", self.parts(self.ctx(EVERYTHING))["off"])
+        self.assertNotIn("表情包", self.parts(self.ctx(EVERYTHING))["can"])
         with patch.object(type(self.store), "list_stickers", return_value=[{"id": "a"}]):
-            self.assertIn("发微信表情包", self.parts(self.ctx(EVERYTHING))["now"])
+            self.assertIn("发微信表情包", self.parts(self.ctx(EVERYTHING))["can"])
 
     def test_a_reply_turn_carries_the_list_once_and_first(self):
         guide = self.turn(self.ctx(EVERYTHING)).guide
         self.assertEqual(guide.count("【你在这个会话里会的】"), 1)
-        self.assertLess(guide.index("【你在这个会话里会的】"), guide.index("send_svg"))
+        self.assertTrue(guide.startswith("【你在这个会话里会的】"))
         self.assertIn(abilities.RULES, guide)
 
     def test_what_tools_share_is_said_once_and_each_tool_is_named_where_its_job_is(self):
@@ -171,14 +171,14 @@ class TestAbilities(unittest.TestCase):
         cut_in = dataclasses.replace(self.cut_in(EVERYTHING), history=history)
         for ctx, back_out in ((self.ctx(EVERYTHING, history=history), 0), (cut_in, 1), (dataclasses.replace(cut_in, to_bot=True), 1)):
             turn = self.turn(ctx)
-            for once in ("用工具的规矩", "一律不理", "返回成功了再说办好了", "别大段照搬"):
+            for once in ("【怎么用工具】", "一律不理", "返回成功了再说办好了", "别大段照搬"):
                 self.assertEqual(turn.guide.count(once), 1, once)
             self.assertEqual(turn.guide.count("[不回]"), back_out)  # only a turn that may back out is told how to
             self.assertNotIn(time.strftime("%Y-%m-%d", time.gmtime(ctx.now)), turn.guide)
-            now = self.parts(ctx)["now"].splitlines()
+            can = self.parts(ctx)["can"].splitlines()
             for a in features.all_abilities():
                 if a.tools and a.on(ctx) and (ctx.asked or not a.asked):
-                    self.assertEqual(sum(f"〔{'、'.join(a.tools)}〕" in line for line in now), 1, a.id)
+                    self.assertEqual(sum(f"〔{'、'.join(a.tools)}〕" in line for line in can), 1, a.id)
         settings = {s["name"]: s["description"] for s in self.turn(self.ctx(EVERYTHING)).specs
                     if s["name"] in ("manage_reminder", "manage_watchlist", "set_weather_place")}
         self.assertEqual(len(settings), 3)
@@ -195,7 +195,7 @@ class TestAbilities(unittest.TestCase):
         ctx = self.ctx(EVERYTHING)
         self.assertNotIn("试运行", abilities.guide(ctx))
         trial = {**ctx.cfg, "proactive": {**ctx.cfg["proactive"], "dry_run": True}}
-        line = next(x for x in self.parts(dataclasses.replace(ctx, cfg=trial))["now"].splitlines() if "manage_reminder" in x)
+        line = next(x for x in self.parts(dataclasses.replace(ctx, cfg=trial))["can"].splitlines() if "manage_reminder" in x)
         self.assertIn("不会真的发消息", line)
 
     def test_a_feature_that_says_nothing_of_itself_is_refused(self):
