@@ -92,7 +92,8 @@ def chats(cfg: dict | None = None) -> list[dict]:
             name, row = first.get("chat_name") or chat, _switch_row(con, chat)
             out.append({"chat": chat, "name": name, "is_group": first.get("is_group", False), "count": n,
                         "on": bool(row[0]) if row else _default_on(cfg, chat, name),
-                        "switched_at": row[1] if row else None, "last_time": last["time"], "last_preview": _preview(last)})
+                        "switched_at": row[1] if row else None, "last_time": last["time"], "last_sender": _last_sender(last),
+                        "last_preview": _preview(last)})
     return sorted(out, key=lambda c: -c["last_time"])
 
 
@@ -163,6 +164,13 @@ def _find_video_file(chat_id: str, m: dict, meta_path: str | None = None) -> str
         if os.path.isfile(os.path.join(media_dir, name)):
             return name
     return None
+
+
+def _last_sender(m) -> str:
+    """Who a group's newest message is from, for the chat list; "" in a 1:1 chat and for a system line."""
+    if not m.get("is_group") or m.get("type") == "system":
+        return ""
+    return "本账号" if m.get("is_self") else m.get("sender_name") or m.get("sender") or ""
 
 
 def _preview(m):

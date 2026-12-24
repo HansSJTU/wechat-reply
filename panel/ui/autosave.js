@@ -244,8 +244,8 @@ const notice = () => state.config?.bot_reload_error
 // ---- Secrets: quiet status row + recessed paste row (never exposes saved value) ----
 function secretRowsHtml(s, { label = s.label, help = s.help } = {}) {
   const status = s.set
-    ? `<span class="dot green"></span><span class="set-val">${esc(s.summary ? `已配置 · ${s.summary}` : "已配置")}</span>`
-    : '<span class="dot gray"></span><span class="set-val">未配置</span>';
+    ? stateHtml("ok", s.summary ? `已配置 · ${s.summary}` : "已配置")
+    : stateHtml("idle", "未配置");
   const head = rowHtml(`<div class="set-title-row"><span class="set-title">${esc(label)}</span>${keyHtml(s.key)}</div>${helpHtml(esc(help || ""))}`, status);
   const inputRow = s.env
     ? infoRow("凭据来源", '<span class="set-val">环境变量（请改环境变量）</span>')

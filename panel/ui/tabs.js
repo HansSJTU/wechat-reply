@@ -96,7 +96,7 @@ function renderHeader() {
       ${tagHtml(isGroup ? "群聊" : "单聊")}
       <span class="sub" title="${meta}">${meta}</span>
       ${state.tab === "chat" ? `<button type="button" id="cvStatus" class="cv-status" popovertarget="cvHead"
-        title="开关机器人 · 查看回复规则与运行记录" hidden><span class="dot"></span><span class="cv-label"></span>${CHEV_SVG}</button>` : ""}
+        title="开关机器人 · 查看回复规则与运行记录" hidden>${dotHtml("gray")}<span class="cv-label"></span>${CHEV_SVG}</button>` : ""}
       ${["config", "plugins"].includes(state.tab) ? `<span class="hdr-tools">${headerStatusHtml(state.config)}</span>` : ""}
     </div>
     <div class="tabs-row" data-tab="${esc(state.tab)}">
@@ -645,8 +645,11 @@ function renderPluginBody(d, pid, p) {
 
 // 插件: a list on the left as 系统设定 has (添加插件, then each plugin this chat has) and the picked one's page
 const PLUG_ADD = "+add";
-// added since this tab was opened: a light-blue dot before the name, until that plugin or another page opens
+// added since this tab was opened, until that plugin or another page opens
 const plugNew = new Set();
+// the list has one place for a dot, before the name, as iOS marks an app: light blue, just added; orange, still needs its Key
+const plugDot = p => plugNew.has(p.id) ? dotHtml("new", p.secrets_ready === false ? "刚添加，还缺凭据" : "刚添加")
+  : p.secrets_ready === false ? dotHtml("orange", "缺凭据") : "";
 
 function plugSel(d) {
   const ids = Object.keys(d.plugins || {});
@@ -671,17 +674,16 @@ function plugNavClick(id) {
 function plugNavHtml(d, sel) {
   const attached = d.plugins || {};
   const nAvail = (d.available_plugins || []).filter(p => !(p.id in attached)).length;
-  const item = (id, icon, label, trail) => `
+  const item = (id, icon, label, trail, dot = "") => `
     <button type="button" class="sys-nav-item ${sel === id ? "on" : ""}" data-plug="${esc(id)}" onclick="plugNavClick(this.dataset.plug)">
-      ${icon}<span class="truncate" title="${esc(label)}">${plugNew.has(id) ? '<span class="dot new" role="img" title="刚添加" aria-label="刚添加"></span>' : ""}${esc(label)}</span>${trail}
+      ${icon}<span class="plug-nm truncate" title="${esc(label)}">${dot}${esc(label)}</span>${trail}
     </button>`;
-  return item(PLUG_ADD, sqIcon(UI_ICONS.plus, "linear-gradient(145deg,#34C759,#28A745)"), "添加插件",
+  return item(PLUG_ADD, sqIcon(UI_ICONS.plus, "linear-gradient(145deg,#34C759,#28A745)", "md"), "添加插件",
       nAvail ? `<span class="sb-n">${nAvail}</span>` : "")
     + (Object.keys(attached).length ? '<div class="sys-nav-sep" role="separator"></div>' : "")
     + Object.entries(attached).map(([pid, p]) => item(pid,
         iconBadge(PLUGIN_STYLE, pid, UI_ICONS.plug, "#5856D6", !p.raw_enabled), p.name || pid,
-        p.secrets_ready === false ? '<span class="dot orange" title="缺凭据"></span>'
-          : p.raw_enabled ? "" : '<span class="sb-n">已暂停</span>')).join("");
+        p.raw_enabled ? "" : '<span class="sb-n">已暂停</span>', plugDot({ ...p, id: pid }))).join("");
 }
 
 // after a change made in place (a plugin's switch): the list on the left follows

@@ -37,6 +37,20 @@ class TestOneLook(unittest.TestCase):
         self.assertRegex(css, r"\n\.ios-btn \{")
         self.assertIsNone(re.search(r"\.(btn|chip|pill|seg|sb-st|chat-st|set-tag)\b(?!-)", css))
 
+    def test_every_dot_is_drawn_by_one_function_in_one_size(self):
+        """dotHtml (core.js) and .dot: a page picks the color and where the words are, never a size of its own."""
+        for name in server.SCRIPTS:
+            with open(os.path.join(server.UI, name), encoding="utf-8") as f:
+                self.assertEqual(f.read().count('class="dot'), int(name == "core.js"), name)
+        with open(os.path.join(server.UI, "style.css"), encoding="utf-8") as f:
+            css = f.read()
+        rules = re.findall(r"([^{}]*\.dot\b[^{}]*)\{([^}]*)\}", css)
+        self.assertGreater(len(rules), 5)
+        for selector, body in rules:
+            selector = selector.split("*/")[-1].strip()
+            if selector != ".dot":
+                self.assertIsNone(re.search(r"\b(width|height|box-shadow|border|transform)\b", body), f"{selector}: {body}")
+
     def test_a_push_state_has_the_same_words_and_tone_in_every_list(self):
         run_ui_js(self, SETUP + """
 const all = Object.keys(PUSH_STATES);
@@ -217,6 +231,22 @@ must(plugSel(state.detail) === "a" && dotted().join() === "b", "opening one clea
 await setTab("facts");
 await setTab("plugins");
 must(!dotted().length, "gone after another tab");
+"""))
+
+    def test_a_missing_key_is_marked_in_the_same_place(self):
+        run_ui_js(self, SETUP + self.PLUGINS + fail("""
+state.detail.plugins = { a: { name: "甲插件", raw_enabled: true, secrets_ready: false }, b: { name: "乙插件", raw_enabled: true },
+  c: { name: "丙插件", raw_enabled: false } };
+plugNew.add("b");
+const item = id => plugNavHtml(state.detail, PLUG_ADD).split("<button").find(x => x.includes(`data-plug="${id}"`));
+const name = id => item(id).match(/<span class="plug-nm[^>]*>(.*?)<\\/span>(?=<|\\s*<)/s)[0];
+const dots = id => item(id).split('class="dot').length - 1;
+must(name("a").includes('class="dot orange"') && name("b").includes('class="dot new"'), "both stand before the name: " + name("a"));
+must(name("a").indexOf('class="dot') < name("a").lastIndexOf("甲插件"), "before, not after");
+must(dots("a") === 1 && dots("b") === 1 && dots("c") === 0, "one dot a row");
+plugNew.add("a");
+must(dots("a") === 1 && name("a").includes('class="dot new"') && name("a").includes("还缺凭据"),
+  "just added and without its key: one dot that says both");
 """))
 
     def test_the_marks_go_with_another_chat_and_with_the_settings(self):

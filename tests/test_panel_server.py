@@ -17,7 +17,7 @@ from fake_history import record
 from fake_http import request
 from helpers import close_panel_store, isolate_keys, run_ui_js, temp_store
 
-from panel import server
+from panel import chat_view, server
 from panel.api import chats as chats_api
 from panel.api import credentials, shared
 from panel.api import memory as memory_api
@@ -1154,7 +1154,7 @@ cv.data = null;
   listeners.scroll();
   must(jumpBtn.show && !jumpBtn.hasNew && jumpBtn.tabIndex === 0 && attrs["aria-hidden"] === "false",
     "shows button when far from bottom");
-  must(jumpBtn.innerHTML.includes("回到底部") && jumpBtn.innerHTML.includes("cv-j-ic") && !jumpBtn.innerHTML.includes("cv-j-dot"),
+  must(jumpBtn.innerHTML.includes("回到底部") && jumpBtn.innerHTML.includes("cv-j-ic") && !jumpBtn.innerHTML.includes(dotHtml("new")),
     "default state shows single arrow + 回到底部");
 
   // Late STT transcript, emoji summary, pending reply, and switch marker must NOT count as unread new messages
@@ -1176,8 +1176,8 @@ cv.data = null;
   log.scrollHeight = 2200;
   await loadChatLog(false);
   must(cv.unread === 2 && jumpBtn.show && jumpBtn.hasNew, "counts 2 newly committed messages");
-  must(jumpBtn.innerHTML.includes("2 条新消息") && jumpBtn.innerHTML.includes("cv-j-dot") && attrs["aria-label"] === "2 条新消息，回到底部",
-    "renders green dot + unread count + arrow");
+  must(jumpBtn.innerHTML.includes("2 条新消息") && jumpBtn.innerHTML.includes(dotHtml("new")) && attrs["aria-label"] === "2 条新消息，回到底部",
+    "renders the dot of something new + unread count + arrow");
 
   // Renaming the bot rewrites the sender of every reply it sent (chat_view.py bot_sender): the read ones stay read
   for (const i of chatPayload.items) if (i.bot) i.sender = "小帮（机器人）";
@@ -2046,6 +2046,41 @@ must(!hidden(chatPgOff, "emoji.send_enabled") && offNote(chatPgOff, "emoji.send_
 })().catch(e => { console.error(e); process.exit(1); });
 """.replace("__DEFAULTS__", json.dumps(defaults, ensure_ascii=False))
         run_ui_js(self, script, preamble=preamble)
+
+
+class ChatListTest(unittest.TestCase):
+    """The sidebar's chats: a group's newest message says who sent it."""
+
+    def test_group_preview_names_its_sender(self):
+        d, st = temp_store(self)
+        base = {"chat_name": "一家人", "sender_name": "", "is_self": False, "type": "text"}
+        newest = {
+            "g1@chatroom": {"sender": "wxid_uncle", "sender_name": "大舅", "text": "到家了"},
+            "g2@chatroom": {"sender": "wxid_uncle", "sender_name": "大舅", "type": "voice"},
+            "g3@chatroom": {"sender": "wxid_new", "text": "大家好"},  # no name known: the id, as in the chat log
+            "g4@chatroom": {"sender": "wxid_bot", "sender_name": "助手", "is_self": True, "text": "手动发的"},
+            "g5@chatroom": {"sender": "g5@chatroom", "type": "system", "text": "大舅加入了群聊"},
+            "wxid_amy": {"sender": "wxid_amy", "sender_name": "Amy", "text": "你好"},
+        }
+        record(st, [{**base, "chat": c, "is_group": c.endswith("@chatroom"), "local_id": 10 * n + k, "time": 100.0 + 10 * n + k, **ev}
+                    for n, (c, last) in enumerate(newest.items())
+                    for k, ev in enumerate(({"sender": "wxid_x", "sender_name": "别人", "text": "早一条"}, last))])
+        with patch.object(chat_view, "DATA", d):
+            rows = chat_view.chats({})
+        self.assertEqual({r["chat"]: r["last_sender"] for r in rows},
+                         {"g1@chatroom": "大舅", "g2@chatroom": "大舅", "g3@chatroom": "wxid_new", "g4@chatroom": "本账号",
+                          "g5@chatroom": "", "wxid_amy": ""})
+        run_ui_js(self, """
+state.recent = __ROWS__;
+state.recent.find(r => r.chat === "g1@chatroom").last_sender = "<b>大舅</b>";
+const list = { children: [], innerHTML: "" }, bar = { children: [], innerHTML: "" };
+document.querySelector = sel => sel === "#chatList" ? list : sel === "#sysBar" ? bar : null;
+renderSidebar();
+const pv = [...list.innerHTML.matchAll(/<span class="pv truncate">(.*?)<\/span>/g)].map(m => m[1]);
+must(pv.includes("&lt;b&gt;大舅&lt;/b&gt;：到家了"), "sender before the text, escaped: " + pv);
+must(pv.includes("大舅：[语音]") && pv.includes("本账号：手动发的"), "voice and own account: " + pv);
+must(pv.includes("你好"), "a 1:1 chat names nobody: " + pv);
+""".replace("__ROWS__", json.dumps(rows, ensure_ascii=False)))
 
 
 class ChatPickerTest(unittest.TestCase):

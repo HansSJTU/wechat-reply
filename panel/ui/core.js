@@ -80,8 +80,11 @@ const STATE_DOT = {
   bad: "red",      // failed
   idle: "gray",    // off, over, or skipped on purpose
 };
+// The one dot: one size, always right before the words it is about. With no words of its own it needs a title
+const dotHtml = (color, title = "") =>
+  `<span class="dot ${color}"${title ? ` role="img" title="${esc(title)}" aria-label="${esc(title)}"` : ""}></span>`;
 const stateHtml = (tone, text, title = "") =>
-  `<span class="state ${tone}"${title ? ` title="${esc(title)}"` : ""}><span class="dot ${STATE_DOT[tone]}"></span>${esc(text)}</span>`;
+  `<span class="state ${tone}"${title ? ` title="${esc(title)}"` : ""}>${dotHtml(STATE_DOT[tone])}<span>${esc(text)}</span></span>`;
 
 const _savedTab = stored("agentTab");
 let state = {
@@ -411,7 +414,7 @@ function renderSidebar() {
           ${c.last_time ? `<span class="tm">${when(c.last_time)}</span>` : ''}
         </span>
         <span class="row">
-          <span class="pv truncate">${esc(c.last_preview || (c.is_group ? '群聊' : '单聊'))}</span>
+          <span class="pv truncate">${c.last_sender ? esc(c.last_sender) + '：' : ''}${esc(c.last_preview || (c.is_group ? '群聊' : '单聊'))}</span>
           ${chatStateHtml(c.on)}
         </span>
         ${a ? `<span class="meta truncate">
