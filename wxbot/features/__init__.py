@@ -78,6 +78,7 @@ class Ability:
     name: str                                 # a few words, all that is said of it where it is off
     text: "str | Callable[[TurnContext], str]"  # what it does, with the limits people run into
     on: "Callable[[TurnContext], bool | None]"  # has the chat got it; None: it means nothing there, leave it out
+    lacks: "Callable[[TurnContext], str] | None" = None  # on, but what is still to be set before it works ("": nothing)
     asked: bool = False                       # only in a turn where somebody speaks to the bot (TurnContext.asked)
     auto: bool = False                        # the bot does it by itself, not when asked
     tools: tuple[str, ...] = ()               # the reply tools behind it, there whenever it can be done
@@ -95,9 +96,9 @@ class Pusher:
         cap = chat_plugin_cfg(cfg, chat, self.id, resolved=profiles).get("max_per_day")
         return None if cap is None else int(cap)
 
-    def set_up(self, cfg: dict, store, chat: str, profiles: dict[str, dict]) -> bool:
-        """Whether an enabled chat has what `check` needs before it can ever say anything (a place, a watch list)."""
-        return True
+    def lacks(self, cfg: dict, store, chat: str, profiles: dict[str, dict]) -> str:
+        """What an enabled chat still has to set before `check` can ever say anything ("还没加自选股"), or ""."""
+        return ""
 
     def check(self, cfg: dict, store, profiles: dict[str, dict], is_chat_on, now: float | None = None,
               force: bool = False, sent_statuses: tuple[str, ...] = ("sent",)) -> list[dict]:
@@ -351,8 +352,9 @@ def register_ability(a: Ability) -> Ability:
 
 def _pusher_ability(p: Pusher) -> Ability:
     return Ability(p.id, p.name, p.ability, auto=True,
-                   on=lambda ctx: chat_plugin_cfg(ctx.cfg, ctx.chat, p.id, resolved=ctx.profiles)["enabled"]
-                   and attachable(p.id).secrets_ready() and p.set_up(ctx.cfg, ctx.store, ctx.chat, ctx.profiles))
+                   on=lambda ctx: chat_plugin_cfg(ctx.cfg, ctx.chat, p.id, resolved=ctx.profiles)["enabled"],
+                   lacks=lambda ctx: p.lacks(ctx.cfg, ctx.store, ctx.chat, ctx.profiles)
+                   if attachable(p.id).secrets_ready() else "还没填凭据")
 
 
 def all_abilities() -> list[Ability]:

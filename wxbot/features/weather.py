@@ -737,8 +737,9 @@ class WeatherPlugin(ChatAttachable, Pusher):
     def secrets_ready(self) -> bool:
         return _qweather_configured()
 
-    def set_up(self, cfg: dict, store, chat: str, profiles: dict[str, dict]) -> bool:
-        return bool(_location_param(chat_profile(cfg, chat, resolved=profiles).get("location") or {})[0])
+    def lacks(self, cfg: dict, store, chat: str, profiles: dict[str, dict]) -> str:
+        place, _ = _location_param(chat_profile(cfg, chat, resolved=profiles).get("location") or {})
+        return "" if place else "还没设这里的位置"
 
     def validate_config(self, wcfg: dict, pfx: str) -> None:
         for k in ("morning", "bedtime"):

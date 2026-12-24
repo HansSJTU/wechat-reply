@@ -47,8 +47,9 @@ class TestAbilities(unittest.TestCase):
         return features.assemble_turn([p.prepare_turn(ctx) for p in [mem, *features.reply_features()]])
 
     def parts(self, ctx):
-        """The list as {"now" / "ask" / "auto" / "off" / "quiet": text}, '' for a part it leaves out."""
-        heads = {"now": "现在就能做：", "ask": "这一轮是你自己插话", "auto": "你会自己做", "off": "这里没开：", "quiet": "这里没开、不会主动做的："}
+        """The list as {"now" / "ask" / "auto" / "off" / "unset" / "quiet": text}, '' for a part it leaves out."""
+        heads = {"now": "现在就能做：", "ask": "这一轮是你自己插话", "auto": "你会自己做", "off": "这里没开：", "unset": "这里开着，但还缺设置",
+                 "quiet": "这里没开、不会主动做的："}
         out, cur = dict.fromkeys(heads, ""), None
         for line in abilities.guide(ctx).removesuffix(abilities.RULES).splitlines():
             cur = next((k for k, h in heads.items() if line.startswith(h)), cur)
@@ -108,7 +109,7 @@ class TestAbilities(unittest.TestCase):
         self.assertIn("查地图", p["off"])
         self.assertIn("听语音", p["off"])
         self.assertIn("看视频", p["off"])
-        self.assertIn("和风天气", p["quiet"])  # switched on, but it has no credentials to poll with
+        self.assertIn("和风天气（还没填凭据）", p["unset"])
         self.assertNotIn("气象预警", p["auto"])
 
     def test_voice_and_video_follow_the_chats_own_models(self):
@@ -135,12 +136,14 @@ class TestAbilities(unittest.TestCase):
         self.assertIn("抢红包", only_packets)
         self.assertNotIn("天气", only_packets)
 
-    def test_a_push_with_nothing_to_watch_is_not_promised(self):
+    def test_a_push_that_is_on_but_not_set_up_says_what_is_missing(self):
         plugins = {**EVERYTHING["plugins"], "market": True}
         p = self.parts(self.ctx({**EVERYTHING, "location": {"name": "北京"}, "plugins": plugins}))
-        self.assertIn("和风天气", p["quiet"])  # a name alone is no place to ask QWeather about
-        self.assertIn("股市异动", p["quiet"])  # no symbols
-        self.assertNotIn("重大新闻", p["quiet"])
+        self.assertIn("和风天气（还没设这里的位置）", p["unset"])  # a name alone is no place to ask QWeather about
+        self.assertIn("股市异动（还没加自选股）", p["unset"])
+        self.assertIn("面板", p["unset"])  # no reply tool adds one: it must not say it did
+        self.assertEqual(p["quiet"], "")  # they are on
+        self.assertNotIn("股票", p["auto"])
         self.store.upsert_watch_item(GROUP, "market", "sh600519", "茅台", {})
         self.assertIn("股票", self.parts(self.ctx({**EVERYTHING, "plugins": plugins}))["auto"])
 

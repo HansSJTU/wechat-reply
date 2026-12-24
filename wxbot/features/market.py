@@ -295,7 +295,7 @@ class MarketPlugin(ChatAttachable, Pusher):
     name = "股市异动"
     description = "A股 / 港股 / 美股盘中行情监控，达到阶梯涨跌幅或目标价时联网查明原因提醒"
     category = "财经"
-    ability = "自选的股票和指数大涨大跌、到目标价时，主动说一声并查原因"
+    ability = "自选的股票和指数大涨大跌、到目标价时，主动说一声并查原因；自选股要机器人主人在面板里加减，聊天里改不了"
     supports_watch_items = True
     supports_test = True
     defaults = {
@@ -314,8 +314,8 @@ class MarketPlugin(ChatAttachable, Pusher):
         "poll_minutes": {"label": "行情轮询间隔", "unit": "分钟", "advanced": True},
     }
 
-    def set_up(self, cfg: dict, store, chat: str, profiles: dict[str, dict]) -> bool:
-        return bool(_chat_watch_specs(store, chat, chat_plugin_cfg(cfg, chat, self.id, resolved=profiles)))
+    def lacks(self, cfg: dict, store, chat: str, profiles: dict[str, dict]) -> str:
+        return "" if _chat_watch_specs(store, chat, chat_plugin_cfg(cfg, chat, self.id, resolved=profiles)) else "还没加自选股"
 
     def validate_config(self, mcfg: dict, pfx: str) -> None:
         if "symbols" in mcfg:

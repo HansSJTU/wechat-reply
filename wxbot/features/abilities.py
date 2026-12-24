@@ -23,13 +23,15 @@ def _text(a: Ability, ctx: TurnContext) -> str:
 
 def guide(ctx: TurnContext) -> str:
     """The list for this turn: what it can do now, what needs somebody to ask, what it does by itself, what is off."""
-    now, ask, auto, off, quiet = [], [], [], [], []
+    now, ask, auto, off, quiet, unset = [], [], [], [], [], []
     for a in all_abilities():
         on = a.on(ctx)
         if on is None:
             continue
         if not on:
             (quiet if a.auto else off).append(a.name)
+        elif a.lacks and (missing := a.lacks(ctx)):
+            unset.append(f"{a.name}（{missing}）")
         elif a.auto:
             auto.append(_text(a, ctx))
         elif a.asked and not ctx.asked:
@@ -43,6 +45,8 @@ def guide(ctx: TurnContext) -> str:
         parts.append(f"这一轮是你自己插话，做不了；有人想要，就请对方 @ 你再说一次：{'、'.join(ask)}")
     if auto:
         parts.append("你会自己做，不用人叫：\n" + "\n".join(f"- {t}" for t in auto))
+    if unset:
+        parts.append(f"这里开着，但还缺设置，暂时不会动：{'、'.join(unset)}。要机器人主人在面板里补上，聊天里设不了")
     if off:
         parts.append(f"这里没开：{'、'.join(off)}")
     if quiet:  # 和风天气 off means no alerts, not that it can't look the weather up (if it can search: see above)
