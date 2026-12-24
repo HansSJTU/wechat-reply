@@ -690,7 +690,7 @@ async function loadChatLog(scroll) {
   let c;
   try { c = await api("/api/chat?c=" + encodeURIComponent(chat)); } catch (e) {
     if (live() && seq > cv.shown) cv.stale = performance.now() + CHAT_RETRY_MS;
-    return toast("加载聊天失败: " + e.message);
+    return toast("加载聊天失败：" + e.message);
   }
   if (!live() || seq < cv.shown) return;  // another chat or tab was picked while loading, or a newer load landed
   cv.shown = seq;
@@ -900,7 +900,7 @@ function chatSearchPopHtml(s) {
     rows += `<button type="button" class="cv-sp-row${active ? " on" : ""}" data-hit="${h}" onclick="jumpToChatMatch(${h})">
       <span class="cv-sp-top">
         <span class="cv-sp-who truncate">${hlEsc(who, s.terms)}</span>
-        ${tag ? `<span class="cv-sp-tag">${tag}</span>` : ""}
+        ${tag ? tagHtml(tag) : ""}
         <span class="cv-sp-tm">${chatSearchTime(i.time)}</span>
       </span>
       <span class="cv-sp-txt">${msgSearchSnippetHtml(i, s.terms)}</span>
@@ -1068,7 +1068,7 @@ async function setChatSearch(raw) {
     } catch (e) {
       if (cv.search.chat === chat) cv.search.loading = false;
       syncChatSearchUI();
-      return toast("加载聊天记录失败: " + e.message);
+      return toast("加载聊天记录失败：" + e.message);
     }
   } else if (changed || !cv.search.hits.length && cv.search.idx < 0) {
     cv.search.loading = false;

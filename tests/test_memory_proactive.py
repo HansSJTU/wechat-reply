@@ -23,6 +23,7 @@ from panel.api import config as config_api
 from panel.api import memory as memory_api
 from panel.api import reminders as reminders_api
 from panel.api import shared
+from wxbot import features
 from wxbot.app import prompts
 from wxbot.app.pipeline import Pipeline
 from wxbot.app.scheduler import ProactiveScheduler
@@ -389,8 +390,8 @@ class TestMemoryManager(unittest.TestCase):
         self.assertEqual(res["reminders_added"], 1)  # low-confidence item filtered out
         self.assertEqual(st.memory_cursor(chat)["last_msg_id"], 3)
 
-        # Prompt context contains fact + episode + upcoming reminder
-        ctx = mem.prompt_context(chat, now=now, allow_write_reminders=True)
+        # What a reply carries has fact + episode + upcoming reminder
+        ctx = mem.memory_data(chat, now=now, later_reminders=True)
         self.assertIn("11月24日要去医院", ctx)
         self.assertIn("带身份证去医院", ctx)
 
@@ -863,7 +864,7 @@ class TestPipelineMemory(unittest.TestCase):
         self.assertEqual(g_body["tools"][0]["user_location"]["city"], "Shanghai")
         self.assertEqual(pipe._stt_terms("fam@chatroom"), ["小助", "丽华"])
 
-    def test_chat_timezone_is_always_explicit_in_now_tool_instructions_and_reminder_results(self):
+    def test_chat_timezone_is_always_explicit_in_now_tool_descriptions_and_reminder_results(self):
         tz_ny = ZoneInfo("America/New_York")
         ts = datetime.datetime(2026, 11, 23, 19, 25, tzinfo=tz_ny).timestamp()
 
@@ -881,14 +882,16 @@ class TestPipelineMemory(unittest.TestCase):
         self.assertNotIn("本机", now_ny + now_sh)
         self.assertEqual(prompts._now(tz=None, now=ts), now_sh)
 
+        # a reply is told the lunar date with it, by the chat's own calendar day; the judge and the summary are not
+        self.assertNotIn("农历", now_ny + now_sh)
+        leap = datetime.datetime(2025, 8, 8, 9, 0, tzinfo=TZ_SH).timestamp()
+        self.assertIn("2025-08-08 09:00 星期五，农历2025年闰6月15日（", prompts._now(tz=TZ_SH, now=leap, lunar_date=True))
+        self.assertIn("2025-08-07 21:00 星期四，农历2025年闰6月14日（", prompts._now(tz=tz_ny, now=leap, lunar_date=True))
+
         _, st = temp_store(self)
         cfg = _base_cfg("wxid_ny")
         cfg["chat_profiles"]["wxid_ny"]["timezone"] = "America/New_York"
         mem = MemoryManager(cfg, st)
-
-        guide = mem.tool_instructions("wxid_ny", now=ts, allow_write_reminders=True)
-        self.assertIn("America/New_York", guide)
-        self.assertIn("2026-11-23 19:25", guide)
 
         tools, handlers = mem.build_tools("wxid_ny", allow_write_reminders=True, now=ts)
         mr_schema = next(t for t in tools if t["name"] == "manage_reminder")
@@ -1693,7 +1696,16 @@ class TestAgentPanel(unittest.TestCase):
                 self.assertEqual(len(chats), 1)
                 self.assertEqual((chats[0]["name"], chats[0]["facts_count"], chats[0]["reminders_count"]), ("一家人", 1, 1))
                 detail = chats_api.get_chat_detail(chat, cfg=cfg, db_path=dbp)
-                self.assertIn("龙井", detail["prompt_preview"])
+                # the preview is all a reply carries, as the pipeline puts it together, not the memory's part alone
+                self.assertIn("龙井", detail["prompt_preview"]["context"])
+                self.assertIn("茅台", detail["prompt_preview"]["context"])
+                self.assertIn("〔manage_reminder〕", detail["prompt_preview"]["guide"])
+                self.assertIn("〔manage_watchlist〕", detail["prompt_preview"]["guide"])
+                # one broken feature costs the preview, not the page its settings are on
+                with patch.object(features.reply_feature("watchlist"), "prepare_turn", side_effect=OSError("disk"), create=True):
+                    broken = chats_api.get_chat_detail(chat, cfg=cfg, db_path=dbp)
+                self.assertIn("OSError: disk", broken["prompt_preview"]["guide"])
+                self.assertEqual(len(broken["watch_items"]), 2)
                 self.assertEqual(len(detail["watch_items"]), 2)
                 close_panel_store()
 
@@ -1750,7 +1762,8 @@ class TestAddressFactsAndEpisodeWindow(unittest.TestCase):
         self.assertEqual(block[0], "【称呼】")
         self.assertEqual(sorted(block[1:]), ["- 张三：叫「老哥」", "- 李四：叫「小姨」"])
         self.assertNotIn("【本群长期记忆】", data)  # address entries are not repeated as plain facts
-        self.assertIn("【称呼】", mem.tool_instructions(chat, now=now))
+        turn = features.TurnContext(cfg=mem.cfg, lcfg={}, chat=chat, profiles=mem.profiles, history=[], now=now)
+        self.assertIn("【称呼】", mem.prepare_turn(turn).guide)  # and a reply is told to use them
 
         # a later message changes it again via add -> still one row; archive ends it
         self._extract(mem, st, chat, now + 60, [self._op(content="晨哥")], msg_id=2)
@@ -1885,9 +1898,7 @@ class TestProactiveShadowMode(unittest.TestCase):
         d, st = temp_store(self)
         chat = "g1@chatroom"
         cfg = _base_cfg(chat, stop_file=os.path.join(d, "STOP"))
-        self.assertNotIn("测试", MemoryManager(cfg, st).tool_instructions(chat, allow_write_reminders=True))
         cfg["proactive"]["dry_run"] = True
-        self.assertIn("不会真的发消息", MemoryManager(cfg, st).tool_instructions(chat, allow_write_reminders=True))
 
         sent, ticks = [], []
         memory = SimpleNamespace(tick=lambda now=None: ticks.append(now), memory_data=lambda c, now=None: "")

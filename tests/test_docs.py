@@ -1108,7 +1108,6 @@ class TestWeChatFiles(unittest.TestCase):
                   "sender": "wxid_alice", "sender_name": "张三", "reply": "mention", "is_self": False}
         pipe.memory = SimpleNamespace(
             on_message=lambda c, rid, at, role, text, is_on=False: st.add_memory_raw(rid, c, at, role, text) if is_on else None,
-            tool_instructions=lambda *a, **kw: "",
             build_tools=lambda *a, **kw: ([], {}),
             memory_data=lambda *a, **kw: "",
         )

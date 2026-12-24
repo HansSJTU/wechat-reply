@@ -10,7 +10,7 @@ function fmtPct(part, whole) {
   return p >= 10 ? p.toFixed(0) + "%" : p >= 1 ? p.toFixed(1) + "%" : p > 0 ? "<1%" : "0%";
 }
 const fmtLat = ms => !ms ? "—" : ms >= 1000 ? (ms / 1000).toFixed(1) + "s" : ms + "ms";
-const kindChip = k => `<span class="chip ${k === "plugin" ? "plug" : "built"}">${k === "plugin" ? "插件" : "内置"}</span>`;
+const kindTag = k => (k === "plugin" ? tagHtml("插件", "plug") : tagHtml("内置", "built")) + " ";
 const hasStatsFilter = () => ["day", "kind", "feature", "model", "chat"].some(k => state.statsQ[k]);
 // A filter button: sets `key` to `val`, or clears it when it is already set to it.
 const toggleFilter = (key, val) => ({ [key]: state.statsQ[key] === val ? "" : val });
@@ -42,7 +42,7 @@ function rerenderStats() {
 async function setStatsQuery(patch) {
   const q = Object.assign(state.statsQ, patch);
   if ("kind" in patch && q.kind && !q.feature.startsWith(q.kind + ":")) q.feature = "";
-  try { await loadStats(); } catch (e) { toast("加载统计失败: " + e.message); }
+  try { await loadStats(); } catch (e) { toast("加载统计失败：" + e.message); }
   rerenderStats();
 }
 
@@ -317,7 +317,7 @@ function bdRow(x, { name, title = "", filter, active, meta, sub, panel, max }) {
         <span class="bd-val">${state.statsUI.sort === "latency"
           ? `<b>${fmtLat(x.avg_latency_ms)}</b><span class="muted">P95 ${fmtLat(x.p95_latency_ms)}</span>`
           : `<b>${byCalls ? fmtNum(v) + " 次" : fmtTok(v)}</b><span class="muted">${fmtPct(v, all)}</span>`}
-          <button type="button" class="bd-act-btn" ${patchAttrs(filter)}>${active ? '取消筛选' : '筛选'}</button>
+          <button type="button" class="ios-btn sm" ${patchAttrs(filter)}>${active ? '取消筛选' : '筛选'}</button>
         </span>
       </div>
       ${ioBar(x, max, state.statsUI.sort)}
@@ -333,7 +333,7 @@ function bdRow(x, { name, title = "", filter, active, meta, sub, panel, max }) {
 const maxOf = list => Math.max(0, ...list.map(x => ({ calls: x.calls, latency: Math.max(x.avg_latency_ms, x.p95_latency_ms) })[state.statsUI.sort] ?? x.total_tokens));
 
 function uiSeg(key, opts) {
-  return `<span class="seg">${opts.map(([v, label]) =>
+  return `<span class="ios-seg">${opts.map(([v, label]) =>
     `<button class="${state.statsUI[key] === v ? 'on' : ''}" onclick="setStatsUI({${key}: '${v}'})">${label}</button>`).join("")}</span>`;
 }
 
@@ -341,7 +341,7 @@ function renderStatsModels(d) {
   const models = sortedRows(d.by_model);
   const rows = models.map(m => bdRow(m, {
     max: maxOf(models),
-    name: `<code>${esc(m.model)}</code> <span class="chip">${esc(m.provider_label)}</span>
+    name: `<code>${esc(m.model)}</code> ${tagHtml(m.provider_label)}
            ${m.api_labels.map(a => `<span class="muted" style="font-weight:400;font-size:11px">${esc(a)}</span>`).join(" ")}`,
     filter: toggleFilter("model", m.model),
     active: state.statsQ.model === m.model,
@@ -350,7 +350,7 @@ function renderStatsModels(d) {
            <span>输出 ${fmtTok(m.output_tokens)}${m.reasoning_tokens ? `（思考 ${fmtTok(m.reasoning_tokens)}）` : ""}</span>
            ${m.avg_latency_ms ? `<span title="${latTitle(m)}">均耗 ${fmtLat(m.avg_latency_ms)}</span>` : ""}`,
     sub: { title: "功能来源拆解", head: "<th>来源</th>",
-           rows: m.features.map(f => `<tr><td>${kindChip(f.kind)}${esc(f.label)}</td>${numCells(f)}</tr>`) },
+           rows: m.features.map(f => `<tr><td>${kindTag(f.kind)}${esc(f.label)}</td>${numCells(f)}</tr>`) },
     panel: `stats|m|${m.model}`,
   })).join("");
   return `
@@ -388,7 +388,7 @@ function renderStatsFeatures(d) {
   const feats = sortedRows(d.by_feature.filter(f => scope === "all" || f.kind === scope));
   const row = f => bdRow(f, {
     max: maxOf(feats),
-    name: `${kindChip(f.kind)}<span>${esc(f.label)}</span>`,
+    name: `${kindTag(f.kind)}<span>${esc(f.label)}</span>`,
     title: f.description,
     filter: toggleFilter("feature", f.key),
     active: state.statsQ.feature === f.key,
@@ -426,7 +426,7 @@ function renderStatsDetailCard(d) {
           <td class="num">${fmtTok(x.output_tokens)}${x.reasoning_tokens ? `<div class="muted" style="font-size:11px">思考 ${fmtTok(x.reasoning_tokens)}</div>` : ""}</td>
           <td class="num"><b>${fmtTok(x.total_tokens)}</b></td>
           <td><div class="top-list">${top2(x.by_feature).map(([k, v]) =>
-            `<span class="ti">${kindChip(k.split(":")[0])}<span>${esc(featLabel[k] || k)}</span><span class="v">${fmtTok(v.total_tokens)}</span></span>`).join("")}</div></td>
+            `<span class="ti">${kindTag(k.split(":")[0])}<span>${esc(featLabel[k] || k)}</span><span class="v">${fmtTok(v.total_tokens)}</span></span>`).join("")}</div></td>
           <td><div class="top-list">${top2(x.by_model).map(([m, v]) =>
             `<span class="ti"><code>${esc(m)}</code><span class="v">${fmtTok(v.total_tokens)}</span></span>`).join("")}</div></td>
         </tr>`;
@@ -448,7 +448,7 @@ function renderStatsDetailCard(d) {
           <td><b>${esc(c.name)}</b>${c.chat ? `<div class="muted" style="font-size:11px">${esc(c.chat)}</div>` : ''}</td>
           <td style="width:28%">${ioBar(c, max, "tokens")}</td>
           ${numCells(c)}
-          <td style="white-space:nowrap"><button type="button" class="bd-act-btn" ${patchAttrs(toggleFilter("chat", val))}>${active ? '取消筛选' : '只看此会话'}</button></td>
+          <td style="white-space:nowrap"><button type="button" class="ios-btn sm" ${patchAttrs(toggleFilter("chat", val))}>${active ? '取消筛选' : '只看此会话'}</button></td>
         </tr>`;
     }).join("");
     inner = rows ? `<div class="tbl-scroll"><table><tr><th>会话</th><th>输入 / 输出占比</th>${NUM_HEAD}<th></th></tr>${rows}</table></div>`
@@ -468,7 +468,7 @@ function renderStatsDetailCard(d) {
       <div class="call${r.ok ? "" : " err"}">
         <span class="c-time muted" title="${esc(r.time_local)}">${esc(callTime(r.time_local))}</span>
         <span class="c-chat" title="${esc(r.chat_name)}">${esc(r.chat_name)}</span>
-        <span class="c-feat" title="${esc(feat)}">${kindChip(r.kind)}${esc(r.feature_label)}${r.action_label ? ` <span class="muted">${esc(r.action_label)}</span>` : ""}</span>
+        <span class="c-feat" title="${esc(feat)}">${kindTag(r.kind)}${esc(r.feature_label)}${r.action_label ? ` <span class="muted">${esc(r.action_label)}</span>` : ""}</span>
         <span class="c-model" title="${esc(`${r.model} · ${r.api_label}`)}"><code>${esc(r.model)}</code></span>
         <span class="c-tok num" title="${esc(tokTip(r))}">${fmtTok(r.input_tokens)} <span class="muted">/</span> ${fmtTok(r.output_tokens)}</span>
         <span class="c-lat num muted">${fmtLat(r.latency_ms)}</span>
@@ -487,9 +487,9 @@ function renderStatsDetailCard(d) {
 }
 
 // 系统设定 → 用量统计's title, with 重置筛选 / 刷新 on its right
-const statsHead = () => pageHead("用量统计", "每次模型调用的次数、Token 用量与耗时", `<span class="sf-actions">
-    ${hasStatsFilter() ? `<button type="button" class="sf-link" onclick="setStatsQuery({day: '', kind: '', feature: '', model: '', chat: ''})">× 重置筛选</button>` : ''}
-    <button type="button" class="sf-link" onclick="selectStats()" title="重新读取统计">↻ 刷新</button></span>`);
+const statsHead = () => pageHead("用量统计", "每次模型调用的次数、Token 用量与耗时", `<span class="card-actions">
+    ${hasStatsFilter() ? `<button type="button" class="ios-btn" onclick="setStatsQuery({day: '', kind: '', feature: '', model: '', chat: ''})">重置筛选</button>` : ''}
+    <button type="button" class="ios-btn" onclick="selectStats()" title="重新读取统计">刷新</button></span>`);
 
 function renderStatsView() {
   const b = $("#statsPane") || bodyEl();
@@ -509,9 +509,9 @@ function renderStatsView() {
   const filterBar = `
     <div class="stats-filters">
       <div class="sf-row">
-        <span class="seg">${ranges.map(([dd, label]) =>
+        <span class="ios-seg">${ranges.map(([dd, label]) =>
           `<button class="${q.days === dd && !q.day ? 'on' : ''}" onclick="setStatsQuery({days: ${dd}, day: ''})">${label}</button>`).join("")}</span>
-        <span class="seg">${[["", "全部来源"], ["plugin", "插件"], ["builtin", "内置功能"]].map(([k, label]) =>
+        <span class="ios-seg">${[["", "全部来源"], ["plugin", "插件"], ["builtin", "内置功能"]].map(([k, label]) =>
           `<button class="${q.kind === k ? 'on' : ''}" onclick="setStatsQuery({kind: '${k}'})">${label}</button>`).join("")}</span>
         ${q.day ? `<span class="pin-chip">仅看 ${esc(q.day)} <button type="button" onclick="pinStatsDay('${esc(q.day)}')" title="取消锁定日期">×</button></span>` : ''}
       </div>
@@ -589,7 +589,7 @@ function renderStatsView() {
       <div class="chart-head">
         <h3>
           <span>${chartTitle}</span>
-          ${d.range.selected_day ? `<button type="button" class="sf-link" onclick="pinStatsDay('${esc(d.range.selected_day)}')">← 返回每日趋势</button>` : ""}
+          ${d.range.selected_day ? `<button type="button" class="ios-btn sm" onclick="pinStatsDay('${esc(d.range.selected_day)}')">返回每日趋势</button>` : ""}
         </h3>
         <div class="ch-sub">${chartSub}</div>
       </div>

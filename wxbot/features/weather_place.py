@@ -69,8 +69,7 @@ class _WeatherPlaceFeature:
             handlers={"set_weather_place": reply_steps.label(
                 set_weather_place, lambda a: {"name": f"改天气位置 {reply_steps.short(a.get('place'))}"},
                 lambda res: res.get("area") or res.get("error") or "")},
-            guide="有人要把天气提醒换成别的地方，就调用 set_weather_place，成功了再说改好了，并照返回的 area 说清是哪个省市或国家的，"
-                  "好让对方发现不对。重名又看不出是哪个，先问清楚。",
+            guide="set_weather_place 改好后，照返回的 area 说清是哪个省市或国家的，好让对方发现不对。",
             context=f"【天气提醒现在查的地方】{now}" if now else "",
         )
 

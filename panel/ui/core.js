@@ -69,6 +69,20 @@ const X_CIRCLE_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none
 
 const sqIcon = (icon, bg, cls = "") => `<span class="sq ${cls}" style="background:${bg}">${icon}</span>`;
 
+// What something is (a memory's category, a plugin's kind): a neutral label
+const tagHtml = (text, cls = "", title = "") =>
+  `<span class="tag${cls ? ` ${cls}` : ""}"${title ? ` title="${esc(title)}"` : ""}>${esc(text)}</span>`;
+// What state it is in: a dot and a word or two, in one of these tones everywhere in the panel
+const STATE_DOT = {
+  ok: "green",     // on, or done
+  busy: "orange",  // on its way
+  warn: "orange",  // somebody should look at it
+  bad: "red",      // failed
+  idle: "gray",    // off, over, or skipped on purpose
+};
+const stateHtml = (tone, text, title = "") =>
+  `<span class="state ${tone}"${title ? ` title="${esc(title)}"` : ""}><span class="dot ${STATE_DOT[tone]}"></span>${esc(text)}</span>`;
+
 const _savedTab = stored("agentTab");
 let state = {
   view: "chat",          // "system" (概览, 表情包库 and 用量统计 too: state.sysTab) | "chat"
@@ -130,7 +144,7 @@ const panelAttrs = (key, open = false) => `data-panel="${esc(key)}" ${openPanels
 // The one on/off control (iOS style): checkbox drawn as an Apple switch
 const switchHtml = (on, attrs = "", { text = "", title = "" } = {}) =>
   `<label class="switch"${title ? ` title="${esc(title)}"` : ""}>${text ? `<span>${esc(text)}</span>` : ""}<span class="ios-switch">`
-  + `<input type="checkbox" ${on ? "checked" : ""} ${attrs}><span></span></span></label>`;
+  + `<input type="checkbox" ${on ? "checked" : ""}${title ? ` aria-label="${esc(title)}"` : ""} ${attrs}><span></span></span></label>`;
 
 // A switch that saves on its own: disabled while `save(checked)` runs, flipped back if it fails.
 async function flip(input, save) {
@@ -362,13 +376,16 @@ function updateRows(list, keys, render = key => key) {
   return true;
 }
 
+// whether the bot works in a chat, in the words of its switch (「启用机器人」, 开启指令 / 关闭指令)
+const chatStateHtml = on => stateHtml(on ? "ok" : "idle", on ? "开启" : "关闭");
+
 function renderSidebar() {
   const cfg = state.config;
   const all = mergedChats();
   // 系统设定 carries 概览's word: the number of things to fix, else whether the settings are live
   const todoN = cfg && !cfg.fetchError ? setupTodo(all).length : 0;
   const sysDot = !cfg ? ""
-    : cfg.fetchError ? '<span class="sb-st warn"><span class="dot red"></span>读取失败</span>'
+    : cfg.fetchError ? stateHtml("bad", "读取失败")
     : todoN ? `<span class="sb-badge" title="${todoN} 项待处理">${todoN}</span>`
     : liveStatusHtml(cfg);
   updateRows($("#sysBar"), [`
@@ -395,7 +412,7 @@ function renderSidebar() {
         </span>
         <span class="row">
           <span class="pv truncate">${esc(c.last_preview || (c.is_group ? '群聊' : '单聊'))}</span>
-          <span class="chat-st ${c.on ? 'on' : 'off'}"><span class="dot ${c.on ? 'green' : 'gray'}"></span>${c.on ? '开启' : '关闭'}</span>
+          ${chatStateHtml(c.on)}
         </span>
         ${a ? `<span class="meta truncate">
           插件 ${a.plugins_count ?? 0} · 待办 ${a.reminders_count ?? 0}${a.red_packet ? ' · 抢红包' : ''}${a.location?.name ? ' · ' + esc(a.location.name) : ''}
@@ -434,12 +451,9 @@ async function selectSystem(tab = state.sysTab, layer = "page") {
   if (!SYS_CATS.some(c => c.id === tab)) tab = "overview";
   const switching = state.view !== "system" || state.sysTab !== tab;
   if (switching && !(await confirmLeaveDirty())) return false;
-  if (switching) {
-    stopSourceQr();
-    if (typeof closeChatImage === "function") closeChatImage({ restoreFocus: false });
-  }
+  if (switching) leavePage();
   showPhoneLayer(layer);
-  Object.assign(state, { view: "system", shown: null, sysTab: tab, ...(switching && { sub: null, fold: null, subParent: null }) });
+  Object.assign(state, { view: "system", shown: null, sysTab: tab });
   store("agentSysTab", tab);
   renderSidebar();
   renderSystemHeader();
@@ -477,7 +491,7 @@ function renderSystemHeader() {
       <span class="title">系统设定</span>
       <span class="hdr-sep">›</span>
       ${crumbs}
-      ${cat.id === "stats" && hasStatsFilter() ? '<span class="pill on">已筛选</span>' : ""}
+      ${cat.id === "stats" && hasStatsFilter() ? tagHtml("已筛选") : ""}
       <span class="hdr-tools">${headerStatusHtml(c)}</span>
     </div>`;
 }

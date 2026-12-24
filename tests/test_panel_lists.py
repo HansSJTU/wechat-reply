@@ -1,0 +1,240 @@
+"""A chat's lists in the panel (核心记忆 / 情景日志 / 提醒与纪念日 / 推送日志 / 插件): one look for buttons, tags and states,
+what each row offers, deleting asks first, and adding a plugin stays on 添加插件."""
+import os
+import re
+import unittest
+
+from helpers import run_ui_js
+
+from panel import server
+
+SETUP = """
+const calls = [], said = [], asked = [];
+let answer = true;
+api = async (url, body) => { calls.push([url, body]); return { ok: true, chats: [] }; };
+toast = m => { said.push(m); };
+refresh = async () => { calls.push(["refresh"]); };
+_openUiDialog = async (kind, opts) => { asked.push(opts); return answer; };
+renderTab = renderHeader = renderSidebar = () => {};
+const row = (html, text) => html.split("<tr").find(x => x.includes(text)) || "";
+"""
+
+
+def fail(js: str) -> str:
+    return f"(async () => {{ {js} }})().catch(e => {{ console.error(e.stack || e); process.exit(1); }});"
+
+
+class TestOneLook(unittest.TestCase):
+    def test_every_button_tag_and_state_is_the_shared_one(self):
+        """.ios-btn, .ios-seg, tagHtml and stateHtml (core.js): no page draws its own again."""
+        for name in server.SCRIPTS:
+            with open(os.path.join(server.UI, name), encoding="utf-8") as f:
+                js = f.read()
+            for old in ("btn", "chip", "pill", "seg", "sb-st", "chat-st", "set-tag"):
+                self.assertIsNone(re.search(rf'class="{old}[ "$]', js), f"{name}: class {old}")
+        with open(os.path.join(server.UI, "style.css"), encoding="utf-8") as f:
+            css = f.read()
+        self.assertRegex(css, r"\n\.ios-btn \{")
+        self.assertIsNone(re.search(r"\.(btn|chip|pill|seg|sb-st|chat-st|set-tag)\b(?!-)", css))
+
+    def test_a_push_state_has_the_same_words_and_tone_in_every_list(self):
+        run_ui_js(self, SETUP + """
+const all = Object.keys(PUSH_STATES);
+for (const st of all) {
+  const html = pushStateHtml(st);
+  must(html.includes(PUSH_STATES[st][0]) && html.includes(`class="state ${PUSH_STATES[st][1]}"`), st + ": " + html);
+  must(STATE_DOT[PUSH_STATES[st][1]], st + ": no such tone");
+}
+must(pushStateHtml("error").includes("dot red") && pushStateHtml("skipped_quiet").includes("dot gray"), "red is for what failed");
+must(pushStateHtml("<new>").includes("&lt;new&gt;") && pushStateHtml("<new>").includes("dot gray"), "an unknown one still shows");
+const d = { timezone: "Asia/Shanghai", available_plugins: [], plugins: {}, reminders: [
+  { id: 1, kind: "explicit", title: "甲", status: "error", trigger_at: 1, calendar_type: "solar", trigger_local: "x" }],
+  proactive_log: [{ time_local: "x", source: "reminder", status: "error", summary: "甲" }] };
+must(viewReminders(d).includes(pushStateHtml("error")) && viewLogs(d).includes(pushStateHtml("error")), "one look in both lists");
+""")
+
+
+class TestRows(unittest.TestCase):
+    def test_a_reminder_offers_only_what_can_work(self):
+        run_ui_js(self, SETUP + """
+const later = Date.now() / 1000 + 9e4, past = 1e9, base = { kind: "explicit", calendar_type: "solar", trigger_local: "x" };
+const html = viewReminders({ timezone: "Asia/Shanghai", reminders: [
+  { ...base, id: 1, title: "还没到", status: "pending", trigger_at: later },
+  { ...base, id: 2, title: "停着没到", status: "disabled", trigger_at: later },
+  { ...base, id: 3, title: "停着已过", status: "disabled", trigger_at: past },
+  { ...base, id: 4, title: "每天的", status: "disabled", trigger_at: past, repeat_rule: { type: "daily", hour: 8, minute: 5 } },
+  { ...base, id: 5, title: "降温", kind: "weather", status: "pending", trigger_at: later, source_key: "w1" }] });
+const has = (t, what) => row(html, t).includes(what);
+must(has("还没到", "toggleReminder(1") && has("还没到", "checked") && has("还没到", "delReminder(1)"), "pending: on, and it can go");
+must(has("停着没到", "toggleReminder(2") && !has("停着没到", "checked"), "off, but its time is still to come");
+must(!has("停着已过", "toggleReminder") && has("停着已过", "delReminder(3)"), "its time has passed: turning it on could only fail");
+must(has("每天的", "toggleReminder(4") && has("每天的", "每天 08:05"), "a repeating one says so, and can go on again");
+must(has("降温", "toggleReminder(5") && !has("降温", "delReminder"), "a plugin's own row would come back: only its switch");
+must(has("停着已过", 'class="off"') && !has("还没到", 'class="off"'), "one that is off is greyed");
+""")
+
+    def test_a_cron_rule_reads_as_words_where_it_can(self):
+        run_ui_js(self, """
+for (const [expr, want] of [["0 8 * * 1-5", "周一至周五 08:00"], ["30 19 * * 1,3,5", "周一、周三、周五 19:30"], ["5 7 * * *", "每天 07:05"],
+    ["0 9 1,15 * *", "每月 1、15 日 09:00"], ["0 9 * * 0", "周日 09:00"], ["0 9 * * 7", "周日 09:00"], ["0 9 * * 0-6", "每天 09:00"],
+    ["0 8-20/2 * * *", "cron 0 8-20/2 * * *"], ["0 9 1 * 1", "cron 0 9 1 * 1"], ["@daily", "cron @daily"]])
+  must(fmtRepeatRule({ type: "cron", expr }, "公历") === want, expr + ": " + fmtRepeatRule({ type: "cron", expr }, "公历"));
+""")
+
+    def test_deleting_asks_first_and_names_the_row(self):
+        run_ui_js(self, SETUP + fail("""
+state.detail = { chat: "c1", facts: [{ id: 1, content: "不吃香菜" }], episodes: [{ id: 2, title: "周六聚餐" }],
+  reminders: [{ id: 3, title: "取蛋糕", status: "pending" }], watch_items: [{ id: 4, watcher: "market", item_key: "sh600000", label: "示例银行" }] };
+const rows = [[delFact, 1, "不吃香菜", "/api/agent/fact"], [delEpisode, 2, "周六聚餐", "/api/agent/episode"],
+              [delReminder, 3, "取蛋糕", "/api/agent/reminder"], [delWatch, 4, "示例银行", "/api/agent/watch"]];
+for (const [del, id, name, url] of rows) {
+  answer = false;
+  calls.length = asked.length = 0;
+  await del(id);
+  must(!calls.length, url + ": nothing happens on 取消");
+  must((asked[0].title + asked[0].body).includes(name) && asked[0].danger, url + " names the row: " + JSON.stringify(asked[0]));
+  answer = true;
+  await del(id);
+  must(calls[0][0] === url && calls[0][1].action === "delete" && calls[0][1].id === id && calls[1][0] === "refresh", url + JSON.stringify(calls));
+}
+api = async () => { throw new Error("库锁着"); };
+await delFact(1);
+must(said.at(-1) === "删除失败：库锁着", said.at(-1));
+"""))
+
+    def test_a_search_keeps_what_was_asked_in_its_boxes(self):
+        run_ui_js(self, SETUP + fail("""
+const boxes = { "#sQ": { value: "蛋糕 <b>", focus() { said.push("focus"); } }, "#sSpk": { value: "小雨" }, "#sDays": { value: "7" } };
+document.querySelector = s => boxes[s] ?? null;
+state.detail = { chat: "c1", episodes: [] };
+api = async url => { calls.push(url); return { episodes: [{ day: "2026-01-02", title: "取蛋糕", summary: "周五" }], messages: [] }; };
+await runSearch();
+const html = viewEpisodes(state.detail);
+must(html.includes('value="蛋糕 &lt;b&gt;"') && html.includes('value="小雨"') && html.includes('value="7"'), html);
+must(html.includes("取蛋糕") && said.at(-1) === "focus", "the results, and the box ready for the next word");
+state.searchRes = null;
+must(viewEpisodes(state.detail).includes('id="sQ" class="grow" value=""'), "nothing asked: empty");
+"""))
+
+    def test_a_form_says_what_is_missing_instead_of_guessing_it(self):
+        run_ui_js(self, SETUP + fail("""
+const box = value => ({ value, checked: false, focus() { said.push("focus"); } });
+const form = { "#rKind": box("anniversary"), "#rCal": box("solar"), "#rRep": box("yearly"), "#rTitle": box(""), "#rWho": box(""),
+  "#rOnce": box(""), "#rMonth": box(""), "#rDay": box(""), "#rLeap": box(""), "#rWd": box("0"), "#rTime": box("08:00"), "#rAdv": box("1,0"),
+  "#rCron": box(""), "#rQuiet": box(""), "#fContent": box(" "), "#mSym": box(""), "#nKey": box("") };
+document.querySelector = s => form[s] ?? null;
+state.detail = { chat: "c1" };
+const stopped = async (fn, word) => {
+  await fn();
+  must(!calls.length && said.at(-2).includes(word) && said.at(-1) === "focus", word + ": " + JSON.stringify([said, calls]));
+};
+await stopped(addReminder, "事项");
+form["#rTitle"].value = "外婆生日";
+await stopped(addReminder, "几月");  // it used to become 1 月 1 日
+form["#rMonth"].value = "3";
+await stopped(addReminder, "几号");
+form["#rRep"].value = "none";
+await stopped(addReminder, "触发时间");
+form["#rRep"].value = "cron";
+await stopped(addReminder, "cron");
+for (const [fn, word] of [[addFact, "记住"], [addMarket, "代码"], [addNews, "关键词"]]) await stopped(fn, word);
+form["#rRep"].value = "daily";
+await addReminder();
+must(calls[0][1].repeat_type === "daily" && calls[0][1].title === "外婆生日", "a daily one needs no date: " + JSON.stringify(calls));
+"""))
+
+    def test_enter_in_a_form_presses_its_button_but_not_while_an_ime_is_open(self):
+        run_ui_js(self, SETUP + """
+let pressed = 0;
+const card = { querySelector: s => s === ".form > .ios-btn.pri" ? { click() { pressed++; } } : null };
+const key = more => ({ key: "Enter", preventDefault() {}, ...more,
+  target: { matches: s => s === ".form input:not([type=checkbox])", closest: () => card } });
+onConfigKeydown(key({ isComposing: true }));
+onConfigKeydown(key({ repeat: true }));
+must(pressed === 0, "picking a pinyin candidate, or a key held down, adds nothing");
+onConfigKeydown(key({}));
+must(pressed === 1, "Enter is the form's button");
+""")
+
+    def test_an_extraction_says_what_it_did_in_words(self):
+        run_ui_js(self, SETUP + """
+must(extractText({ episode: true, facts_added: 2, facts_updated: 0, facts_archived: 1, reminders_added: 0 })
+     === "整理完成：记下一段经历、新增记忆 2 条、归档记忆 1 条", "counts in words");
+must(extractText({ episode: false, facts_added: 0 }) === "整理完成，没有值得记的新内容", "nothing new");
+must(extractText({ skipped: "busy" }).includes("正在整理") && extractText({ skipped: "odd" }).includes("odd"), "why not");
+""")
+
+
+class TestAddingPlugins(unittest.TestCase):
+    PLUGINS = """
+const plug = (id, name) => ({ id, name, description: name, reply_tool: true, param_meta: {}, secrets_ready: true });
+const all = [plug("a", "甲插件"), plug("b", "乙插件"), plug("c", "丙插件")];
+const on = ids => ({ chat: "c1", name: "家", proactive_enabled: true, available_plugins: all, profile: {},
+  plugins: Object.fromEntries(ids.map(id => [id, { ...all.find(p => p.id === id), raw_enabled: true, params: {} }])) });
+const dotted = () => Object.keys(state.detail.plugins).filter(id =>
+  plugNavHtml(state.detail, plugSel(state.detail)).split("<button").find(x => x.includes(`data-plug="${id}"`)).includes("dot new"));
+Object.assign(state, { view: "chat", tab: "plugins", sel: "c1", shown: "c1", config: { sources: [] }, detail: on([]) });
+api = async (url, body) => {
+  if (url.startsWith("/api/agent/chat?c=")) return state.detail;
+  if (!body?.plugin) return { chats: [], sources: [] };
+  const have = Object.keys(state.detail.plugins);
+  return { config: state.config, bot_running: true, applied_live: true,
+           detail: on(body.action === "add" ? [...have, body.plugin] : have.filter(id => id !== body.plugin)) };
+};
+"""
+
+    def test_the_page_stays_and_the_list_marks_the_new_ones(self):
+        run_ui_js(self, SETUP + self.PLUGINS + fail("""
+await addChatPlugin("a", {});
+must(plugSel(state.detail) === PLUG_ADD, "even the first one added does not open its page: " + plugSel(state.detail));
+await addChatPlugin("b", {});
+must(plugSel(state.detail) === PLUG_ADD && dotted().join() === "a,b", "both are marked: " + dotted());
+const item = plugNavHtml(state.detail, PLUG_ADD).split("<button").find(x => x.includes('data-plug="a"'));
+must(/dot new"[^>]*><\\/span>甲插件</.test(item), "the dot is right before the name: " + item);
+must(!viewPluginCatalog(state.detail).includes("addChatPlugin('a'"), "and they have left the catalog");
+await plugNavClick("a");
+must(plugSel(state.detail) === "a" && dotted().join() === "b", "opening one clears its dot only: " + dotted());
+await setTab("facts");
+await setTab("plugins");
+must(!dotted().length, "gone after another tab");
+"""))
+
+    def test_the_marks_go_with_another_chat_and_with_the_settings(self):
+        run_ui_js(self, SETUP + self.PLUGINS + fail("""
+loadConfig = async () => {};
+renderSystemHeader = renderSystemTab = () => {};
+await addChatPlugin("a", {});
+await selectSystem("overview");
+must(!plugNew.size, "系统设定 opened");
+Object.assign(state, { view: "chat", tab: "plugins", sel: "c1", shown: "c1", detail: on([]) });
+await addChatPlugin("b", {});
+renderChatTab = () => {};
+await selectChat("c2");
+must(!plugNew.size, "another chat opened");
+"""))
+
+    def test_a_late_answer_marks_nothing_once_the_page_was_left(self):
+        run_ui_js(self, SETUP + self.PLUGINS + fail("""
+const reply = api;
+let release;
+const held = new Promise(res => { release = res; });
+api = async (url, body) => { if (body?.plugin) await held; return reply(url, body); };
+const adding = addChatPlugin("a", {});
+state.tab = "facts";
+release();
+await adding;
+must(!plugNew.size, "nobody was looking at the list any more");
+"""))
+
+    def test_removing_one_goes_to_where_it_can_be_added_again(self):
+        run_ui_js(self, SETUP + self.PLUGINS + fail("""
+state.detail = on(["a", "b"]);
+state.plugSel = { chat: "c1", id: "b" };
+await removeChatPlugin("b", {});
+must(asked[0].title.includes("乙插件") && plugSel(state.detail) === PLUG_ADD, "not some other plugin's page: " + plugSel(state.detail));
+must(viewPluginCatalog(state.detail).includes("addChatPlugin('b'"), "it is in the catalog again");
+"""))
+
+
+if __name__ == "__main__":
+    unittest.main()

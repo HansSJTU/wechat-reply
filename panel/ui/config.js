@@ -728,7 +728,7 @@ function viewChatConfig(d, c) {
       const item = chatItem(prof, fd);
       const globalTxt = String(item.default ?? "");
       const defPeek = globalTxt
-        ? `<details class="def" style="padding:4px 14px 0"><summary>查看当前全局${esc(fd.label)}（${globalTxt.length} 字）</summary><div class="pre" style="margin-top:6px">${esc(globalTxt)}</div></details>`
+        ? `<details class="def" style="padding:4px 14px 0"><summary>查看当前全局${esc(fd.label)}（${globalTxt.length} 字）</summary><div class="pre">${esc(globalTxt)}</div></details>`
         : "";
       return notice() + subPageHtml(`${d.name} · 配置`, fd.label,
         secHtml("", settingRow("chat", fd.chat, item, { ...fd, label: fd.label }, { key: fd.chat, bare: true }),
@@ -792,8 +792,7 @@ function viewChatConfig(d, c) {
     "停止监听后机器人不再记录或回复此会话的消息，之后随时可以用「+」重新添加。");
 
   return notice()
-    + pageHead(d.name || d.chat, `${d.chat} · ${isGroup ? "群聊" : "单聊"} · 灰字为全局默认，修改后变深色，清空或选回默认即还原`,
-        `<span class="sb-st"><span class="dot ${d.on ? "green" : "gray"}"></span>${d.on ? "运行中" : "已关闭"}</span>`)
+    + pageHead("配置", "只对这个会话生效。灰字为全局默认，修改后变深色，清空或选回默认即还原")
     + sections.join("")
     + resetAllCard
     + stopCard;

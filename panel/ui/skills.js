@@ -40,6 +40,7 @@ function skillsSection(c) {
 
 // Run a button's action: the button is off meanwhile, and a failure is a toast
 async function busy(btn, failMsg, fn) {
+  if (btn.classList.contains?.("off")) return;  // pressed again from the keyboard
   btn.classList.add("off");
   try { await fn(); } catch (e) { toast(`${failMsg}：${e.message}`); } finally { btn.classList.remove("off"); }
 }

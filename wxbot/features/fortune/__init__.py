@@ -316,8 +316,7 @@ def _build_guide(style: str, *, is_group: bool, send_card: bool, can_send: bool)
         "对方问及医疗诊疗、法律诉讼、投资买卖或彩票赌博时，不替对方拿主意，自然提醒一句听专业意见、量力而行；"
         "对方流露轻生或自伤的念头时，放下解盘，先关心对方，并劝其马上联系身边的人或当地的急救、心理援助热线。"
         "除此之外的常规运势与日常提问，无需额外加免责声明。\n"
-        "- 若工具返回 place_note，要向对方确认出生地是不是在国内；wuxing_complete=false 时不要说对方五行缺什么。\n"
-        "- 若决定不回复（输出 [不回]），绝不要调用任何算命工具。",
+        "- 若工具返回 place_note，要向对方确认出生地是不是在国内；wuxing_complete=false 时不要说对方五行缺什么。",
     ]
     if group_line:
         parts.append(group_line)

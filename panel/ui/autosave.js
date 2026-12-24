@@ -35,6 +35,10 @@ function onConfigKeydown(e) {
   if (e.key === "Enter" && !e.isComposing && e.target.matches?.(".cfg-field input:not([type=checkbox]):not(.chip-add)")) {
     e.target.blur();
   }
+  // Enter in a card's own form (添加、搜索、保存档案) presses its button
+  if (e.key === "Enter" && !e.isComposing && !e.repeat && e.target.matches?.(".form input:not([type=checkbox])")) {
+    e.target.closest(".sk-form, .card")?.querySelector(".form > .ios-btn.pri")?.click();
+  }
   // a row drawn as a button (role="button": a sub-page, a group, 还原 / 停止监听, 概览's shortcuts): Enter or Space
   if ((e.key === "Enter" || e.key === " ") && !e.isComposing && e.target.matches?.('[role="button"]:not(button)')) {
     e.preventDefault();
@@ -201,7 +205,7 @@ const SAVED_ICON = '<svg class="saved-ic" viewBox="0 0 16 16" aria-hidden="true"
 
 function headerStatusHtml(c) {
   if (Date.now() - _saved.at < SAVED_MS && c && !c.error && !c.bot_reload_error) {
-    return `<span class="sb-st just-saved" role="status">${SAVED_ICON}${esc(_saved.msg)}</span>`;
+    return `<span class="state just-saved" role="status">${SAVED_ICON}${esc(_saved.msg)}</span>`;
   }
   return liveStatusHtml(c);
 }
@@ -221,11 +225,10 @@ function saved(msg = "已保存", redraw = true) {
 
 function liveStatusHtml(c) {
   if (!c) return "";
-  if (c.error) return '<span class="sb-st warn"><span class="dot red"></span>配置有错</span>';
-  if (c.bot_reload_error) return '<span class="sb-st warn"><span class="dot red"></span>加载失败</span>';
-  if (c.bot_running && c.bot_synced) return '<span class="sb-st"><span class="dot green"></span>已生效</span>';
-  if (c.bot_running) return '<span class="sb-st"><span class="dot orange"></span>同步中…</span>';
-  return '<span class="sb-st"><span class="dot gray"></span>未运行</span>';
+  if (c.error) return stateHtml("bad", "配置有错");
+  if (c.bot_reload_error) return stateHtml("bad", "加载失败");
+  if (c.bot_running) return c.bot_synced ? stateHtml("ok", "已生效") : stateHtml("busy", "同步中…");
+  return stateHtml("idle", "未运行");
 }
 
 function configErrorHtml(c) {

@@ -6,9 +6,10 @@ from panel import chat_view
 from panel.api import models as models_api
 from panel.api import plugins as plugins_api
 from panel.api import shared
-from wxbot import transport
+from wxbot import features, transport
 from wxbot.core.config import (chat_group_cfg, chat_llm_cfg, chat_memory_enabled, chat_proactive_enabled, chat_profile,
                                chat_quiet_hours, chat_timezone, is_group_chat, load_config)
+from wxbot.core.log import log
 from wxbot.core.store import PROFILE_IDS_KEY, Store
 from wxbot.features import chat_attached_plugins, chat_plugin_cfg, red_packet, weather
 from wxbot.features.memory import MemoryManager
@@ -111,6 +112,24 @@ def _group_members(chat: str) -> list[dict]:
     )
 
 
+def _prompt_preview(cfg: dict, st: Store, profiles: dict, chat: str, is_group: bool, bot_names: list) -> dict:
+    """What a reply to somebody who speaks to the bot here carries besides its persona and the chat log, put together as
+    Pipeline._run_turn does: `guide`, what it can do and how to use its tools; `context`, what it remembers and the
+    lists the tools work on. A link or a file in the chat adds how to read those. A feature that fails here says so in
+    the preview only: the chat's page is where its settings are put right."""
+    ctx = features.TurnContext(
+        cfg=cfg, lcfg=chat_llm_cfg(cfg, chat, resolved=profiles), chat=chat, profiles=profiles, history=[], is_group=is_group,
+        now=time.time(), tz=chat_timezone(cfg, chat, resolved=profiles), store=st, bot_names=tuple(bot_names),
+        can_send_images=transport.kind(cfg) == "agent-wechat", can_send_stickers=True)
+    try:
+        turn = features.assemble_turn([f.prepare_turn(ctx) for f in (MemoryManager(cfg, st, profiles=profiles),
+                                                                     *features.reply_features())])
+    except Exception as e:
+        log(f"panel: prompt preview of {chat}: {type(e).__name__}: {e}")
+        return {"guide": f"（没能生成：{type(e).__name__}: {e}）", "context": ""}
+    return {"guide": turn.guide, "context": turn.context}
+
+
 def get_chat_detail(chat: str, cfg: dict | None = None, db_path: str | None = None) -> dict:
     cfg, st, profiles, known, bot_names = shared.request_context(cfg, db_path)
     info = known.get(chat) or {}
@@ -118,7 +137,6 @@ def get_chat_detail(chat: str, cfg: dict | None = None, db_path: str | None = No
     is_group = bool(info["is_group"]) if "is_group" in info else is_group_chat(chat)
     tz = chat_timezone(cfg, chat, resolved=profiles)
     prof = chat_profile(cfg, chat, resolved=profiles)
-    mem = MemoryManager(cfg, st, profiles=profiles)
     on_row = st.enabled(chat)
     on = (bool(on_row) if on_row is not None
           else (bool(info["on"]) if "on" in info else chat_view._default_on(cfg, chat, name)))
@@ -169,7 +187,7 @@ def get_chat_detail(chat: str, cfg: dict | None = None, db_path: str | None = No
         "watch_items": watch_items,
         "proactive_log": logs,
         "cursor": st.memory_cursor(chat),
-        "prompt_preview": mem.prompt_context(chat, allow_write_reminders=True),
+        "prompt_preview": _prompt_preview(cfg, st, profiles, chat, is_group, eff_grp.get("names") or []),
     }
 
 

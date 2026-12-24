@@ -1812,7 +1812,7 @@ class TestParityAndStickers(Base):
                      self.store, t)
         p.memory = SimpleNamespace(
             on_message=lambda c, rid, at, role, text, is_on=False: self.store.add_memory_raw(rid, c, at, role, text) if is_on else None,
-            tool_instructions=lambda *a, **kw: "", build_tools=lambda *a, **kw: ([], {}), memory_data=lambda *a, **kw: "",
+            build_tools=lambda *a, **kw: ([], {}), memory_data=lambda *a, **kw: "",
         )
         now = time.time()
         ev1 = {"chat": "fam@chatroom", "local_id": "v_a", "time": now, "type": "video", "video": {"message_id": "v_a"},

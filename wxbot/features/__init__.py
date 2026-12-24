@@ -81,7 +81,7 @@ class Ability:
     lacks: "Callable[[TurnContext], str] | None" = None  # on, but what is still to be set before it works ("": nothing)
     asked: bool = False                       # only in a turn where somebody speaks to the bot (TurnContext.asked)
     auto: bool = False                        # the bot does it by itself, not when asked
-    tools: tuple[str, ...] = ()               # the reply tools behind it, there whenever it can be done
+    tools: tuple[str, ...] = ()               # the reply tools behind it, there whenever it can be done; named beside it
     covers: tuple[str, ...] = ()              # the config tables / chat plugins it speaks for (its id always is)
 
 
@@ -181,9 +181,9 @@ class TurnOutcome:
 @dataclass
 class TurnContribution:
     """One feature's contribution to a reply turn."""
-    specs: list[dict] = field(default_factory=list)
+    specs: list[dict] = field(default_factory=list)  # each `description` says when to call it
     handlers: dict[str, Callable] = field(default_factory=dict)
-    guide: str = ""
+    guide: str = ""    # only what is special about its tools: what they all share is in abilities.RULES
     context: str = ""
     shown_in_steps: bool = True
     tool_rounds: int = 0

@@ -51,7 +51,7 @@ class TestAbilities(unittest.TestCase):
         heads = {"now": "现在就能做：", "ask": "这一轮是你自己插话", "auto": "你会自己做", "off": "这里没开：", "unset": "这里开着，但还缺设置",
                  "quiet": "这里没开、不会主动做的："}
         out, cur = dict.fromkeys(heads, ""), None
-        for line in abilities.guide(ctx).removesuffix(abilities.RULES).splitlines():
+        for line in abilities.guide(ctx).removesuffix(abilities.rules(ctx)).splitlines():
             cur = next((k for k, h in heads.items() if line.startswith(h)), cur)
             if cur:
                 out[cur] += line + "\n"
@@ -143,8 +143,8 @@ class TestAbilities(unittest.TestCase):
         p = self.parts(self.ctx({**EVERYTHING, "location": {"name": "北京"}, "plugins": plugins}))
         self.assertIn("和风天气（还没设这里的位置，有人说一声就能设）", p["unset"])  # a name alone is no place to ask QWeather about
         self.assertIn("股市异动（还没加自选股，有人说一声就能加）", p["unset"])
-        self.assertIn("加减", p["now"])  # and it can: manage_watchlist
-        self.assertIn("改天气提醒", p["now"])
+        self.assertIn("〔manage_watchlist〕", p["now"])  # and it can
+        self.assertIn("〔set_weather_place〕", p["now"])
         self.assertEqual(p["quiet"], "")  # they are on
         self.assertNotIn("股票", p["auto"])
         self.store.upsert_watch_item(GROUP, "market", "sh600519", "茅台", {})
@@ -160,6 +160,42 @@ class TestAbilities(unittest.TestCase):
         self.assertEqual(guide.count("【你在这个会话里会的】"), 1)
         self.assertLess(guide.index("【你在这个会话里会的】"), guide.index("send_svg"))
         self.assertIn(abilities.RULES, guide)
+
+    def test_what_tools_share_is_said_once_and_each_tool_is_named_where_its_job_is(self):
+        """Three tools set 提醒 of a kind (到点、股票、天气): one list says whose job is which, one set of rules covers them
+        all, and no feature repeats either, or tells the time again (prompts._now does)."""
+        self.store.add_fact(GROUP, "preference", "老张", subject="称呼:张三")
+        history = [{"role": "user", "text": "看看 https://example.com/a", "time": time.time()},
+                   {"role": "user", "text": "[文件] a.pdf", "time": time.time(), "file": {"name": "a.pdf", "size": 9}}]
+        cut_in = dataclasses.replace(self.cut_in(EVERYTHING), history=history)
+        for ctx, back_out in ((self.ctx(EVERYTHING, history=history), 0), (cut_in, 1), (dataclasses.replace(cut_in, to_bot=True), 1)):
+            turn = self.turn(ctx)
+            for once in ("用工具的规矩", "一律不理", "返回成功了再说办好了", "别大段照搬"):
+                self.assertEqual(turn.guide.count(once), 1, once)
+            self.assertEqual(turn.guide.count("[不回]"), back_out)  # only a turn that may back out is told how to
+            self.assertNotIn(time.strftime("%Y-%m-%d", time.gmtime(ctx.now)), turn.guide)
+            now = self.parts(ctx)["now"].splitlines()
+            for a in features.all_abilities():
+                if a.tools and a.on(ctx) and (ctx.asked or not a.asked):
+                    self.assertEqual(sum(f"〔{'、'.join(a.tools)}〕" in line for line in now), 1, a.id)
+        settings = {s["name"]: s["description"] for s in self.turn(self.ctx(EVERYTHING)).specs
+                    if s["name"] in ("manage_reminder", "manage_watchlist", "set_weather_place")}
+        self.assertEqual(len(settings), 3)
+        for name, description in settings.items():
+            self.assertTrue(description.startswith("有人明确要求"), name)
+        self.assertIn("只管按时间的提醒", settings["manage_reminder"])
+
+    def test_how_to_address_people_is_said_only_where_somebody_asked_for_it(self):
+        self.assertNotIn("【称呼】", self.turn(self.ctx(EVERYTHING)).guide)
+        self.store.add_fact(GROUP, "preference", "老张", subject="称呼:张三")
+        self.assertIn("【称呼】", self.turn(self.ctx(EVERYTHING)).guide)
+
+    def test_reminders_on_trial_say_so_where_they_are_offered(self):
+        ctx = self.ctx(EVERYTHING)
+        self.assertNotIn("试运行", abilities.guide(ctx))
+        trial = {**ctx.cfg, "proactive": {**ctx.cfg["proactive"], "dry_run": True}}
+        line = next(x for x in self.parts(dataclasses.replace(ctx, cfg=trial))["now"].splitlines() if "manage_reminder" in x)
+        self.assertIn("不会真的发消息", line)
 
     def test_a_feature_that_says_nothing_of_itself_is_refused(self):
         def feature(**kw):
