@@ -67,7 +67,7 @@ const POP_SVG = '<svg class="pop-chev" width="10" height="14" viewBox="0 0 10 14
 const X_TINY_SVG = '<svg width="9" height="9" viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M2.2 2.2L7.8 7.8M7.8 2.2L2.2 7.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
 const X_CIRCLE_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="currentColor" fill-opacity="0.18"/><path d="M5.7 5.7L10.3 10.3M10.3 5.7L5.7 10.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
 
-const sqIcon = (icon, bg, cls = "") => `<span class="sq ${cls}" style="background:${bg}">${icon}</span>`;
+const sqIcon = (icon, tint, cls = "") => `<span class="sq ${cls}" style="--tint:${tint}" aria-hidden="true">${icon}</span>`;
 
 // What something is (a memory's category, a plugin's kind): a neutral label
 const tagHtml = (text, cls = "", title = "") =>
@@ -566,18 +566,20 @@ const SYS_VIEWS = {
 };
 const WIDE_CATS = new Set(["stickers", "stats"]);
 
-function systemNavHtml(badges) {
-  const row = ({ id, label, tint }) => {
-    const selected = state.sysTab === id;
-    return `<button type="button" class="sys-nav-item${selected ? " on" : ""}" aria-current="${selected ? "page" : "false"}"
-                    onclick="sysNavClick('${id}')">
-      <span class="sq symbol-${id}" style="--tint:${tint}" aria-hidden="true">${UI_ICONS[id]}</span>
-      <span class="truncate">${esc(label)}</span>
-      ${badges[id] ? `<span class="sb-badge">${badges[id]}</span>` : ""}
-      ${CHEV_SVG}
+// A list on the left, whose rows open on the right (on a phone, the next screen): 系统设定's categories and a chat's
+// plugins. `dot` goes before the name; `trail` is a count or a word on how it stands, before the arrow.
+const sideRowHtml = ({ on, attrs, icon, label, dot = "", trail = "" }) => `
+    <button type="button" class="sys-nav-item${on ? " on" : ""}" aria-current="${on ? "page" : "false"}" ${attrs}>
+      ${icon}<span class="side-nm" title="${esc(label)}">${dot}<span class="truncate">${esc(label)}</span></span>${trail}${CHEV_SVG}
     </button>`;
-  };
-  return SYS_GROUPS.map(group => `<div class="sys-group">${group.map(row).join("")}</div>`).join("");
+const sideGroupHtml = rows => rows.length ? `<div class="sys-group">${rows.join("")}</div>` : "";
+
+function systemNavHtml(badges) {
+  const row = ({ id, label, tint }) => sideRowHtml({
+    on: state.sysTab === id, label, icon: sqIcon(UI_ICONS[id], tint, `symbol-${id}`),
+    attrs: `onclick="sysNavClick('${id}')"`, trail: badges[id] ? `<span class="sb-badge">${badges[id]}</span>` : "",
+  });
+  return SYS_GROUPS.map(group => sideGroupHtml(group.map(row))).join("");
 }
 
 function renderSystemTab() {

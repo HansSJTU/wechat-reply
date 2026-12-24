@@ -650,9 +650,9 @@ function renderPluginBody(d, pid, p) {
 const PLUG_ADD = "+add";
 // added since this tab was opened, until that plugin or another page opens
 const plugNew = new Set();
-// the list has one place for a dot, before the name, as iOS marks an app: light blue, just added; orange, still needs its Key
-const plugDot = p => plugNew.has(p.id) ? dotHtml("new", p.secrets_ready === false ? "刚添加，还缺凭据" : "刚添加")
-  : p.secrets_ready === false ? dotHtml("orange", "缺凭据") : "";
+// how one stands, in words, as a dot alone says nothing on a phone; "" while it simply works
+const plugNote = p => !p.raw_enabled ? '<span class="sb-n">已暂停</span>'
+  : p.secrets_ready === false ? `<span class="sb-n warn">${p.reply_tool ? "缺 Key" : "缺凭据"}</span>` : "";
 
 function plugSel(d) {
   const ids = Object.keys(d.plugins || {});
@@ -677,16 +677,13 @@ function plugNavClick(id) {
 function plugNavHtml(d, sel) {
   const attached = d.plugins || {};
   const nAvail = (d.available_plugins || []).filter(p => !(p.id in attached)).length;
-  const item = (id, icon, label, trail, dot = "") => `
-    <button type="button" class="sys-nav-item ${sel === id ? "on" : ""}" data-plug="${esc(id)}" onclick="plugNavClick(this.dataset.plug)">
-      ${icon}<span class="plug-nm truncate" title="${esc(label)}">${dot}${esc(label)}</span>${trail}
-    </button>`;
-  return item(PLUG_ADD, sqIcon(UI_ICONS.plus, "linear-gradient(145deg,#34C759,#28A745)", "md"), "添加插件",
-      nAvail ? `<span class="sb-n">${nAvail}</span>` : "")
-    + (Object.keys(attached).length ? '<div class="sys-nav-sep" role="separator"></div>' : "")
-    + Object.entries(attached).map(([pid, p]) => item(pid,
-        iconBadge(PLUGIN_STYLE, pid, UI_ICONS.plug, "#5856D6", !p.raw_enabled), p.name || pid,
-        p.raw_enabled ? "" : '<span class="sb-n">已暂停</span>', plugDot({ ...p, id: pid }))).join("");
+  const row = (id, label, icon, trail, dot) => sideRowHtml({
+    on: sel === id, label, icon, trail, dot, attrs: `data-plug="${esc(id)}" onclick="plugNavClick(this.dataset.plug)"`,
+  });
+  return sideGroupHtml([row(PLUG_ADD, "添加插件", sqIcon(UI_ICONS.plus, "#34C759"), nAvail ? `<span class="sb-n">${nAvail}</span>` : "")])
+    + sideGroupHtml(Object.entries(attached).map(([pid, p]) => row(pid, p.name || pid,
+        iconBadge(PLUGIN_STYLE, pid, UI_ICONS.plug, "#5856D6", !p.raw_enabled), plugNote(p),
+        plugNew.has(pid) ? dotHtml("new", "刚添加") : "")));
 }
 
 // after a change made in place (a plugin's switch): the list on the left follows
@@ -784,7 +781,7 @@ function viewPluginPage(d, pid) {
       </h3>
       ${!push && state.config?.sources?.find(s => s.id === pid)?.enabled === false
         ? `<div class="warnbox">「${esc(p.name || pid)}」在系统设定里关着，这个会话暂时用不了，${plugHomeLink(p, "去打开")}。</div>` : ""}
-      ${p.secrets_ready === false ? `<div class="warnbox">还没${push ? "配置" : "填"}${esc(p.name || pid)}的${push ? "凭据" : " Key"}，${plugHomeLink(p, `去${plugHomeName(p)}填写`)}。</div>` : ""}
+      ${p.secrets_ready === false ? `<div class="warnbox">还没${push ? "配置" : "填"}「${esc(p.name || pid)}」的${push ? "凭据" : " Key"}，${plugHomeLink(p, `去${plugHomeName(p)}填写`)}。</div>` : ""}
       ${renderPluginBody(d, pid, p)}
       <div id="pTestOut_${esc(pid)}" class="pre test-out" hidden></div>
       ${params ? `<div class="set-list">${params}</div>` : ""}

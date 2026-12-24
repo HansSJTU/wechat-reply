@@ -527,7 +527,7 @@ must(viewPluginPage(d, "amap").includes("「高德地图」在系统设定里关
 state.config.sources.find(s => s.id === "amap").enabled = true;
 d.plugins.google_maps = plug("google_maps");
 pg = viewPluginPage(d, "google_maps");
-must(pg.includes("还没填Google 地图的 Key") && pg.includes("国内的地点查高德"), "Google: no key, and both are on");
+must(pg.includes("还没填「Google 地图」的 Key") && pg.includes("国内的地点查高德"), "Google: no key, and both are on");
 must(!viewPluginPage(d, "amap").includes("国内的地点查高德"), "a keyless Google doesn't count as both");
 state.config.available_plugins.find(p => p.id === "google_maps").secrets_ready = true;
 must(viewPluginPage(d, "amap").includes("国内的地点查高德"), "Google with a key: both");
