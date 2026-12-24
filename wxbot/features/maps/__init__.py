@@ -30,6 +30,20 @@ def providers(cfg, chat: str, resolved=None) -> list:
             if chat_plugin_cfg(cfg, chat, pid, resolved=resolved)["enabled"] and m.available(cfg)]
 
 
+def locate(cfg, chat: str, place: str, region: str, in_china: bool, resolved=None) -> list[dict]:
+    """Where `place` is by the first of `chat`'s maps that knows it: [{area, lat, lon}], several for a name that is
+    not unique, [] when none does. 高德 is not asked about places abroad: it answers 东京 with villages in China."""
+    for m in providers(cfg, chat, resolved=resolved):
+        if m is amap and not in_china:
+            continue
+        try:
+            if hits := m.locate(place, region, cfg):
+                return hits
+        except MapError as e:
+            log(f"[{chat}] {m.ID} locate: {e}")
+    return []
+
+
 MODE_NAMES = {"driving": "驾车", "transit": "公交", "walking": "步行"}
 
 

@@ -81,8 +81,10 @@ class TestAbilities(unittest.TestCase):
         self.assertEqual((p["ask"], p["off"].strip(), p["quiet"]), ("", "这里没开：发表情包", ""))  # no stickers yet
 
         p = self.parts(self.cut_in(EVERYTHING))
-        self.assertIn("设提醒、深度分析、算命", p["ask"])
+        self.assertIn("设提醒、深度分析、加减自选股、改天气提醒的位置、算命", p["ask"])
         self.assertNotIn("提醒", p["now"])
+        off = abilities.guide(self.ctx({"memory": True}))
+        self.assertNotIn("加减自选股", off)  # 股市异动 being off says it
 
         p = self.parts(self.ctx({"memory": True}))
         for word in ("设提醒", "查地图", "画图", "深度分析", "算命"):
@@ -109,7 +111,7 @@ class TestAbilities(unittest.TestCase):
         self.assertIn("查地图", p["off"])
         self.assertIn("听语音", p["off"])
         self.assertIn("看视频", p["off"])
-        self.assertIn("和风天气（还没填凭据）", p["unset"])
+        self.assertIn("和风天气（还没填凭据，要机器人主人在面板里填）", p["unset"])
         self.assertNotIn("气象预警", p["auto"])
 
     def test_voice_and_video_follow_the_chats_own_models(self):
@@ -139,9 +141,10 @@ class TestAbilities(unittest.TestCase):
     def test_a_push_that_is_on_but_not_set_up_says_what_is_missing(self):
         plugins = {**EVERYTHING["plugins"], "market": True}
         p = self.parts(self.ctx({**EVERYTHING, "location": {"name": "北京"}, "plugins": plugins}))
-        self.assertIn("和风天气（还没设这里的位置）", p["unset"])  # a name alone is no place to ask QWeather about
-        self.assertIn("股市异动（还没加自选股）", p["unset"])
-        self.assertIn("面板", p["unset"])  # no reply tool adds one: it must not say it did
+        self.assertIn("和风天气（还没设这里的位置，有人说一声就能设）", p["unset"])  # a name alone is no place to ask QWeather about
+        self.assertIn("股市异动（还没加自选股，有人说一声就能加）", p["unset"])
+        self.assertIn("加减", p["now"])  # and it can: manage_watchlist
+        self.assertIn("改天气提醒", p["now"])
         self.assertEqual(p["quiet"], "")  # they are on
         self.assertNotIn("股票", p["auto"])
         self.store.upsert_watch_item(GROUP, "market", "sh600519", "茅台", {})

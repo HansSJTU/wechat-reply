@@ -10,7 +10,7 @@ from wxbot import transport
 from wxbot.core.config import (chat_group_cfg, chat_llm_cfg, chat_memory_enabled, chat_proactive_enabled, chat_profile,
                                chat_quiet_hours, chat_timezone, is_group_chat, load_config)
 from wxbot.core.store import PROFILE_IDS_KEY, Store
-from wxbot.features import chat_attached_plugins, chat_plugin_cfg, red_packet
+from wxbot.features import chat_attached_plugins, chat_plugin_cfg, red_packet, weather
 from wxbot.features.memory import MemoryManager
 
 
@@ -57,7 +57,7 @@ def list_chats(cfg: dict | None = None, db_path: str | None = None) -> list[dict
             "red_packet": rp_on,
             "timezone": tz.key,
             "quiet_hours": list(qh),
-            "location": prof.get("location") or {},
+            "location": weather.place(cfg, st, cid, profiles),
             "facts_count": facts_n,
             "reminders_count": rems_n,
             "plugins": attached_p,
@@ -146,6 +146,7 @@ def get_chat_detail(chat: str, cfg: dict | None = None, db_path: str | None = No
         "timezone": tz.key,
         "quiet_hours": list(chat_quiet_hours(cfg, chat, resolved=profiles)),
         "profile": prof,
+        "weather_place": weather.place(cfg, st, chat, profiles),  # profile.location, or what the chat asked for since
         "bot_names": list(eff_grp.get("names") or []),
         "reply_role": models_api.with_test(
             models_api.role_view(

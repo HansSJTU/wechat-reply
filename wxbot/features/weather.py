@@ -175,6 +175,20 @@ def _location_param(loc: dict) -> tuple[str, str]:
     return "", name
 
 
+def place(cfg, store, chat: str, profiles) -> dict:
+    """Where `chat`'s weather is asked, as {name, lat, lon} or {name, location_id}: its [chat_profiles.<chat>.location],
+    or the place somebody set in the chat (weather_place.py) until that location is changed."""
+    loc = chat_profile(cfg, chat, resolved=profiles).get("location") or {}
+    said = (store.get_state(f"weather:place:{chat}") if store is not None else None) or {}
+    return said["place"] if said and said["over"] == loc else loc
+
+
+def set_place(cfg, store, chat: str, profiles, new: dict | None):
+    """`new` = {name, lat, lon} in place of the configured location; None: back to that one."""
+    over = chat_profile(cfg, chat, resolved=profiles).get("location") or {}
+    store.set_state(f"weather:place:{chat}", {"place": new, "over": over} if new else None)
+
+
 def fetch_weather_snapshot(loc: dict, include_forecast: bool = True) -> dict:
     """Fetch alerts + minutely precipitation (+ optional 3-day forecast) for one location."""
     auth = _qweather_auth()
@@ -644,8 +658,7 @@ def check_weather(cfg, store, profiles: dict[str, dict], is_chat_on, now: float 
             continue
         if not force and not is_chat_on(chat):
             continue
-        prof = chat_profile(cfg, chat, resolved=profiles)
-        loc = prof.get("location") or {}
+        loc = place(cfg, store, chat, profiles)
         coord, loc_name = _location_param(loc)
         if not coord:
             continue
@@ -654,6 +667,8 @@ def check_weather(cfg, store, profiles: dict[str, dict], is_chat_on, now: float 
         fc_sec = float(wcfg.get("forecast_poll_minutes", 180)) * 60.0
         st_key = f"weather:state:{chat}"
         prev = store.get_state(st_key, {}) or {}
+        if prev.get("coord") not in (None, coord):  # what was seen elsewhere says nothing about here: ask now, forecast included
+            prev = {}
         last_poll = float(prev.get("last_poll", 0.0))
         if not force and (now - last_poll) < poll_sec:
             continue
@@ -682,7 +697,7 @@ def check_weather(cfg, store, profiles: dict[str, dict], is_chat_on, now: float 
                                            quiet=quiet, scheduled=frozenset(scheduled))
         sync_weather_reminders(store, chat, evs, fetched_alerts="warning_error" not in snap, tz=tz, quiet=quiet,
                                now=now)
-        next_state["last_poll"] = now
+        next_state["last_poll"], next_state["coord"] = now, coord
         if need_fc and snap.get("daily"):
             next_state["last_forecast"] = now
         store.set_state(st_key, next_state, at=now)
@@ -738,8 +753,7 @@ class WeatherPlugin(ChatAttachable, Pusher):
         return _qweather_configured()
 
     def lacks(self, cfg: dict, store, chat: str, profiles: dict[str, dict]) -> str:
-        place, _ = _location_param(chat_profile(cfg, chat, resolved=profiles).get("location") or {})
-        return "" if place else "还没设这里的位置"
+        return "" if _location_param(place(cfg, store, chat, profiles))[0] else "还没设这里的位置，有人说一声就能设"
 
     def validate_config(self, wcfg: dict, pfx: str) -> None:
         for k in ("morning", "bedtime"):
@@ -814,7 +828,7 @@ class WeatherPlugin(ChatAttachable, Pusher):
         return scheduler.generate(chat, instructions, user_text)
 
     def test_chat(self, cfg: dict, store, chat: str, profiles: dict[str, dict]) -> dict:
-        loc = chat_profile(cfg, chat, resolved=profiles).get("location") or {}
+        loc = place(cfg, store, chat, profiles)
         wcfg = chat_plugin_cfg(cfg, chat, "weather", resolved=profiles)
         tz = chat_timezone(cfg, chat, resolved=profiles)
         snap = fetch_weather_snapshot(loc, include_forecast=True)

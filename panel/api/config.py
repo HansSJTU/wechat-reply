@@ -23,7 +23,7 @@ from wxbot.core.config import (
 )
 from wxbot.core.paths import ROOT, SETUP_CMD, SETUP_HINT
 from wxbot.core.store import CONFIG_APPLIED_KEY, SENDER_STATUS_KEY
-from wxbot.features import plugin_global_cfg, skills
+from wxbot.features import plugin_global_cfg, skills, weather
 from wxbot.transport import base as transport_base
 
 
@@ -344,6 +344,8 @@ def save_chat_config(body: dict, root: str = ROOT, db_path: str | None = None) -
         new_raw = toml_edit.patch_toml_text(raw, new_local, header_comments=comments)
         mtime = write_local_config(new_raw, base_path=base_p)
 
+    if "location" in updates or "location" in resets:  # set here: a place asked for in the chat gives way, even to the same one
+        weather.set_place(new_local, st, chat, {}, None)
     sync = shared.wait_for_bot_sync(st, mtime)
     fresh_cfg = load_config(base_p) if os.path.exists(base_p) else new_local
     return {

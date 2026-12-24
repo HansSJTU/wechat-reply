@@ -70,7 +70,7 @@ function renderHeader() {
   const d = state.detail?.chat === state.sel ? state.detail : null;  // the counts wait for it; the tabs don't
   const e = entry(state.sel) || {};
   const n = f => d ? `<span class="tab-count">${f(d)}</span>` : "";
-  const loc = d?.profile?.location?.name ? ` · ${esc(d.profile.location.name)}` : "";
+  const loc = d?.weather_place?.name ? ` · ${esc(d.weather_place.name)}` : "";
   const meta = `${esc(state.sel)}${d ? ` · ${esc(d.timezone)}${loc} · 免打扰 ${esc(d.quiet_hours.join("–"))}` : ""}`;
   const tabs = [
     ["chat", "聊天"],
@@ -493,10 +493,11 @@ function renderPluginBody(d, pid, p) {
   }
   if (pid === "weather") {
     const ws = p.snapshot;
-    const loc = d.profile?.location || {};
+    const loc = d.weather_place || {};  // the profile's location, or the place somebody set in the chat since
+    const said = JSON.stringify(loc) !== JSON.stringify(d.profile?.location || {});
     const hasLoc = loc.lat != null && loc.lon != null || loc.location_id;
     const locRow = `<div class="set-list">${settingRow("chat", "location", { value: loc, source: blank(loc) ? "none" : "chat" },
-      CHAT_SCHEMA.location)}</div>`;
+      said ? { ...CHAT_SCHEMA.location, help: "这个地点是在聊天里改的；在这里改了，就以这里的为准" } : CHAT_SCHEMA.location)}</div>`;
     const wHtml = ws ? `
       <div class="muted">地点：${esc(ws.location)} (${esc(ws.coord)}) · 最近更新：${ws.fetched_at ? fullTime(ws.fetched_at) : "—"}</div>
       <div style="margin-top:6px">临近降雨：${esc(ws.minutely_summary || '无数据')}</div>

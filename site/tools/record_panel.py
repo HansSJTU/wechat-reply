@@ -365,11 +365,11 @@ def build_page():
             shutil.copy(f, static / f.name)
     s = (REPO / "panel" / "ui" / "index.html").read_text("utf-8").replace('"/static/', '"static/')
     assert s.count('<script src="static/core.js">') == 1 and s.count("</body>") == 1
-    s = s.replace("</head>", '<link rel="stylesheet" href="demo.css?v=4">\n</head>')
+    s = s.replace("</head>", '<link rel="stylesheet" href="demo.css?v=5">\n</head>')
     s = s.replace('<script src="static/core.js">', '<script src="fixture.js"></script>\n<script src="showcase.js"></script>\n<script src="mock.js"></script>\n<script src="static/core.js">')
     s = s.replace("</body>", '<script src="pair.js"></script>\n<script src="live.js"></script>\n</body>').replace('<html lang="zh-CN">', '<html lang="zh-CN" style="color-scheme:dark">')
     for script in ("fixture.js", "mock.js", "static/chatlog.js", "pair.js", "live.js"):
-        s = s.replace(f'src="{script}"', f'src="{script}?v=4"')
+        s = s.replace(f'src="{script}"', f'src="{script}?v=5"')
     (OUT / "index.html").write_text(s, "utf-8")
 
 

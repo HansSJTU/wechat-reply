@@ -46,7 +46,7 @@ def guide(ctx: TurnContext) -> str:
     if auto:
         parts.append("你会自己做，不用人叫：\n" + "\n".join(f"- {t}" for t in auto))
     if unset:
-        parts.append(f"这里开着，但还缺设置，暂时不会动：{'、'.join(unset)}。要机器人主人在面板里补上，聊天里设不了")
+        parts.append(f"这里开着，但还缺设置，暂时不会动：{'、'.join(unset)}")
     if off:
         parts.append(f"这里没开：{'、'.join(off)}")
     if quiet:  # 和风天气 off means no alerts, not that it can't look the weather up (if it can search: see above)

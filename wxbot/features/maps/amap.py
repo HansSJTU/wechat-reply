@@ -112,6 +112,16 @@ def _resolve(place: str, city: str, timeout: float) -> dict:
     raise MapError(f"高德地图上找不到「{q}」" + (f"（在{city}）" if city else ""))
 
 
+def locate(place: str, region: str = "", cfg=None) -> list[dict]:
+    """The areas and addresses `place` in `region` may be: [{area, lat, lon}], [] for none."""
+    data = _get("/v3/geocode/geo", {"address": region + place, "city": ""}, float(settings(cfg)["timeout_seconds"]))
+    out = []
+    for g in data.get("geocodes") or []:
+        if (m := COORD_RE.match(_s(g.get("location")))):
+            out.append({"area": _s(g.get("formatted_address")) or place, "lat": float(m[2]), "lon": float(m[1])})
+    return out
+
+
 def _citycode(where: dict, timeout: float) -> str:
     if where.get("citycode"):
         return where["citycode"]

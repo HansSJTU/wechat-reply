@@ -354,7 +354,7 @@ def _pusher_ability(p: Pusher) -> Ability:
     return Ability(p.id, p.name, p.ability, auto=True,
                    on=lambda ctx: chat_plugin_cfg(ctx.cfg, ctx.chat, p.id, resolved=ctx.profiles)["enabled"],
                    lacks=lambda ctx: p.lacks(ctx.cfg, ctx.store, ctx.chat, ctx.profiles)
-                   if attachable(p.id).secrets_ready() else "还没填凭据")
+                   if attachable(p.id).secrets_ready() else "还没填凭据，要机器人主人在面板里填")
 
 
 def all_abilities() -> list[Ability]:
