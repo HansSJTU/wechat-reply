@@ -161,24 +161,21 @@ function wxQuietHtml() {
 }
 
 function wxLoginStatusHtml() {
-  const st = _wxQr.state;
-  if (st === "loading") return '<span class="dot gray"></span><span>正在连接守护进程获取二维码…</span>';
-  if (st === "waiting") {
-    return `<span class="dot green"></span><span>${esc(_wxQr.detail || "等待扫码 · 二维码过期前将自动刷新")}</span>`
-      + `<button type="button" class="wxl-mini-refresh" title="刷新二维码" aria-label="刷新二维码" onclick="startWxQr(true)">${_WX_REFRESH_SVG}</button>`;
-  }
-  if (st === "scanned") return '<span class="dot orange"></span><span>已扫码 · 等待手机端点击确认</span>';
-  if (st === "approve") return '<span class="dot orange"></span><span>等待手机端点击确认</span>';
-  if (st === "authenticating") return '<span class="dot orange"></span><span>手机已确认 · 正在登录</span>';
-  if (st === "wrong_account") return '<span class="dot red"></span><span>登录的不是面板绑定的助手号</span>';
-  if (st === "ok") {
-    const n = wxOnChats();
-    return `<span class="dot green"></span><span>${n ? `登录成功 · ${n} 个已开启的会话恢复回复` : state.chatsLoaded ? "登录成功 · 会话默认静默未开启" : "登录成功"}</span>`;
-  }
-  if (st === "expired") return '<span class="dot red"></span><span>二维码已过期</span>';
-  if (st === "offline") return '<span class="dot red"></span><span>agent-wechat 守护进程未响应</span>';
-  if (st === "config_error") return '<span class="dot orange"></span><span>请先确认 agent-wechat 账号配置</span>';
-  return `<span class="dot red"></span><span>${esc(_wxQr.detail || "扫码异常，请刷新重试")}</span>`;
+  const st = _wxQr.state, n = wxOnChats();
+  const [color, text] = {
+    loading: ["gray", "正在连接守护进程获取二维码…"],
+    waiting: ["green", _wxQr.detail || "等待扫码 · 二维码过期前将自动刷新"],
+    scanned: ["orange", "已扫码 · 等待手机端点击确认"],
+    approve: ["orange", "等待手机端点击确认"],
+    authenticating: ["orange", "手机已确认 · 正在登录"],
+    wrong_account: ["red", "登录的不是面板绑定的助手号"],
+    ok: ["green", n ? `登录成功 · ${n} 个已开启的会话恢复回复` : state.chatsLoaded ? "登录成功 · 会话默认静默未开启" : "登录成功"],
+    expired: ["red", "二维码已过期"],
+    offline: ["red", "agent-wechat 守护进程未响应"],
+    config_error: ["orange", "请先确认 agent-wechat 账号配置"],
+  }[st] || ["red", _wxQr.detail || "扫码异常，请刷新重试"];
+  return `${dotHtml(color)}<span>${esc(text)}</span>` + (st === "waiting"
+    ? `<button type="button" class="wxl-mini-refresh" title="刷新二维码" aria-label="刷新二维码" onclick="startWxQr(true)">${_WX_REFRESH_SVG}</button>` : "");
 }
 
 function wxLoginHtml() {
@@ -520,29 +517,29 @@ function wxStorageAuthCardHtml(c) {
   if (effTransport !== "agent-wechat") return "";
   const wx = state.wxAuth;
   const snd = senderState(c);
-  let dot = "gray", txt = "检测中…", cls = "", signedIn = false;
+  let tone = "idle", txt = "检测中…", signedIn = false;
   if (wx?.transport === "agent-wechat") {
     if (wx.authenticated) {
-      dot = "green";
+      tone = "ok";
       txt = `已登录 · ${wxAccountLabel(wx) || "助手号"}`;
       signedIn = true;
     } else if (wx.state === "reconnecting" && snd !== "needs_login") {  // the bot says needs_login once it takes too long
-      dot = "orange"; txt = "正在重新连接"; cls = "warn";
+      tone = "warn"; txt = "正在重新连接";
     } else if (wx.state === "offline") {
-      dot = "red"; txt = "守护进程未响应"; cls = "err";
+      tone = "bad"; txt = "守护进程未响应";
     } else if (wx.state === "config_error") {
-      dot = "orange"; txt = "多账号需指定"; cls = "warn";
+      tone = "warn"; txt = "多账号需指定";
     } else if (wx.state === "wrong_account") {
-      dot = "red"; txt = "登录的不是绑定的助手号"; cls = "err";
+      tone = "bad"; txt = "登录的不是绑定的助手号";
     } else {
-      dot = "orange"; txt = "未扫码登录"; cls = "warn";
+      tone = "warn"; txt = "未扫码登录";
     }
   } else if (snd === "ready") {
-    dot = "green"; txt = c.bound_account ? `已登录 · ${c.bound_account}` : "已连接"; signedIn = true;
+    tone = "ok"; txt = c.bound_account ? `已登录 · ${c.bound_account}` : "已连接"; signedIn = true;
   } else if (snd === "needs_login") {
-    dot = "orange"; txt = "未扫码登录"; cls = "warn";
+    tone = "warn"; txt = "未扫码登录";
   } else if (snd === "detached") {
-    dot = "red"; txt = "没连上守护进程"; cls = "err";
+    tone = "bad"; txt = "没连上守护进程";
   }
   const btn = wx?.state === "wrong_account" ? ""  // scanning again cannot change the user; the detail above says how
     : `<button type="button" class="ios-btn${signedIn ? "" : " pri"}" onclick="openWxLogin(${signedIn ? "{ forceQr: true }" : ""})">${signedIn ? "重新扫码" : "扫码登录"}</button>`;
@@ -554,7 +551,7 @@ function wxStorageAuthCardHtml(c) {
     ? wx.detail
     : "请使用独立的备用微信号（勿用日常主力大号）在面板内扫码接入";
   return secHtml("助手微信号",
-    infoRow("登录状态", `<span class="dot ${dot}"></span><span class="set-val ${cls}">${esc(txt)}</span>`, help)
+    infoRow("登录状态", stateHtml(tone, txt), help)
     + (btn && infoRow("账号操作", btn)))
     + logoutCard;
 }

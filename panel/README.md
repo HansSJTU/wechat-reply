@@ -11,7 +11,7 @@ account's chats, read live from the transport by `/api/agent/directory`: recent 
 friends, the watched ones marked 已添加, with a typed ID as the fallback) and 系统设定 pinned at
 the bottom, and per chat the tabs 聊天, 核心记忆, 情景日志,
 提醒与纪念日, 插件 (a list on the left as 系统设定 has: 添加插件, which stays open as plugins are added, then each plugin
-the chat has, whose settings open on the right; a light-blue dot marks the ones just added), 推送日志, 配置. 系统设定 has 概览, 模型与密钥, 对话与人设, 群聊与语音, 媒体与内容 (链接解析 / 文件 / 视频理解 / 公众号 / 小红书 / 抖音 / B站 / 微博 / 知乎 / 豆瓣 / 今日头条 / 腾讯新闻 / 视频号:
+the chat has, whose settings open on the right; a light-blue dot before the name marks the ones just added, an orange one those without their Key), 推送日志, 配置. 系统设定 has 概览, 模型与密钥, 对话与人设, 群聊与语音, 媒体与内容 (链接解析 / 文件 / 视频理解 / 公众号 / 小红书 / 抖音 / B站 / 微博 / 知乎 / 豆瓣 / 今日头条 / 腾讯新闻 / 视频号:
 switches, parameters, QR-code login and their last read), 记忆, 提醒与插件 (推送插件; 回复工具: 高德地图 / Google 地图 with their key, SVG 画图; 技能: the skills in data/skills, made, imported and edited here), 存储与高级, 表情包库 (the sticker catalog in
 bot.db: each sticker's description, tags and whether the bot may send it) and 用量统计 (model calls and tokens).
 
@@ -40,7 +40,8 @@ bot.db: each sticker's description, tags and whether the bot may send it) and �
 
 One look for each thing, so a page draws none of its own: `.ios-btn` (plain, `.pri`, `.tint`, `.danger`, `.sm`), `switchHtml`
 for on / off, `.ios-seg` for one of several, `tagHtml` for what something is, `stateHtml` for the state it is in (a dot and a
-word or two; `ok` / `busy` / `warn` / `bad` / `idle`). A row's 删除 comes last and asks first (`delRow`).
+word or two; `ok` / `busy` / `warn` / `bad` / `idle`). Every dot comes from `dotHtml`: one size, right before the words it is
+about, light blue for something new. A row's 删除 comes last and asks first (`delRow`).
 
 The scripts are plain `<script>` files sharing globals (no build step). The tests load all but `main.js` under
 node (`server.ui_js()`) and render the views with fixture data.
