@@ -25,7 +25,7 @@ def mutate_fact(body: dict, cfg: dict | None = None, db_path: str | None = None)
     if action == "add":
         content = (body.get("content") or "").strip()
         if not chat or not content:
-            raise ValueError("chat and content required")
+            raise ValueError("请填写要记住的内容")
         vu = parse_local_iso(body.get("valid_until") or "", tz, default_hour=23)
         fid = st.add_fact(chat, body.get("category") or "fact", content,
                           subject=(body.get("subject") or "").strip(), valid_until=vu)

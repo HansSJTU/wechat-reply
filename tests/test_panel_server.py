@@ -1154,7 +1154,7 @@ cv.data = null;
   listeners.scroll();
   must(jumpBtn.show && !jumpBtn.hasNew && jumpBtn.tabIndex === 0 && attrs["aria-hidden"] === "false",
     "shows button when far from bottom");
-  must(jumpBtn.innerHTML.includes("回到底部") && jumpBtn.innerHTML.includes("cv-j-ic") && !jumpBtn.innerHTML.includes("cv-j-dot"),
+  must(jumpBtn.innerHTML.includes("回到底部") && jumpBtn.innerHTML.includes("cv-j-ic") && !jumpBtn.innerHTML.includes(dotHtml("new")),
     "default state shows single arrow + 回到底部");
 
   // Late STT transcript, emoji summary, pending reply, and switch marker must NOT count as unread new messages
@@ -1176,8 +1176,8 @@ cv.data = null;
   log.scrollHeight = 2200;
   await loadChatLog(false);
   must(cv.unread === 2 && jumpBtn.show && jumpBtn.hasNew, "counts 2 newly committed messages");
-  must(jumpBtn.innerHTML.includes("2 条新消息") && jumpBtn.innerHTML.includes("cv-j-dot") && attrs["aria-label"] === "2 条新消息，回到底部",
-    "renders green dot + unread count + arrow");
+  must(jumpBtn.innerHTML.includes("2 条新消息") && jumpBtn.innerHTML.includes(dotHtml("new")) && attrs["aria-label"] === "2 条新消息，回到底部",
+    "renders the dot of something new + unread count + arrow");
 
   // Renaming the bot rewrites the sender of every reply it sent (chat_view.py bot_sender): the read ones stay read
   for (const i of chatPayload.items) if (i.bot) i.sender = "小帮（机器人）";

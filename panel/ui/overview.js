@@ -159,25 +159,24 @@ function overviewHtml() {
   if (!c || c.fetchError) return configErrorHtml(c);
   const snd = senderState(c), local = transportOf(c) === "local";
   const wx = !local && state.wxAuth?.transport === "agent-wechat" ? state.wxAuth : null;
-  const st = (dot, text, cls = "") => `<span class="dot ${dot}"></span><span class="set-val ${cls}">${esc(text)}</span>`;
   const who = wx?.authenticated && typeof wxAccountLabel === "function" ? wxAccountLabel(wx) : "";
   const wrong = wx?.state === "wrong_account";
   const sndHtml = wrong
-    ? st("red", "登录的微信号不对", "err")
-    : needsWxLogin(snd, wx) ? st("orange", "等你扫码登录", "warn")
-    : wx?.state === "reconnecting" ? st("orange", "正在重新连接微信", "warn")
-    : wx?.state === "offline" ? st("red", "没连上微信", "err")  // the daemon's own word, as above
+    ? stateHtml("bad", "登录的微信号不对")
+    : needsWxLogin(snd, wx) ? stateHtml("warn", "等你扫码登录")
+    : wx?.state === "reconnecting" ? stateHtml("warn", "正在重新连接微信")
+    : wx?.state === "offline" ? stateHtml("bad", "没连上微信")  // the daemon's own word, as above
     : {
-      ready: st("green", "就绪"),
-      attached: st("orange", "等你在微信里手动发一条", "warn"),
-      detached: st("red", "没连上微信", "err"),
-      needs_login: st("orange", "已登录，等机器人连上", "warn"),
-      stopped: wx?.authenticated ? st("green", "助手号已登录") : st("gray", "机器人没在运行"),
-      unknown: wx?.authenticated ? st("green", "助手号已登录") : st("gray", "未知"),
-    }[snd] || st("gray", "未知");
+      ready: stateHtml("ok", "就绪"),
+      attached: stateHtml("warn", "等你在微信里手动发一条"),
+      detached: stateHtml("bad", "没连上微信"),
+      needs_login: stateHtml("warn", "已登录，等机器人连上"),
+      stopped: wx?.authenticated ? stateHtml("ok", "助手号已登录") : stateHtml("idle", "机器人没在运行"),
+      unknown: wx?.authenticated ? stateHtml("ok", "助手号已登录") : stateHtml("idle", "未知"),
+    }[snd] || stateHtml("idle", "未知");
 
   const statusRows = [
-    infoRow("机器人", c.bot_running ? st("green", "运行中") : st("red", "没在运行", "err")),
+    infoRow("机器人", c.bot_running ? stateHtml("ok", "运行中") : stateHtml("bad", "没在运行")),
     infoRow("发送消息", sndHtml),
     infoRow("配置同步", liveStatusHtml(c)),
   ].join("");

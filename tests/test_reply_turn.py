@@ -346,7 +346,7 @@ class TestReplyTurnProtocol(unittest.TestCase):
         ctx_bot = dataclasses.replace(ctx_auto, to_bot=True)
         c_bot = mem.prepare_turn(ctx_bot)
         self.assertEqual({s["name"] for s in c_bot.specs}, {"search_memory", "manage_reminder"})
-        self.assertIn("manage_reminder", c_bot.guide)
+        self.assertEqual(c_bot.guide, "")  # when to use them is in the tools, what they share in features/abilities.py
         c_dry = mem.prepare_turn(dataclasses.replace(ctx_bot, dry_run=True))
         self.assertEqual([s["name"] for s in c_dry.specs], ["search_memory"])
 

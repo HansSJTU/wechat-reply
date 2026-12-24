@@ -32,7 +32,7 @@ def mutate_reminder(body: dict, cfg: dict | None = None, db_path: str | None = N
     if action == "toggle":
         rem = st.get_reminder(int(body["id"]))
         if not rem:
-            raise ValueError("reminder not found")
+            raise ValueError("没有这条提醒，可能已经删掉了")
         new_status = "disabled" if rem["status"] == "pending" else "pending"
         upd = {"status": new_status}
         if new_status == "pending" and (not rem["trigger_at"] or rem["trigger_at"] <= time.time()):
@@ -47,7 +47,7 @@ def mutate_reminder(body: dict, cfg: dict | None = None, db_path: str | None = N
     if action == "add":
         title = (body.get("title") or "").strip()
         if not chat or not title:
-            raise ValueError("chat and title required")
+            raise ValueError("请填写提醒的事项")
         kind = body.get("kind") or "explicit"
         cal = body.get("calendar_type") or "solar"
         cal = cal if cal in ("solar", "lunar") else "solar"

@@ -20,7 +20,7 @@ const actRow = (label, onclick, cls = "tint") =>
 
 function skillRow(s) {
   const n = skillUsers(s.id).length;
-  const value = s.error ? '<span class="dot red"></span><span class="set-val err">格式有误</span>'
+  const value = s.error ? stateHtml("bad", "格式有误")
     : `<span class="set-val${s.warning ? " warn" : ""}">${n ? `${n} 个会话` : "未使用"}</span>`;
   return navRowHtml(`skill:${s.name}`, esc(s.label), esc(s.error || s.description), value,
     { icon: iconBadge(PLUGIN_STYLE, s.id, "", "", Boolean(s.error)) });
@@ -40,6 +40,7 @@ function skillsSection(c) {
 
 // Run a button's action: the button is off meanwhile, and a failure is a toast
 async function busy(btn, failMsg, fn) {
+  if (btn.classList.contains?.("off")) return;  // pressed again from the keyboard
   btn.classList.add("off");
   try { await fn(); } catch (e) { toast(`${failMsg}：${e.message}`); } finally { btn.classList.remove("off"); }
 }

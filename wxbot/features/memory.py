@@ -8,14 +8,14 @@ import time
 
 from ai import usage
 
-from ..core import lunar, schema
+from ..core import schema
 from ..core.config import (chat_group_cfg, chat_llm_cfg, chat_members, chat_memory_enabled, chat_proactive_enabled,
                            chat_quiet_hours, chat_timezone, resolve_chat_profiles)
 from ..core.cron import Cron, CronError
 from ..core.cron import build_rule as build_cron_rule
 from ..core.log import log
 from ..core.lunar import (calendar_table, in_quiet_hours, next_trigger_at, parse_local_iso, parse_lunar_iso,
-                          parse_lunar_parts, repeat_rule, solar_to_lunar)
+                          parse_lunar_parts, repeat_rule)
 from ..infra import llm
 from . import Ability, TurnContext, TurnContribution, register_ability
 
@@ -161,6 +161,10 @@ ADDRESS_MAX_CHARS = 8
 ADDRESS_MAX_NAME = 16
 
 
+ADDRESS_HEAD = "【称呼】"
+ADDRESS_GUIDE = f"参考资料里的{ADDRESS_HEAD}是成员希望被怎么叫，称呼他们时照着叫。"
+
+
 def _address_target(subject: str) -> str | None:
     """'称呼:张三' (or full-width '称呼：张三') -> '张三'; None for every other subject."""
     s = (subject or "").strip()
@@ -270,7 +274,7 @@ class MemoryManager:
             addr = [f for f in facts if _address_target(f["subject"]) is not None
                     and _address_ok(f["category"], f["subject"], f["content"])]
             if addr:
-                parts.append("【称呼】\n" + "\n".join(
+                parts.append(ADDRESS_HEAD + "\n" + "\n".join(
                     f"- {_address_target(f['subject'])}：叫「{f['content']}」" for f in addr))
             facts = [f for f in facts if _address_target(f["subject"]) is None]
             if facts:
@@ -316,44 +320,18 @@ class MemoryManager:
 
         return "\n\n".join(parts)
 
-    def tool_instructions(self, chat: str, now: float | None = None, allow_write_reminders: bool = False) -> str:
-        """Fixed tool usage rules for `instructions` (contains no chat-derived content)."""
-        mem_on = self.is_enabled(chat)
-        pro_on = self.is_proactive_enabled(chat)
-        rules = []
-        if mem_on:
-            rules.append("参考资料里的【称呼】是成员希望被怎么叫，称呼他们时照着叫。")
-            rules.append("如果有人问起更早以前聊过的事（超出当前聊天记录和参考资料），先调用 search_memory 工具搜索本群历史记忆再回答，不要凭空编造。")
-        if allow_write_reminders and pro_on:
-            now = time.time() if now is None else now
-            tz = self.tz_for(chat)
-            local_now = datetime.datetime.fromtimestamp(now, tz)
-            ly, lm, ld, leap = solar_to_lunar(local_now.date())
-            lunar_today = f"农历{ly}年{'闰' if leap else ''}{lm}月{ld}日"
-            wd = lunar.WEEKDAYS[local_now.weekday()]
-            rules.append("如果对方明确让你设置、修改或取消某个提醒，调用 manage_reminder 工具落库后再自然回复确认；"
-                         "同一件事要提醒几次，就每次各设一条；"
-                         f"换算相对时间必须以本会话当地时间（{tz.key}）为准"
-                         f"（当前 {local_now:%Y-%m-%d %H:%M} 星期{wd}，{lunar_today}）。")
-            if (self.cfg.get("proactive") or {}).get("dry_run"):
-                rules.append("提醒功能目前在测试：设好的提醒到点只会记在后台，不会真的发消息，确认时顺带说明这一点。")
-        return " ".join(rules)
-
-    def prompt_context(self, chat: str, now: float | None = None, allow_write_reminders: bool = False) -> str:
-        """Combined preview (reference data + tool rules) for the /agent web panel."""
-        parts = [p for p in (self.memory_data(chat, now=now, later_reminders=allow_write_reminders),
-                             self.tool_instructions(chat, now=now, allow_write_reminders=allow_write_reminders)) if p]
-        return "\n\n".join(parts)
-
     def prepare_turn(self, ctx: TurnContext) -> TurnContribution:
-        """Build this chat's memory/reminder tools, instructions, and background context for one reply turn."""
+        """This chat's memory / reminder tools and background context for one reply turn. When to use the tools is in
+        their descriptions, and what all tools share in abilities.RULES; 【称呼】 needs a word here, since the
+        reference data it is in is not to be taken as instructions."""
         allow_write = ctx.asked and not ctx.dry_run
         specs, handlers = self.build_tools(ctx.chat, allow_write_reminders=allow_write, now=ctx.now)
+        context = self.memory_data(ctx.chat, now=ctx.now, later_reminders=allow_write)
         return TurnContribution(
             specs=specs,
             handlers=handlers,
-            guide=self.tool_instructions(ctx.chat, now=ctx.now, allow_write_reminders=allow_write),
-            context=self.memory_data(ctx.chat, now=ctx.now, later_reminders=allow_write),
+            guide=ADDRESS_GUIDE if ADDRESS_HEAD in context else "",
+            context=context,
             shown_in_steps=False,
         )
 
@@ -386,7 +364,8 @@ class MemoryManager:
             tools.append({
                 "type": "function",
                 "name": "search_memory",
-                "description": "搜索本群/本会话更早的历史记忆摘要和历史聊天原文（仅限本会话开启期间的记录）。",
+                "description": "搜索这里更早的聊天：历史摘要和聊天原文（只有这里开启期间的记录）。"
+                               "有人问起当前聊天记录和参考资料里都没有的旧事，先搜再答，别凭印象编。",
                 "parameters": {
                     "type": "object",
                     "additionalProperties": False,
@@ -537,7 +516,8 @@ class MemoryManager:
             tools.append({
                 "type": "function",
                 "name": "manage_reminder",
-                "description": f"当用户明确要求设定、修改或取消定时提醒时调用。时间必须按本会话当地时间（{tz_name}）填写。",
+                "description": "有人明确要求到某个时间提醒、改提醒或取消提醒时调用，只管按时间的提醒。"
+                               f"同一件事要提醒几次，就每次各设一条。时间都按本会话当地时间（{tz_name}）填。",
                 "parameters": {
                     "type": "object",
                     "additionalProperties": False,
@@ -869,7 +849,14 @@ schema.register(schema.Section("memory", (
 register_ability(Ability(
     "memory", "记住聊过的事", "记住这里聊过的事，翻以前的聊天记录", tools=("search_memory",),
     on=lambda ctx: chat_memory_enabled(ctx.cfg, ctx.chat, resolved=ctx.profiles)))
+def _reminder_text(ctx: TurnContext) -> str:
+    text = "设提醒，到点在这里发消息：一次性、每天每周每月、农历生日都行，也能改和取消；只能按时间，不能盯着网页等有变化再说"
+    if (ctx.cfg.get("proactive") or {}).get("dry_run"):
+        text += "。现在在试运行：到点只在后台记一笔，不会真的发消息，设好时顺带说明这一点"
+    return text
+
+
 register_ability(Ability(
-    "reminder", "设提醒", "设提醒，到点在这里发消息：一次性、每天每周每月、农历生日都行，也能改和取消；只能按时间，不能盯着网页等有变化再说",
+    "reminder", "设提醒", _reminder_text,
     asked=True, tools=("manage_reminder",), covers=("proactive",),
     on=lambda ctx: chat_proactive_enabled(ctx.cfg, ctx.chat, resolved=ctx.profiles) and not ctx.dry_run))

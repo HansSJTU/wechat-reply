@@ -97,11 +97,10 @@ function preview(d) {
   const facts = d.facts.filter(f => f.status === "active").map(f => `- (${CAT[f.category]}) ${f.subject ? `[${f.subject}] ` : ""}${f.content}`);
   const eps = d.episodes.slice(0, 6).reverse().map(e => `- [${e.day}] ${e.title}：${e.summary}`);
   const soon = d.reminders.filter(r => r.status === "pending" && r.trigger_at < now() + 7 * 86400).sort((a, b) => a.trigger_at - b.trigger_at).map(r => `- #${r.id} [${r.trigger_local.slice(5)}] ${r.title}${r.target_who ? `（${r.target_who}）` : ""}`);
-  const tail = (d.prompt0 ?? "").split("\n\n").pop();
-  return [[`【本${d.is_group ? "群" : "聊天"}长期记忆】`, facts], ["【近期对话摘要】", eps], ["【未来7天待触发提醒】", soon]].filter(x => x[1].length).map(x => [x[0], ...x[1]].join("\n")).concat(tail || []).join("\n\n");
+  return [[`【本${d.is_group ? "群" : "聊天"}长期记忆】`, facts], ["【近期对话摘要】", eps], ["【未来7天待触发提醒】", soon]].filter(x => x[1].length).map(x => [x[0], ...x[1]].join("\n")).join("\n\n");
 }
 
-for (const d of Object.values(S.details)) { d.plugins0 = d.plugins; d.prompt0 = d.prompt_preview; }
+for (const d of Object.values(S.details)) d.plugins0 = d.plugins;
 function detail(chat) {
   const d = S.details[chat] || fail("没有这个会话"), prof = profile(chat), c = S.config;
   const g = section(chat, "group"), role = c.models.roles.find(r => r.id === "reply");
@@ -111,7 +110,7 @@ function detail(chat) {
     timezone: prof.timezone || c.shared.proactive.timezone, quiet_hours: prof.quiet_hours || c.shared.proactive.quiet_hours, bot_names: g.names || [],
     red_packet_enabled: !!(S.logs[chat].on && section(chat, "red_packet").enabled), plugins: plugins(chat),
     reply_role: prof.models?.reply ? roleRow(role, prof.models.reply, {...c.shared.models}) : {...role}});
-  d.prompt_preview = preview(d);
+  d.prompt_preview = {...d.prompt_preview, context: preview(d)};
   return d;
 }
 

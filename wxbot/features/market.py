@@ -458,7 +458,7 @@ def _watch_on(ctx: TurnContext) -> bool | None:
 class _WatchlistFeature:
     id = "watchlist"
     order = 62
-    abilities = (Ability("watchlist", "加减自选股", "加减这里盯着的股票和指数，改提醒的涨跌幅、目标价", asked=True, on=_watch_on,
+    abilities = (Ability("watchlist", "加减自选股", "盯股票和指数，涨跌到多少、到什么价就提醒：加一只、去掉一只、改条件", asked=True, on=_watch_on,
                          tools=("manage_watchlist",)),)
 
     def prepare_turn(self, ctx: TurnContext) -> TurnContribution:
@@ -479,8 +479,7 @@ class _WatchlistFeature:
             handlers={"manage_watchlist": reply_steps.label(
                 manage_watchlist, lambda a: {"name": f"{'不再盯' if a.get('action') == 'remove' else '盯着'} {reply_steps.short(a.get('symbol'))}"},
                 lambda res: res.get("name") or res.get("removed") or res.get("error") or "")},
-            guide="有人要你盯着、不再盯某只股票，或改提醒条件，就调用 manage_watchlist，成功了再确认。返回的 name 不是对方说的那只，"
-                  "就把它去掉、换个代码重来，别将错就错。没说幅度就用默认："
+            guide="manage_watchlist 返回的 name 不是对方说的那只，就把它去掉、换个代码重来，别将错就错。没说幅度就用默认："
                   f"个股 {float(mcfg['default_change_pct']):g}%，指数 {float(mcfg['index_change_pct']):g}%。",
             context="【这里盯着的股票】\n" + "\n".join(rows) if rows else "",
         )

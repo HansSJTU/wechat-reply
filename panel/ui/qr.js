@@ -51,15 +51,12 @@ function _remoteHostLabel(url) {
 
 function _rlStatusInnerHtml() {
   const st = _sourceQr.state;
-  if (st === "loading") return '<span class="dot gray"></span><span>正在启动…</span>';
-  if (st === "waiting") {
-    return _rl.hasFrame
-      ? '<span class="dot green"></span><span>等待扫码</span>'
-      : '<span class="dot gray"></span><span>正在加载登录页…</span>';
-  }
-  if (st === "expired") return '<span class="dot red"></span><span>已超时</span>';
-  if (st === "error") return '<span class="dot red"></span><span>登录异常</span>';
-  return '<span class="dot green"></span><span>等待扫码</span>';
+  const [color, text] = st === "loading" ? ["gray", "正在启动…"]
+    : st === "expired" ? ["red", "已超时"]
+    : st === "error" ? ["red", "登录异常"]
+    : st === "waiting" && !_rl.hasFrame ? ["gray", "正在加载登录页…"]
+    : ["green", "等待扫码"];
+  return `${dotHtml(color)}<span>${text}</span>`;
 }
 
 function _rlOverlayInnerHtml(src) {
@@ -422,7 +419,7 @@ function sourceQrInnerHtml(src) {
   const regen = _sourceQr.state === "expired" || _sourceQr.state === "error"
     ? `<button type="button" class="ios-btn pri" onclick="startSourceQr('${esc(src.id)}')">${retryLbl}</button>` : "";
   return `<div class="qr-wrap">${img}<div class="qr-info">
-    <div class="qr-status"><span class="dot ${meta[0]}"></span>${esc(meta[1])}</div>
+    <div class="qr-status">${dotHtml(meta[0])}${esc(meta[1])}</div>
     <div class="qr-hint">${esc(meta[2])}</div>
     <div class="qr-actions">${regen}<button type="button" class="ios-btn" onclick="stopSourceQr(true)">取消</button></div>
   </div></div>`;

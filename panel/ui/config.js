@@ -251,8 +251,8 @@ function testRowHtml(scope, r) {
   const t = r.test, running = state.modelTests?.[testKey(scope, r.id)] === "run";
   const val = running ? '<span class="spin"></span><span class="set-val">测试中…</span>'
     : !t ? '<span class="set-val">未测试</span>'
-    : t.ok ? `<span class="dot green"></span><span class="set-val">可用 · ${t.seconds} 秒${t.mode ? ` · ${esc(t.mode)}` : ""}</span>`
-    : `<span class="dot red"></span><span class="set-val err">不可用 · ${t.seconds} 秒</span>`;
+    : t.ok ? stateHtml("ok", `可用 · ${t.seconds} 秒${t.mode ? ` · ${t.mode}` : ""}`)
+    : stateHtml("bad", `不可用 · ${t.seconds} 秒`);
   const rows = [rowHtml('<div class="set-title-row"><span class="set-title">状态</span></div>', `<span class="test-val">${val}</span>`)];
   rows.push(`<div class="set-row center-act tint${running ? " off" : ""}" role="button" tabindex="0"`
     + ` onclick="if(!this.classList.contains('off'))testModel('${esc(r.id)}', '${scope}')">${t ? "重新测试" : "测试连接"}</div>`);
@@ -307,14 +307,13 @@ function viewSystemModels(c) {
     const follows = !String(effUse).includes("/");
     let val;
     if (!roleInUse(r)) val = '<span class="set-val">未使用</span>';
-    else if (r.error) val = '<span class="dot red"></span><span class="set-val err">设置异常</span>';
-    else if (r.provider && !r.key_set) val = '<span class="dot orange"></span><span class="set-val warn">缺 Key</span>';
+    else if (r.error) val = stateHtml("bad", "设置异常");
+    else if (r.provider && !r.key_set) val = stateHtml("warn", "缺 Key");
     else if (follows) val = `<span class="set-val">${esc(followLabel(effUse))}</span>`;
     else {
-      const tag = r.emulated ? "（模拟打分）" : "";
-      const dot = !r.test ? "" : r.test.ok ? '<span class="dot green" title="测试可用"></span>'
-        : `<span class="dot red" title="${esc("测试不可用：" + r.test.error)}"></span>`;
-      val = `${dot}<span class="set-val${r.test && !r.test.ok ? " err" : ""}">${esc((r.model || effUse) + tag)}</span>`;
+      const name = (r.model || effUse) + (r.emulated ? "（模拟打分）" : "");
+      val = !r.test ? `<span class="set-val">${esc(name)}</span>`
+        : r.test.ok ? stateHtml("ok", name, `${name}：测试可用`) : stateHtml("bad", name, `${name}：测试不可用：${r.test.error}`);
     }
     const off = roleInUse(r) ? "" : `<span class="when-off">当前没在用：${esc(ROLE_USED_WHEN[r.id] || "现在的设置用不到它")}</span>`;
     return navRowHtml(`role:${r.id}`, `${esc(r.id === "reply" ? "回复（主力模型）" : r.label)}${keyHtml("models." + r.id)}`,
@@ -323,8 +322,8 @@ function viewSystemModels(c) {
 
   const provRow = p => {
     const used = p.used_by.length ? `用于 ${p.used_by.slice(0, 3).join("、")}${p.used_by.length > 3 ? ` 等 ${p.used_by.length} 项` : ""}` : "暂未使用";
-    const st = p.set ? '<span class="dot green"></span><span class="set-val">已配置</span>'
-      : p.used_by.length ? '<span class="dot orange"></span><span class="set-val warn">缺 Key</span>'
+    const st = p.set ? stateHtml("ok", "已配置")
+      : p.used_by.length ? stateHtml("warn", "缺 Key")
       : '<span class="set-val">未配置</span>';
     return navRowHtml(`provider:${p.id}`, esc(p.label), esc(used), st, { icon: iconBadge(PROVIDER_STYLE, p.id, UI_ICONS.cpu, "#636366") });
   };
@@ -372,26 +371,25 @@ async function saveSystemSwitch(path, on) {
 // an API key (高德地图) rather than a site login: same card, its own words
 const isKeyAuth = src => src.auth?.kind === "key";
 
-function sourceLoginStatus(src) {
+function sourceLoginStatus(src) {  // [tone, words] for stateHtml
   const a = src.auth, chk = src.last_check;
   if (isKeyAuth(src)) {
-    if (!a.set) return ["gray", "未填写", ""];
-    if (chk && !chk.ok) return ["red", chk.detail || "Key 不可用", "err"];
-    return ["green", chk?.ok ? chk.detail : "已填写", ""];
+    if (!a.set) return ["idle", "未填写"];
+    if (chk && !chk.ok) return ["bad", chk.detail || "Key 不可用"];
+    return ["ok", chk?.ok ? chk.detail : "已填写"];
   }
-  if (src.relogin) return ["red", "需要重新扫码登录", "err"];
-  if (!a?.set) return ["gray", "未登录", ""];
-  if (chk?.unsure) return ["gray", "暂时无法确认", ""];  // the check itself got no answer: not proof the login is gone
-  if (chk && !chk.ok) return ["red", src.qr_login ? "需要重新扫码登录" : "登录已失效", "err"];
-  if (chk && chk.ok && /^已登录/.test(chk.detail || "")) return ["green", chk.detail, ""];
-  return ["green", "已登录", ""];
+  if (src.relogin) return ["bad", "需要重新扫码登录"];
+  if (!a?.set) return ["idle", "未登录"];
+  if (chk?.unsure) return ["idle", "暂时无法确认"];  // the check itself got no answer: not proof the login is gone
+  if (chk && !chk.ok) return ["bad", src.qr_login ? "需要重新扫码登录" : "登录已失效"];
+  if (chk && chk.ok && /^已登录/.test(chk.detail || "")) return ["ok", chk.detail];
+  return ["ok", "已登录"];
 }
 
 function sourceAuthCard(src) {
   const a = src.auth;
   if (!a) return "";
-  const [dot, text, cls] = sourceLoginStatus(src);
-  const statusCtl = `<span class="dot ${dot}"></span><span class="set-val ${cls}">${esc(text)}</span>`;
+  const statusCtl = stateHtml(...sourceLoginStatus(src));
   const paste = a.paste, isKey = isKeyAuth(src);
   const headLeft = `<div class="set-title-row"><span class="set-title">${isKey ? "Key 状态" : "登录状态"}</span>${paste && !src.qr_login ? keyHtml(paste.key) : ""}</div>${helpHtml(esc(a.help || paste?.help || ""))}`;
   const statusRow = rowHtml(headLeft, statusCtl);
@@ -446,7 +444,7 @@ function sourcePage(src) {
   ].filter(Boolean).join(" · ");
   const statusCtl = src.can_check
     ? `<button type="button" class="ios-btn" onclick="checkSource('${esc(src.id)}', this)">${checkLabel(src)}</button>`
-    : `<span class="dot ${!src.enabled ? "gray" : src.attention ? "red" : "green"}"></span><span class="set-val">${!src.enabled ? "已关闭" : src.attention ? "需处理" : "正常"}</span>`;
+    : !src.enabled ? stateHtml("idle", "已关闭") : src.attention ? stateHtml("bad", "需要处理") : stateHtml("ok", "正常");
   const reloginBox = src.relogin ? `<div class="warnbox">${esc(src.relogin)}</div>` : "";
   const switchCard = secHtml("开关与状态",
     infoRow(`启用「${src.name}」`, switchHtml(src.enabled, `onchange="toggleSource('${esc(src.id)}', this)"`), src.description, { cls: "keep-lit" })
@@ -478,19 +476,17 @@ const isToolSource = id => (state.config?.available_plugins || []).some(p => p.i
 const sourceTab = id => isToolSource(id) ? "proactive" : "media";
 
 function sourceRowSummary(src) {
-  if (!src.enabled) return '<span class="dot gray"></span><span class="set-val">已关闭</span>';
-  if (src.attention) return '<span class="dot red"></span><span class="set-val err">需要处理</span>';
+  if (!src.enabled) return stateHtml("idle", "已关闭");
+  if (src.attention) return stateHtml("bad", "需要处理");
   const tool = (state.config?.available_plugins || []).find(p => p.id === src.id && p.reply_tool);
   if (isKeyAuth(src) && !src.auth.set) {
-    return tool && pluginUsers(src.id).length ? '<span class="dot orange"></span><span class="set-val warn">未填 Key</span>'
-      : '<span class="dot gray"></span><span class="set-val">未填 Key</span>';
+    return tool && pluginUsers(src.id).length ? stateHtml("warn", "缺 Key") : stateHtml("idle", "未填 Key");
   }
   if (tool) {  // a reply tool that is on: how many chats have it
     const n = pluginUsers(src.id).length;
-    return `<span class="dot green"></span><span class="set-val">${n ? `已开启 · ${n} 个会话` : "已开启 · 还没有会话添加"}</span>`;
+    return stateHtml("ok", n ? `已开启 · ${n} 个会话` : "已开启 · 还没有会话添加");
   }
-  if (src.health?.ok_at) return `<span class="dot green"></span><span class="set-val">${esc(when(src.health.ok_at))} 正常</span>`;
-  return '<span class="dot green"></span><span class="set-val">已开启</span>';
+  return stateHtml("ok", src.health?.ok_at ? `${when(src.health.ok_at)} 正常` : "已开启");
 }
 
 function viewSystemMedia(c) {
@@ -615,7 +611,7 @@ function viewSystemProactive(c) {
   const plugRows = avail.map(p => {
     const n = (state.chats || []).filter(x => (x.plugins || []).includes(p.id)).length;
     const st = p.secrets_ready === false && pluginUsers(p.id).length
-      ? '<span class="dot orange"></span><span class="set-val warn">缺凭据</span>'
+      ? stateHtml("warn", "缺凭据")
       : `<span class="set-val">${n ? `${n} 个会话` : "未使用"}</span>`;
     return navRowHtml(`plugin:${p.id}`, esc(p.name), esc(p.description), st,
       { icon: iconBadge(PLUGIN_STYLE, p.id, UI_ICONS.plug, "#5856D6") });
@@ -728,7 +724,7 @@ function viewChatConfig(d, c) {
       const item = chatItem(prof, fd);
       const globalTxt = String(item.default ?? "");
       const defPeek = globalTxt
-        ? `<details class="def" style="padding:4px 14px 0"><summary>查看当前全局${esc(fd.label)}（${globalTxt.length} 字）</summary><div class="pre" style="margin-top:6px">${esc(globalTxt)}</div></details>`
+        ? `<details class="def" style="padding:4px 14px 0"><summary>查看当前全局${esc(fd.label)}（${globalTxt.length} 字）</summary><div class="pre">${esc(globalTxt)}</div></details>`
         : "";
       return notice() + subPageHtml(`${d.name} · 配置`, fd.label,
         secHtml("", settingRow("chat", fd.chat, item, { ...fd, label: fd.label }, { key: fd.chat, bare: true }),
@@ -755,7 +751,7 @@ function viewChatConfig(d, c) {
         const own = getPath(prof, "models.reply");
         const r = d.reply_role || roleInfo("reply");
         const isOwn = !blank(own);
-        const val = r.error ? '<span class="dot red"></span><span class="set-val err">设置异常</span>'
+        const val = r.error ? stateHtml("bad", "设置异常")
           : `<span class="set-val${isOwn ? " own" : ""}">${esc(isOwn ? (r.model || own.use) : `默认（${r.model || "全局"}）`)}</span>`;
         row = navRowHtml("chat_model", `${esc(fd.label)}${keyHtml("models.reply")}`, "", val);
       } else if (fd.nav) {
@@ -792,8 +788,7 @@ function viewChatConfig(d, c) {
     "停止监听后机器人不再记录或回复此会话的消息，之后随时可以用「+」重新添加。");
 
   return notice()
-    + pageHead(d.name || d.chat, `${d.chat} · ${isGroup ? "群聊" : "单聊"} · 灰字为全局默认，修改后变深色，清空或选回默认即还原`,
-        `<span class="sb-st"><span class="dot ${d.on ? "green" : "gray"}"></span>${d.on ? "运行中" : "已关闭"}</span>`)
+    + pageHead("配置", "只对这个会话生效。灰字为全局默认，修改后变深色，清空或选回默认即还原")
     + sections.join("")
     + resetAllCard
     + stopCard;

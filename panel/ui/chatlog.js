@@ -80,7 +80,7 @@ function countUnseenMessages(c) {
 
 function chatJumpHtml(unread = cv.unread) {
   return unread > 0
-    ? `<span class="dot green cv-j-dot" aria-hidden="true"></span><span class="cv-j-txt">${unread} 条新消息</span>${DOWN_ARROW_SVG}`
+    ? `${dotHtml("new")}<span class="cv-j-txt">${unread} 条新消息</span>${DOWN_ARROW_SVG}`
     : `${DOWN_ARROW_SVG}<span class="cv-j-txt">回到底部</span>`;
 }
 
@@ -299,16 +299,16 @@ function chatStatusDetailsHtml(c) {
         <span>${day(last.time)} ${hm(last.time)}</span></div>` : ""}
       ${strip(c)}
       <div class="cv-key">
-        <span><i class="dot green"></i>转写语音并回复</span>
-        <span><i class="dot gray"></i>仅记录</span>
+        <span>${dotHtml("green")}转写语音并回复</span>
+        <span>${dotHtml("gray")}仅记录</span>
         ${last ? '<span><i class="cv-mark"></i>切换时间</span>' : ""}
       </div>
     </div>
     <div class="cv-guide">
       <div class="cv-command">${c.is_group ? "群聊" : "私聊"}指令 <code>${prefix}开启</code> <code>${prefix}关闭</code></div>
       ${c.is_group ? `<div class="cv-key">发言判断
-        <span><i class="dot green"></i>达标</span><span><i class="dot red"></i>未达标</span>
-        <span><i class="dot gray"></i>跳过</span></div>` : ""}
+        <span>${dotHtml("green")}达标</span><span>${dotHtml("red")}未达标</span>
+        <span>${dotHtml("gray")}跳过</span></div>` : ""}
     </div>`;
 }
 
@@ -690,7 +690,7 @@ async function loadChatLog(scroll) {
   let c;
   try { c = await api("/api/chat?c=" + encodeURIComponent(chat)); } catch (e) {
     if (live() && seq > cv.shown) cv.stale = performance.now() + CHAT_RETRY_MS;
-    return toast("加载聊天失败: " + e.message);
+    return toast("加载聊天失败：" + e.message);
   }
   if (!live() || seq < cv.shown) return;  // another chat or tab was picked while loading, or a newer load landed
   cv.shown = seq;
@@ -900,7 +900,7 @@ function chatSearchPopHtml(s) {
     rows += `<button type="button" class="cv-sp-row${active ? " on" : ""}" data-hit="${h}" onclick="jumpToChatMatch(${h})">
       <span class="cv-sp-top">
         <span class="cv-sp-who truncate">${hlEsc(who, s.terms)}</span>
-        ${tag ? `<span class="cv-sp-tag">${tag}</span>` : ""}
+        ${tag ? tagHtml(tag) : ""}
         <span class="cv-sp-tm">${chatSearchTime(i.time)}</span>
       </span>
       <span class="cv-sp-txt">${msgSearchSnippetHtml(i, s.terms)}</span>
@@ -1068,7 +1068,7 @@ async function setChatSearch(raw) {
     } catch (e) {
       if (cv.search.chat === chat) cv.search.loading = false;
       syncChatSearchUI();
-      return toast("加载聊天记录失败: " + e.message);
+      return toast("加载聊天记录失败：" + e.message);
     }
   } else if (changed || !cv.search.hits.length && cv.search.idx < 0) {
     cv.search.loading = false;

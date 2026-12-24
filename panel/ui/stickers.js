@@ -1,6 +1,6 @@
 // 系统设定 → 表情包库: the sticker catalog in bot.db (wxbot/media/emoticons.py; sending: wxbot/features/emoji.py) that the reply LLM picks from.
 // Behavior switches ([emoji]) live in 系统设定 → 媒体与内容 → 图片与表情包.
-const STK_SOURCES = { wechat_fav: ["收藏", "on"], wechat_store: ["商店", "info"], received: ["收到", "off"] };
+const STK_SOURCES = { wechat_fav: "收藏", wechat_store: "商店", received: "收到" };
 const STK_FILTERS = [["all", "全部"], ["sendable", "可发送"], ["off", "已停用"], ["nodesc", "缺描述"], ["nofile", "缺原图"],
                      ["wechat_fav", "收藏"], ["wechat_store", "商店"], ["received", "收到"]];
 const STK_SORTS = [["default", "默认（与机器人一致）"], ["seen", "收到次数"], ["sent", "发送次数"],
@@ -46,12 +46,12 @@ function stkCatalogHtml() {
   const all = state.stickers;
   if (!all) return '<div class="card"><div class="empty">表情包加载中…</div></div>';
   if (all.fetchError) return `<div class="card"><div class="empty">表情包读取失败：${esc(all.fetchError)}
-    <button type="button" class="btn" onclick="reloadStickers(this)">重试</button></div></div>`;
+    <button type="button" class="ios-btn" onclick="reloadStickers(this)">重试</button></div></div>`;
   const q = state.stickerQ;
   return `
     <div class="card">
       <h3><span>表情包素材 <span id="stkSummary" class="muted"></span></span>
-        <span class="card-actions"><button type="button" class="btn" onclick="reloadStickers(this)">刷新</button></span></h3>
+        <span class="card-actions"><button type="button" class="ios-btn" onclick="reloadStickers(this)">刷新</button></span></h3>
       <div class="stk-tools">
         <input type="search" class="grow" value="${esc(q.q)}" placeholder="搜索描述、标签、官方文字或 MD5…" oninput="setStickerQ('q', this.value)">
         <select onchange="setStickerQ('sort', this.value)">${STK_SORTS.map(([id, label]) =>
@@ -92,9 +92,9 @@ function updateStickerCounts() {
   const ready = n(s => s.sendable && !stkGaps(s).length);
   $("#stkSummary").textContent = `共 ${all.length} 个 · 可发送 ${counts.sendable}`
     + (ready !== counts.sendable ? `（其中 ${ready} 个描述与原图齐全，机器人才会发）` : "");
-  $("#stkChips").innerHTML = STK_FILTERS.filter(([id]) => id === "all" || counts[id] || q.filter === id).map(([id, label]) =>
-    `<button type="button" class="btn ${q.filter === id ? "pri" : ""}" onclick="setStickerQ('filter', '${id}')"
-       ${STK_GAPS[id] ? `title="${esc(STK_GAPS[id][1])}"` : ""}>${label} ${counts[id]}</button>`).join("");
+  $("#stkChips").innerHTML = `<span class="ios-seg">${STK_FILTERS.filter(([id]) => id === "all" || counts[id] || q.filter === id).map(([id, label]) =>
+    `<button type="button" class="${q.filter === id ? "on" : ""}" onclick="setStickerQ('filter', '${id}')"
+       ${STK_GAPS[id] ? `title="${esc(STK_GAPS[id][1])}"` : ""}>${label} ${counts[id]}</button>`).join("")}</span>`;
   updateStickerEmpty();
 }
 
@@ -106,11 +106,10 @@ function updateStickerEmpty() {
 }
 
 function stkBadgesHtml(s) {
-  return stkGaps(s).map(g => `<span class="pill warn" title="${esc(STK_GAPS[g][1])}">${STK_GAPS[g][0]}</span>`).join("");
+  return stkGaps(s).map(g => stateHtml("warn", ...STK_GAPS[g])).join("");
 }
 
 function stkCardHtml(s) {
-  const [srcLabel, srcCls] = STK_SOURCES[s.source] || [s.source, "info"];
   const img = s.image
     ? `<img loading="lazy" src="/media/${encodeURIComponent(s.image)}" alt="${esc(s.summary || "表情包")}">`
     : '<span class="muted">没有图片文件</span>';
@@ -124,7 +123,7 @@ function stkCardHtml(s) {
       <div class="stk-img">${img}<span class="stk-badges">${stkBadgesHtml(s)}</span></div>
       <div class="stk-head">
         <code title="${esc(s.md5)}">${esc(s.id)}</code>
-        <span class="pill ${srcCls}">${esc(srcLabel)}</span>
+        ${tagHtml(STK_SOURCES[s.source] || s.source)}
         ${switchHtml(s.sendable, 'onchange="toggleSticker(this)"', { title: "允许机器人发送" })}
       </div>
       <div class="stk-line ${sub ? "" : "none"}" title="${esc(sub)}">${sub ? esc(sub) : "无官方文字"}</div>
@@ -134,8 +133,8 @@ function stkCardHtml(s) {
         placeholder="空格分隔" oninput="stickerEdited(this)" onkeydown="stickerKey(event, this)"></label>
       <div class="stk-line" title="${esc(factsTip)}">${facts.join(" · ")}</div>
       <div class="card-actions stk-actions">
-        <button type="button" class="btn pri stk-save" disabled onclick="saveSticker(this)">保存</button>
-        <button type="button" class="btn danger" onclick="deleteSticker(this)">删除</button>
+        <button type="button" class="ios-btn pri stk-save" disabled onclick="saveSticker(this)">保存</button>
+        <button type="button" class="ios-btn danger" onclick="deleteSticker(this)">删除</button>
       </div>
     </div>`;
 }

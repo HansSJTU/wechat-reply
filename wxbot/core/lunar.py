@@ -32,6 +32,12 @@ def solar_to_lunar(d: datetime.date) -> tuple[int, int, int, bool]:
     return lu.getYear(), abs(lu.getMonth()), lu.getDay(), lu.getMonth() < 0
 
 
+def lunar_text(d: datetime.date) -> str:
+    """The lunar date of a Gregorian one, as the model is told it: 农历2025年闰6月15日."""
+    year, month, day, leap = solar_to_lunar(d)
+    return f"农历{year}年{'闰' if leap else ''}{month}月{day}日"
+
+
 # ---- timezone, quiet hours & recurrence math -------------------------------
 
 def parse_hhmm(hhmm: str) -> tuple[int, int]:
