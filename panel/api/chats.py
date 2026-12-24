@@ -115,7 +115,7 @@ def _group_members(chat: str) -> list[dict]:
 def _prompt_preview(cfg: dict, st: Store, profiles: dict, chat: str, is_group: bool, bot_names: list) -> dict:
     """What a reply to somebody who speaks to the bot here carries besides its persona and the chat log, put together as
     Pipeline._run_turn does: `guide`, what it can do and how to use its tools; `context`, what it remembers and the
-    lists the tools work on. A link or a file in the chat adds how to read those. A feature that fails here says so in
+    lists the tools work on; `tools`, each tool's definition as the model is sent it (they cost tokens too). A link or a file in the chat adds how to read those. A feature that fails here says so in
     the preview only: the chat's page is where its settings are put right."""
     ctx = features.TurnContext(
         cfg=cfg, lcfg=chat_llm_cfg(cfg, chat, resolved=profiles), chat=chat, profiles=profiles, history=[], is_group=is_group,
@@ -126,8 +126,8 @@ def _prompt_preview(cfg: dict, st: Store, profiles: dict, chat: str, is_group: b
                                                                      *features.reply_features())])
     except Exception as e:
         log(f"panel: prompt preview of {chat}: {type(e).__name__}: {e}")
-        return {"guide": f"（没能生成：{type(e).__name__}: {e}）", "context": ""}
-    return {"guide": turn.guide, "context": turn.context}
+        return {"guide": f"（没能生成：{type(e).__name__}: {e}）", "context": "", "tools": []}
+    return {"guide": turn.guide, "context": turn.context, "tools": turn.specs}
 
 
 def get_chat_detail(chat: str, cfg: dict | None = None, db_path: str | None = None) -> dict:

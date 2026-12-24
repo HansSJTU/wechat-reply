@@ -1714,6 +1714,7 @@ class TestAgentPanel(unittest.TestCase):
                 self.assertIn("茅台", detail["prompt_preview"]["context"])
                 self.assertIn("〔manage_reminder〕", detail["prompt_preview"]["guide"])
                 self.assertIn("〔manage_watchlist〕", detail["prompt_preview"]["guide"])
+                self.assertIn("manage_watchlist", [t["name"] for t in detail["prompt_preview"]["tools"]])
                 # one broken feature costs the preview, not the page its settings are on
                 with patch.object(features.reply_feature("watchlist"), "prepare_turn", side_effect=OSError("disk"), create=True):
                     broken = chats_api.get_chat_detail(chat, cfg=cfg, db_path=dbp)

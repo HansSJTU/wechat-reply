@@ -151,6 +151,17 @@ const promptPart = (key, title, text, open = false) => `
   <details class="def" ${panelAttrs(`prompt|${key}`, open)}>
     <summary>${title}（${text.length} 字）</summary><div class="pre tall">${esc(text || "（空）")}</div></details>`;
 
+// the tools' definitions, each folded, the longest first: counted as they are sent, shown with line breaks
+const promptTools = specs => {
+  const rows = specs.map(s => ({ s, n: JSON.stringify(s).length })).sort((a, b) => b.n - a.n);
+  return `
+  <details class="def" ${panelAttrs("prompt|tools")}>
+    <summary>工具定义（${rows.length} 个，${rows.reduce((sum, r) => sum + r.n, 0)} 字）</summary>
+    ${rows.length ? rows.map(({ s, n }) => `<details class="def sub" ${panelAttrs(`prompt|tool|${s.name}`)}>
+      <summary>${esc(s.name)}（${n} 字）</summary><div class="pre tall">${esc(JSON.stringify(s, null, 2))}</div></details>`).join("")
+    : '<div class="pre">（空）</div>'}</details>`;
+};
+
 function viewFacts(d) {
   const catName = {member: "成员", ongoing: "进行中", fact: "事实", preference: "习惯"};
   const rows = d.facts.map(f => {
@@ -189,6 +200,7 @@ function viewFacts(d) {
       <h3>回复时带给模型的内容 <span class="muted">有人跟机器人说话时，除了人设和聊天记录还带上这些</span></h3>
       ${promptPart("context", "记得的事、提醒和各种清单", d.prompt_preview.context, true)}
       ${promptPart("guide", "会做什么、怎么用工具", d.prompt_preview.guide)}
+      ${promptTools(d.prompt_preview.tools)}
     </div>`;
 }
 
