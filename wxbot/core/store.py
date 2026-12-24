@@ -1104,6 +1104,15 @@ class Store:
             self.update_reminder(r["id"], status=status, at=now)
         return gone
 
+    def delete_source_reminders(self, chat: str, kind: str) -> list[dict]:
+        """Drop `chat`'s pending `kind` rows as if they had never been scheduled, so the same source_key can be again
+        (upsert_source_reminder never revives a cancelled one). Returns them."""
+        with self.transaction():
+            gone = [r for r in self.list_reminders(chat, status="pending", limit=500) if r["kind"] == kind and r["source_key"]]
+            for r in gone:
+                self.delete_reminder(r["id"])
+        return gone
+
     def update_reminder(self, rid: int, at: float | None = None, **fields) -> bool:
         allowed = {"kind", "title", "target_who", "trigger_at", "calendar_type", "repeat_rule",
                    "pre_check", "allow_quiet_hours", "status", "context_note", "last_fired_at"}

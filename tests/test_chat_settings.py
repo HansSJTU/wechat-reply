@@ -1,15 +1,18 @@
 """What a chat may change about its own pushes by asking: the stocks watched (manage_watchlist) and the place the
 weather alerts are for (set_weather_place)."""
 import dataclasses
+import datetime
 import os
 import tomllib
 import unittest
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from helpers import temp_store
 
 from panel.api import config as config_api
 from wxbot import features
+from wxbot.app.scheduler import _DryRunStore
 from wxbot.core.config import resolve_chat_profiles
 from wxbot.features import maps, market, weather
 from wxbot.features.maps import MapError
@@ -77,13 +80,21 @@ class TestWatchlist(_Case):
         ctx = self.ctx({"market": True})
         self.assertIn("查不到", self.call(ctx, "set", "sz999999")["error"])
         for bad in ({"change_pct": -1}, {"change_pct": 500}, {"target_above": float("nan")}, {"target_below": float("inf")}):
-            with self.assertRaises(ValueError):
-                self.call(ctx, "set", "NVDA", **bad)
+            self.assertFalse(self.call(ctx, "set", "NVDA", **bad)["ok"], bad)
+        self.assertFalse(self.call(ctx, "set", " ")["ok"])
         with patch.object(market, "WATCH_MAX", 1):
             self.assertTrue(self.call(ctx, "set", "NVDA")["ok"])
             self.assertIn("最多", self.call(ctx, "set", "hk00700")["error"])
             self.assertTrue(self.call(ctx, "set", "NVDA", change_pct=8)["ok"])
         self.assertEqual(self.specs(ctx), {"usNVDA": {"change_pct": 8.0}})
+
+    def test_the_upper_price_stays_above_the_lower_one(self):
+        ctx = self.ctx({"market": True})
+        self.assertIn("没有改", self.call(ctx, "set", "NVDA", target_above=100, target_below=120)["error"])
+        self.assertTrue(self.call(ctx, "set", "NVDA", target_above=160)["ok"])
+        self.assertFalse(self.call(ctx, "set", "NVDA", target_below=170)["ok"])  # against the one already set
+        self.assertTrue(self.call(ctx, "set", "NVDA", target_above=0, target_below=170)["ok"])
+        self.assertEqual(self.specs(ctx), {"usNVDA": {"target_below": 170.0}})
 
     def test_a_stock_from_the_config_can_be_dropped_and_taken_back(self):
         ctx = self.ctx({"market": {"symbols": ["NVDA", "hk00700"]}})
@@ -110,8 +121,8 @@ class TestWeatherPlace(_Case):
         self.assertEqual(self.where(ctx), {"name": "杭州", "lat": 30.27, "lon": 120.16})
         self.assertEqual(weather.PLUGIN.lacks(ctx.cfg, self.store, CHAT, ctx.profiles), "")
         self.assertIn("杭州", self.turn("weather_place", ctx).context)
-        with self.assertRaises(ValueError):
-            self.move(ctx, "杭州", "浙江", 130.0, 120.16)
+        self.assertFalse(self.move(ctx, "上海", "上海", 130.0, 120.16)["ok"])
+        self.assertEqual(self.where(ctx)["name"], "杭州")
 
     def test_the_chats_map_gives_the_coordinates_when_it_knows_the_place(self):
         ctx = self.ctx({"weather": True, "amap": True})
@@ -139,10 +150,21 @@ class TestWeatherPlace(_Case):
                 {"formatted_address": "浙江省绍兴市诸暨市", "location": "120.246863,29.708692"}, {"location": []}]}) as get:
             self.assertEqual(maps.amap.locate("诸暨", "浙江"), [{"area": "浙江省绍兴市诸暨市", "lat": 29.708692, "lon": 120.246863}])
         self.assertEqual(get.call_args.args[1]["address"], "浙江诸暨")
-        with patch.object(maps.google, "_post", return_value={"places": [
-                {"formattedAddress": "美国马萨诸塞州剑桥", "location": {"latitude": 42.37, "longitude": -71.11}}]}):
-            self.assertEqual(maps.google.locate("Cambridge", "Massachusetts"),
-                             [{"area": "美国马萨诸塞州剑桥", "lat": 42.37, "lon": -71.11}])
+        for region, place, said in (("上海", "上海", "上海"), ("上海市", "上海", "上海市"), ("", "杭州", "杭州"),
+                                    ("浙江杭州", "杭州市西湖区", "浙江杭州市西湖区"), ("浙江", "浙江杭州", "浙江杭州")):
+            self.assertEqual(maps.amap._address(region, place), said)
+        springfields = [{"formattedAddress": a, "location": {"latitude": lat, "longitude": lon}}
+                        for a, lat, lon in (("伊利诺伊州斯普林菲尔德", 39.78, -89.65), ("马萨诸塞州斯普林菲尔德", 42.10, -72.59))]
+        with patch.object(maps.google, "_post", return_value={"places": [*springfields, {"formattedAddress": "没有坐标"}]}):
+            self.assertEqual([h["area"] for h in maps.google.locate("Springfield")],
+                             ["伊利诺伊州斯普林菲尔德", "马萨诸塞州斯普林菲尔德"])
+            ctx = self.ctx({"weather": True, "google_maps": True})
+            self.assertEqual(self.move(ctx, "Springfield", "Massachusetts", 42.1, -72.6, in_china=False)["area"],
+                             "马萨诸塞州斯普林菲尔德")
+        # both are in the city: the map's best match, not the shop next to the model's rough guess
+        near = [{"area": "波士顿", "lat": 42.36, "lon": -71.06}, {"area": "波士顿披萨店", "lat": 42.40, "lon": -71.10}]
+        with patch.object(maps.google, "locate", return_value=near):
+            self.assertEqual(self.move(ctx, "Boston", "Massachusetts", 42.4, -71.1, in_china=False)["area"], "波士顿")
 
     def test_alerts_follow_at_once_and_a_new_place_in_the_config_wins(self):
         ctx = self.ctx({"weather": True}, profile={"location": self.HOME})
@@ -167,6 +189,90 @@ class TestWeatherPlace(_Case):
         self.assertEqual(self.where(moved)["name"], "上海")
         poll(moved, 1001240.0)
         self.assertEqual(asked[-1], ("上海", True))
+
+    # ---- what was scheduled for the old place
+    T0 = datetime.datetime(2026, 12, 23, 12, 0, tzinfo=ZoneInfo("Asia/Shanghai")).timestamp()
+
+    def poll(self, ctx, t, cold=True, rain=False, fail=False):
+        """One tick of the weather thread; tomorrow is much colder wherever it asks. Returns the events said at once."""
+        day = lambda d, lo, hi: {"fxDate": d, "tempMin": lo, "tempMax": hi, "textDay": "晴", "textNight": "晴",
+                                 "windScaleDay": "1-3", "windScaleNight": "1-3"}
+
+        def fetch(loc, include_forecast=True):
+            if fail:
+                raise RuntimeError("timeout")
+            return {"location": loc["name"], "coord": weather._location_param(loc)[0], "warnings": [], "fetched_at": t,
+                    "minutely": {"items": [{"precip": "0"}] * 2 + [{"precip": "2"}] * 6} if rain else {},
+                    "daily": [day("2026-12-23", "15", "22"), day("2026-12-24", "2", "9")] if cold else []}
+        with patch.object(weather, "_qweather_auth", return_value=("h", {})), \
+             patch.object(weather, "make_timing_planner", return_value=None), \
+             patch.object(weather, "fetch_weather_snapshot", side_effect=fetch):
+            return weather.check_weather(ctx.cfg, self.store, ctx.profiles, lambda c: True, now=t)
+
+    def rows(self):
+        return [(r["title"].split()[0], r["status"]) for r in self.store.list_reminders(CHAT) if r["kind"] == "weather"]
+
+    def test_moving_drops_the_old_places_reminder_and_schedules_the_new_ones(self):
+        ctx = self.ctx({"weather": True}, profile={"location": self.HOME})
+        self.poll(ctx, self.T0)
+        self.assertEqual(self.rows(), [("天气：北京", "pending")])
+        self.move(ctx, "杭州", "浙江", 30.27, 120.16)
+        self.assertEqual(self.rows(), [])  # at once: it may be due before the next poll
+        self.poll(ctx, self.T0 + 60)
+        self.assertEqual(self.rows(), [("天气：杭州", "pending")])  # the same day's cold snap
+        self.move(ctx, "北京", "北京", 39.9, 116.4)
+        self.poll(ctx, self.T0 + 120)
+        self.assertEqual(self.rows(), [("天气：北京", "pending")])
+
+    def test_what_was_said_about_one_city_does_not_silence_another(self):
+        ctx = self.ctx({"weather": True}, profile={"location": self.HOME})
+        first = self.poll(ctx, self.T0, rain=True)
+        self.store.update_reminder(self.store.list_reminders(CHAT)[0]["id"], status="sent")
+        self.move(ctx, "杭州", "浙江", 30.27, 120.16)
+        second = self.poll(ctx, self.T0 + 60, rain=True)
+        self.assertEqual([e["dedup_key"] for e in first + second], ["rain", "rain:120.16,30.27"])
+        self.assertCountEqual(self.rows(), [("天气：北京", "sent"), ("天气：杭州", "pending")])
+        self.move(ctx, "北京", "北京", 39.9, 116.4)
+        self.poll(ctx, self.T0 + 120)
+        self.assertEqual(self.rows(), [("天气：北京", "sent")])  # said already: not again on coming back
+
+    def test_a_place_changed_in_the_panel_drops_them_even_when_the_new_one_cannot_be_asked(self):
+        self.poll(self.ctx({"weather": True}, profile={"location": self.HOME}), self.T0)
+        moved = self.ctx({"weather": True}, profile={"location": {"name": "上海", "lat": 31.2, "lon": 121.5}})
+        self.poll(moved, self.T0 + 60, fail=True)
+        self.assertEqual(self.rows(), [])
+        self.poll(moved, self.T0 + 120)
+        self.assertEqual(self.rows(), [("天气：上海", "pending")])
+
+    def test_a_state_saved_before_it_knew_its_place_moves_too_and_an_unmoved_chat_keeps_its_keys(self):
+        ctx = self.ctx({"weather": True}, profile={"location": self.HOME})
+        self.poll(ctx, self.T0)
+        key = f"weather:state:{CHAT}"
+        old = {k: v for k, v in self.store.get_state(key).items() if k not in ("coord", "home")}
+        self.store.set_state(key, old)
+        self.poll(ctx, self.T0 + 3600)
+        self.assertEqual({r["source_key"] for r in self.store.list_reminders(CHAT)}, {"temp_drop:2026-12-24"})
+        self.store.set_state(key, old)
+        self.move(ctx, "杭州", "浙江", 30.27, 120.16)
+        self.poll(ctx, self.T0 + 3660)  # not due for the old place, but this is another one
+        self.assertEqual({r["source_key"] for r in self.store.list_reminders(CHAT)}, {"temp_drop:120.16,30.27:2026-12-24"})
+
+    def test_the_old_places_forecast_is_not_shown_under_the_new_name(self):
+        ctx = self.ctx({"weather": True}, profile={"location": self.HOME})
+        self.poll(ctx, self.T0)
+        self.move(ctx, "杭州", "浙江", 30.27, 120.16)
+        self.poll(ctx, self.T0 + 60, cold=False)
+        snap = self.store.get_state(f"weather:snapshot:{CHAT}")
+        self.assertEqual((snap["location"], snap["daily"]), ("杭州", []))
+
+    def test_a_dry_run_leaves_the_real_reminders_alone(self):
+        ctx = self.ctx({"weather": True}, profile={"location": self.HOME})
+        self.poll(ctx, self.T0)
+        real, self.store = self.store, _DryRunStore(self.store)
+        moved = self.ctx({"weather": True}, profile={"location": {"name": "上海", "lat": 31.2, "lon": 121.5}})
+        self.poll(moved, self.T0 + 60)
+        self.poll(ctx, self.T0 + 120)
+        self.assertEqual([(r["title"].split()[0], r["status"]) for r in real.list_reminders(CHAT)], [("天气：北京", "pending")])
 
     def test_saving_the_place_in_the_panel_ends_the_one_from_the_chat(self):
         ctx = self.ctx({"weather": True}, profile={"location": self.HOME})

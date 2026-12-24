@@ -47,11 +47,12 @@ class _WeatherPlaceFeature:
         def set_weather_place(place: str, region: str, in_china: bool, lat: float, lon: float):
             place, region, lat, lon = place.strip(), region.strip(), float(lat), float(lon)
             if not place or not (-90 <= lat <= 90 and -180 <= lon <= 180):
-                raise ValueError("要给出地名和大概的经纬度")
+                return {"ok": False, "error": "没有改：要给出地名和大概的经纬度"}
             hits = maps.locate(ctx.cfg, ctx.chat, place, region, in_china, resolved=ctx.profiles)
             if hits:
-                hit = min(hits, key=lambda h: meters_between(lat, lon, h["lat"], h["lon"]))
-                if meters_between(lat, lon, hit["lat"], hit["lon"]) > NEAR_METERS:
+                # the best match around there, not the nearest: that may be a shop named after the city
+                hit = next((h for h in hits if meters_between(lat, lon, h["lat"], h["lon"]) <= NEAR_METERS), None)
+                if hit is None:
                     return {"ok": False, "error": "没有改：地图上叫这个名字的都离你给的坐标很远。是其中一个就用它的坐标再调一次，"
                                                   "拿不准就问对方是哪里", "on_the_map": hits[:5]}
                 area, lat, lon, by = hit["area"], hit["lat"], hit["lon"], "map"

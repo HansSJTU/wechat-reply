@@ -408,7 +408,7 @@ def change_watchlist(store, chat: str, mcfg: dict, action: str, symbol: str, **r
     """manage_watchlist's work. A new symbol must have a quote: the model writes codes from memory."""
     _, sym = normalize_symbol(symbol)
     if not sym:
-        raise ValueError("要给出股票代码")
+        return {"ok": False, "error": "要给出股票代码"}
     specs = {s["symbol"]: s for s in _chat_watch_specs(store, chat, mcfg)}
     row = next((i for i in store.list_watch_items(chat, watcher="market") if normalize_symbol(i["item_key"])[1] == sym), None)
     if action == "remove":
@@ -429,11 +429,14 @@ def change_watchlist(store, chat: str, mcfg: dict, action: str, symbol: str, **r
             continue
         v, most = float(v), _RULES[k]
         if not math.isfinite(v) or v < 0 or (most and v > most):
-            raise ValueError(f"{k} 不对：{v:g}")
+            return {"ok": False, "error": f"没有改：{k} 不对（{v:g}）"}
         if v:
             params[k] = v
         else:
             params.pop(k, None)
+    above, below = params.get("target_above"), params.get("target_below")
+    if above and below and above <= below:  # one of them is always true: it would go off at once, every day
+        return {"ok": False, "error": f"没有改：涨到 {above:g} 提醒、跌到 {below:g} 提醒，上面的价要比下面的高；不要的那个传 0"}
     label = specs[sym]["label"] if sym in specs else ""
     if sym not in specs and len(specs) >= WATCH_MAX:
         return {"ok": False, "error": f"自选股最多 {WATCH_MAX} 只，要先去掉几只"}
