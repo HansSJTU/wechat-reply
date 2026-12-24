@@ -1287,6 +1287,9 @@ must(imgBubble.includes('class="cv-img"') && imgBubble.includes('data-image="pic
   && imgBubble.includes('tabindex="0"'), "photo bubble renders zoomable img.cv-img");
 const emojiBubble = msgHtml(chat.items[2], chat, null, { itemIdx: 2 });
 must(!emojiBubble.includes("cv-img"), "stickers are not photo-gallery images");
+const gone = { kind: "msg", bot: true, type: "image", text: "[图片] 命盘", time: 1 };
+must(msgHtml({ ...gone, unsaved: true }, chat, null).includes("这里不留图") && !msgHtml(gone, chat, null).includes("这里不留图"),
+  "a picture that was sent but not kept says so");
 
 // chatImagesOf collects only real viewable photos in chronological order
 const list = chatImagesOf(chat);

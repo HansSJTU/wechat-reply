@@ -613,6 +613,7 @@ function msgHtml(i, c, previous, { terms = null, itemIdx = null } = {}) {
   if (i.type === "emoji" && i.emoji_img && i.emoji_desc)
     inner += `<div class="brief"><b>表情</b>${hlEsc(i.emoji_desc, terms)}</div>`;
   inner += chainHtml(i.progress);
+  if (i.unsaved) inner += '<div class="brief"><b>图片</b>已发到微信，这里不留图：用的生辰没有存档。上面是图里的文字</div>';
   for (const b of i.briefs || []) inner += `<div class="brief"><b>简介</b>${hlEsc(b, terms)}</div>`;
   if (i.progress?.note && i.progress.state !== "running")
     inner += `<div class="brief why ${i.progress.state === "failed" ? "bad" : ""}"><b>${

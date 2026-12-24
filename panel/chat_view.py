@@ -520,6 +520,8 @@ def chat(chat_id: str) -> dict:
             if mm.get("deep_analysis"):
                 bi["deep_analysis"] = True
                 bi["report_title"] = report_title(text)
+        elif mtype == "image" and mm.get("unsaved"):  # sent, but its file is not kept (delivery: `ephemeral`)
+            bi["unsaved"] = True
         if mtype == "emoji":
             st_row = stickers.get((mm.get("emoji_md5") or "").lower()) or {}
             epath = mm.get("emoji_path") or st_row.get("media_path") or ""

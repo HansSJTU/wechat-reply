@@ -1004,6 +1004,33 @@ class TestPrivacyAndProfiles(unittest.TestCase):
         for leak in ("1988-07-10", "1988", "09:30", "深圳"):
             self.assertNotIn(leak, dump)
         self.assertEqual(self.store.db.execute("select count(*) from messages where image_path is not null").fetchone()[0], 0)
+        self.assertIn('\\"unsaved\\": true', dump)  # the chat view says why there is no picture
+
+    def test_a_saved_birth_typed_in_again_is_the_saved_profile(self):
+        """The model may read the profile and pass its birth on as if it were a one-off: the card must still carry the
+        profile's name and be kept."""
+        wid = self._add_profile(_CHAT_GRP, "sender:wxid_alice", "爱丽丝", birth_place="浙江杭州")
+        typed = dict(calendar="solar", birth_date="1995-08-15", birth_time="14:30", gender="male", birth_place="杭州")
+        with patch.object(webrender, "render_html", side_effect=_fake_rendered):
+            res = self._deliver_bazi("wxid_alice", **typed)
+        self.assertEqual(res["data"]["subject_name"], "爱丽丝")
+        path, meta = self.store.db.execute("select image_path, meta from messages where text like '%八字命盘%'").fetchone()
+        self.assertTrue(os.path.exists(path))
+        self.assertEqual((json.loads(meta)["fortune_subject"], "unsaved" in meta), (f"profile:{wid}", False))
+
+        saved = profiles.get_self_profile(self.store, _CHAT_GRP, "wxid_alice")
+        given = lambda **kw: profiles.build_temp_profile(**{**typed, **kw})
+        self.assertTrue(profiles.same_birth(given(birth_time=None, gender=None, birth_place=None), saved))
+        for other in ({"birth_date": "1995-08-16"}, {"birth_time": "15:30"}, {"gender": "female"}, {"birth_place": "纽约"},
+                      {"calendar": "lunar"}):
+            self.assertFalse(profiles.same_birth(given(**other), saved), other)
+
+    def test_an_unsaved_birth_of_ones_own_goes_by_the_askers_name(self):
+        birth = dict(calendar="solar", birth_date="1990-06-06")
+        c = fortune.build_turn(_make_ctx(self.store, chat=_CHAT_GRP, is_group=True, live_batch=[
+            {"sender": "wxid_bob", "sender_name": "鲍勃", "text": "@小助 算八字", "mentions_me": True}]))
+        self.assertEqual(_call_fortune(c.handlers, "bazi", **birth)["data"]["subject_name"], "鲍勃")
+        self.assertEqual(_call_fortune(c.handlers, "bazi", who="小李", **birth)["data"]["subject_name"], "小李")
 
     def test_new_birth_date_needs_its_calendar(self):
         self._add_profile(_CHAT_GRP, "sender:wxid_alice", "爱丽丝", calendar="lunar", month=5, day=6)

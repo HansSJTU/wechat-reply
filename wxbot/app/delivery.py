@@ -296,6 +296,7 @@ class Delivery:
             width=img.width, height=img.height,
             **({"svg": img.svg} if getattr(img, "svg", "") and len(img.svg) <= 32000 else {}),
             **({"deep_analysis": True} if is_report else {}),
+            **({"unsaved": True} if getattr(img, "ephemeral", False) else {}),
             **(getattr(img, "record_meta", None) or {}),
             **({"paired": True} if paired else {}),
             **({"auto": auto} if auto else {}),

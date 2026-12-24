@@ -410,6 +410,21 @@ def saved_subject_key(item_id: int) -> str:
     return f"profile:{item_id}"
 
 
+def same_birth(given: dict, saved: dict) -> bool:
+    """Whether a birth typed in is the saved one: the same day, and nothing given that the profile has otherwise."""
+    def day(p):
+        lunar = p.get("calendar") == "lunar"
+        return lunar, p.get("year"), p.get("month"), p.get("day"), lunar and bool(p.get("is_leap"))
+
+    def clock(p):
+        return (p.get("hour"), p.get("minute")) if p.get("time_known") else None
+
+    place, saved_place = (_collapse_ws(p.get("birth_place")).lower() for p in (given, saved))
+    return (day(given) == day(saved) and clock(given) in (None, clock(saved))
+            and (given.get("gender") or "unknown") in ("unknown", saved.get("gender"))
+            and (place in saved_place or bool(saved_place) and saved_place in place))
+
+
 def subject_key_for_profile(profile: dict | None, actor_id: str, *, temp_label: str = "") -> str:
     """Whose chart a record or card is about: a saved profile by its row id (the same whoever asks), or a one-off
     birth by who asked and the name they gave."""

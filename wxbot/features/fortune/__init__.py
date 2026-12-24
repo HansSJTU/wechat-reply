@@ -355,7 +355,8 @@ def _tool_specs(*, with_card: bool) -> list[dict[str, Any]]:
               "算命。有人要算、要抽，或问本命年、犯太岁、流年、今年明年运势怎么样时用，别当家常话随口叮嘱；只是闲聊里提到的，照常聊。"
               "牌和卦由程序真随机抽取，干支按历法算，只能用它返回的，不许自己编；怎么解读看返回的 how_to_read。"
               "八字要有生辰，没有就先问生日（公历还是农历、几点生、性别），对方不想给或记不清，再改用塔罗。"
-              "替别人算，直接传那个人的生辰（不会保存）。用不上、不知道的参数传 null。",
+              "本人或别人存过档案的，生辰都传 null，会自动用档案里的，不用先查 birth_profile；"
+              "没存过的才传生辰（不会保存），替别人算还要填 who。用不上、不知道的参数传 null。",
               {
                   "kind": {
                       "type": "string",
@@ -525,6 +526,11 @@ def build_turn(ctx: TurnContext) -> TurnContribution:
                 )
             except ValueError as e:
                 return {"ok": False, "code": "invalid_birth", "error": str(e)}
+            saved, _ = _lookup_profile(who)
+            if saved is not None and profiles.same_birth(temp_profile, saved):
+                temp_profile = None  # the saved birth, typed in again: use the profile, with its name and its kept card
+            elif saved is None and not (who or "").strip() and actor.sender_name:
+                temp_profile["name"] = profiles.fit_name(actor.sender_name)
 
         if kind_key == "daily":
             if temp_profile is not None:
