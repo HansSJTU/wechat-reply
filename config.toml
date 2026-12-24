@@ -479,7 +479,7 @@ max_age_hours = 6           # ignore stale items older than this
 max_judge_per_poll = 8      # at most this many Decisions API judge calls per chat per poll
 max_per_day = 2
 news_threshold = 0.90       # Decisions API major_breaking probability required for news alerts
-rss_urls = [                # optional extra RSS/Atom feeds (per-chat watch_items can also add feeds/topics)
+rss_urls = [                # optional extra RSS/Atom feeds, for every chat with news on (a chat's own: in /agent)
   "https://openai.com/news/rss.xml",
 ]
 
@@ -515,8 +515,8 @@ max_per_day = 6             # hard daily cap per chat
 #
 # [chat_profiles."12345678901@chatroom".plugins]  # per-chat plugins (add/remove/configure in /agent)
 # weather = true            # or { enabled = true, temp_drop_threshold = 7.0 }
-# market = true             # add specific tickers & thresholds in /agent
-# news = true               # add focus keywords/topics in /agent
+# market = true             # which stocks: added in /agent or by asking in the chat, kept in bot.db
+# news = true               # keywords and feeds to follow: added in /agent, kept in bot.db
 # path = true               # or { enabled = true, lines = ["NWK-WTC", "JSQ-33"] }
 # amap = true               # 高德地图 in replies (China); a reply tool: needs the key, not proactive
 # google_maps = true        # Google 地图 in replies (abroad); with both, the model picks by where the place is

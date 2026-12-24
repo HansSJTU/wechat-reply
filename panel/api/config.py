@@ -126,7 +126,7 @@ def save_system_config(body: dict, root: str = ROOT, db_path: str | None = None)
                 raise ValueError("系统设定接口不能修改 chat_profiles")
             def_val = toml_edit.nested_get(defaults, segs)
             if def_val is None and len(segs) == 3 and segs[0] == "plugins":
-                def_val = plugins_api.plugin_defaults(defaults, segs[1]).get(segs[2])
+                def_val = plugin_global_cfg(defaults, segs[1]).get(segs[2])
             coerced = toml_edit.coerce_value(val, def_val)
             if sys.platform != "darwin":
                 new_transport = None

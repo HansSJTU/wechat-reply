@@ -137,20 +137,34 @@ function delReminder(id) {
     "/api/agent/reminder", { id, chat: state.detail.chat });
 }
 
-async function addMarket() {
+// the form above the list, filled with one row of it: saving writes that row again (its code stays)
+function editMarket(id) {
+  const x = state.detail?.watch_items?.find(w => w.id === id);
+  if (!x) return;
+  const p = x.params || {};
+  for (const [box, v] of [["#mSym", x.item_key], ["#mLbl", x.label], ["#mPct", p.change_pct], ["#mAbove", p.target_above],
+                          ["#mBelow", p.target_below]]) $(box).value = v ?? "";
+  $("#mSym").readOnly = true;
+  $("#mCancel").hidden = false;
+  $("#mSave").textContent = "保存";
+  $("#mPct").focus();
+}
+
+async function saveMarket() {
   if (!$("#mSym").value.trim()) return missing("#mSym", "请填写股票代码");
   const params = {};
   if ($("#mPct").value) params.change_pct = parseFloat($("#mPct").value);
   if ($("#mAbove").value) params.target_above = parseFloat($("#mAbove").value);
   if ($("#mBelow").value) params.target_below = parseFloat($("#mBelow").value);
+  const cur = $("#mSym").readOnly ? state.detail.watch_items.find(w => w.watcher === "market" && w.item_key === $("#mSym").value) : null;
   try {
     await api("/api/agent/watch", {
       action: "upsert", chat: state.detail.chat, watcher: "market",
-      item_key: $("#mSym").value, label: $("#mLbl").value, params,
+      item_key: $("#mSym").value, label: $("#mLbl").value, params, enabled: cur ? cur.enabled : true,
     });
-    toast("已添加自选标的");
+    toast(cur ? "已保存" : "已添加自选标的");
     await refresh();
-  } catch (e) { toast("添加失败：" + e.message); }
+  } catch (e) { toast((cur ? "保存失败：" : "添加失败：") + e.message); }
 }
 
 async function addNews() {

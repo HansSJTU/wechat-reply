@@ -151,10 +151,30 @@ form["#rRep"].value = "none";
 await stopped(addReminder, "触发时间");
 form["#rRep"].value = "cron";
 await stopped(addReminder, "cron");
-for (const [fn, word] of [[addFact, "记住"], [addMarket, "代码"], [addNews, "关键词"]]) await stopped(fn, word);
+for (const [fn, word] of [[addFact, "记住"], [saveMarket, "代码"], [addNews, "关键词"]]) await stopped(fn, word);
 form["#rRep"].value = "daily";
 await addReminder();
 must(calls[0][1].repeat_type === "daily" && calls[0][1].title === "外婆生日", "a daily one needs no date: " + JSON.stringify(calls));
+"""))
+
+    def test_a_watched_stock_is_changed_in_the_form_it_was_added_with(self):
+        run_ui_js(self, SETUP + fail("""
+const form = Object.fromEntries(["#mSym", "#mLbl", "#mPct", "#mAbove", "#mBelow", "#mSave", "#mCancel"].map(k => [k, { value: "", focus() {} }]));
+document.querySelector = s => form[s] ?? null;
+const x = { id: 7, watcher: "market", item_key: "usAAPL", label: "苹果", params: { change_pct: 3 }, enabled: false };
+state.detail = { chat: "c1", watch_items: [x], plugins: {} };
+const page = renderPluginBody(state.detail, "market", { snapshot: null, params: {} });
+must(row(page, "usAAPL").includes("editMarket(7)") && row(page, "usAAPL").includes("delWatch(7)"), "a row can be changed and removed");
+editMarket(7);
+must(form["#mSym"].value === "usAAPL" && form["#mSym"].readOnly && form["#mPct"].value === 3 && form["#mSave"].textContent === "保存", "filled");
+form["#mAbove"].value = "700";
+await saveMarket();
+const { item_key, label, params, enabled } = calls[0][1];
+must(item_key === "usAAPL" && label === "苹果" && params.change_pct === 3 && params.target_above === 700, JSON.stringify(calls));
+must(enabled === false && said.at(-1) === "已保存", "a switched-off one stays off");
+form["#mSym"].readOnly = false;
+await saveMarket();
+must(calls.filter(c => c[1])[1][1].enabled === true, "a new one is on");
 """))
 
     def test_enter_in_a_form_presses_its_button_but_not_while_an_ime_is_open(self):

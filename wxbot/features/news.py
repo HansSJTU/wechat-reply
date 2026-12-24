@@ -180,17 +180,10 @@ def fetch_all_news(rss_urls: list[str], max_age_hours: float = 6.0, now: float |
 
 
 def _chat_news_filters(store, chat: str, ncfg: dict) -> tuple[list[str], list[str]]:
-    """Return (topic_keywords, extra_rss_urls) merged from config and watch_items."""
-    topics = [str(t).strip() for t in (ncfg.get("topics") or []) if str(t).strip()]
-    rss = [str(u).strip() for u in (ncfg.get("rss_urls") or []) if str(u).strip()]
-    for item in store.list_watch_items(chat, watcher="news", enabled_only=True):
-        k = item["item_key"].strip()
-        if k.startswith(("http://", "https://")):
-            if k not in rss:
-                rss.append(k)
-        elif k and k not in topics:
-            topics.append(k)
-    return topics, rss
+    """(keywords, RSS feeds): the chat's switched-on watch_items, and with them the feeds every chat reads (rss_urls)."""
+    keys = [i["item_key"] for i in store.list_watch_items(chat, watcher="news", enabled_only=True)]
+    feeds = [k for k in keys if k.startswith(("http://", "https://"))]
+    return [k for k in keys if k not in feeds], list(dict.fromkeys([*ncfg["rss_urls"], *feeds]))
 
 
 def _matches_chat(item: dict, topics: list[str]) -> bool:
@@ -345,22 +338,20 @@ class NewsPlugin(ChatAttachable, Pusher):
         "news_threshold": 0.90,
         "rss_urls": ["https://openai.com/news/rss.xml"],
     }
-    chat_extra_defaults = {"topics": []}
+    global_only = ("rss_urls",)  # a chat's own feeds are in its list
     # how the /agent panel shows each setting: label, help, unit, advanced (folded under 高级设置), enum {value: label}
     param_meta = {
-        "topics": {"label": "关注主题", "help": "输入关键词后回车添加；留空就不按主题过滤，只推真正的大事"},
         "max_per_day": {"label": "每日推送上限", "unit": "条"},
         "news_threshold": {"label": "推送阈值", "help": "0～1，越高越少推", "min": 0, "max": 1, "step": 0.01},
-        "rss_urls": {"label": "RSS 订阅源", "help": "输入 RSS / Atom 链接后回车添加", "advanced": True},
+        "rss_urls": {"label": "RSS 订阅源", "help": "开了重大新闻的会话都看这些，输入 RSS / Atom 链接后回车添加；只给某个会话看的，加在它自己的插件页", "advanced": True},
         "max_age_hours": {"label": "新闻时效", "unit": "小时", "advanced": True},
         "poll_minutes": {"label": "新闻轮询间隔", "unit": "分钟", "advanced": True},
         "max_judge_per_poll": {"label": "单次评估上限", "unit": "条", "advanced": True},
     }
 
     def validate_config(self, ncfg: dict, pfx: str) -> None:
-        for k in ("topics", "rss_urls"):
-            if k in ncfg:
-                schema.check_str_list(ncfg[k], f"{pfx}.{k}")
+        if "rss_urls" in ncfg:
+            schema.check_str_list(ncfg["rss_urls"], f"{pfx}.rss_urls")
         if "news_threshold" in ncfg:
             schema.check_num(ncfg["news_threshold"], f"{pfx}.news_threshold", lo=0, hi=1)
         for k, lo in (("poll_minutes", 1), ("max_age_hours", 0.1), ("max_judge_per_poll", 1), ("max_per_day", 0)):

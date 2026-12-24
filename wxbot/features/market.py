@@ -201,21 +201,11 @@ def fetch_quotes(symbols: list[str]) -> dict[str, dict]:
     return quotes
 
 
-def _chat_watch_specs(store, chat: str, mcfg: dict) -> list[dict]:
-    """The chat's watch_items (added in the panel or by manage_watchlist) over the symbols listed in its config; a
-    switched-off item also switches off the same symbol from the config, which a chat cannot take out itself."""
-    specs: dict[str, dict] = {}
-    for sym in mcfg.get("symbols") or []:
-        mkt, norm = normalize_symbol(str(sym))
-        if norm:
-            specs[norm] = {"symbol": norm, "market": mkt, "label": "", "params": {}}
-    for item in store.list_watch_items(chat, watcher="market") if store is not None else ():
-        mkt, norm = normalize_symbol(item["item_key"])
-        if norm and not item["enabled"]:
-            specs.pop(norm, None)
-        elif norm:
-            specs[norm] = {"symbol": norm, "market": mkt, "label": item["label"], "params": item["params"]}
-    return list(specs.values())
+def _chat_watch_specs(store, chat: str) -> list[dict]:
+    """The stocks this chat watches: its switched-on watch_items, added in the panel or by manage_watchlist."""
+    return [{"id": i["id"], "symbol": i["item_key"], "market": normalize_symbol(i["item_key"])[0], "label": i["label"],
+             "params": i["params"]}
+            for i in (store.list_watch_items(chat, watcher="market", enabled_only=True) if store is not None else ())]
 
 
 def evaluate_quote(chat: str, spec: dict, quote: dict, mcfg: dict, trade_day: str) -> list[dict]:
@@ -264,7 +254,7 @@ def check_market(cfg, store, profiles: dict[str, dict], is_chat_on, now: float |
         st_key = f"market:last_poll:{chat}"
         if not force and (now - float(store.get_state(st_key, 0.0) or 0.0)) < poll_sec:
             continue
-        specs = _chat_watch_specs(store, chat, mcfg)
+        specs = _chat_watch_specs(store, chat)
         active_specs = [s for s in specs if force or is_market_open(s["market"], now)]
         if not active_specs:
             continue
@@ -310,10 +300,8 @@ class MarketPlugin(ChatAttachable, Pusher):
         "index_change_pct": 2.0,
         "max_per_day": 3,
     }
-    chat_extra_defaults = {"symbols": []}
     # how the /agent panel shows each setting: label, help, unit, advanced (folded under 高级设置), enum {value: label}
     param_meta = {
-        "symbols": {"label": "自选股", "help": "输入代码后回车添加，如 VOO、sh600519、hk00700"},
         "default_change_pct": {"label": "个股异动阈值", "unit": "%", "help": "涨跌超过这个幅度时提醒"},
         "index_change_pct": {"label": "指数异动阈值", "unit": "%", "help": "涨跌超过这个幅度时提醒"},
         "max_per_day": {"label": "每日推送上限", "unit": "条"},
@@ -321,11 +309,9 @@ class MarketPlugin(ChatAttachable, Pusher):
     }
 
     def lacks(self, cfg: dict, store, chat: str, profiles: dict[str, dict]) -> str:
-        return "" if _chat_watch_specs(store, chat, chat_plugin_cfg(cfg, chat, self.id, resolved=profiles)) else "还没加自选股，有人说一声就能加"
+        return "" if _chat_watch_specs(store, chat) else "还没加自选股，有人说一声就能加"
 
     def validate_config(self, mcfg: dict, pfx: str) -> None:
-        if "symbols" in mcfg:
-            schema.check_str_list(mcfg["symbols"], f"{pfx}.symbols")
         for k, lo in (("poll_minutes", 1), ("default_change_pct", 0), ("index_change_pct", 0), ("max_per_day", 0)):
             if k in mcfg:
                 schema.check_num(mcfg[k], f"{pfx}.{k}", lo=lo)
@@ -352,9 +338,9 @@ class MarketPlugin(ChatAttachable, Pusher):
     def test_chat(self, cfg: dict, store, chat: str, profiles: dict[str, dict]) -> dict:
         now = time.time()
         mcfg = chat_plugin_cfg(cfg, chat, "market", resolved=profiles)
-        specs = _chat_watch_specs(store, chat, mcfg)
+        specs = _chat_watch_specs(store, chat)
         if not specs:
-            raise ValueError("该会话尚未添加任何自选标的（请在下方添加或配置 symbols）")
+            raise ValueError("这里还没有在盯的股票，先在下面加一只")
         quotes = fetch_quotes(sorted({s["symbol"] for s in specs}))
         snap = {}
         matched = []
@@ -404,23 +390,17 @@ def _rule_text(params: dict) -> str:
                      *([f"跌到 {params['target_below']:g}"] if params.get("target_below") else [])])
 
 
-def change_watchlist(store, chat: str, mcfg: dict, action: str, symbol: str, **rules) -> dict:
+def change_watchlist(store, chat: str, action: str, symbol: str, **rules) -> dict:
     """manage_watchlist's work. A new symbol must have a quote: the model writes codes from memory."""
     _, sym = normalize_symbol(symbol)
     if not sym:
         return {"ok": False, "error": "要给出股票代码"}
-    specs = {s["symbol"]: s for s in _chat_watch_specs(store, chat, mcfg)}
-    row = next((i for i in store.list_watch_items(chat, watcher="market") if normalize_symbol(i["item_key"])[1] == sym), None)
+    specs = {s["symbol"]: s for s in _chat_watch_specs(store, chat)}
     if action == "remove":
         if sym not in specs:
             return {"ok": False, "error": f"自选股里没有 {sym}"}
-        name = specs[sym]["label"] or sym
-        if sym in {normalize_symbol(str(s))[1] for s in mcfg.get("symbols") or []}:
-            store.upsert_watch_item(chat, "market", row["item_key"] if row else sym, label=specs[sym]["label"],
-                                    params=specs[sym]["params"], enabled=False)
-        else:
-            store.delete_watch_item(row["id"])
-        return {"ok": True, "removed": name, "symbol": sym}
+        store.delete_watch_item(specs[sym]["id"])
+        return {"ok": True, "removed": specs[sym]["label"] or sym, "symbol": sym}
     if action != "set":
         raise ValueError(f"unknown action {action}")
     params = dict(specs[sym]["params"] or {}) if sym in specs else {}
@@ -444,7 +424,7 @@ def change_watchlist(store, chat: str, mcfg: dict, action: str, symbol: str, **r
     if quote is None and sym not in specs:
         return {"ok": False, "error": f"查不到 {sym} 的行情，没有加；核对代码再试"}
     label = label or (quote or {}).get("name") or ""
-    store.upsert_watch_item(chat, "market", row["item_key"] if row else sym, label=label, params=params)
+    store.upsert_watch_item(chat, "market", sym, label=label, params=params)
     return {"ok": True, "name": label or sym, "symbol": sym, "rule": _rule_text(params),
             **({"price": quote["price"], "today_pct": quote["change_pct"]} if quote else {})}
 
@@ -467,12 +447,12 @@ class _WatchlistFeature:
         mcfg = chat_plugin_cfg(ctx.cfg, ctx.chat, "market", resolved=ctx.profiles)
 
         def manage_watchlist(action: str, symbol: str, change_pct=None, target_above=None, target_below=None):
-            res = change_watchlist(ctx.store, ctx.chat, mcfg, action, symbol, change_pct=change_pct,
+            res = change_watchlist(ctx.store, ctx.chat, action, symbol, change_pct=change_pct,
                                    target_above=target_above, target_below=target_below)
             log(f"[{ctx.chat}] watch list, asked in the chat: {action} {symbol} -> {res.get('symbol') or res.get('error')}")
             return res
 
-        specs = _chat_watch_specs(ctx.store, ctx.chat, mcfg)
+        specs = _chat_watch_specs(ctx.store, ctx.chat)
         rows = [f"- {s['label'] or s['symbol']}（{s['symbol']}）：{_rule_text(s['params'] or {})}" for s in specs]
         return TurnContribution(
             specs=[WATCH_SPEC],

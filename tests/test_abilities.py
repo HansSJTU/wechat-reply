@@ -20,13 +20,14 @@ with open(os.path.join(os.path.dirname(__file__), "..", "config.toml"), "rb") as
 
 GROUP, DM = "g1@chatroom", "wxid_friend"
 EVERYTHING = {"memory": True, "proactive": True, "red_packet": True, "location": {"location_id": "101010100"}, "plugins": {
-    "weather": True, "market": {"symbols": ["VOO"]}, "news": True, "path": True, "amap": True, "google_maps": True, "svg": True,
+    "weather": True, "market": True, "news": True, "path": True, "amap": True, "google_maps": True, "svg": True,
     "deep_analysis": True, "fortune": True}}
 
 
 class TestAbilities(unittest.TestCase):
     def setUp(self):
         _, self.store = temp_store(self)
+        self.watched = [self.store.upsert_watch_item(c, "market", "usAAPL") for c in (GROUP, DM)]
         p = patch("ai.keys.get", return_value="k")
         p.start()
         self.addCleanup(p.stop)
@@ -139,8 +140,8 @@ class TestAbilities(unittest.TestCase):
         self.assertNotIn("天气", only_packets)
 
     def test_a_push_that_is_on_but_not_set_up_says_what_is_missing(self):
-        plugins = {**EVERYTHING["plugins"], "market": True}
-        p = self.parts(self.ctx({**EVERYTHING, "location": {"name": "北京"}, "plugins": plugins}))
+        self.store.delete_watch_item(self.watched[0])
+        p = self.parts(self.ctx({**EVERYTHING, "location": {"name": "北京"}}))
         self.assertIn("和风天气（还没设这里的位置，有人说一声就能设）", p["unset"])  # a name alone is no place to ask QWeather about
         self.assertIn("股市异动（还没加自选股，有人说一声就能加）", p["unset"])
         self.assertIn("〔manage_watchlist〕", p["now"])  # and it can
@@ -148,7 +149,7 @@ class TestAbilities(unittest.TestCase):
         self.assertEqual(p["quiet"], "")  # they are on
         self.assertNotIn("股票", p["auto"])
         self.store.upsert_watch_item(GROUP, "market", "sh600519", "茅台", {})
-        self.assertIn("股票", self.parts(self.ctx({**EVERYTHING, "plugins": plugins}))["auto"])
+        self.assertIn("股票", self.parts(self.ctx(EVERYTHING))["auto"])
 
     def test_stickers_are_offered_once_there_are_some(self):
         self.assertIn("发表情包", self.parts(self.ctx(EVERYTHING))["off"])
