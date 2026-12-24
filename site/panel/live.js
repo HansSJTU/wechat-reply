@@ -187,7 +187,7 @@ let redraw; const bump = () => { touch(); clearTimeout(redraw); redraw = setTime
 function add(c, item) {
   S.logs[c].items.push(item);
   const r = S.recent.find(x => x.chat === c);
-  if (!item.bot && r) { r.last_time = item.time; r.count++; r.last_preview = PREV[item.type] || (item.link ? `[链接] ${item.link.title}` : item.text); loadRecent().then(renderSidebar); }
+  if (!item.bot && r) { r.last_time = item.time; r.count++; r.last_sender = r.is_group ? item.sender : ""; r.last_preview = PREV[item.type] || (item.link ? `[链接] ${item.link.title}` : item.text); loadRecent().then(renderSidebar); }
   bump(); return item;
 }
 const spend = (feature, action, model, api, i, o, ms, chat) => S.usage.push({at: now(), provider: "deepseek", api, model, kind: "builtin", feature, action, chat, input_tokens: i, output_tokens: o, cached_tokens: 0, reasoning_tokens: 0, latency_ms: ms, ok: 1, error: ""});

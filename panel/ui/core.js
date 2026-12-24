@@ -414,7 +414,7 @@ function renderSidebar() {
           ${c.last_time ? `<span class="tm">${when(c.last_time)}</span>` : ''}
         </span>
         <span class="row">
-          <span class="pv truncate">${esc(c.last_preview || (c.is_group ? '群聊' : '单聊'))}</span>
+          <span class="pv truncate">${c.last_sender ? esc(c.last_sender) + '：' : ''}${esc(c.last_preview || (c.is_group ? '群聊' : '单聊'))}</span>
           ${chatStateHtml(c.on)}
         </span>
         ${a ? `<span class="meta truncate">
