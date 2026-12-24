@@ -1,4 +1,5 @@
 """Unit tests for the L4 reply-turn tool protocol (TurnContext, TurnContribution, TurnOutcome, ReplyFeature)."""
+import dataclasses
 import threading
 import time
 import unittest
@@ -11,7 +12,7 @@ from wxbot import features
 from wxbot.app import prompts
 from wxbot.app.pipeline import Pipeline
 from wxbot.core.config import load_config
-from wxbot.features import deep_analysis, emoji
+from wxbot.features import deep_analysis, emoji, memory
 from wxbot.features.deep_analysis import common
 from wxbot.features.deep_analysis import run as da_run
 from wxbot.features.memory import MemoryManager
@@ -329,13 +330,20 @@ class TestReplyTurnProtocol(unittest.TestCase):
         now = time.time()
         st.add_fact("g1@chatroom", "fact", "周六聚餐", subject="安排", at=now)
 
-        # Unaddressed group turn cannot write reminders; addressed non-dry-run turn can
+        # A turn that cuts in cannot write reminders; one aimed at the bot can, @-ed or not
         ctx_auto = features.TurnContext(cfg=cfg, lcfg=cfg["llm"], chat="g1@chatroom", profiles=mem.profiles,
                                         history=[], is_group=True, addressed=False, unprompted=True, now=now)
         c_auto = mem.prepare_turn(ctx_auto)
         self.assertEqual([s["name"] for s in c_auto.specs], ["search_memory"])
         self.assertIn("周六聚餐", c_auto.context)
         self.assertFalse(c_auto.shown_in_steps)
+
+        ctx_bot = dataclasses.replace(ctx_auto, to_bot=True)
+        c_bot = mem.prepare_turn(ctx_bot)
+        self.assertEqual({s["name"] for s in c_bot.specs}, {"search_memory", "manage_reminder"})
+        self.assertIn("manage_reminder", c_bot.guide)
+        c_dry = mem.prepare_turn(dataclasses.replace(ctx_bot, dry_run=True))
+        self.assertEqual([s["name"] for s in c_dry.specs], ["search_memory"])
 
         ctx_addr = features.TurnContext(cfg=cfg, lcfg=cfg["llm"], chat="g1@chatroom", profiles=mem.profiles,
                                         history=[], is_group=True, addressed=True, dry_run=False, now=now)
@@ -352,6 +360,42 @@ class TestReplyTurnProtocol(unittest.TestCase):
         out = features.finish_turn([c_emo], features.TurnOutcome(text="[表情包] 捂脸\n好嘞 " + emoji.EMOJI_ONLY), False)
         self.assertEqual(out.text, "好嘞")
         self.assertEqual(out.stickers, [])
+
+    def test_a_reminder_weeks_away_can_be_moved_and_cancelled(self):
+        _, st = temp_store(self)
+        chat, day = "g1@chatroom", 86400
+        cfg = {**load_config(), "chat_profiles": {chat: {"proactive": True, "timezone": "America/New_York"}}}
+        mem = MemoryManager(cfg, st, is_chat_on=lambda c: True)
+        now = time.time()
+        far = st.add_reminder(chat, "implicit", "带护照", now + 28 * day)
+        st.add_reminder(chat, "explicit", "交电费", now + 2 * day)
+        st.add_reminder(chat, "anniversary", "结婚纪念日", now + 30 * day)
+        st.add_reminder(chat, "weather", "降温", now + 9 * day)
+        cut_in = features.TurnContext(cfg=cfg, lcfg=cfg["llm"], chat=chat, profiles=mem.profiles, history=[],
+                                      is_group=True, addressed=False, unprompted=True, now=now)
+        c_cut = mem.prepare_turn(cut_in)
+        self.assertIn("交电费", c_cut.context)
+        self.assertNotIn("带护照", c_cut.context)  # it could not change it
+        self.assertNotIn("带护照", mem.memory_data(chat, now=now))  # nor do plugin messages see it
+
+        c = mem.prepare_turn(dataclasses.replace(cut_in, to_bot=True))
+        soon, later = c.context.split("【7天以后的提醒】")
+        self.assertIn("交电费", soon)
+        self.assertIn(f"#{far} [", later)
+        self.assertNotIn("纪念日", c.context)
+        self.assertNotIn("降温", c.context)
+
+        moved = time.strftime("%Y-%m-%d 09:00", time.gmtime(now + 35 * day))
+        call = c.handlers["manage_reminder"]
+        self.assertEqual(call(action="update", reminder_id=far, trigger_local_iso=moved)["trigger_local"], moved)
+        self.assertTrue(call(action="cancel", reminder_id=far)["ok"])
+        self.assertNotIn("带护照", mem.memory_data(chat, now=now, later_reminders=True))
+
+        for i in range(memory.LATER_REMINDERS_MAX + 3):
+            st.add_reminder(chat, "explicit", f"远期{i:02d}", now + (40 + i) * day)
+        data = mem.memory_data(chat, now=now, later_reminders=True)
+        self.assertEqual(data.count("远期"), memory.LATER_REMINDERS_MAX)
+        self.assertIn("还有 3 条更晚的没列出", data)
 
     def test_deep_analysis_launch_uses_callbacks_only(self):
         common._ACTIVE_CHATS.clear()

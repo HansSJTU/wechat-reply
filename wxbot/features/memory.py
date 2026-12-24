@@ -93,6 +93,8 @@ COMPACT_SCHEMA = {
     },
 }
 
+LATER_REMINDERS_MAX = 20  # reminders more than 7 days out shown to a reply that can change them (soonest first)
+
 EXTRACT_INSTRUCTIONS = """你是一个微信群/私聊的长期记忆整理助手。根据下面一段最新聊天记录，提取值得长期保留的信息。
 规则（宁缺毋滥，不要编造）：
 1. episode（情景摘要）：
@@ -250,8 +252,9 @@ class MemoryManager:
         )
 
     # ---- prompt injection & tools ------------------------------------------
-    def memory_data(self, chat: str, now: float | None = None) -> str:
-        """Chat-derived reference data (facts, episodes, upcoming reminders) for `input`, never `instructions`."""
+    def memory_data(self, chat: str, now: float | None = None, later_reminders: bool = False) -> str:
+        """Chat-derived reference data (facts, episodes, upcoming reminders) for `input`, never `instructions`.
+        later_reminders: also list the ones more than 7 days out, for a turn that can change or cancel them."""
         mem_on = self.is_enabled(chat)
         pro_on = self.is_proactive_enabled(chat)
         if not mem_on and not pro_on:
@@ -289,18 +292,26 @@ class MemoryManager:
         if pro_on:
             # plugin rows (e.g. kind 'weather') are the bot's own schedule (title prefix, timing note: debugging
             # aids for the panel); the chat never hears about them until they are sent, so replies don't see them
-            rems = [r for r in self.store.list_reminders(chat, status="pending", limit=40)
-                    if r["kind"] in ("explicit", "implicit", "anniversary")
-                    and r["trigger_at"] and r["trigger_at"] <= now + 7 * 86400][:20]
-            if rems:
-                rlines = []
-                for r in rems:
-                    dt = datetime.datetime.fromtimestamp(r["trigger_at"], tz)
-                    who = f"（{r['target_who']}）" if r["target_who"] else ""
-                    rule = r["repeat_rule"] or {}
-                    rep = f" 〔cron {rule['expr']}〕" if rule.get("type") == "cron" else ""
-                    rlines.append(f"- #{r['id']} [{dt:%m-%d %H:%M}] {r['title']}{who}{rep}")
-                parts.append("【未来7天待触发提醒】\n" + "\n".join(rlines))
+            rems = [r for r in self.store.list_reminders(chat, status="pending", limit=200)
+                    if r["kind"] in ("explicit", "implicit", "anniversary") and r["trigger_at"]]
+
+            def _line(r, fmt):
+                dt = datetime.datetime.fromtimestamp(r["trigger_at"], tz)
+                who = f"（{r['target_who']}）" if r["target_who"] else ""
+                rule = r["repeat_rule"] or {}
+                rep = f" 〔cron {rule['expr']}〕" if rule.get("type") == "cron" else ""
+                return f"- #{r['id']} [{dt.strftime(fmt)}] {r['title']}{who}{rep}"
+
+            week = now + 7 * 86400
+            soon = [r for r in rems if r["trigger_at"] <= week][:20]
+            if soon:
+                parts.append("【未来7天待触发提醒】\n" + "\n".join(_line(r, "%m-%d %H:%M") for r in soon))
+            later = [r for r in rems if r["trigger_at"] > week and r["kind"] != "anniversary"] if later_reminders else []
+            if later:
+                lines = [_line(r, "%Y-%m-%d %H:%M") for r in later[:LATER_REMINDERS_MAX]]
+                if len(later) > len(lines):
+                    lines.append(f"（还有 {len(later) - len(lines)} 条更晚的没列出）")
+                parts.append("【7天以后的提醒】（有人问起、要改或取消时才用，不要主动提）\n" + "\n".join(lines))
 
         return "\n\n".join(parts)
 
@@ -320,6 +331,7 @@ class MemoryManager:
             lunar_today = f"农历{ly}年{'闰' if leap else ''}{lm}月{ld}日"
             wd = lunar.WEEKDAYS[local_now.weekday()]
             rules.append("如果对方明确让你设置、修改或取消某个提醒，调用 manage_reminder 工具落库后再自然回复确认；"
+                         "同一件事要提醒几次，就每次各设一条；"
                          f"换算相对时间必须以本会话当地时间（{tz.key}）为准"
                          f"（当前 {local_now:%Y-%m-%d %H:%M} 星期{wd}，{lunar_today}）。")
             if (self.cfg.get("proactive") or {}).get("dry_run"):
@@ -328,19 +340,20 @@ class MemoryManager:
 
     def prompt_context(self, chat: str, now: float | None = None, allow_write_reminders: bool = False) -> str:
         """Combined preview (reference data + tool rules) for the /agent web panel."""
-        parts = [p for p in (self.memory_data(chat, now=now),
+        parts = [p for p in (self.memory_data(chat, now=now, later_reminders=allow_write_reminders),
                              self.tool_instructions(chat, now=now, allow_write_reminders=allow_write_reminders)) if p]
         return "\n\n".join(parts)
 
     def prepare_turn(self, ctx: TurnContext) -> TurnContribution:
         """Build this chat's memory/reminder tools, instructions, and background context for one reply turn."""
-        allow_write = ((not ctx.is_group) or ctx.addressed) and not ctx.dry_run
+        # to_bot: nobody @-ed the bot, but the judge found the message is meant for it
+        allow_write = (not ctx.is_group or ctx.addressed or ctx.to_bot) and not ctx.dry_run
         specs, handlers = self.build_tools(ctx.chat, allow_write_reminders=allow_write, now=ctx.now)
         return TurnContribution(
             specs=specs,
             handlers=handlers,
             guide=self.tool_instructions(ctx.chat, now=ctx.now, allow_write_reminders=allow_write),
-            context=self.memory_data(ctx.chat, now=ctx.now),
+            context=self.memory_data(ctx.chat, now=ctx.now, later_reminders=allow_write),
             shown_in_steps=False,
         )
 
@@ -535,7 +548,7 @@ class MemoryManager:
                         "title": {"type": "string", "description": "提醒事项内容"},
                         "trigger_local_iso": {"type": "string", "description": f"本会话当地时间（{tz_name}）YYYY-MM-DD HH:MM（calendar_type='lunar' 时直接填农历年月日如 '2026-08-15 08:00' 或 '2025-闰06-15 08:00'，由系统换算公历；cancel 时传空字符串）"},
                         "target_who": {"type": "string", "description": "提醒对象，如某群成员名或 '全群'"},
-                        "reminder_id": {"type": ["integer", "null"], "description": "cancel/update 时的提醒 ID（见未来7天提醒列表）"},
+                        "reminder_id": {"type": ["integer", "null"], "description": "cancel/update 时的提醒 ID（见参考资料里的提醒列表）"},
                         "repeat_type": {"type": "string",
                                         "enum": ["", "none", "daily", "weekly", "monthly", "yearly", "cron"],
                                         "description": "重复周期：add 时 '' 或 'none' 为一次性；update 时 '' 保留原周期"
