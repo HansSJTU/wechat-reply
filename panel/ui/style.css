@@ -1573,7 +1573,8 @@ tr.day-row.sel { background: var(--soft); }
 .tbl-scroll.more-l.more-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent), linear-gradient(to top, #000 10px, transparent 10px);
   mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent), linear-gradient(to top, #000 10px, transparent 10px); }
 /* 最近调用 (stats.js): one grid per call. Wide: a row of 6 columns. Narrow: 时间 and 会话 down the left,
-   then two lines, 功能 · 输入/输出 over 模型 · 耗时. Every row is its own grid, so the tracks are fixed or fr. */
+   then two lines, 功能 · 输入/输出 over 模型 · 耗时; on a phone three lines. Every row is its own grid, so the tracks are
+   fixed or fr. */
 .calls { container: calls / inline-size; font-size: 13px; }
 .call { display: grid; align-items: center; gap: 0 12px; padding: 8px; border-bottom: 0.5px solid var(--line);
   grid-template-columns: 84px minmax(0, .8fr) minmax(0, 1.4fr) minmax(0, 1.1fr) 92px 56px; }
@@ -1600,6 +1601,18 @@ tr.day-row.sel { background: var(--soft); }
   .call .c-tok { grid-area: 1 / 4; }
   .call .c-model { grid-area: 2 / 3; font-size: 12px; }
   .call .c-lat { grid-area: 2 / 4; font-size: 12px; }
+}
+/* a phone: 时间, 会话 and 输入/输出 on one line, then 功能 with 耗时, then 模型 */
+@container calls (max-width: 420px) {
+  .call { grid-template-columns: 67px minmax(0, 1fr) auto; }
+  .calls.dated .call { grid-template-columns: 87px minmax(0, 1fr) auto; }
+  .call .c-time { grid-area: 1 / 1; }
+  .call .c-chat { grid-area: 1 / 2; }
+  .call .c-tok { grid-area: 1 / 3; }
+  .call .c-feat { grid-area: 2 / 1 / 3 / 3; }
+  .call .c-lat { grid-area: 2 / 3; }
+  .call .c-model { grid-area: 3 / 1 / 4 / 4; }
+  .call :is(.c-feat, .c-model) { padding-left: 13px; }  /* under the time, not under its dot */
 }
 /* one line per cell: a narrow card scrolls the table sideways instead of breaking names and times apart */
 .tbl-scroll :is(th, td) { white-space: nowrap; }
@@ -1687,6 +1700,7 @@ tr.day-row.sel { background: var(--soft); }
   .ios-seg button { flex: 1 1 auto; white-space: normal; height: auto; min-height: 30px; padding: 5px 7px; line-height: 1.35; }
   .set-row[data-type="str"] .ios-inline-wrap { width: 100%; margin: 0; background: var(--field-bg); }
   .set-row[data-type="str"] .ios-inline-in { flex: 1; min-width: 0; max-width: none; height: 34px; text-align: left; }
+  .set-row[data-type="str"] .clear-x { order: 1; }  /* after the text, so a changed value starts where the others do */
   .set-help, .set-key { overflow-wrap: anywhere; }
 }
 @media (min-width: 761px) and (max-width: 1000px) {
