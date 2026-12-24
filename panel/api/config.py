@@ -345,7 +345,7 @@ def save_chat_config(body: dict, root: str = ROOT, db_path: str | None = None) -
         mtime = write_local_config(new_raw, base_path=base_p)
 
     if "location" in updates or "location" in resets:  # set here: a place asked for in the chat gives way, even to the same one
-        weather.set_place(new_local, st, chat, {}, None)
+        weather.set_place(new_local, st, chat, {chat: prof}, None)
     sync = shared.wait_for_bot_sync(st, mtime)
     fresh_cfg = load_config(base_p) if os.path.exists(base_p) else new_local
     return {

@@ -272,7 +272,30 @@ class TestWeatherPlace(_Case):
         moved = self.ctx({"weather": True}, profile={"location": {"name": "上海", "lat": 31.2, "lon": 121.5}})
         self.poll(moved, self.T0 + 60)
         self.poll(ctx, self.T0 + 120)
+        self.assertIn("temp_drop:121.50,31.20:2026-12-24", [r["dedup_key"] for r in self.store.list_proactive_log(CHAT)])
         self.assertEqual([(r["title"].split()[0], r["status"]) for r in real.list_reminders(CHAT)], [("天气：北京", "pending")])
+
+    def test_a_place_taken_out_of_the_config_by_hand_takes_its_reminders_along(self):
+        self.poll(self.ctx({"weather": True}, profile={"location": self.HOME}), self.T0)
+        self.poll(self.ctx({"weather": True}), self.T0 + 60)
+        self.assertEqual(self.rows(), [])
+
+    def test_the_panel_drops_the_old_places_reminders_as_it_saves(self):
+        shanghai = {"name": "上海", "lat": 31.2, "lon": 121.5}
+        db, local = os.path.join(self.dir, "bot.db"), os.path.join(self.dir, "config.local.toml")
+        open(os.path.join(self.dir, "config.toml"), "w").close()
+        self.store.set_state("chat_names", {CHAT: "测试群"})
+        for key in (CHAT, "测试群"):  # a profile may be keyed by the chat's name
+            for edit, left in (({"updates": {"location": self.HOME}}, 1), ({"updates": {"location": shanghai}}, 0),
+                               ({"updates": {"location": {}}}, 0), ({"resets": ["location"]}, 0)):
+                with open(local, "w", encoding="utf-8") as f:
+                    f.write(f'[chat_profiles."{key}"]\nproactive = true\nplugins = {{ weather = true }}\n'
+                            'location = { name = "北京", lat = 39.9, lon = 116.4 }\n')
+                self.store.set_state(f"weather:state:{CHAT}", None)
+                self.poll(self.ctx({"weather": True}, profile={"location": self.HOME}), self.T0)
+                self.assertEqual(self.rows(), [("天气：北京", "pending")])
+                config_api.save_chat_config({"chat": CHAT, **edit}, root=self.dir, db_path=db)
+                self.assertEqual(len(self.rows()), left, (key, edit))  # saved as it was: nothing to drop
 
     def test_saving_the_place_in_the_panel_ends_the_one_from_the_chat(self):
         ctx = self.ctx({"weather": True}, profile={"location": self.HOME})

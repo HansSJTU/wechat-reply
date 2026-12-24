@@ -164,9 +164,10 @@ class _DryRunStore:
     def delete_source_reminders(self, chat, kind):
         with self._lock:
             gone = [r for r in self._rems.values() if r["chat"] == chat and r["kind"] == kind and r["status"] == "pending"]
+            out = [dict(r) for r in gone]
             for r in gone:
                 r.update(status="deleted", source_key=f"deleted:{r['id']}")  # ids count the rows: none may go
-            return [dict(r) for r in gone]
+            return out
 
     def _mem_rems(self, chat=None, status=None):
         with self._lock:

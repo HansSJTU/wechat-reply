@@ -186,10 +186,17 @@ def place(cfg, store, chat: str, profiles) -> dict:
 def set_place(cfg, store, chat: str, profiles, new: dict | None):
     """`new` = {name, lat, lon} in place of the configured location; None: back to that one."""
     over = chat_profile(cfg, chat, resolved=profiles).get("location") or {}
-    before = _location_param(place(cfg, store, chat, profiles))[0]
     store.set_state(f"weather:place:{chat}", {"place": new, "over": over} if new else None)
-    if new and _location_param(new)[0] != before:
+    if _location_param(new or over)[0] != asked_at(store, chat):
         drop_pending(store, chat)  # check_weather does it too, but one may be due before that runs
+
+
+def asked_at(store, chat: str) -> str:
+    """The coordinates the chat's weather was last asked for ("" before the first time): what is scheduled is about there."""
+    for key in ("state", "snapshot"):  # a state from before it kept its coord: the snapshot saved with it has one
+        if coord := (store.get_state(f"weather:{key}:{chat}", {}) or {}).get("coord"):
+            return coord
+    return ""
 
 
 def drop_pending(store, chat: str, at: float | None = None):
@@ -678,15 +685,15 @@ def check_weather(cfg, store, profiles: dict[str, dict], is_chat_on, now: float 
             continue
         loc = place(cfg, store, chat, profiles)
         coord, loc_name = _location_param(loc)
-        if not coord:
+        if not coord:  # none, or none any more
+            drop_pending(store, chat, at=now)
             continue
 
         poll_sec = float(wcfg.get("poll_minutes", 20)) * 60.0
         fc_sec = float(wcfg.get("forecast_poll_minutes", 180)) * 60.0
         st_key = f"weather:state:{chat}"
         prev = store.get_state(st_key, {}) or {}
-        # a state from before it kept its coord: the snapshot saved with it has one
-        was = prev.get("coord") or (store.get_state(f"weather:snapshot:{chat}", {}) or {}).get("coord") or coord
+        was = asked_at(store, chat) or coord
         home = prev.get("home") or was
         if was != coord:  # what was seen elsewhere says nothing about here: ask now, forecast included
             drop_pending(store, chat, at=now)
