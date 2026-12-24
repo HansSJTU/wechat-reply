@@ -60,7 +60,7 @@ class TestAbilities(unittest.TestCase):
         cut_in = self.cut_in(EVERYTHING)
         for profile in (EVERYTHING, {"memory": True}, {"proactive": True}, {}):
             for ctx in (self.ctx(profile), self.ctx(profile, chat=DM), self.cut_in(profile),
-                        dataclasses.replace(self.cut_in(profile), to_bot=True)):
+                        dataclasses.replace(self.cut_in(profile), to_bot=True), self.ctx(profile, dry_run=True)):
                 got = {s["name"] for s in self.turn(ctx).specs}
                 for a in features.all_abilities():
                     can = bool(a.on(ctx)) and (ctx.asked or not a.asked)
@@ -77,7 +77,7 @@ class TestAbilities(unittest.TestCase):
             self.assertIn(word, p["now"])
         for word in ("抢", "气象预警", "股票", "重大的新闻", "PATH", "文字总结"):
             self.assertIn(word, p["auto"])
-        self.assertEqual((p["ask"], p["off"], p["quiet"]), ("", "", ""))
+        self.assertEqual((p["ask"], p["off"].strip(), p["quiet"]), ("", "这里没开：发表情包", ""))  # no stickers yet
 
         p = self.parts(self.cut_in(EVERYTHING))
         self.assertIn("设提醒、深度分析、算命", p["ask"])
@@ -107,6 +107,38 @@ class TestAbilities(unittest.TestCase):
             p = self.parts(ctx)
         self.assertIn("查地图", p["off"])
         self.assertIn("听语音", p["off"])
+        self.assertIn("看视频", p["off"])
+        self.assertIn("和风天气", p["quiet"])  # switched on, but it has no credentials to poll with
+        self.assertNotIn("气象预警", p["auto"])
+
+    def test_voice_and_video_follow_the_chats_own_models(self):
+        def only(*names):  # these providers' keys are set
+            return patch("ai.keys.get", side_effect=lambda k: "k" if k in names else "")
+        own = {**EVERYTHING, "models": {"stt": {"use": "deepseek/some-asr"}, "video": {"use": "deepseek/some-video"}}}
+        with only("deepseek_api_key"):
+            now = self.parts(self.ctx(own))["now"]
+            self.assertIn("听语音", now)
+            self.assertIn("看视频", now)
+        with only("openai_api_key", "ark_api_key", "gemini_api_key", "openrouter_api_key"):
+            off = self.parts(self.ctx(own))["off"]
+            self.assertIn("听语音", off)
+            self.assertIn("看视频", off)
+        broken = {**EVERYTHING, "models": {"video": {"use": "nobody/x"}}}
+        self.assertIn("看视频", self.parts(self.ctx(broken))["off"])
+
+    def test_what_is_off_never_promises_a_search_it_does_not_have(self):
+        ctx = self.ctx({"memory": True})
+        text = abilities.guide(dataclasses.replace(ctx, lcfg={**ctx.lcfg, "web_search": False}))
+        self.assertIn("上网搜索", text.split("这里没开：")[1].splitlines()[0])
+        self.assertNotIn("现查", text)
+        only_packets = self.parts(self.ctx({**EVERYTHING, "red_packet": False}))["quiet"]
+        self.assertIn("抢红包", only_packets)
+        self.assertNotIn("天气", only_packets)
+
+    def test_stickers_are_offered_once_there_are_some(self):
+        self.assertIn("发表情包", self.parts(self.ctx(EVERYTHING))["off"])
+        with patch.object(type(self.store), "list_stickers", return_value=[{"id": "a"}]):
+            self.assertIn("发微信表情包", self.parts(self.ctx(EVERYTHING))["now"])
 
     def test_a_reply_turn_carries_the_list_once_and_first(self):
         guide = self.turn(self.ctx(EVERYTHING)).guide

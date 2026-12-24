@@ -347,7 +347,8 @@ def register_ability(a: Ability) -> Ability:
 
 def _pusher_ability(p: Pusher) -> Ability:
     return Ability(p.id, p.name, p.ability, auto=True,
-                   on=lambda ctx: chat_plugin_cfg(ctx.cfg, ctx.chat, p.id, resolved=ctx.profiles)["enabled"])
+                   on=lambda ctx: chat_plugin_cfg(ctx.cfg, ctx.chat, p.id, resolved=ctx.profiles)["enabled"]
+                   and attachable(p.id).secrets_ready())
 
 
 def all_abilities() -> list[Ability]:

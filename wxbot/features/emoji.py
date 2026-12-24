@@ -135,7 +135,8 @@ def chat_send_cfg(cfg, chat: str, *, resolved=None, can_send: bool = True) -> di
 
 def _sends(ctx: TurnContext) -> bool:
     ecfg = chat_send_cfg(ctx.cfg, ctx.chat, resolved=ctx.profiles, can_send=ctx.can_send_stickers)
-    return bool(ecfg["enabled"] and ecfg["send_enabled"])
+    return bool(ecfg["enabled"] and ecfg["send_enabled"] and ctx.store is not None
+                and ctx.store.list_stickers(sendable_only=True, ready_only=True, limit=1))
 
 
 class _EmojiFeature:

@@ -4,7 +4,6 @@ has not. Also declares the abilities of the layers below, which cannot import th
 videos and the voice summaries the pipeline posts.
 """
 import ai
-from ai import keys
 
 from ..core.config import chat_summary_cfg
 from ..media import stt, videos
@@ -46,8 +45,8 @@ def guide(ctx: TurnContext) -> str:
         parts.append("你会自己做，不用人叫：\n" + "\n".join(f"- {t}" for t in auto))
     if off:
         parts.append(f"这里没开：{'、'.join(off)}")
-    if quiet:  # 和风天气 off means no alerts, not that it can't look the weather up
-        parts.append(f"这里没开、不会主动做的：{'、'.join(quiet)}；有人问起天气、行情、新闻，照样现查")
+    if quiet:  # 和风天气 off means no alerts, not that it can't look the weather up (if it can search: see above)
+        parts.append(f"这里没开、不会主动做的：{'、'.join(quiet)}。只是不会主动做，有人问起相关的事，上面能做的照样做")
     return "\n".join([*parts, RULES])
 
 
@@ -60,20 +59,12 @@ def _searches(ctx: TurnContext) -> bool:
         return False
 
 
-def _hears(ctx: TurnContext) -> bool:
-    if stt.settings(ctx.cfg)["provider"] == "http":
-        return True
-    try:
-        return bool(keys.get(ai.resolve(ctx.cfg, "stt").key))
-    except ValueError:
-        return False
-
-
 register_ability(Ability("web_search", "上网搜索", "上网搜索：天气、新闻、行情、价格等实时信息", on=_searches, covers=("llm",)))
 register_ability(Ability("images", "看图", "看聊天里发的图片", on=lambda ctx: int(ctx.lcfg.get("max_images", 3)) > 0))
-register_ability(Ability("stt", "听语音", "听语音：看到的是转写出来的文字，听不到原声", on=_hears))
+register_ability(Ability("stt", "听语音", "听语音：看到的是转写出来的文字，听不到原声",
+                         on=lambda ctx: stt.settings(ctx.cfg)["provider"] == "http" or ai.ready(ctx.lcfg, "stt")))
 register_ability(Ability("video", "看视频", "看视频：看到的是自动写的画面和声音简介",
-                         on=lambda ctx: bool(videos.settings(ctx.cfg)["enabled"]) and not videos.missing_key(ctx.cfg)))
+                         on=lambda ctx: bool(videos.settings(ctx.cfg)["enabled"]) and ai.ready(ctx.lcfg, "video")))
 register_ability(Ability("summary", "语音总结", "群里语音多了，过一阵自动发一条文字总结", auto=True,
                          on=lambda ctx: bool(chat_summary_cfg(ctx.cfg, ctx.chat, resolved=ctx.profiles).get("auto"))
                          if ctx.is_group else None))

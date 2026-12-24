@@ -872,4 +872,4 @@ register_ability(Ability(
 register_ability(Ability(
     "reminder", "设提醒", "设提醒，到点在这里发消息：一次性、每天每周每月、农历生日都行，也能改和取消；只能按时间，不能盯着网页等有变化再说",
     asked=True, tools=("manage_reminder",), covers=("proactive",),
-    on=lambda ctx: chat_proactive_enabled(ctx.cfg, ctx.chat, resolved=ctx.profiles)))
+    on=lambda ctx: chat_proactive_enabled(ctx.cfg, ctx.chat, resolved=ctx.profiles) and not ctx.dry_run))
