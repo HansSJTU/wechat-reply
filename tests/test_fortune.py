@@ -1334,6 +1334,27 @@ class TestPrivacyAndProfiles(unittest.TestCase):
         self.assertTrue(seen["res"]["ok"])
         self.assertEqual(seen["res"]["data"]["subject_name"], "林小满")
 
+    def test_a_reading_is_not_sent_when_the_model_backs_out(self):
+        """Aimed at the bot without an @: it may draw and then answer [不回], in a chat that has no other plugin on."""
+        cfg = {**_default_config(), "chat_profiles": {_CHAT_GRP: {"plugins": {"fortune": True}}}}
+        sent = []
+        pipe = Pipeline(cfg, self.store, fake_transport(
+            can_send_images=True, send_text=lambda *a, **k: sent.append(a), send_image=lambda *a, **k: sent.append(a)))
+
+        def generate(*_a, handlers=None, **_k):
+            res = _call_fortune(handlers, "tarot", question="顺不顺")
+            self.assertTrue(res["ok"], res)
+            return SimpleNamespace(items=[], text="[不回]")
+
+        with patch("wxbot.app.prompts.ai.generate", side_effect=generate), \
+             patch.object(webrender, "render_html", side_effect=_fake_rendered) as drawn:
+            said = pipe._run_turn(
+                _CHAT_GRP, cfg["llm"], config.resolve_chat_profiles(cfg), [], group=True, addressed=False, auto="bot",
+                live=[{"sender": "wxid_guyuan", "sender_name": "阿远", "text": "那再抽一张？算了"}],
+                now=datetime.datetime(2026, 12, 19, 14, 0, tzinfo=_TZ_SH).timestamp(), tz=_TZ_SH,
+                providers=[p for p in features.reply_features() if p.id == "fortune"])
+        self.assertEqual((said, sent, drawn.call_count), (False, [], 0))
+
 
 class TestQuotaAndDelivery(unittest.TestCase):
     def setUp(self):

@@ -272,7 +272,6 @@ class _SvgFeature:
             handlers=s_handlers,
             context=s_ctx,
             shown_in_steps=True,
-            allow_silent_marker=bool(s_tools),
             finish=finish if svg_on else None,
             finish_order=30,
         )

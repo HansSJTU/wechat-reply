@@ -761,10 +761,9 @@ class Pipeline:
         steps = reply_steps.ReplySteps(chat)
         contribs = list(extra_contribs) + [p.prepare_turn(ctx) for p in providers]
         assembled = features.assemble_turn(contribs, base_guide=extra, wrap_handlers=steps.wrap)
-        reply_kw = {"tz": tz, "context": assembled.context or None,
+        reply_kw = {"tz": tz, "context": assembled.context or None, "silent": prompts.SILENT,
                     **({"tools": assembled.specs, "tool_handlers": assembled.handlers} if assembled.specs else {}),
-                    **({"max_tool_rounds": assembled.tool_rounds} if assembled.tool_rounds else {}),
-                    **({"silent": prompts.SILENT} if assembled.allow_silent_marker else {})}
+                    **({"max_tool_rounds": assembled.tool_rounds} if assembled.tool_rounds else {})}
         try:
             t = time.monotonic()
             with usage.scope(**(usage_kw or {})), (self._typing(chat, group) if typing else contextlib.nullcontext()):

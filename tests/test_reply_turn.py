@@ -3,6 +3,7 @@ import dataclasses
 import threading
 import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from fake_transport import fake_transport
@@ -230,7 +231,6 @@ class TestReplyTurnProtocol(unittest.TestCase):
             context="ctx B",
             shown_in_steps=True,
             tool_rounds=5,
-            allow_silent_marker=True,
             finish=f1,
         )
         c_tail = features.TurnContribution(finish=f2)
@@ -243,7 +243,6 @@ class TestReplyTurnProtocol(unittest.TestCase):
         self.assertEqual(merged.guide, "base\n\nhidden guide\n\npublic guide")
         self.assertEqual(merged.context, "ctx A\n\nctx B")
         self.assertEqual(merged.tool_rounds, 5)
-        self.assertTrue(merged.allow_silent_marker)
 
         outcome = features.finish_turn([c_hidden, c_visible, c_tail], features.TurnOutcome(text="hi"), declined=False)
         self.assertEqual(outcome.text, "hi +1")
@@ -283,7 +282,6 @@ class TestReplyTurnProtocol(unittest.TestCase):
                     context="CUSTOM_CONTEXT",
                     shown_in_steps=True,
                     tool_rounds=7,
-                    allow_silent_marker=True,
                     finish=finish,
                 )
 
@@ -318,7 +316,7 @@ class TestReplyTurnProtocol(unittest.TestCase):
         events.clear()
         ev2 = {**ev, "local_id": 2}
         with patch.dict(features._REPLY_FEATURES), \
-             patch("wxbot.app.pipeline.prompts.reply", return_value=prompts.SILENT):
+             patch("wxbot.app.prompts.ai.generate", return_value=SimpleNamespace(items=[], text=prompts.SILENT)):
             features.register_reply_feature(CustomReplyFeature())
             pipe._ingest("wxid_c", ev2)
             pipe._respond("wxid_c", [ev2])

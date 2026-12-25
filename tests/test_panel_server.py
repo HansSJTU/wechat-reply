@@ -2079,7 +2079,7 @@ state.recent.find(r => r.chat === "g1@chatroom").last_sender = "<b>大舅</b>";
 const list = { children: [], innerHTML: "" }, bar = { children: [], innerHTML: "" };
 document.querySelector = sel => sel === "#chatList" ? list : sel === "#sysBar" ? bar : null;
 renderSidebar();
-const pv = [...list.innerHTML.matchAll(/<span class="pv truncate">(.*?)<\/span>/g)].map(m => m[1]);
+const pv = [...list.innerHTML.matchAll(/<span class="pv truncate">(.*?)<\\/span>/g)].map(m => m[1]);
 must(pv.includes("&lt;b&gt;大舅&lt;/b&gt;：到家了"), "sender before the text, escaped: " + pv);
 must(pv.includes("大舅：[语音]") && pv.includes("本账号：手动发的"), "voice and own account: " + pv);
 must(pv.includes("你好"), "a 1:1 chat names nobody: " + pv);

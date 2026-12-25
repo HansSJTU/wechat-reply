@@ -195,7 +195,6 @@ class TurnContribution:
     context: str = ""
     shown_in_steps: bool = True
     tool_rounds: int = 0
-    allow_silent_marker: bool = False
     finish: Callable[[TurnOutcome, bool], None] | None = None
     finish_order: int = 50
     clean_text: Callable[[str], str] | None = None
@@ -266,7 +265,6 @@ def assemble_turn(
     specs: list[dict] = []
     handlers: dict[str, Callable] = {}
     tool_rounds = 0
-    allow_silent = False
     for c in contributions:
         if c.guide:
             guides.append(c.guide)
@@ -278,15 +276,12 @@ def assemble_turn(
             handlers.update(wrap_handlers(c.handlers) if (wrap_handlers and c.shown_in_steps) else c.handlers)
         if c.tool_rounds:
             tool_rounds = max(tool_rounds, c.tool_rounds)
-        if c.allow_silent_marker:
-            allow_silent = True
     return TurnContribution(
         specs=specs,
         handlers=handlers,
         guide="\n\n".join(guides),
         context="\n\n".join(contexts),
         tool_rounds=tool_rounds,
-        allow_silent_marker=allow_silent,
     )
 
 
