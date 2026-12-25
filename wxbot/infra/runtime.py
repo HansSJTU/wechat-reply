@@ -112,6 +112,31 @@ class Steps:
         self._emit(now, "failed" if failed else "done", note)
 
 
+class SharedSteps:
+    """The one chain of a message that has several things read at the same time (a forwarded record's link and its
+    pictures): each reader has Steps of its own from `steps()`, and `save` gets them put together. It runs until the
+    last is done, and has failed only if all of them did."""
+
+    def __init__(self, save):
+        self._save, self._parts, self._lock = save, [], threading.Lock()
+
+    def steps(self) -> Steps:
+        part = {}  # stays empty, and out of the chain, for a reader that finds nothing to do
+        self._parts.append(part)
+        return Steps(lambda progress: self._put(part, progress))
+
+    def _put(self, part, progress):
+        with self._lock:
+            part.clear()
+            part.update(progress)
+            parts = [p for p in self._parts if p]
+            states = {p["state"] for p in parts}
+            out = {"state": "running" if "running" in states else "failed" if states == {"failed"} else "done",
+                   "at": max(p["at"] for p in parts), "note": "；".join(p["note"] for p in parts if p.get("note"))[:240],
+                   "steps": sorted((s for p in parts for s in p.get("steps") or ()), key=lambda s: s["start"])}
+            self._save({k: v for k, v in out.items() if v})
+
+
 class _NoSteps(Steps):
     """Steps nobody watches (read_link, tests): every call is a no-op."""
 

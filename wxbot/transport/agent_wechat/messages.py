@@ -127,6 +127,18 @@ def mentioned_user_ids(msg: dict, *, me: str) -> list[str]:
     return out
 
 
+def record_images(history: dict) -> list[str]:
+    """The item IDs of the pictures in a forwarded chat record, in order, those of records inside it included."""
+    out = []
+    for it in history.get("items") or ():
+        if it.get("kind") == "image" and it.get("id"):
+            out.append(str(it["id"]))
+        nested = it.get("chatHistory") if isinstance(it.get("chatHistory"), dict) else it
+        if nested.get("items"):
+            out += record_images(nested)
+    return out
+
+
 def build_appmsg(ev: dict, msg: dict, body: str, *, me: str, my_names: set[str], fetch_file_info,
                  member_name=None) -> dict:
     sub = int(msg.get("appMessageType") or 0)
@@ -153,6 +165,8 @@ def build_appmsg(ev: dict, msg: dict, body: str, *, me: str, my_names: set[str],
             "status": summary.get("status") or "",
             "wishing": wishing or "",
         }
+    if ids := record_images(msg.get("chatHistory") or {}):
+        res["record"] = {"message_id": ev["message_id"], "images": ids}
     if (q := msg.get("quote")):
         res["quote"] = quote_ref(ev, q, member_name, me)
         res["text"] = body

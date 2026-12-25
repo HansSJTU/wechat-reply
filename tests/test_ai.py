@@ -638,11 +638,13 @@ class TestModelsPanel(unittest.TestCase):
         use = lambda local: models_api.roles_in_use(_merge(copy.deepcopy(base), local))  # noqa: E731
         everything_off = {"stt": {"provider": "http", "url": "http://127.0.0.1:1/t", "fallback": ""},
                           "group": {"auto": False}, "emoji": {"enabled": False},
-                          "links": {"enabled": False}, "files": {"enabled": False}, "video": {"enabled": False}}
+                          "links": {"enabled": False}, "files": {"enabled": False}, "video": {"enabled": False},
+                          "media": {"record_max_images": 0}}
         # config.toml as shipped: 直接转写, 主动发言 by 打分, stickers, links, files, videos; no chat has memory / 主动消息
         self.assertEqual(use({}), {"reply", "summary", "decide", "vision", "link_summary", "video", "stt"})
         self.assertEqual(use(everything_off), {"reply", "summary"})
         self.assertIn("link_summary", use({**everything_off, "files": {"enabled": True}}))
+        self.assertIn("link_summary", use({**everything_off, "media": {"record_max_images": 3}}))
         self.assertIn("stt", use({"stt": {"provider": "http", "url": "http://127.0.0.1:1/t"}}))  # the fallback
         self.assertEqual(use({"group": {"judge_api": "responses"}}) & {"judge", "decide"}, {"judge"})
         # one chat's own settings are enough

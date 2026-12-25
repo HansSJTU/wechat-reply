@@ -84,24 +84,32 @@ QUESTION_PROMPT = ("根据下面这条{post}的文字和附上的图片回答问
 MAX_ANSWER_CHARS = 2000
 
 
-def _download(s: dict, *, site, key, urls, ua, headers=None) -> list:
+def _download(s: dict, *, site, key, urls, ua, headers=None, get=None) -> list:
     """[(1-based index, input_image part)] of the first `[links.<site>] max_images` of `urls` that download
-    and are images; kept for [links] cache_minutes (runtime.IMAGES)."""
+    and are images; kept for [links] cache_minutes (runtime.IMAGES). get(url) -> bytes: fetches them another way
+    than from the web (a forwarded record's, by item ID through the WeChat daemon). One at a time: parallel
+    reads had the daemon answer 409 profile_unavailable."""
     n = min(len(urls), max(1, int(s[site]["max_images"])))
     timeout = float(s["timeout_seconds"])
     mine, hit = runtime.IMAGES.claim(f"{key}#{n}", float(s["cache_minutes"]) * 60, timeout * n + 10)
     if mine is None:
         return hit or []
+
+    def fetch(u):
+        try:
+            if get:
+                return get(u)
+            return net.get_bytes(u, max_bytes=int(s[site]["image_max_bytes"]), timeout=timeout, ua=ua,
+                                 headers={**(headers or {}), "Accept": "image/jpeg,image/png,image/webp,*/*;q=0.5"})[0]
+        except Exception as e:
+            log(f"{site}: image download skipped ({u[:60]}): {type(e).__name__}: {e}")
+            return b""
+
     result = None
     try:
         parts = []
         for i, u in enumerate(urls[:n], 1):
-            try:
-                raw, _ = net.get_bytes(u, max_bytes=int(s[site]["image_max_bytes"]), timeout=timeout, ua=ua,
-                                       headers={**(headers or {}), "Accept": "image/jpeg,image/png,image/webp,*/*;q=0.5"})
-            except Exception as e:
-                log(f"{site}: image download skipped ({u[:60]}): {type(e).__name__}: {e}")
-                continue
+            raw = fetch(u)
             if mime := image_mime(raw):
                 parts.append((i, {"type": "input_image",
                                   "image_url": f"data:{mime};base64,{base64.b64encode(raw).decode()}"}))
@@ -111,14 +119,16 @@ def _download(s: dict, *, site, key, urls, ua, headers=None) -> list:
         runtime.IMAGES.finish(f"{key}#{n}", mine, result)
 
 
-def summarize_images(llm_cfg, s: dict, *, site, key, urls, head, post, prompt, ua, headers=None, question="") -> str:
+def summarize_images(llm_cfg, s: dict, *, site, key, urls, head, post, prompt, ua, headers=None, question="",
+                     get=None) -> str:
     """Download up to `<site>_max_images` of `urls` and write a 简介 of `head` (the post's text lines) plus
     the images with the vision LLM. s: the readers' settings (sites.settings: timeout, cache and the
     [links.<site>] image limits). post: what the post is called (原笔记 / 原博). Cached in MEDIA under `key`.
-    With a `question` (read_link's), the images are looked at again for it instead: the answer, not cached."""
+    With a `question` (read_link's), the images are looked at again for it instead: the answer, not cached.
+    get: _download's."""
     if question:
         return _ask(llm_cfg, s, site=site, key=key, urls=urls, head=head, post=post, question=question,
-                    ua=ua, headers=headers)
+                    ua=ua, headers=headers, get=get)
     timeout = float(s["timeout_seconds"])
     mine, hit = runtime.MEDIA.claim(key, float(s["cache_minutes"]) * 60,
                             timeout + float(llm_cfg.get("timeout_seconds", 60)) + 10)
@@ -127,7 +137,7 @@ def summarize_images(llm_cfg, s: dict, *, site, key, urls, head, post, prompt, u
     result = None
     try:
         t0 = time.monotonic()
-        parts = [p for _, p in _download(s, site=site, key=key, urls=urls, ua=ua, headers=headers)]
+        parts = [p for _, p in _download(s, site=site, key=key, urls=urls, ua=ua, headers=headers, get=get)]
         if not parts:
             return ""
         dl_s = time.monotonic() - t0
@@ -162,12 +172,12 @@ def _unseen(total: int, seen: list) -> str:
     return "第 " + "、".join(f"{a}-{b}" if b > a else str(a) for a, b in runs) + " 张" if runs else ""
 
 
-def _ask(llm_cfg, s: dict, *, site, key, urls, head, post, question, ua, headers=None) -> str:
+def _ask(llm_cfg, s: dict, *, site, key, urls, head, post, question, ua, headers=None, get=None) -> str:
     """The vision model's answer to `question` from the post's text and images, each image labelled
     第 N 张 (its place in the post), with a note of the images it did not get (past max_images, or failed);
     "" when no image could be had. Raises when the model gives no answer."""
     t0 = time.monotonic()
-    numbered = _download(s, site=site, key=key, urls=urls, ua=ua, headers=headers)
+    numbered = _download(s, site=site, key=key, urls=urls, ua=ua, headers=headers, get=get)
     if not numbered:
         return ""
     dl_s = time.monotonic() - t0

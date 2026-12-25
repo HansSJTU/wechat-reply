@@ -15,7 +15,7 @@ from panel.api import shared, sources
 from wxbot.core.config import (chat_emoji_cfg, chat_group_cfg, chat_llm_cfg, chat_memory_enabled, chat_models_cfg,
                                chat_proactive_enabled)
 from wxbot.core.paths import DATA
-from wxbot.features import chat_plugin_cfg
+from wxbot.features import chat_plugin_cfg, records
 from wxbot.media import stt, videos
 
 # 系统设定 → 模型: the roles by what they serve (ai.ROLES order within each)
@@ -107,7 +107,8 @@ def roles_in_use(cfg: dict) -> set[str] | None:
             "memory": any(chat_memory_enabled(cfg, c, resolved=table) for c in table),
             "proactive": any(chat_proactive_enabled(cfg, c, resolved=table) for c in table),
             "vision": any(chat_emoji_cfg(cfg, c, resolved=table)["enabled"] for c in every),
-            "link_summary": sources.get("web").enabled(cfg) or sources.get("files").enabled(cfg),  # [links] or [files] enabled
+            "link_summary": (sources.get("web").enabled(cfg) or sources.get("files").enabled(cfg)  # [links] or [files]
+                             or records.reads_images(cfg)),  # or the pictures of forwarded records
             "video": sources.get("video").enabled(cfg),  # [video] enabled: every video summary
             "stt": "openai" in (s["provider"], s["fallback"]),  # 直接转写, or the HTTP service's fallback
         }

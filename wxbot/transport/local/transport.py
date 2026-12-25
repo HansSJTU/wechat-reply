@@ -153,6 +153,9 @@ class LocalTransport:
     def fetch_file(self, file_info, max_bytes, timeout):
         return None  # files.locate finds WeChat's own copy under msg/file/
 
+    def fetch_record_image(self, message_id, item, max_bytes, timeout):
+        return None  # not read from the client's files: a record comes as its text preview only
+
 
 def _sync_stickers(get_cfg, store, source, is_chat_on):
     """The bot account's emoticon.db whenever it changes; once at start, while the catalog is empty, the

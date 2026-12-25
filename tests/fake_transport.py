@@ -23,6 +23,7 @@ def fake_transport(**kw):
                                                       for i, _ in enumerate(images, start=1)],
              inspect_red_packet=lambda mid: {}, open_red_packet=lambda mid: {},
              video_downloader=lambda video: None, finder_downloader=lambda finder: None,
-             fetch_file=lambda file_info, max_bytes, timeout: None)
+             fetch_file=lambda file_info, max_bytes, timeout: None,
+             fetch_record_image=lambda message_id, item, max_bytes, timeout: None)
     t.update(kw)
     return SimpleNamespace(**t)

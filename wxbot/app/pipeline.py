@@ -35,7 +35,7 @@ from ..core.config import (chat_emoji_cfg, chat_group_cfg, chat_llm_cfg, chat_me
                            chat_summary_cfg, chat_timezone, resolve_chat_profiles, switch_words)
 from ..core.log import log
 from ..core.paths import HOME
-from ..features import deep_analysis, files, links, red_packet
+from ..features import deep_analysis, files, links, records, red_packet
 from ..infra import llm, net, reply_steps, runtime
 from ..infra.net import card_url
 from ..media import emoticons, stt, videos
@@ -62,8 +62,9 @@ FOLLOW_UP_SECONDS = 120  # a group message this soon after the bot's reply to it
 
 def _refs(ev) -> dict:
     """What a later turn may need of a message beyond its text: the server ID of the message it quotes (to reach it
-    past the reply's window), and the handle of a 视频号 or chat video (for deep analysis to fetch it again)."""
-    out = {}
+    past the reply's window), the handle of a 视频号 or chat video (for deep analysis to fetch it again), and of the
+    pictures in a forwarded chat record."""
+    out = {"record": ev["record"]} if ev.get("record") else {}
     if (ref := (ev.get("quote") or {}).get("ref")):
         out["quote_ref"] = str(ref)
     for kind in ("finder", "video"):
@@ -270,20 +271,20 @@ class Pipeline:
             lambda url, s, video_path=None: self.store.add_brief(
                 row_id, s, about="" if len(urls) == 1 else f"{url[:40]}…", video_path=video_path),
             chat=chat, local_id=ev.get("local_id"), allow_video=not self.dry_run and fresh,
-            steps=self._steps(row_id),
+            steps=self._steps(row_id, ev),
             article=(lambda: self.transport.read_article(ev["message_id"])) if c_url and ev.get("message_id") else None,
         )
         return done if fresh else None
 
-    def _steps(self, row_id):
-        """The steps of a message's background reading (runtime.Steps), kept in its meta as `progress` for the
-        /agent chat view's chain."""
+    def _steps(self, row_id, ev):
+        """The steps of one background reading of a message (runtime.Steps). Those of all its readings are kept in its
+        meta as `progress`, for the /agent chat view's chain."""
         def save(progress):
             try:
                 self.store.append_text(row_id, "", progress=progress)
             except Exception as e:  # bookkeeping must not break the reading
                 log(f"progress of msg {row_id} not saved: {type(e).__name__}: {e}")
-        return runtime.Steps(save)
+        return ev.setdefault("_progress", runtime.SharedSteps(save)).steps()
 
     def _describe_channel(self, chat, row_id, ev):
         """Channels (视频号) short video in a 开启 message: download, decrypt, and summarize in the
@@ -294,7 +295,7 @@ class Pipeline:
         return channels.describe(
             self.transport.finder_downloader(finder), chat, ev.get("local_id"), finder, chat_models_cfg(self.cfg, chat, resolved=self.profiles),
             lambda s, path: self.store.add_brief(row_id, s, video_path=path),
-            steps=self._steps(row_id),
+            steps=self._steps(row_id, ev),
         )
 
     def _describe_video(self, chat, row_id, ev, prefix: str = ""):
@@ -316,7 +317,7 @@ class Pipeline:
 
         return videos.describe_video(self.transport.video_downloader(video), chat, ev.get("local_id"), video,
                                      chat_models_cfg(self.cfg, chat, resolved=self.profiles), on_done,
-                                     steps=self._steps(row_id))
+                                     steps=self._steps(row_id, ev))
 
     def _describe_emoji(self, chat, row_id, ev, prefix: str = ""):
         """WeChat sticker (base == 47) in a 开启 message: download, vision-tag (cached by MD5),
@@ -355,9 +356,18 @@ class Pipeline:
 
         done = files.describe(
             file_req, lcfg, mcfg, on_done,
-            chat=chat, local_id=ev.get("local_id"), steps=self._steps(row_id),
+            chat=chat, local_id=ev.get("local_id"), steps=self._steps(row_id, ev),
         )
         return done if fresh else None
+
+    def _describe_record(self, chat, row_id, ev):
+        """The pictures of a forwarded chat record in a 开启 message: read together in the background, their 简介
+        appended to bot.db. Returns a completion Event, or None."""
+        if not ev.get("record") or self.dry_run or not self._fresh(ev):
+            return None
+        return records.describe(
+            ev["record"], ev.get("title") or "", chat_llm_cfg(self.cfg, chat, resolved=self.profiles), self.cfg,
+            lambda s: self.store.add_brief(row_id, s), chat=chat, steps=self._steps(row_id, ev))
 
     @staticmethod
     def _addressed(ev):
@@ -585,6 +595,7 @@ class Pipeline:
         log(f"[{chat}] (self) -> {text[:80]!r}")
         self._describe_links(chat, row_id, seen[0], ev)
         self._describe_file(chat, row_id, ev)
+        self._describe_record(chat, row_id, ev)
         self._describe_channel(chat, row_id, ev)
         self._describe_video(chat, row_id, ev)
         self._describe_emoji(chat, row_id, ev)
@@ -631,11 +642,12 @@ class Pipeline:
         return f"{ev.get('sender_name') or ev.get('sender')}：" if ev.get("is_group") else ""
 
     def _read_shared(self, chat, ev):
-        """Read what a recorded message shares (link, file, video, sticker) in the background; _respond waits for it."""
+        """Read what a recorded message shares (link, file, video, sticker, chat record) in the background; _respond waits for it."""
         rid, prefix = ev["_row_id"], self._prefix(ev)
         d_link = self._describe_links(chat, rid, ev["_text"], ev)
         d_file = self._describe_file(chat, rid, ev, prefix=prefix)
-        d_media = (self._describe_channel(chat, rid, ev)
+        d_media = (self._describe_record(chat, rid, ev)
+                   or self._describe_channel(chat, rid, ev)
                    or self._describe_video(chat, rid, ev, prefix=prefix)
                    or self._describe_emoji(chat, rid, ev, prefix=prefix))
         if done := [d for d in (d_media, d_link, d_file) if d is not None]:

@@ -248,6 +248,8 @@ def _history_row(r) -> dict | None:
         row["svg"] = mm["svg"]
     if sid := mm.get("server_id") or mm.get("new_msg_id"):
         row["server_id"] = str(sid)
+    if isinstance(mm.get("record"), dict):  # a forwarded chat record with pictures (features/records.py)
+        row["record"] = mm["record"]
     if mm.get("quote_ref"):
         row["quote_ref"] = str(mm["quote_ref"])
     if isinstance(mm.get("media"), dict):  # a 视频号 or chat video: what deep analysis needs to fetch it again

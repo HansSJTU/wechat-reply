@@ -44,8 +44,13 @@ def _safe_cache_filename(mid: str, filename: str) -> str:
     return f"{tag}_{clean_stem}{ext}"
 
 
-def list_assets(client, account: str, mid: str, *, timeout=None) -> list[dict]:
-    r = client.get(f"/accounts/{account}/messages/{quote(mid, safe='')}/media", timeout=timeout)
+def _message_path(account: str, mid: str, item: str = "") -> str:
+    """A message, or one item of the chat record it forwards: a record's attachments belong to its items."""
+    return f"/accounts/{account}/messages/{quote(mid, safe='')}" + (f"/items/{quote(item, safe='')}" if item else "")
+
+
+def list_assets(client, account: str, mid: str, *, item: str = "", timeout=None) -> list[dict]:
+    r = client.get(f"{_message_path(account, mid, item)}/media", timeout=timeout)
     return (r.get("items") if isinstance(r, dict) else r) or []
 
 
@@ -62,7 +67,8 @@ def _rank_assets(assets: list[dict], quality: str, bad_urls: set[str], max_bytes
 
 
 def _start_transfer(client, account: str, mid: str, kind: str, full: list[dict], viable: list[dict], quality: str,
-                    requested: set[str], requested_generic: bool, thumb_inflight: bool, rem: float) -> tuple[bool, bool]:
+                    requested: set[str], requested_generic: bool, thumb_inflight: bool, rem: float,
+                    item: str = "") -> tuple[bool, bool]:
     """Start at most one media-transfer for the highest-priority unrequested asset. Returns `(requested_generic, abort)`."""
     target = next((a for a in viable if a.get("id") and a["id"] not in requested
                    and (a.get("state") != "pending" or not a.get("jobId"))), None)
@@ -79,7 +85,7 @@ def _start_transfer(client, account: str, mid: str, kind: str, full: list[dict],
     else:
         body = {"messageId": mid, "quality": quality}
     try:
-        client.post(f"/accounts/{account}/messages/{quote(mid, safe='')}/media-transfers", body, timeout=rem)
+        client.post(f"{_message_path(account, mid, item)}/media-transfers", body, timeout=rem)
     except ApiError as e:
         log(f"agent-wechat: {kind} of {mid}: download not started ({e})")
         if not viable and not thumb_inflight and 400 <= e.status < 500 and e.status != 409:
@@ -92,8 +98,8 @@ def _start_transfer(client, account: str, mid: str, kind: str, full: list[dict],
 
 
 def download_asset(client, account: str, mid: str, kind: str, timeout: float, *, max_bytes: int = 0,
-                   quality: str = "best", thumbnail_ok: bool = False, allow_transfer: bool = True):
-    """(bytes, asset) of a message's attachment, waiting up to `timeout` for the daemon to have it; with
+                   quality: str = "best", thumbnail_ok: bool = False, allow_transfer: bool = True, item: str = ""):
+    """(bytes, asset) of a message's attachment (item: of that item of a forwarded chat record), waiting up to `timeout` for the daemon to have it; with
     thumbnail_ok, its thumbnail when no full copy arrives in time. (None, None) when there is none."""
     budget = max(0.0, float(timeout))
     if budget <= 0:
@@ -107,7 +113,7 @@ def download_asset(client, account: str, mid: str, kind: str, timeout: float, *,
     last_too_big: runtime.TooBig | None = None
     thumb = None
     while (rem := poll_deadline - time.monotonic()) > 0:
-        assets = [a for a in list_assets(client, account, mid, timeout=rem) if a.get("kind") == kind]
+        assets = [a for a in list_assets(client, account, mid, item=item, timeout=rem) if a.get("kind") == kind]
         full, viable, thumb = _rank_assets(assets, quality, bad_urls, max_bytes, thumb)
         for ready in [a for a in viable if a.get("state") == "available" and a.get("contentUrl")]:
             if max_bytes and _asset_size(ready) > max_bytes:
@@ -136,7 +142,8 @@ def download_asset(client, account: str, mid: str, kind: str, timeout: float, *,
             raise runtime.TooBig(min(_asset_size(a) for a in viable), max_bytes)
         if allow_transfer and (viable or not full) and (rem := poll_deadline - time.monotonic()) > 0:
             requested_generic, abort = _start_transfer(
-                client, account, mid, kind, full, viable, quality, requested, requested_generic, thumb_inflight, rem)
+                client, account, mid, kind, full, viable, quality, requested, requested_generic, thumb_inflight, rem,
+                item)
             if abort:
                 break
         full_inflight = any(a.get("state") == "pending" and a.get("jobId") for a in viable)
@@ -168,6 +175,12 @@ def fetch_image(download, ev: dict, cfg: dict, *, fresh_on: bool) -> dict:
         return {"image_error": "file not downloaded yet"}
     origin = "thumbnail" if asset.get("variant") == "thumbnail" else "agent-wechat"
     return save_chat_image(img, f"{ev['local_id']}_img", origin)
+
+
+def fetch_record_image(download, mid: str, item: str, cfg: dict, max_bytes: int, timeout: float) -> bytes | None:
+    """One picture of a forwarded chat record. Never its thumbnail: a few KB, on which no text can be read."""
+    full = bool(cfg.get("media", {}).get("fetch_full", True))
+    return download(mid, "image", timeout, max_bytes=max_bytes, allow_transfer=full, item=item)[0]
 
 
 def fetch_voice(download, ev: dict) -> dict:

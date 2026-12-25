@@ -387,6 +387,8 @@ fallback = "openai"         # the service failed or heard nothing: [models.stt] 
 [media]
 fetch_full = true           # request full-size images automatically for 开启 chats (false: thumbnail / cached only)
 fetch_timeout_seconds = 10  # then fall back to the thumbnail
+record_max_images = 9       # pictures read in one forwarded chat record (agent-wechat): one [models.link_summary] call
+                            # per record with pictures in 开启 chats, one more per question about them (0 = off)
 image_wait_seconds = 0      # local: extra wait for the client's own full-size download (not needed with fetch_full)
 
 [emoji]                     # WeChat custom / store stickers (type 47): recognize + catalog + native send

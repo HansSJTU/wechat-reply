@@ -567,9 +567,10 @@ class AgentWeChat(Watch):
         )
 
     # ---- media ---------------------------------------------------------------------------------------------
-    def download(self, mid, kind, timeout, *, max_bytes=0, quality="best", thumbnail_ok=False, allow_transfer=True):
+    def download(self, mid, kind, timeout, *, max_bytes=0, quality="best", thumbnail_ok=False, allow_transfer=True,
+                 item=""):
         return media.download_asset(self.client, self.account, mid, kind, timeout, max_bytes=max_bytes,
-                                    quality=quality, thumbnail_ok=thumbnail_ok, allow_transfer=allow_transfer)
+                                    quality=quality, thumbnail_ok=thumbnail_ok, allow_transfer=allow_transfer, item=item)
 
     def file_info(self, mid, body):
         return media.fetch_file_info(self.client, self.account, mid, body)
@@ -585,6 +586,9 @@ class AgentWeChat(Watch):
 
     def fetch_file(self, file_info, max_bytes, timeout):
         return media.fetch_file(self.download, file_info, max_bytes, timeout)
+
+    def fetch_record_image(self, message_id, item, max_bytes, timeout):
+        return media.fetch_record_image(self.download, message_id, item, self.cfg, max_bytes, timeout)
 
     def video_downloader(self, video):
         return media.make_video_downloader(self.download, "best") if video.get("message_id") else None

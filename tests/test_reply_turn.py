@@ -25,7 +25,7 @@ class TestReplyTurnProtocol(unittest.TestCase):
         registered = features.reply_features()
         self.assertEqual(
             [f.id for f in registered],
-            ["abilities", "links", "files", "maps", "skills", "svg", "deep_analysis", "watchlist", "weather_place",
+            ["abilities", "links", "files", "records", "maps", "skills", "svg", "deep_analysis", "watchlist", "weather_place",
              "watch_page", "fortune", "emoji"],
         )
         for feat in registered:

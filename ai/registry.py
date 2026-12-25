@@ -105,7 +105,7 @@ class Role(NamedTuple):
 ROLES = {
     "reply": Role("回复", "开启的聊天里的回复", "generate", {"use": "deepseek/deepseek-flash", "effort": "low"}),
     "vision": Role("表情包识别", "识别、标注收到的表情包", "generate", {"use": "reply", "effort": "low"}),
-    "link_summary": Role("链接摘要", "分享链接、文件、帖子配图、B站字幕的简介", "generate", {"use": "reply", "effort": "low"}),
+    "link_summary": Role("链接摘要", "分享链接、文件、帖子和转发记录的配图、B站字幕的简介", "generate", {"use": "reply", "effort": "low"}),
     "judge": Role("发言判断（模型）", "群里没人叫它时判断要不要说话（判断模式选「模型判断」时用）", "generate",
                   {"use": "reply", "effort": "low"}),
     "summary": Role("语音总结", "把一串语音总结给没空听的人", "generate", {"use": "reply", "effort": "low"}),

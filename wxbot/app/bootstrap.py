@@ -21,6 +21,7 @@ BUILTIN = (
     "wxbot.features.abilities",  # what the reply model is told it can do here
     "wxbot.features.links",     # 链接阅读回复工具 (read_link)
     "wxbot.features.files",     # 文件; [files]
+    "wxbot.features.records",   # 转发的聊天记录里的图片 (read_record_images)
     *(f"wxbot.features.{m}" for m in ("weather", "market", "news", "path")),  # the pushers, in the 插件 page's order
     "wxbot.features.maps",      # 高德 / Google 地图: Configurables, chat attachables, their tools; [amap], [google_maps]
     "wxbot.features.watch",     # 盯消息: attachable, pusher, watch_page (reads pages through links)

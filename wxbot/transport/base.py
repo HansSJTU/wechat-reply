@@ -109,6 +109,9 @@ class Transport(Protocol):
     def fetch_file(self, file_info: dict, max_bytes: int, timeout: float) -> str | None:
         """A local path for a file not on this disk."""
 
+    def fetch_record_image(self, message_id: str, item: str, max_bytes: int, timeout: float) -> bytes | None:
+        """A picture inside a forwarded chat record, by its item ID (the event's `record`), or None."""
+
     def list_chats(self, query) -> None:
         """Print the account's chats (monitor.py chats; chat_directory_rows)."""
 
@@ -438,4 +441,4 @@ schema.register(schema.Section("wechat", (
     schema.Field("agent_wechat_account", "str"))))
 schema.register(schema.Section("media", (
     schema.Field("fetch_full", "bool"), schema.Field("fetch_timeout_seconds", "num", lo=1),
-    schema.Field("image_wait_seconds", "num", lo=0))))
+    schema.Field("image_wait_seconds", "num", lo=0), schema.Field("record_max_images", "num", lo=0))))

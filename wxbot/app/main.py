@@ -14,7 +14,7 @@ from .. import __version__
 from ..core.config import MOVED, load_config, local_config_path, validate_config
 from ..core.log import log
 from ..core.paths import DATA, PACKAGED, ROOT, SETUP_CMD
-from ..features import deep_analysis
+from ..features import deep_analysis, records
 from ..infra import runtime
 from ..readers import sites
 from . import bootstrap
@@ -280,6 +280,7 @@ def run(cfg, dry_run, config_path: str = os.path.join(ROOT, "config.toml")):
             on_contacts_reload=lambda: _on_contacts_reload())
         _bind_bot_account(store, wechat, kind)
         files.set_fetcher(wechat.fetch_file)
+        records.set_fetcher(wechat.fetch_record_image)
         pipeline = Pipeline(cfg, store, wechat, dry_run=dry_run)
 
         def _resolve_and_record(cur_cfg):

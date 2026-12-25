@@ -271,7 +271,7 @@ class TestErrorsAndChatView(unittest.TestCase):
         cid = "wxid_demo"
         d, st = temp_store(self)
         mid = st.add(cid, "user", f"[链接] 中国航展30年 {URL}", at=100, local_id=42, type="app")
-        steps = Pipeline._steps(SimpleNamespace(store=st), mid)
+        steps = Pipeline._steps(SimpleNamespace(store=st), mid, {})
         steps.start("读取链接")
         steps.finish("没有字幕，视频没有下载")
         record(d, [{"chat": cid, "chat_name": "甲", "is_group": False, "sender": cid, "sender_name": "甲",

@@ -147,6 +147,8 @@ const SYS_PAGES = {
         f("llm.max_images", "附带图片数量", { unit: "张", help: "回复时带上聊天里最新的几张图" }),
         f("media.fetch_full", "自动下载原图", {
           help: "打开后自动拉聊天原图看得更清；关掉只看缩略图或已有缓存" }),
+        f("media.record_max_images", "转发记录看图数量", { unit: "张", when: AGENT_WECHAT,
+          help: "转发的聊天记录里最多看几张图，每条带图的记录多一次模型调用；0 = 不看" }),
         f("emoji.enabled", "识别收到的表情包", { help: "看懂表情包画面和文字；关掉后也不收录、不发送表情包。管理素材请去左侧「表情包库」" }),
         f("emoji.send_enabled", "允许发送表情包", { when: EMOJI_ON, help: "单个会话可在其「配置」里单独关掉" }),
         f("emoji.collect_received", "自动收录表情包", { when: EMOJI_ON, help: "把开启会话里收到的表情包加进库，以后机器人也能发" }),
