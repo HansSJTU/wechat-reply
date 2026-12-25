@@ -278,7 +278,7 @@ class TestSkillTools(SkillCase):
     def test_skill_plugins_are_reply_tools(self):
         p = features.attachable("skill-home-recipes")
         self.assertEqual((p.name, p.category, p.descriptor()["reply_tool"], p.settings_page),
-                         ("家常菜谱", "技能", True, "proactive|skill:home-recipes"))
+                         ("家常菜谱", "技能", True, "plugins|skill:home-recipes"))
         self.assertIn("skill-expense", tuple(features.attachables()))
         self.assertEqual(tuple(features.attachables())[:4], ("weather", "market", "news", "path"))
         self.assertIsNone(features.attachable("skill-broken"))
@@ -401,33 +401,33 @@ class TestSkillsPanel(SkillCase):
         run_ui_js(self, f"""
 state.config = {json.dumps(cfg, ensure_ascii=False)};
 state.chats = [{{ chat: "{CHAT}", name: "家人", plugins: ["skill-a1"], plugins_active: ["skill-a1"] }}];
-state.view = "system"; state.sysTab = "proactive"; state.sub = null;
-let pro = viewSystemProactive(state.config);
+state.view = "system"; state.sysTab = "plugins"; state.sub = null;
+let pro = viewSystemPlugins(state.config);
 must(pro.includes("技能") && pro.includes('data-sub="skill:a1"') && pro.includes("1 个会话"), "a skill row with its chats");
 must(pro.indexOf("回复工具") < pro.indexOf(">技能<"), "技能 after 回复工具");
 must(!pro.includes('data-sub="skill:a6"') && pro.includes("全部技能（8 个）"), "past 5 the rest fold into 全部技能");
 must(!pro.includes('data-sub="plugin:skill-a1"'), "a skill is no 推送插件");
 must(pro.includes("新建或导入技能"), "the new-skill row");
-must(_folds.get("proactive|skills").body.includes("格式有误"), "an unusable skill says so in 全部技能");
-must(_folds.get("proactive|skills").body.includes('set-val warn'), "a skill with scripts is flagged");
+must(_folds.get("plugins|skills").body.includes("格式有误"), "an unusable skill says so in 全部技能");
+must(_folds.get("plugins|skills").body.includes('set-val warn'), "a skill with scripts is flagged");
 state.sub = "skill:a1";
 state.skill = {json.dumps(detail, ensure_ascii=False)};
-let page = viewSystemProactive(state.config);
+let page = viewSystemPlugins(state.config);
 for (const want of ['id="skTitle"', 'id="skDesc"', 'id="skBody"', "正文0", "用法0", "保存", "删除技能", "家人", "goChatPlugin", "上传文件"])
   must(page.includes(want), "skill page missing " + want);
 must(sysSubTitle() === "技能0", "the header names the skill");
 state.skillFile = {{ name: "a1", path: "new.md", text: "", isNew: true }};
-must(viewSystemProactive(state.config).includes('id="skFileText"'), "a new file opens an editor");
+must(viewSystemPlugins(state.config).includes('id="skFileText"'), "a new file opens an editor");
 state.sub = "newskill:";
 for (const mode of ["blank", "paste", "import"]) {{
   state.skillNewMode = mode;
-  page = viewSystemProactive(state.config);
+  page = viewSystemPlugins(state.config);
   must(page.includes("新建技能") && !/undefined|NaN/.test(page), "new skill page " + mode);
 }}
 must(page.includes("webkitdirectory") && page.includes('accept=".zip"'), "zip and folder import");
 must(page.includes("自带示例") && page.includes('data-name="svg-drawing"') && page.includes("installExampleSkill(this)"), "shipped examples installer");
 state.sub = null;
-pro = viewSystemProactive(state.config);
+pro = viewSystemPlugins(state.config);
 must(state.skill === null, "back on the list the skill is read again next time");
 const meta = state.config.available_plugins.find(p => p.id === "skill-a1");
 const d = {{ chat: "{CHAT}", name: "家人", is_group: true, proactive_enabled: false, profile: {{}},
@@ -439,7 +439,7 @@ must(cat.includes(">技能<") && cat.includes("addChatPlugin('skill-a2'") && !ca
 must(!cat.includes("skill-zz-bad"), "an unusable skill can't be added");
 must(cat.indexOf("推送插件") < cat.indexOf(">技能<"), "推送插件 first");
 const pg = viewPluginPage(d, "skill-a1");
-for (const want of ["技能0", "用法0", 'data-path="plugins.skill-a1.load"', "按需", "总是", "skTest_skill-a1", "goSub('proactive', 'skill:a1')", "正文和附带文件在"])
+for (const want of ["技能0", "用法0", 'data-path="plugins.skill-a1.load"', "按需", "总是", "skTest_skill-a1", "goSub('plugins', 'skill:a1')", "正文和附带文件在"])
   must(pg.includes(want), "chat skill page missing " + want);
 must(!pg.includes("主动消息"), "a skill never asks for 主动消息");
 must(iconBadge(PLUGIN_STYLE, "skill-a1", "", "").includes("{'#AF52DE'}"), "skills have their own icon");
@@ -469,7 +469,7 @@ applyConfigResult = () => {{}};
 renderSystemTab = () => {{}};
 const btn = attrs => ({{ dataset: attrs, classList: {{ add() {{}}, remove() {{}} }} }});
 state.config = {json.dumps(cfg, ensure_ascii=False)};
-state.view = "system"; state.sysTab = "proactive"; state.sub = "skill:a1";
+state.view = "system"; state.sysTab = "plugins"; state.sub = "skill:a1";
 (async () => {{
   // 3: the page's answer is under `skill`, and a skill's own error doesn't stop the page
   answer = () => ({{ skill: {{ ...{json.dumps(detail, ensure_ascii=False)}, error: "缺 description" }} }});

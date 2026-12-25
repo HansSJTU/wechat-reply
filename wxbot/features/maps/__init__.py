@@ -174,7 +174,7 @@ for _sec in ("amap", "google_maps"):  # each provider's table (the key is in sec
 # ---- the slices: each provider a chat can add, the tools they share (their Configurables: amap.py, google.py)
 class MapPlugin(ChatAttachable):
     """A map provider a chat adds in its 插件 page: its reply model gets map_search / map_route. Its key and global
-    settings stay with the provider ([amap] / [google_maps], 系统设定 → 提醒与插件 → 回复工具); a chat's 常用地点 is
+    settings stay with the provider ([amap] / [google_maps], 系统设定 → 插件 → 回复工具); a chat's 常用地点 is
     its `places`, edited on this plugin's page."""
     category = "回复工具"
     brings = "maps"
@@ -184,7 +184,7 @@ class MapPlugin(ChatAttachable):
         self.id = provider.ID
         self.name = provider.CONFIG.name
         self.description = description
-        self.settings_page = f"proactive|source:{provider.ID}"
+        self.settings_page = f"plugins|source:{provider.ID}"
 
     def secrets_ready(self) -> bool:
         return bool(keys.get(self.provider.KEY))

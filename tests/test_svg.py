@@ -574,7 +574,7 @@ class TestSvgPanelAndChatView(unittest.TestCase):
         run_ui_js(self, f"""
 state.config = {json.dumps(cfg, ensure_ascii=False)};
 state.chats = [{{ chat: "{CHAT}", name: "设计群", plugins: ["svg"], plugins_active: ["svg"] }}];
-const pro = viewSystemProactive(state.config);
+const pro = viewSystemPlugins(state.config);
 must(pro.includes("回复工具") && pro.includes("SVG 画图"), "SVG 画图 listed under 回复工具");
 must(!pro.includes("国内用高德，国外用 Google。"), "old map-only hint removed from 回复工具 footer");
 must(pro.includes("已开启 · 1 个会话"), "shows active chat count for SVG 画图");

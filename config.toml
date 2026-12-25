@@ -221,7 +221,7 @@ max_summary_chars = 220     # max characters kept from the file 简介 (0 = unli
 [amap]                      # 高德地图 (wxbot/features/maps/amap.py), mainland China, for the map_search / map_route reply tools.
                             # Off until turned on here, a chat adds the 高德地图 plugin ([chat_profiles.<chat>.plugins] amap = true)
                             # and secrets/keys.toml has amap_key (Web服务)
-enabled = false             # /agent 提醒与插件 → 回复工具 → 高德地图; off: no chat gets it
+enabled = false             # /agent 插件 → 回复工具 → 高德地图; off: no chat gets it
 max_results = 5             # places per search handed to the model (1–20)
 radius_meters = 3000        # how far map_search looks around a place (max 50000)
 timeout_seconds = 10        # per AMap request
@@ -229,7 +229,7 @@ timeout_seconds = 10        # per AMap request
 [google_maps]               # Google 地图 (wxbot/features/maps/google.py), outside mainland China, same tools. Off until turned on here, a chat
                             # adds the Google 地图 plugin (plugins.google_maps = true) and secrets/keys.toml has
                             # google_maps_key. Needs a proxy from mainland networks
-enabled = false             # /agent 提醒与插件 → 回复工具 → Google 地图; off: no chat gets it
+enabled = false             # /agent 插件 → 回复工具 → Google 地图; off: no chat gets it
 max_results = 5             # places per search handed to the model (1–20)
 radius_meters = 3000        # how far map_search looks around a place (max 50000)
 timeout_seconds = 10        # per Google request
@@ -240,7 +240,7 @@ details = false             # rating, phone, open now in searches: billed as Tex
 [svg]                       # SVG 画图 (wxbot/features/svg.py): when a chat adds the SVG 画图 plugin
                             # ([chat_profiles.<chat>.plugins] svg = true, agent-wechat transport), the reply model gets
                             # send_svg and any <svg> in its output is rasterized to a 2x PNG image instead of raw code
-enabled = true              # /agent 提醒与插件 → 回复工具 → SVG 画图; off: no chat gets it
+enabled = true              # /agent 插件 → 回复工具 → SVG 画图; off: no chat gets it
 max_per_turn = 2            # max rendered SVG images sent per reply (1–5)
 scale = 2                   # DPI multiplier over the SVG's base width/height (1–4)
 max_side = 2400             # rendered PNG long-edge cap in px (400–4096)
@@ -249,7 +249,7 @@ max_side = 2400             # rendered PNG long-edge cap in px (400–4096)
                             # ([chat_profiles.<chat>.plugins] deep_analysis = true, agent-wechat transport), the reply
                             # model gets deep_analyze: a background high-thinking model writes a detailed Markdown
                             # summary, rendered as an editorial long image (native macOS WKWebView PNG, original quality)
-enabled = true              # /agent 提醒与插件 → 回复工具 → 深度分析; off: no chat gets it
+enabled = true              # /agent 插件 → 回复工具 → 深度分析; off: no chat gets it
 model = "openai/gpt-6.2-sol"  # "provider/model" (empty = follow [models.reply], keeping effort below)
 effort = "high"             # reasoning effort of the Markdown write-up ("", "minimal", "low", "medium", "high")
 web_search = true           # allow web search: used only for thin sources, open topics or a fact-check focus
@@ -264,7 +264,7 @@ scale = 2                   # Retina DPI multiplier (1–3; 440 × 2 = 880 px wi
                             # ([chat_profiles.<chat>.plugins] fortune = true), the reply model gets fortune,
                             # almanac, and birth_profile tools (local Bazi / I-Ching / Tarot / Almanac computation
                             # with optional native macOS WKWebView visual cards)
-enabled = true              # /agent 提醒与插件 → 回复工具 → 赛博算命; off: no chat gets it
+enabled = true              # /agent 插件 → 回复工具 → 赛博算命; off: no chat gets it
 style = "cyber"             # interpretation persona: "cyber" / "classic" / "warm" / "roast"
 send_card = true            # send a card PNG with the chart and the model's reading of it (agent-wechat transport)
 daily_limit = 3             # per-member daily cap for each divination kind (1–20; almanac unlimited)
@@ -440,7 +440,7 @@ cron_min_gap_minutes = 30   # cron-style repeating reminders must fire at least 
 timeout_seconds = 60
 
 [red_packet]                # auto-open ordinary & lucky-draw red packets (agent-wechat 4.7+ only; off by default)
-enabled = false             # global switch (/agent 提醒与插件 → 抢红包): when true, watched 开启 groups and 1:1 chats
+enabled = false             # global switch (/agent 抢红包): when true, watched 开启 groups and 1:1 chats
                             # grab by default; per chat: `red_packet = true/false` or `[chat_profiles.<chat>.red_packet]`
 when_chat_off = false       # also grab in watched chats whose reply switch is 关闭 (record-only lurking chats)
 min_delay_seconds = 1.5     # minimum wait before opening a packet

@@ -75,7 +75,7 @@ function runOverviewGo(btn) {
   else if (act === "key") goKey(arg);
   else if (act === "role") goSub("models", `role:${arg}`);
   else if (act === "source") goSub(sourceTab(arg), `source:${arg}`);
-  else if (act === "plugin") goSub("proactive", `plugin:${arg}`);
+  else if (act === "plugin") goSub("plugins", `plugin:${arg}`);
   else if (act === "wx_login") openWxLogin();
 }
 

@@ -2,7 +2,7 @@
 continuous mobile-friendly editorial PNG long image (native macOS WKWebView) and sent as an original-quality WeChat image.
 
 Per chat: `DeepAnalysisPlugin` is a reply-tool `ChatAttachable` (`[chat_profiles.<chat>.plugins] deep_analysis = true`,
-category 回复工具; needs no 主动消息). Globally: `[deep_analysis]` (`Configurable`, under 系统设定 → 提醒与插件 → 回复工具).
+category 回复工具; needs no 主动消息). Globally: `[deep_analysis]` (`Configurable`, under 系统设定 → 插件 → 回复工具).
 Model & reasoning effort live directly inside `[deep_analysis]` (self-contained reply tool, no extra `[models.*]` role).
 
 Flow when enabled on an image-capable transport:
@@ -263,7 +263,7 @@ class DeepAnalysisPlugin(ChatAttachable):
     name = NAME
     description = "按需后台调用高思考模型对文章、文件、B站/YouTube 演讲做联网深度分析，直接发送研报风数据长图"
     category = "回复工具"
-    settings_page = f"proactive|source:{ID}"
+    settings_page = f"plugins|source:{ID}"
 
     def validate_config(self, cfg: dict, pfx: str) -> None:
         _validate_table(cfg, pfx)

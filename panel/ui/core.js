@@ -32,6 +32,7 @@ const UI_ICONS = {
   media: _svg('<circle cx="12" cy="12" r="9.5"/><line x1="2.5" y1="12" x2="21.5" y2="12"/><path d="M12 2.5a14.5 14.5 0 0 1 4 9.5 14.5 14.5 0 0 1-4 9.5 14.5 14.5 0 0 1-4-9.5 14.5 14.5 0 0 1 4-9.5z"/>', 13),
   memory: _svg('<path d="M21 8v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8"/><rect x="1.5" y="3" width="21" height="5" rx="1.5"/><line x1="10" y1="12" x2="14" y2="12"/>', 13),
   proactive: _svg('<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>', 13),
+  red_packet: _svg('<rect x="4.5" y="2" width="15" height="20" rx="2.5"/><path d="M4.5 7c4.5 3.2 10.5 3.2 15 0"/><circle cx="12" cy="10.2" r="2.1" fill="currentColor"/>', 13),
   storage: _svg('<ellipse cx="12" cy="5" rx="8.5" ry="3"/><path d="M20.5 12c0 1.66-3.8 3-8.5 3s-8.5-1.34-8.5-3"/><path d="M3.5 5v14c0 1.66 3.8 3 8.5 3s8.5-1.34 8.5-3V5"/>', 13),
   // Row squircle icons (providers, content sources, plugins)
   spark: _svg('<path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2L12 3z"/>'),
@@ -109,7 +110,7 @@ let state = {
   fortuneEdit: null,
 };
 
-// iOS Settings groups. Category IDs also select the corresponding UI_ICONS symbol.
+// iOS Settings groups. A category's ID also selects its UI_ICONS symbol, unless it has an `icon`.
 const SYS_GROUPS = [
   [{ id: "overview", label: "概览", tint: "#087DFF" }],
   [
@@ -120,7 +121,9 @@ const SYS_GROUPS = [
   ],
   [
     { id: "memory", label: "记忆", tint: "#5A59E7" },
-    { id: "proactive", label: "提醒与插件", tint: "#FF3559" },
+    { id: "proactive", label: "提醒", tint: "#FF3559" },
+    { id: "red_packet", label: "抢红包", tint: "#F2552C" },
+    { id: "plugins", icon: "plug", label: "插件", tint: "#8354EC" },
     { id: "storage", label: "存储与高级", tint: "#80828D" },
   ],
   [
@@ -545,7 +548,7 @@ function sysCategoryBadges(c) {
   const badPlugins = keyless.filter(p => !p.reply_tool).length;
   const badTools = keyless.filter(p => p.reply_tool && !c.sources?.find(x => x.id === p.id)?.attention).length;
   const todo = setupTodo().length;
-  return { overview: todo, models: missingModels, media: badSources, proactive: badPlugins + badToolSources + badTools };
+  return { overview: todo, models: missingModels, media: badSources, plugins: badPlugins + badToolSources + badTools };
 }
 
 // each category's pane; 表情包库 and 用量统计 are wider (a card grid, charts and tables). Each looks its view
@@ -557,7 +560,9 @@ const SYS_VIEWS = {
   group: () => viewSysPage("group"),
   media: c => viewSystemMedia(c),
   memory: () => viewSysPage("memory"),
-  proactive: c => viewSystemProactive(c),
+  proactive: () => viewSysPage("proactive"),
+  red_packet: () => viewSysPage("red_packet"),
+  plugins: c => viewSystemPlugins(c),
   storage: c => viewSystemStorage(c),
   stickers: () => pageHead("表情包库", "机器人能发的表情包：描述、标签和能不能发",
       `<button type="button" class="ios-btn" onclick="selectSystem('media')">识别与发送设置</button>`)
@@ -575,8 +580,8 @@ const sideRowHtml = ({ on, attrs, icon, label, dot = "", trail = "" }) => `
 const sideGroupHtml = rows => rows.length ? `<div class="sys-group">${rows.join("")}</div>` : "";
 
 function systemNavHtml(badges) {
-  const row = ({ id, label, tint }) => sideRowHtml({
-    on: state.sysTab === id, label, icon: sqIcon(UI_ICONS[id], tint, `symbol-${id}`),
+  const row = ({ id, icon = id, label, tint }) => sideRowHtml({
+    on: state.sysTab === id, label, icon: sqIcon(UI_ICONS[icon], tint, `symbol-${id}`),
     attrs: `onclick="sysNavClick('${id}')"`, trail: badges[id] ? `<span class="sb-badge">${badges[id]}</span>` : "",
   });
   return SYS_GROUPS.map(group => sideGroupHtml(group.map(row))).join("");

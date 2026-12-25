@@ -507,9 +507,9 @@ const SOURCE_GROUPS = [
   ]],
 ];
 
-// a content source that is a reply-tool plugin's provider (高德 / Google 地图): shown under 提醒与插件, not here
+// a content source that is a reply-tool plugin's provider (高德 / Google 地图): shown under 插件, not here
 const isToolSource = id => (state.config?.available_plugins || []).some(p => p.id === id && p.reply_tool);
-const sourceTab = id => isToolSource(id) ? "proactive" : "media";
+const sourceTab = id => isToolSource(id) ? "plugins" : "media";
 
 function sourceRowSummary(src) {
   if (!src.enabled) return stateHtml("idle", "已关闭");
@@ -612,7 +612,7 @@ async function logoutSource(id, btn) {
   }
 }
 
-// ---- 提醒与插件 (记忆 is a plain SYS_PAGES page) ----
+// ---- 插件 (记忆, 提醒 and 抢红包 are plain SYS_PAGES pages) ----
 const pluginKeys = (p, values) => [...new Set([...Object.keys(p.param_meta || {}), ...Object.keys(values || {})])]
   .filter(k => k in (values || {}));
 
@@ -630,20 +630,20 @@ function pluginPage(p) {
         advSec.map(s => secretRowsHtml(s)).join("") + adv.join("")) : "");
 }
 
-function viewSystemProactive(c) {
+function viewSystemPlugins(c) {
   const err = configErrorHtml(c);
   if (err) return err;
   const avail = (c.available_plugins || []).filter(p => !p.reply_tool);  // the maps and skills: their own groups below
   if (state.sub?.startsWith("source:")) {
     const src = (c.sources || []).find(s => `source:${s.id}` === state.sub && isToolSource(s.id));
-    if (src) return notice() + subPageHtml("提醒与插件", src.name, sourcePage(src));
+    if (src) return notice() + subPageHtml("插件", src.name, sourcePage(src));
   }
   if (state.sub?.startsWith("plugin:")) {
     const pl = avail.find(p => `plugin:${p.id}` === state.sub);
-    if (pl) return notice() + subPageHtml("提醒与插件", pl.name, pluginPage(pl));
+    if (pl) return notice() + subPageHtml("插件", pl.name, pluginPage(pl));
   }
-  if (state.sub?.startsWith("skill:")) return notice() + subPageHtml("提醒与插件", sysSubTitle(), skillPage(state.sub.slice(6)));
-  if (state.sub === "newskill:") return notice() + subPageHtml("提醒与插件", sysSubTitle(), newSkillPage());
+  if (state.sub?.startsWith("skill:")) return notice() + subPageHtml("插件", sysSubTitle(), skillPage(state.sub.slice(6)));
+  if (state.sub === "newskill:") return notice() + subPageHtml("插件", sysSubTitle(), newSkillPage());
   state.skill = state.skillFile = null;  // a skill page opens on what is on disk now
   const plugRows = avail.map(p => {
     const n = (state.chats || []).filter(x => (x.plugins || []).includes(p.id)).length;
@@ -657,16 +657,13 @@ function viewSystemProactive(c) {
   const tools = (c.sources || []).filter(s => isToolSource(s.id));
   const toolRows = tools.map(src => navRowHtml(`source:${src.id}`, esc(src.name), esc(src.description), sourceRowSummary(src),
     { icon: iconBadge(SOURCE_STYLE, src.id, UI_ICONS.link, "#007AFF", !src.enabled) })).join("");
-  const mainSections = SYS_PAGES.proactive.sections.filter(s => !s.folded);
-  const advSections = SYS_PAGES.proactive.sections.filter(s => s.folded);
   return notice()
-    + pageHead(SYS_PAGES.proactive.title, SYS_PAGES.proactive.sub)
-    + renderSchemaSections("proactive", mainSections)
+    + pageHead(SYS_PAGES.plugins.title, SYS_PAGES.plugins.sub)
     + (avail.length ? secHtml("推送插件", plugRows, "这里是全局默认参数与凭据；要给某个群添加插件，请在该会话的「插件」页操作。") : "")
     + (tools.length ? secHtml("回复工具", toolRows,
         "回复时按需查询，不用开主动消息。") : "")
     + skillsSection(c)
-    + renderSchemaSections("proactive", advSections);
+    + renderSchemaSections("plugins", SYS_PAGES.plugins.sections);
 }
 
 // ---- Category 6: 存储与高级 ----

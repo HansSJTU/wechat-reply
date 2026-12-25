@@ -330,7 +330,7 @@ const foldPg = foldPane(chatPg, "对话与人设");
 must(foldPg.includes('onclick="closeFold()"') && foldPg.includes('subnav-title">高级回复策略') && !foldPg.includes('data-fold='), "foldPane");
 state.fold = null;
 for (const [name, html] of [["chat", viewSysPage("chat")], ["group", viewSysPage("group")],
-                            ["memory", viewSysPage("memory")], ["proactive", viewSystemProactive(state.config)],
+                            ["memory", viewSysPage("memory")], ["proactive", viewSysPage("proactive")], ["red_packet", viewSysPage("red_packet")], ["plugins", viewSystemPlugins(state.config)],
                             ["storage", viewSystemStorage(state.config)]])
   must(!/undefined|NaN/.test(html) && !html.includes('data-path="models.'), name + " bad render");
 // Overview shows fetch error instead of "一切就绪", system nav renders, goKey doesn't loop on cancel

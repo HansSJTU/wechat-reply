@@ -725,7 +725,7 @@ const nav = plugNavHtml(state.detail, ids[0]);
 must(nav.indexOf("添加插件") < nav.indexOf(state.detail.plugins[ids[0]].name), "添加插件 comes first");
 must(ids.every(id => nav.includes(`data-plug="${{id}}"`)), "a nav item per plugin");
 must(viewPluginPage(state.detail, ids[0]).includes(`toggleChatPlugin('${{ids[0]}}', this)`), "the page is the plugin's card");
-must(viewPluginPage(state.detail, ids[0]).includes(`goSub('proactive', 'plugin:${{ids[0]}}')`), "links to the plugin's global defaults");
+must(viewPluginPage(state.detail, ids[0]).includes(`goSub('plugins', 'plugin:${{ids[0]}}')`), "links to the plugin's global defaults");
 must(!viewPluginCatalog(state.detail).includes(`addChatPlugin('${{ids[0]}}'`), "the catalog leaves out attached plugins");
 state.plugSel = null;
 const empty = settingRow("sys", "stt.url", {{ value: "http://127.0.0.1:9/t", source: "local", default: "" }});

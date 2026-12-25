@@ -1,6 +1,6 @@
 """Auto-open incoming ordinary / lucky-draw red packets via agent-wechat (`[red_packet]`).
 
-Off by default (`[red_packet] enabled = false`). When turned on globally in 系统设定 → 提醒与插件, watched 开启
+Off by default (`[red_packet] enabled = false`). When turned on globally in 系统设定 → 抢红包, watched 开启
 groups and 1:1 chats grab eligible red packets after a human-like randomized delay; each chat may override its
 switch (`red_packet = true/false`) or any parameter under `[chat_profiles.<chat>.red_packet]`.
 

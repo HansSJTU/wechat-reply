@@ -525,7 +525,7 @@ class TestRedPacketPanelConfigAndUI(unittest.TestCase):
                 chats_list = list(rows5.values())
 
             # Verify UI rendering in Node:
-            # 1. 系统设定 → 提醒与插件 includes 抢红包 and 高级抢红包设置
+            # 1. 系统设定 → 抢红包 has its settings and 高级抢红包设置, 提醒 has none of them
             # 2. Group & 1:1 配置 both include 抢红包 with tri-state inheritance
             # 3. Contact sidebar formats "插件 X · 待办 Y · 抢红包 · 苏州翠湖苑" when red_packet is on
             run_ui_js(self, f"""
@@ -536,11 +536,12 @@ state.recent = [
   {{ chat: "wxid_alice", name: "Alice", is_group: false, on: true, last_time: 100, last_preview: "你好" }},
 ];
 state.view = "system";
-state.sysTab = "proactive";
+state.sysTab = "red_packet";
 
-const sysHtml = viewSystemProactive(state.config);
-must(sysHtml.includes("抢红包") && sysHtml.includes("自动抢红包") && sysHtml.includes("最短延迟") && sysHtml.includes("随机节奏"), "proactive page shows red_packet settings");
-must(sysHtml.includes("高级抢红包设置"), "proactive page shows folded advanced red_packet settings");
+const sysHtml = viewSysPage("red_packet");
+must(!viewSysPage("proactive").includes("红包"), "提醒 has none of it");
+must(sysHtml.includes("抢红包") && sysHtml.includes("自动抢红包") && sysHtml.includes("最短延迟") && sysHtml.includes("随机节奏"), "its page shows the settings");
+must(sysHtml.includes("高级抢红包设置"), "and the folded advanced ones");
 
 state.view = "chat";
 state.sel = "fam@chatroom";

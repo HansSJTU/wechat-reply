@@ -1523,7 +1523,7 @@ class TestDeepAnalysisToolAndPipeline(unittest.TestCase):
         run_ui_js(self, f"""
 state.config = {json.dumps(cfg_view, ensure_ascii=False)};
 state.chats = [{{ chat: "{CHAT}", name: "研报助手", plugins: ["deep_analysis"], plugins_active: ["deep_analysis"] }}];
-const pro = viewSystemProactive(state.config);
+const pro = viewSystemPlugins(state.config);
 must(pro.includes("回复工具") && pro.includes("深度分析"), "深度分析 listed under 回复工具");
 must(pro.includes("已开启 · 1 个会话"), "shows active chat count for 深度分析");
 const media = viewSystemMedia(state.config);

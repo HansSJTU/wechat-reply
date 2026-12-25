@@ -7,7 +7,7 @@ A card carries the chart and the model's reading of it, so it is drawn after the
 
 Per chat: `FortunePlugin` is a reply-tool `ChatAttachable` (`[chat_profiles.<chat>.plugins] fortune = true`,
 category 回复工具; needs no 主动消息) with per-chat `watch_items` birth profiles (`watcher="fortune"`).
-Globally: `[fortune]` (`Configurable("fortune", ...)`, on by default, under 系统设定 → 提醒与插件 → 回复工具).
+Globally: `[fortune]` (`Configurable("fortune", ...)`, on by default, under 系统设定 → 插件 → 回复工具).
 """
 from __future__ import annotations
 
@@ -993,7 +993,7 @@ class FortunePlugin(ChatAttachable):
     name = NAME
     description = "本地计算八字排盘、今日运势、周易起卦、韦特塔罗与老黄历，可附带离线渲染视觉卡片并按会话管理隐私隔离的生辰档案"
     category = "回复工具"
-    settings_page = f"proactive|source:{ID}"
+    settings_page = f"plugins|source:{ID}"
     supports_watch_items = True
     defaults = dict(CHAT_DEFAULTS)
     param_meta = dict(CHAT_PARAM_META)

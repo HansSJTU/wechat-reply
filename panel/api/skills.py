@@ -15,7 +15,7 @@ from wxbot.features import skills
 
 
 def get_skill(name: str) -> dict:
-    """One skill for its page in 系统设定 → 提醒与插件: its text and files. Under `skill`: its own `error` (what makes
+    """One skill for its page in 系统设定 → 插件: its text and files. Under `skill`: its own `error` (what makes
     it unusable) is no failed request."""
     return {"skill": skills.detail(skills.get(name))}
 

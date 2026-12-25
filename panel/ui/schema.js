@@ -51,7 +51,7 @@ const RED_PACKET_DIST = { lognormal: "拟人偏快", uniform: "均匀随机", no
 const RED_PACKET_REPLY = { off: "安静不说话（推荐）", llm: "按人设顺口道谢" };
 const ZERO_OFF = "0 = 不限";
 
-// ---- 系统设定's settings categories (模型与密钥 is rendered from server models_view; 媒体与内容 / 提醒与插件 /
+// ---- 系统设定's settings categories (模型与密钥 is rendered from server models_view; 媒体与内容 / 插件 /
 // 存储与高级 combine their schema sections below with sources, plugins, and developer switches). ----
 const SYS_PAGES = {
   chat: {
@@ -189,16 +189,27 @@ const SYS_PAGES = {
     ],
   },
   proactive: {
-    title: "提醒与插件", sub: "定时提醒、主动消息、抢红包、推送插件、回复工具和技能的全局设置",
+    title: "提醒", sub: "定时提醒和主动消息的全局设置",
     sections: [
       { title: "主动消息与提醒", fields: [
         f("proactive.dry_run", "主动消息试运行", { help: "只记录到「推送日志」不真发到微信（不影响正常对话回复）" }),
         f("proactive.timezone", "默认时区", { enum: TZ_ENUM, help: "会话没设时区时用这个" }),
         f("proactive.quiet_hours", "免打扰时段", { kind: "quiet_hours", help: "红橙色天气预警和明确要求的夜间提醒除外" }),
         f("memory.default_reminder_hour", "默认提醒时间", { unit: "点", help: "没说具体几点时按这个时间提醒" }),
-        f("proactive.min_gap_minutes", "插件消息间隔", { unit: "分钟", help: "同一会话里降雨、行情、新闻这类推送之间的间隔" }),
       ] },
-      { title: "抢红包", footer: "仅在连接方式为 agent-wechat 时生效；单个会话可在其「配置 → 抢红包」里单独开关或覆盖参数。", fields: [
+      { title: "高级提醒设置", folded: true, summary: "隐式提醒置信度、提醒前检查、重复提醒间隔与检查间隔", fields: [
+        f("memory.implicit_min_confidence", "隐式提醒置信度", { step: 0.05, help: "群聊里没明说的提醒，把握超过这个才记下；0～1，越高越少误记" }),
+        f("proactive.pre_check_hours", "提醒前检查时长", { unit: "小时", help: "发提醒前先看这段时间的聊天，事情已办就不再提醒" }),
+        f("proactive.cron_min_gap_minutes", "重复提醒最小间隔", { unit: "分钟" }),
+        f("proactive.reminder_interval_seconds", "提醒检查间隔", { unit: "秒" }),
+        f("proactive.timeout_seconds", "主动消息请求超时", { unit: "秒" }),
+      ] },
+    ],
+  },
+  red_packet: {
+    title: "抢红包", sub: "收到红包后自动去拆的全局设置",
+    sections: [
+      { title: "", footer: "仅在连接方式为 agent-wechat 时生效；单个会话可在其「配置 → 抢红包」里单独开关或覆盖参数。", fields: [
         f("red_packet.enabled", "自动抢红包", { help: "默认关闭；打开后所有已开启的群聊和单聊默认都会抢普通红包与拼手气红包" }),
         f("red_packet.when_chat_off", "暂停回复的会话也抢", { when: RED_PACKET_ON,
           help: "会话关掉「启用机器人」（仅潜水记录、不回复）时是否照常抢红包" }),
@@ -215,14 +226,6 @@ const SYS_PAGES = {
         f("red_packet.skip_words", "跳过祝福语关键词", { kind: "strlist", placeholder: "添加关键词后回车…", when: RED_PACKET_ON,
           help: "红包封面写着这些词时不抢（防止误抢专属包或测试包）" }),
       ] },
-      { title: "高级提醒与轮询设置", folded: true, summary: "隐式提醒置信度、提醒前检查、重复提醒间隔与轮询间隔", fields: [
-        f("memory.implicit_min_confidence", "隐式提醒置信度", { step: 0.05, help: "群聊里没明说的提醒，把握超过这个才记下；0～1，越高越少误记" }),
-        f("proactive.pre_check_hours", "提醒前检查时长", { unit: "小时", help: "发提醒前先看这段时间的聊天，事情已办就不再提醒" }),
-        f("proactive.cron_min_gap_minutes", "重复提醒最小间隔", { unit: "分钟" }),
-        f("proactive.check_interval_seconds", "插件轮询间隔", { unit: "秒" }),
-        f("proactive.reminder_interval_seconds", "提醒检查间隔", { unit: "秒" }),
-        f("proactive.timeout_seconds", "主动消息请求超时", { unit: "秒" }),
-      ] },
       { title: "高级抢红包设置", folded: true, summary: "冷却间隔、每日上限、过期时间、排除发送者与抢后互动", fields: [
         f("red_packet.cooldown_seconds", "两次抢包间隔", { unit: "秒", step: 0.5, when: RED_PACKET_ON, help: ZERO_OFF }),
         f("red_packet.max_per_day", "单会话每日上限", { unit: "个", when: RED_PACKET_ON, help: ZERO_OFF }),
@@ -232,6 +235,17 @@ const SYS_PAGES = {
           when: RED_PACKET_ON, help: "这些人发的红包一律不抢" }),
         f("red_packet.reply_after", "抢到后互动", { seg: true, when: RED_PACKET_ON, enum: RED_PACKET_REPLY,
           help: "选「按人设顺口道谢」会在会话开启且真抢到金额后触发一句简短回复" }),
+      ] },
+    ],
+  },
+  plugins: {
+    title: "插件", sub: "推送插件、回复工具和技能的全局设置",
+    sections: [
+      { title: "推送", fields: [
+        f("proactive.min_gap_minutes", "插件消息间隔", { unit: "分钟", help: "同一会话里降雨、行情、新闻这类推送之间的间隔" }),
+      ] },
+      { title: "高级插件设置", folded: true, summary: "轮询间隔", fields: [
+        f("proactive.check_interval_seconds", "插件轮询间隔", { unit: "秒" }),
       ] },
     ],
   },

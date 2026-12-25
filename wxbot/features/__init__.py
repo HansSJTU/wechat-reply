@@ -37,7 +37,7 @@ class ChatAttachable:
     global_only: tuple = ()         # keys of `defaults` that are the same for every chat: a chat cannot set its own
     param_meta: dict[str, dict] = {}
     secrets: tuple = ()             # ({key, label, help[, advanced]}): its credentials in secrets/keys.toml
-    settings_page: str = ""         # where its global settings are when not under 提醒与插件 (a 系统设定 sub-page)
+    settings_page: str = ""         # where its global settings are when not under 插件 (a 系统设定 sub-page)
     brings: str = ""                # the reply feature whose tools come with it, when that is not the one of its id
     supports_test: bool = False
     supports_watch_items: bool = False

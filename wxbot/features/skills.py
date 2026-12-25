@@ -452,7 +452,7 @@ class SkillPlugin(ChatAttachable):
         self.id = sk.id
         self.name = sk.label
         self.description = sk.description
-        self.settings_page = f"proactive|skill:{sk.name}"
+        self.settings_page = f"plugins|skill:{sk.name}"
 
     def validate_config(self, cfg: dict, pfx: str) -> None:
         if "load" in cfg and cfg["load"] not in LOAD:

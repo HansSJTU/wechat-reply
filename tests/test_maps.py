@@ -411,7 +411,7 @@ class TestBothAndPlaces(unittest.TestCase):
         self.assertTrue(features.attachable("amap").secrets_ready())
         keys.set_value("amap_key", "")
         self.assertFalse(features.attachable("amap").descriptor()["secrets_ready"])
-        self.assertEqual(features.attachable("google_maps").descriptor()["settings_page"], "proactive|source:google_maps")
+        self.assertEqual(features.attachable("google_maps").descriptor()["settings_page"], "plugins|source:google_maps")
 
     def test_the_scheduler_never_polls_a_map_plugin(self):
         from wxbot.app.scheduler import ProactiveScheduler as Scheduler
@@ -481,30 +481,30 @@ for (const want of ["未填写", 'data-key="google_maps_key"', 'data-path="googl
   must(g.includes(want), "google page missing " + want);
 const media = viewSystemMedia(state.config);
 must(!media.includes("高德地图") && !media.includes("Google 地图") && !media.includes("回复工具"), "no maps in 媒体与内容");
-let pro = viewSystemProactive(state.config);
-must(pro.includes("回复工具") && pro.includes("Google 地图") && pro.includes("高德地图"), "both under 提醒与插件 → 回复工具");
+let pro = viewSystemPlugins(state.config);
+must(pro.includes("回复工具") && pro.includes("Google 地图") && pro.includes("高德地图"), "both under 插件 → 回复工具");
 must(pro.includes("#0085FE") && pro.includes("#EA4335") && pro.includes("sq md light off"), "both wear their own brand icons");
 must(SOURCE_STYLE.amap === BRAND.amap && PLUGIN_STYLE.amap === BRAND.amap
   && SOURCE_STYLE.google_maps === BRAND.google_maps && PLUGIN_STYLE.google_maps === BRAND.google_maps, "same brand icon in settings and chat plugins");
 must(pro.includes('data-sub="source:amap"') && pro.includes("已关闭") && !pro.includes("未填 Key"), "a row per map, off by default");
 state.config.sources.find(s => s.id === "google_maps").enabled = true;
-must(viewSystemProactive(state.config).includes("未填 Key"), "Google on without a key says so");
+must(viewSystemPlugins(state.config).includes("未填 Key"), "Google on without a key says so");
 must(pro.indexOf("推送插件") < pro.indexOf("回复工具"), "推送插件 first");
-state.view = "system"; state.sysTab = "proactive"; state.sub = "source:google_maps";
-must(viewSystemProactive(state.config).includes('data-key="google_maps_key"'), "the map's key page opens in 提醒与插件");
+state.view = "system"; state.sysTab = "plugins"; state.sub = "source:google_maps";
+must(viewSystemPlugins(state.config).includes('data-key="google_maps_key"'), "the map's key page opens in 插件");
 state.sysTab = "media";
 must(!viewSystemMedia(state.config).includes('data-key="google_maps_key"'), "not from 媒体与内容");
 state.sub = null;
-must(sourceTab("amap") === "proactive" && sourceTab("xhs") === "media", "the 去处理 links go to the right category");
+must(sourceTab("amap") === "plugins" && sourceTab("xhs") === "media", "the 去处理 links go to the right category");
 state.chats = [{{ chat: "{CHAT}", name: "家人", plugins: ["amap"], plugins_active: ["amap"] }}];
 state.config.sources.find(s => s.id === "amap").enabled = true;
-must(viewSystemProactive(state.config).includes("已开启 · 1 个会话"), "高德 on says how many chats use it");
+must(viewSystemPlugins(state.config).includes("已开启 · 1 个会话"), "高德 on says how many chats use it");
 state.chats = [];
-must(viewSystemProactive(state.config).includes("已开启 · 还没有会话添加"), "on with no chat still reads as on");
+must(viewSystemPlugins(state.config).includes("已开启 · 还没有会话添加"), "on with no chat still reads as on");
 state.chats = [{{ chat: "{CHAT}", name: "家人", plugins: ["amap"], plugins_active: ["amap"] }}];
 const chat = viewChatConfig({{ chat: "{CHAT}", name: "家人", is_group: true, on: true, profile: {{}}, bot_names: [] }}, state.config);
 must(!chat.includes('data-path="maps"') && !chat.includes('data-path="places"'), "no map rows in 配置 any more");
-pro = viewSystemProactive(state.config);
+pro = viewSystemPlugins(state.config);
 must(!pro.includes('data-sub="plugin:amap"'), "the maps aren't 推送插件");
 const plug = id => ({{ ...state.config.available_plugins.find(p => p.id === id), raw_enabled: true, enabled: true,
                        params: {{}}, overrides: {{}} }});
@@ -515,7 +515,7 @@ must(cat.includes("addChatPlugin('google_maps'") && cat.includes("回复工具")
 let pg = viewPluginPage(d, "amap");
 must(pg.includes('data-path="places"') && pg.includes("外婆家 = XX县梅花镇"), "the plugin page holds 常用地点");
 must(!pg.includes("主动消息"), "a map plugin never asks for 主动消息: " + pg);
-must(pg.includes("goSub('proactive', 'source:amap')") && pg.includes("提醒与插件 → 回复工具"), "links to its key page");
+must(pg.includes("goSub('plugins', 'source:amap')") && pg.includes("插件 → 回复工具"), "links to its key page");
 must(!pg.includes("还没填"), "高德 has its key");
 must(!pg.includes("在系统设定里关着"), "高德 is on");
 state.config.sources.find(s => s.id === "amap").enabled = false;

@@ -777,10 +777,10 @@ const proactiveOffBanner = d => d.proactive_enabled ? "" : `
       <button type="button" class="ios-btn pri" onclick="enableProactiveForChat(this)">打开主动消息</button>
     </div>`;
 
-// where a plugin's global settings and key are in 提醒与插件: its own page, or (the maps) its provider's
-const plugHome = p => p.settings_page ? p.settings_page.split("|") : ["proactive", `plugin:${p.id}`];
-const plugHomeName = p => isSkillId(p.id) ? "系统设定 → 提醒与插件 → 技能"
-  : p.reply_tool ? "系统设定 → 提醒与插件 → 回复工具" : "系统设定 → 提醒与插件";
+// where a plugin's global settings and key are in 插件: its own page, or (the maps) its provider's
+const plugHome = p => p.settings_page ? p.settings_page.split("|") : ["plugins", `plugin:${p.id}`];
+const plugHomeName = p => isSkillId(p.id) ? "系统设定 → 插件 → 技能"
+  : p.reply_tool ? "系统设定 → 插件 → 回复工具" : "系统设定 → 插件";
 const plugHomeLink = (p, text) => {
   const [tab, sub] = plugHome(p);
   return `<a href="#" onclick="goSub('${esc(tab)}', '${esc(sub)}');return false">${text}</a>`;
@@ -794,13 +794,13 @@ function viewPluginCatalog(d) {
         + `${p.category ? tagHtml(p.category) : ""}</div>${helpHtml(esc(p.description || p.id))}`,
       `<button type="button" class="ios-btn tint" onclick="addChatPlugin('${esc(p.id)}', this)">添加</button>`,
       "", "", iconBadge(PLUGIN_STYLE, p.id, UI_ICONS.plug, "#5856D6"));
-  const sysLink = text => `<a href="#" onclick="selectSystem('proactive');return false">${text}</a>`;
+  const sysLink = text => `<a href="#" onclick="selectSystem('plugins');return false">${text}</a>`;
   const groups = [
-    ["推送插件", avail.filter(p => !p.reply_tool), `全局默认参数和凭据在 ${sysLink("系统设定 → 提醒与插件")}`],
+    ["推送插件", avail.filter(p => !p.reply_tool), `全局默认参数和凭据在 ${sysLink("系统设定 → 插件")}`],
     ["回复工具", avail.filter(p => p.reply_tool && !isSkillId(p.id)),
-      `全局设置与地图 Key 在 ${sysLink("系统设定 → 提醒与插件")} 的「回复工具」里，回复工具不用开主动消息`],
+      `全局设置与地图 Key 在 ${sysLink("系统设定 → 插件")} 的「回复工具」里，回复工具不用开主动消息`],
     ["技能", avail.filter(p => isSkillId(p.id)),
-      `技能不用开主动消息，也不会让机器人更爱说话：只在它决定回复之后，影响怎么回答。新建和编辑技能在 ${sysLink("系统设定 → 提醒与插件 → 技能")}`],
+      `技能不用开主动消息，也不会让机器人更爱说话：只在它决定回复之后，影响怎么回答。新建和编辑技能在 ${sysLink("系统设定 → 插件 → 技能")}`],
   ].filter(g => g[1].length);
   return pageHead("添加插件", "给这个会话加上要主动推送的内容、回复时能用的工具，或回复时参考的技能；加完在左边调它自己的设置")
     + (avail.some(p => !p.reply_tool) ? proactiveOffBanner(d) : "")

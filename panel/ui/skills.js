@@ -1,9 +1,9 @@
 // Skills (wxbot/features/skills.py): data/skills/<name>/SKILL.md + text files, each a per-chat plugin `skill-<name>`.
-// 系统设定 → 提醒与插件 lists them (the first few, then 全部技能), opens one to edit its text and files, and makes new
+// 系统设定 → 插件 lists them (the first few, then 全部技能), opens one to edit its text and files, and makes new
 // ones (blank, a pasted SKILL.md, or an imported zip / folder). A chat's 插件 page adds them and tries one sentence.
 
 const SKILL_STYLE = [UI_ICONS.book, "#AF52DE"];
-const SKILL_SHOWN = 5;  // rows on 提醒与插件 before the rest fold into 全部技能
+const SKILL_SHOWN = 5;  // rows on 插件 before the rest fold into 全部技能
 const SKILL_TEMPLATE = "---\nname: home-recipes\ntitle: 家常菜谱\ndescription: 有人问某道菜怎么做、今天吃什么时用\n---\n\n## 回答时\n- …";
 
 const isSkillId = id => String(id).startsWith("skill-");
@@ -26,12 +26,12 @@ function skillRow(s) {
     { icon: iconBadge(PLUGIN_STYLE, s.id, "", "", Boolean(s.error)) });
 }
 
-// the 技能 group on 提醒与插件
+// the 技能 group on 插件
 function skillsSection(c) {
   const list = c.skills;
   const rows = list.length
     ? list.slice(0, SKILL_SHOWN).map(skillRow).join("")
-      + (list.length > SKILL_SHOWN ? moreHtml("proactive|skills", `全部技能（${list.length} 个）`, list.map(skillRow).join(""), "全部技能") : "")
+      + (list.length > SKILL_SHOWN ? moreHtml("plugins|skills", `全部技能（${list.length} 个）`, list.map(skillRow).join(""), "全部技能") : "")
     : rowHtml('<span class="set-title muted-title">还没有技能</span>', "");
   return secHtml("技能", rows + actRow("新建或导入技能", "openSub('newskill:')"),
     "技能是写给回复模型的做法和资料，放在 <code>data/skills/</code>（SKILL.md 加参考文件，和 Agent Skills 的格式一样）。"
