@@ -68,8 +68,9 @@ def config_view(root: str = ROOT, db_path: str | None = None) -> dict:
     out["chat_names"] = {**(st.get_state("chat_names", {}) or {}), **out["chat_names"]}
     out["sources"] = [sources.descriptor(src, out["shared"], st) for src in sources.all_sources().values()]
     profiles = out["local"].get("chat_profiles")
+    whole = {**out["shared"], "chat_profiles": profiles or {}}
     out["models"] = models_api.models_view(out["shared"], shared_local, shared_defaults,
-                                in_use=models_api.roles_in_use({**out["shared"], "chat_profiles": profiles or {}}),
+                                in_use=models_api.roles_in_use(whole), plugins=models_api.plugin_models(whole),
                                 tests=st.get_state(models_api.MODEL_TESTS_KEY, {}))
     out["plugin_secrets"] = {pl.id: [sources.secret_status(c) for c in pl.secrets] for pl in features.attachables().values() if pl.secrets}
     out["sender"] = st.get_state(SENDER_STATUS_KEY)

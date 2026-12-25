@@ -1543,9 +1543,11 @@ class TestMarketAndNews(unittest.TestCase):
             {"major_breaking": 0.30, "not_duplicate": 0.99},
         ])
         with patch("wxbot.features.news.fetch_all_news", return_value=cand), \
-             patch("wxbot.features.news.llm.decide_predicates", side_effect=lambda *a, **kw: next(probs)):
+             patch("wxbot.features.news.llm.decide_predicates", side_effect=lambda *a, **kw: next(probs)) as judge:
+            cfg.setdefault("plugins", {})["news"] = {"judge_model": "openai/gpt-x"}
             hits = news.check_news(cfg, st, cfg["chat_profiles"], lambda c: True, now=now)
         self.assertEqual([h["dedup_key"] for h in hits], ["news:h_big"])
+        self.assertEqual(judge.call_args.kwargs["cfg"]["models"]["decide"]["use"], "openai/gpt-x")
 
     def test_normalize_symbol_prefix_lookalikes(self):
         cases = {

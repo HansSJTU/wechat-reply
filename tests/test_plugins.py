@@ -694,6 +694,20 @@ for (const p of ["market.symbols", "news.topics", "news.rss_urls"])
   must(!plug.includes(`data-path="plugins.${{p}}"`), p + ": the table is the one list");
 pluginPage(state.config.available_plugins.find(p => p.id === "news"));
 must(_folds.get("plugins|news").body.includes('data-path="plugins.news.rss_urls"'), "the feeds every chat reads: 系统设定");
+const cards = pluginPage(state.config.available_plugins.find(p => p.id === "news")).split('<section class="ios-sec">');
+must(cards.some(x => x.includes("模型选择") && x.includes("plugins.news.judge_model") && x.includes("news_threshold") && !x.includes("max_per_day")),
+  "its model and what it has to reach in a card of their own");
+// a plugin's own model: 系统设定 only, picked as in 模型与密钥
+must(!plug.includes("judge_model"), "no chat has a judge model of its own");
+const newsMeta = state.config.available_plugins.find(p => p.id === "news").param_meta.judge_model;
+const judge = (value, source) => settingRow("sys", "plugins.news.judge_model", {{ value, source, default: "" }}, newsMeta);
+must(judge("", "default").includes('value="follow" selected') && judge("", "default").includes("跟随「发言判断（评分）」")
+  && /model-pair"[^>]* hidden>/.test(judge("", "default")) && !/model-now" hidden/.test(judge("", "default")), "follows 发言判断: " + judge("", "default"));
+const ownJudge = judge("openai/gpt-x", "local");
+must(ownJudge.includes('value="custom" selected') && ownJudge.includes('data-type="model"') && ownJudge.includes('value="gpt-x"')
+  && !/model-pair"[^>]* hidden>/.test(ownJudge) && /model-now" hidden/.test(ownJudge)
+  && !ownJudge.includes('type="text" class="ios-inline-in f-val"'), "its own: a provider and a model: " + ownJudge);
+must(judge("openai/gpt-x", "local").includes("直接返回概率") && !modelPairHtml("sys", "models.reply.use", "openai/x", {{ needs: "generate" }}).includes("直接返回概率"), "模拟打分 is explained");
 must(plug.includes('data-path="plugins.weather.morning" data-type="time"'), "HH:MM is a time picker");
 must(plug.includes('data-path="plugins.weather.alert_min_severity" data-type="enum"'), "param_meta enum");
 must(row(plug, "location") && plug.includes('data-type="geo"'), "the weather card has its place");

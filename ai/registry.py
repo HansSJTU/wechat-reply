@@ -113,7 +113,7 @@ ROLES = {
     "proactive": Role("主动消息", "写提醒和插件消息，安排天气提醒的时间", "generate", {"use": "reply", "effort": "low"}),
     "video": Role("视频理解", "视频号、聊天视频、小红书 / 微博 / B站视频的总结", "video",
                   {"use": "ark/doubao-seed-2-1-lite-260915", "thinking": False}, follows=False),
-    "decide": Role("发言判断（评分）", "群里没人叫它时给新消息打分、决定要不要说话（默认的判断模式），也用来筛选新闻、粗看「盯消息」的网页变化", "decisions:text",
+    "decide": Role("发言判断（评分）", "群里没人叫它时给新消息打分、决定要不要说话（默认的判断模式）", "decisions:text",
                    {"use": "deepseek/deepseek-flash", "thinking": False}),
     "stt": Role("语音转写", "开启的聊天里的语音转写", "transcribe", {"use": "deepseek/asr"}),
 }

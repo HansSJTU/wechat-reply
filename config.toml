@@ -101,7 +101,8 @@ use = "ark/doubao-seed-2-1-lite-260915"  # Volcengine Ark Beijing (Files API for
                             # itself). From North America / abroad, "openrouter/bytedance-seed/seed-2.0-lite" avoids
                             # cross-Pacific upload stalls; "gemini/gemini-3.8-flash" uses Gemini's native API
 thinking = false            # true = deep thinking (Ark thinking / OpenRouter reasoning): ~2x slower, little gain
-[models.decide]             # Decisions API (probabilities, not text): [group] judge_api = "decisions", news plugin
+[models.decide]             # Decisions API (probabilities, not text): [group] judge_api = "decisions"; the plugins that
+                            # judge something follow it unless they name their own (judge_model)
 use = "deepseek/deepseek-flash"  # chat models emulate probabilities (模拟打分); or native Decisions API:
                             # "openai/gpt-6-luna", "gemini/gemini-decision-1"
 thinking = false
@@ -480,6 +481,7 @@ max_age_hours = 6           # ignore stale items older than this
 max_judge_per_poll = 8      # at most this many Decisions API judge calls per chat per poll
 max_per_day = 2
 news_threshold = 0.90       # Decisions API major_breaking probability required for news alerts
+judge_model = ""            # "provider/model" that scores the news, for every chat; "" = [models.decide]
 rss_urls = [                # optional extra RSS/Atom feeds, for every chat with news on (a chat's own: in /agent)
   "https://openai.com/news/rss.xml",
 ]
@@ -488,8 +490,10 @@ rss_urls = [                # optional extra RSS/Atom feeds, for every chat with
 poll_minutes = 60           # how often each page is fetched (>= 15); an unchanged page costs no model call
 days = 30                   # give up after this long when nobody said how long, and say so
 max_items = 10              # per chat
-looks_per_day = 1           # per task (>= 1): a change goes to [models.decide] first; what looks like the news is read by
+looks_per_day = 1           # per task (>= 1): a change goes to judge_model first; what looks like the news is read by
                             # [models.proactive], this often a day. Later changes wait for the next day
+judge_model = ""            # "provider/model" that looks at the changes, for every chat; "" = [models.decide]
+judge_threshold = 0.5       # its probability (0-1) that the news is there from which the page is read, for every chat
 jina = true                 # a page that turns us away is read through Jina Reader (r.jina.ai), which is told its address
                             # only, never one that looks personal; false: never. No key needed (optional: jina_api_key)
 

@@ -15,7 +15,7 @@ from panel.api import shared, sources
 from wxbot.core.config import (chat_emoji_cfg, chat_group_cfg, chat_llm_cfg, chat_memory_enabled, chat_models_cfg,
                                chat_proactive_enabled)
 from wxbot.core.paths import DATA
-from wxbot.features import chat_plugin_cfg, records
+from wxbot.features import attachables, chat_plugin_cfg, records
 from wxbot.media import stt, videos
 
 # 系统设定 → 模型: the roles by what they serve (ai.ROLES order within each)
@@ -88,6 +88,18 @@ def _follows(models: dict, rid: str) -> list[str]:
     return seen[1:]
 
 
+def plugin_models(cfg: dict) -> set[tuple[str, str]]:
+    """(plugin's name, "provider/model" or the role it follows) of each model setting (param_meta kind "model") of the
+    plugins some chat has on; `cfg` as roles_in_use takes it."""
+    try:
+        table = {f"#{i}": p for i, p in enumerate((cfg.get("chat_profiles") or {}).values()) if isinstance(p, dict)}
+        return {(a.name, str(p.get(k) or "").strip() or m["follows"])
+                for a in attachables().values() for k, m in a.param_meta.items() if m.get("kind") == "model"
+                for c in table if (p := chat_plugin_cfg(cfg, c, a.id, resolved=table))["enabled"]}
+    except (AttributeError, KeyError, TypeError, ValueError):  # a hand-edited config.local.toml of the wrong shape
+        return set()
+
+
 def roles_in_use(cfg: dict) -> set[str] | None:
     """The roles the bot calls with `cfg` (config.toml with config.local.toml over it, [chat_profiles] included),
     asked of the same helpers the bot uses, any chat counting; plus the roles those follow (`use = "<role>"`).
@@ -102,8 +114,7 @@ def roles_in_use(cfg: dict) -> set[str] | None:
             "reply": True,
             "summary": True,  # 总结 on demand, in any 开启 group
             "judge": judged("responses"),
-            "decide": judged("decisions") or any(chat_plugin_cfg(cfg, c, "news", resolved=table)["enabled"]
-                                                 for c in table),  # news scores its candidates with it
+            "decide": judged("decisions"),
             "memory": any(chat_memory_enabled(cfg, c, resolved=table) for c in table),
             "proactive": any(chat_proactive_enabled(cfg, c, resolved=table) for c in table),
             "vision": any(chat_emoji_cfg(cfg, c, resolved=table)["enabled"] for c in every),
@@ -113,6 +124,7 @@ def roles_in_use(cfg: dict) -> set[str] | None:
             "stt": "openai" in (s["provider"], s["fallback"]),  # 直接转写, or the HTTP service's fallback
         }
         used = {r for r in dict.fromkeys([*ai.ROLES, *(cfg.get("models") or {})]) if runs.get(r, True)}
+        used.update(use for _, use in plugin_models(cfg) if "/" not in use)
         for c in every:  # a chat's own [models] may follow other roles
             models = chat_models_cfg(cfg, c, resolved=table).get("models") or {}
             for r in list(used):
@@ -123,11 +135,12 @@ def roles_in_use(cfg: dict) -> set[str] | None:
 
 
 def models_view(cfg: dict, local: dict | None = None, defaults: dict | None = None,
-                in_use: set[str] | None = None, tests: dict | None = None) -> dict:
+                in_use: set[str] | None = None, tests: dict | None = None, plugins=()) -> dict:
     """系统设定 → 模型: each role ([models], ai.ROLES) with the model it resolves to and whether its provider's key
     is set, in ROLE_GROUPS; each provider with what it can serve, its key status (never the value) and endpoint,
     the ones in use first. `local` / `defaults`: config.local.toml / config.toml, for what a reset goes back to.
-    `in_use`: roles_in_use() (None: all); the others are marked in_use False and serve no provider's used_by."""
+    `in_use`: roles_in_use() (None: all); the others are marked in_use False and serve no provider's used_by.
+    `plugins`: plugin_models(), whose own models use a provider too."""
     roles, used = {}, {}
     own_models = (local or {}).get("models") or {}
     def_models = (defaults or {}).get("models") or {}
@@ -138,6 +151,9 @@ def models_view(cfg: dict, local: dict | None = None, defaults: dict | None = No
         if row.get("provider") and row["in_use"]:
             used.setdefault(row["provider"], []).append(row["label"])
         roles[rid] = row
+    for name, use in sorted(plugins):
+        if "/" in use:
+            used.setdefault(use.partition("/")[0], []).append(name)
     groups = [{"title": t, "description": d, "roles": [roles.pop(r) for r in ids if r in roles]}
               for t, d, ids in ROLE_GROUPS]
     if roles:

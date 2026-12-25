@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 from helpers import close_panel_store, temp_store
 
+import ai
 from panel.api import reminders as reminders_api
 from wxbot import features
 from wxbot.app.scheduler import ProactiveScheduler
@@ -150,6 +151,35 @@ class TestChecks(_Case):
         self.assertEqual(self.fetch.call_count, 2)
         self.structured.assert_not_called()
         self.decide.assert_not_called()
+
+    def test_the_changes_can_have_a_judge_of_their_own(self):
+        judge = lambda: ai.resolve(self.decide.call_args.kwargs["cfg"], "decide")
+        self.cfg["models"]["decide"]["thinking"] = False
+        for own, name in (("", "openai/gpt-y"), (" openai/gpt-z ", "openai/gpt-z")):
+            self.cfg["plugins"] = {"watch": {"judge_model": own, "looks_per_day": 9}}
+            self.profiles = resolve_chat_profiles(self.cfg)
+            self.page = {"text": f"{OLD}\n改动 {name}"}
+            self.check(NOON + (HOUR if not own else 2 * HOUR))
+            m = judge()
+            self.assertEqual((f"{m.provider}/{m.name}", m.params["thinking"]), (name, False))
+        for bad in ("gpt-6-luna", "openai/", 3):
+            for plugin in ("watch", "news"):
+                with self.assertRaisesRegex(ValueError, "供应商/模型"):
+                    features.attachables()[plugin].validate_config({"judge_model": bad}, "plugins.x")
+        self.cfg["chat_profiles"][CHAT]["plugins"]["watch"] = {"judge_model": "openai/gpt-z"}
+        with self.assertRaisesRegex(ValueError, "不能按会话设"):
+            features.check_config(self.cfg)
+
+    def test_how_sure_the_judge_must_be_can_be_set(self):
+        self.p = 0.3
+        for i, (threshold, read) in enumerate(((0.3, 1), (0.35, 1), (0, 2)), 1):
+            self.cfg["plugins"] = {"watch": {"judge_threshold": threshold, "looks_per_day": 9}}
+            self.profiles = resolve_chat_profiles(self.cfg)
+            self.page = {"text": f"{OLD}\n第 {i} 次改动"}
+            self.check(NOON + i * HOUR)
+            self.assertEqual(self.structured.call_count, read, threshold)
+        with self.assertRaises(ValueError):
+            watch.PLUGIN.validate_config({"judge_threshold": 1.5}, "plugins.watch")
 
     def test_an_unrelated_change_costs_the_cheap_look_once(self):
         self.page, self.p = {"text": OLD + "\n今日访问 128 人"}, 0.05

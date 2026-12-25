@@ -655,6 +655,13 @@ class TestModelsPanel(unittest.TestCase):
         self.assertEqual(use(chat({"proactive": True})) - use(everything_off), {"proactive"})
         self.assertIn("decide", use(chat({"proactive": True, "plugins": {"news": True}})))  # news scores with it
         self.assertNotIn("decide", use(chat({"plugins": {"news": True}})))  # without 主动消息 news doesn't run
+        self.assertIn("decide", use(chat({"proactive": True, "plugins": {"watch": True}})))
+        own = {**chat({"proactive": True, "plugins": {"news": True}}), "plugins": {"news": {"judge_model": "openai/gpt-x"}}}
+        self.assertNotIn("decide", use(own))  # its own model
+        whole = _merge(copy.deepcopy(base), own)
+        self.assertEqual(models_api.plugin_models(whole), {("重大新闻", "openai/gpt-x")})
+        used = {p["id"]: p["used_by"] for p in models_api.models_view(base, in_use={"reply"}, plugins=models_api.plugin_models(whole))["providers"]}
+        self.assertEqual(used["openai"], ["重大新闻"])
         # a role another one in use follows is in use too; a role of the user's own always is
         self.assertIn("vision", use({**everything_off, "models": {"summary": {"use": "vision"}}}))
         self.assertIn("mine", use({**everything_off, "models": {"mine": {"use": "reply"}}}))

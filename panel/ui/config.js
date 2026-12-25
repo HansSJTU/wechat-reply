@@ -13,21 +13,15 @@ function sysItem(path) {
 const pagePaths = fields => ({ main: new Set(fields.filter(fd => !fd.advanced).map(fd => fd.path)),
                                adv: new Set(fields.filter(fd => fd.advanced).map(fd => fd.path)) });
 
+// [the rows of its page, those of its 高级设置, the card of a model it can have of its own, with what goes with it ("" for none)]
 function sysRows(fields) {
-  const rows = [], adv = [];
-  let advOwn = 0;
+  const rows = [], adv = [], models = [];
   const here = pagePaths(fields);
   for (const fd of fields) {
-    const item = sysItem(fd.path);
-    const html = settingRow("sys", fd.path, item, fd, { here: fd.advanced ? here.adv : here.main });
-    if (fd.advanced) {
-      adv.push(html);
-      if (item.source === "local") advOwn++;
-    } else {
-      rows.push(html);
-    }
+    const html = settingRow("sys", fd.path, sysItem(fd.path), fd, { here: fd.advanced ? here.adv : here.main });
+    (fd.advanced ? adv : fd.kind === "model" || fd.card === "model" ? models : rows).push(html);
   }
-  return [rows, adv, advOwn];
+  return [rows, adv, models.length ? secHtml("模型选择", models.join("")) : ""];
 }
 
 function resolveSysField(fd, item) {
@@ -129,8 +123,10 @@ function providerPage(p) {
   return cred + info + foldSecHtml(`prov_adv|${p.id}`, "高级设置", "自定义代理或网关地址", urlRow + decRow);
 }
 
+const DECISIONS_HELP = "OpenAI 和 Gemini 有专门的打分接口，直接返回概率。其他供应商没有，标着「模拟打分」：由对话模型自己写出概率，没那么准，也稍慢";
+
 // Provider + Model ID paired rows inside role detail page
-function modelPairHtml(scope, path, effUse, r) {
+function modelPairHtml(scope, path, effUse, r, hidden = false) {
   const [pid, name] = String(effUse).includes("/")
     ? [effUse.slice(0, effUse.indexOf("/")), effUse.slice(effUse.indexOf("/") + 1)]
     : ["", ""];
@@ -139,12 +135,56 @@ function modelPairHtml(scope, path, effUse, r) {
   const provOpts = provs.map(p => [p.id, p.label + (p.can.includes(r.needs) ? "" : "（不支持）")
     + (emulatedOn(p, r.needs) && p.can.includes(r.needs) ? "（模拟打分）" : "") + (p.set ? "" : "（未配 Key）")]);
   const ph = (provs.find(p => p.id === pid)?.suggest || {})[r.needs] || "如 gpt-6.2-sol";
-  return `<div class="cfg-field model-pair" data-scope="${scope}" data-path="${esc(path)}" data-type="model" data-needs="${esc(r.needs)}" data-orig="${esc(JSON.stringify(effUse))}">
-    ${rowHtml(`<div class="set-title-row"><span class="set-title">供应商</span>${keyHtml(path)}</div>`,
+  return `<div class="cfg-field model-pair" data-scope="${scope}" data-path="${esc(path)}" data-type="model" data-needs="${esc(r.needs)}" data-orig="${esc(JSON.stringify(effUse))}"${hidden ? " hidden" : ""}>
+    ${rowHtml(`<div class="set-title-row"><span class="set-title">供应商</span>${keyHtml(path)}</div>`
+        + helpHtml(r.needs === "decisions:text" ? DECISIONS_HELP : ""),
       popupHtml(provOpts, pid, { cls: "mdl-src", attrs: 'onchange="modelSrcChanged(this)"' }))}
     ${rowHtml(`<div class="set-title-row"><span class="set-title">模型 ID</span></div>`,
       `<span class="ios-inline-wrap"><input type="text" class="ios-inline-in mdl-name" style="width:${inlineW(name || ph, 10)}" value="${esc(name)}" placeholder="${ph}"></span>`)}
   </div>`;
+}
+
+// A plugin's own model (param_meta kind "model", 系统设定 only): whose it is, and 供应商 + 模型 ID once it names its own.
+// Its value is "provider/model", or "" to follow the role `follows`.
+function modelSettingHtml(path, item, m) {
+  const custom = String(item.value ?? "").includes("/"), now = roleInfo(m.follows).model;
+  const lbl = `<div class="set-title-row"><span class="set-title">${esc(m.label || path)}</span>${keyHtml(path)}</div>`
+    + (now ? `<div class="set-help model-now"${custom ? " hidden" : ""}>${esc(`现在是 ${now}`)}</div>` : "") + helpHtml(esc(m.help || ""));
+  return rowHtml(lbl, popupHtml([["follow", followLabel(m.follows)], ["custom", "单独指定"]], custom ? "custom" : "follow",
+      { attrs: `data-path="${esc(path)}" data-follows="${esc(m.follows)}" onchange="setModelSource(this)"` }))
+    + modelPairHtml("sys", path, custom ? String(item.value) : ownModelStart(path, m.follows), { needs: m.needs }, !custom);
+}
+
+// the model a setting starts from when it gets one of its own: config.toml's, else the one it followed
+function ownModelStart(path, follows) {
+  const def = String(sysItem(path).default ?? "");
+  return def.includes("/") ? def : roleInfo(follows).use || defaultCustomUse();
+}
+
+// Following another model, or one of its own: the rows for that (供应商 + 模型 ID, a chat's 推理参数) fold as a `when` row
+// does, at once; put back when the save is turned down. `body`: the save; `undo` puts the control back.
+async function switchModel(ctl, own, scope, body, undo) {
+  const row = ctl.closest(".set-row"), page = scrollBox();
+  const fold = on => {
+    for (const [el, show] of [[row.nextElementSibling, on], [page.querySelector(".model-params"), on], [row.querySelector(".model-now"), !on]]) {
+      if (el?.matches(".model-pair, .model-params, .model-now")) setShown(el, show);
+    }
+  };
+  fold(own);
+  try {
+    applyConfigResult(await writeConfig(scope, body), { quiet: true });
+  } catch (e) {
+    undo();
+    fold(!own);
+    toast("切换失败：" + e.message);
+  }
+}
+
+function setModelSource(sel) {
+  const { path, follows } = sel.dataset, own = sel.value === "custom";
+  const back = own === String(sysItem(path).default ?? "").includes("/");  // what config.toml says is not written again
+  return switchModel(sel, own, "sys", back ? { resets: [path] } : { updates: { [path]: own ? ownModelStart(path, follows) : "" } },
+    () => { sel.value = own ? "follow" : "custom"; });
 }
 
 // Helper: resolved provider/model string of global reply (used when un-following reply)
@@ -155,18 +195,16 @@ function defaultCustomUse() {
   return p ? `${p.id}/` : "openai/";
 }
 
-async function toggleRoleFollow(rid, input) {
-  const r = roleInfo(rid);
-  const followsReply = input.checked;
-  // what a reset goes back to: config.toml's [models.<rid>].use, else the role's built-in default
-  const defUse = String(state.config?.shared_defaults?.models?.[rid]?.use ?? r.defaults?.use ?? "reply");
+// config.toml's [models.<rid>].use, else the role's built-in default: what a reset goes back to
+const roleDefaultUse = rid => String(state.config?.shared_defaults?.models?.[rid]?.use ?? roleInfo(rid).defaults?.use ?? "reply");
+const roleStart = rid => roleDefaultUse(rid).includes("/") ? roleDefaultUse(rid) : defaultCustomUse();
+
+function toggleRoleFollow(rid, input) {
+  const follow = input.checked, defUse = roleDefaultUse(rid), path = `models.${rid}.use`;
   // following reply, or leaving it for a role whose config.toml default names a model of its own: back to the default
-  const backToDefault = followsReply ? defUse === "reply" : defUse.includes("/");
-  const body = backToDefault ? { resets: [`models.${rid}.use`] }
-    : { updates: { [`models.${rid}.use`]: followsReply ? "reply" : defaultCustomUse() } };
-  await flip(input, async () => {
-    applyConfigResult(await writeConfig("sys", body), { force: true, quiet: true });
-  });
+  const back = follow ? defUse === "reply" : defUse.includes("/");
+  return switchModel(input, !follow, "sys", back ? { resets: [path] } : { updates: { [path]: follow ? "reply" : roleStart(rid) } },
+    () => { input.checked = !follow; });
 }
 
 // what a role that follows another one shows: 跟随主力模型 for 回复, else that role by name
@@ -175,7 +213,7 @@ const followLabel = use => use === "reply" ? "跟随主力模型" : `跟随「${
 // when a role runs: what a role nothing calls now says (模型与密钥), naming the controls that turn it on
 const ROLE_USED_WHEN = {
   judge: "「主动发言」开着、「判断模式」选「模型判断」时才用（群聊与语音，或群的配置）",
-  decide: "「主动发言」开着、「判断模式」选「打分」，或有会话用新闻插件时才用",
+  decide: "「主动发言」开着、「判断模式」选「打分」，或有会话开着跟随它的插件（重大新闻、盯消息）时才用",
   memory: "有会话打开「长期记忆」时才用（会话的配置 → 基本开关）",
   proactive: "有会话打开「主动消息」时才用（会话的配置 → 基本开关）",
   vision: "「识别收到的表情包」打开时才用（媒体与内容）",
@@ -200,8 +238,8 @@ function roleDetailPage(scope, r, { own, def }) {
   if (isChat) {
     const gReply = roleInfo("reply").model || "全局主力模型";
     modelRows += infoRow("模型来源", popupHtml([["", `默认（${gReply}）`], ["custom", "为此会话单独指定"]],
-      chatCustom ? "custom" : "", { attrs: 'onchange="setChatModelMode(this.value)"', muted: !chatCustom }));
-    if (chatCustom) modelRows += modelPairHtml("chat", "models.reply.use", effUse, r);
+      chatCustom ? "custom" : "", { attrs: 'onchange="setChatModelMode(this)"', muted: !chatCustom }));
+    modelRows += modelPairHtml("chat", "models.reply.use", chatCustom ? effUse : defaultCustomUse(), r, !chatCustom);
   } else {
     if (follows && effUse !== "reply") {  // set by hand in config.local.toml: say which, the switch can still change it
       modelRows += infoRow(followLabel(effUse), `<span class="set-val">${esc(r.model || "")}</span>`,
@@ -211,11 +249,11 @@ function roleDetailPage(scope, r, { own, def }) {
       modelRows += infoRow("跟随主力模型", switchHtml(effUse === "reply", `data-role="${esc(id)}" onchange="toggleRoleFollow(this.dataset.role, this)"`),
         "和「回复」使用相同的供应商与模型");
     }
-    if (!follows) modelRows += modelPairHtml("sys", `models.${id}.use`, effUse, r);
+    modelRows += modelPairHtml("sys", `models.${id}.use`, follows ? roleStart(id) : effUse, r, follows);
   }
 
   let paramCard = "";
-  if ((r.needs === "generate" || r.needs === "video") && (!isChat || chatCustom)) {
+  if (r.needs === "generate" || r.needs === "video") {
     // each param inherits (r.inherited: what it is once this role's own value is reset): 默认（…） resets it
     const ownHas = k => isTable(own) && k in own;
     const src = k => ownHas(k) ? (isChat ? "chat" : "local") : "default";
@@ -231,6 +269,7 @@ function roleDetailPage(scope, r, { own, def }) {
       { value: Boolean(r.params?.thinking), source: src("thinking"), default: "thinking" in inh ? Boolean(inh.thinking) : null },
       { label: "深度思考", kind: "bool", help: "打开会多思考几秒，简单任务建议关闭" }, { inheritable: true }) : "";
     paramCard = secHtml("推理参数", effRow + thinkRow);
+    if (isChat) paramCard = `<div class="when-group model-params"${chatCustom ? "" : " hidden"}>${paramCard}</div>`;
   }
   const emu = r.emulated ? `<div class="idlebox">${esc(r.provider_label || r.provider)} 没有 Decisions API，现在是<b>模拟打分</b>：`
     + "把问题交给它的对话模型，让它直接写出每一项的概率（0–1），再按同样的阈值判断。比原生打分慢一些、按输出计费；"
@@ -276,14 +315,11 @@ async function testModel(rid, scope = "sys") {
   }
 }
 
-async function setChatModelMode(mode) {
-  try {
-    const body = mode === "custom" ? { updates: { "models.reply.use": defaultCustomUse() } } : { resets: ["models.reply"] };
-    applyConfigResult(await writeConfig("chat", body), { force: true, quiet: true });
-  } catch (e) {
-    toast("切换失败：" + e.message);
-    redrawConfig();  // the pop-up back to what is saved
-  }
+function setChatModelMode(sel) {
+  const own = sel.value === "custom", put = on => { sel.value = on ? "custom" : ""; sel.parentElement.classList.toggle("muted", !on); };
+  put(own);
+  return switchModel(sel, own, "chat", own ? { updates: { "models.reply.use": defaultCustomUse() } } : { resets: ["models.reply"] },
+    () => put(!own));
 }
 
 function viewSystemModels(c) {
@@ -435,7 +471,7 @@ function sourceAuthCard(src) {
 function sourcePage(src) {
   const fields = src.settings.filter(k => k !== src.switch)
     .map(k => ({ path: `${src.section}.${k}`, ...fieldMeta(`${src.section}.${k}`) }));
-  const [rows, adv] = sysRows(fields);
+  const [rows, adv, modelCard] = sysRows(fields);
   const h = src.health || {}, chk = src.last_check;
   const statusDesc = [
     src.relogin ? `✗ ${src.relogin}` : "",
@@ -454,8 +490,8 @@ function sourcePage(src) {
   const paramCard = rows.length ? secHtml("读取参数", rows.join("")) : "";
   const advCard = fields.some(fd => fd.advanced && rowShown("sys", fd, pagePaths(fields).adv))
     ? foldSecHtml(`sources|${src.id}`, "高级设置", "超时、字数限制与提示词等参数", adv.join("")) : "";
-  const settings = paramCard + advCard
-    ? `<div class="when-group" data-source="${esc(src.id)}"${src.enabled ? "" : " hidden"}>${paramCard}${advCard}</div>` : "";
+  const settings = modelCard + paramCard + advCard
+    ? `<div class="when-group" data-source="${esc(src.id)}"${src.enabled ? "" : " hidden"}>${modelCard}${paramCard}${advCard}</div>` : "";
   return reloginBox + switchCard + authCard + settings;
 }
 
@@ -583,12 +619,13 @@ const pluginKeys = (p, values) => [...new Set([...Object.keys(p.param_meta || {}
 function pluginPage(p) {
   const c = state.config;
   const fields = pluginKeys(p, p.defaults).map(k => ({ path: `plugins.${p.id}.${k}`, ...fieldMeta(`plugins.${p.id}.${k}`) }));
-  const [rows, adv] = sysRows(fields);
+  const [rows, adv, modelCard] = sysRows(fields);
   const secrets = c.plugin_secrets?.[p.id] || [];
   const mainSec = secrets.filter(s => !s.advanced);
   const advSec = secrets.filter(s => s.advanced);
   return (mainSec.length ? secHtml("凭据", mainSec.map(s => secretRowsHtml(s)).join(""), "保存在本机 <code>secrets/keys.toml</code>（600 权限）。") : "")
     + (rows.length ? secHtml("默认参数", rows.join(""), esc(p.description || "")) : "")
+    + modelCard
     + (advSec.length || adv.length ? foldSecHtml(`plugins|${p.id}`, "高级设置", "进阶凭据与轮询参数",
         advSec.map(s => secretRowsHtml(s)).join("") + adv.join("")) : "");
 }

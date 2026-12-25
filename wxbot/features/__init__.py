@@ -460,6 +460,27 @@ def chat_plugin_cfg(cfg, chat: str, plugin_id: str, resolved=None) -> dict:
     return {**base, "enabled": bool(val)}
 
 
+# A plugin that has something judged by probabilities has the setting `judge_model`: the "provider/model" for it, "" the
+# one of the `decide` role (发言判断（评分）). It takes these three, puts the key in `global_only` and asks `decide` with
+# judge_cfg(). kind "model" (panel/ui/config.js modelSettingHtml): picked as in 模型与密钥; `follows`: whose model "" is,
+# `needs`: the API it takes (ai.Role.needs). The probability it has to reach goes on the same card (`card`: "model").
+JUDGE_META = {"label": "判断模型", "kind": "model", "needs": "decisions:text", "follows": "decide"}
+
+
+def check_judge_model(pcfg: dict, pfx: str) -> None:
+    val = pcfg.get("judge_model", "")
+    if not isinstance(val, str) or (val.strip() and not all(x.strip() for x in (val.partition("/")[::2]))):
+        raise ValueError(f"{pfx}.judge_model 要写成 \"供应商/模型\" 或留空")
+
+
+def judge_cfg(lcfg: dict, pcfg: dict) -> dict:
+    """`lcfg` (chat_llm_cfg) with the plugin's own model as its `decide` role, which keeps its other settings."""
+    if not (use := str(pcfg.get("judge_model") or "").strip()):
+        return lcfg
+    models = lcfg.get("models") or {}
+    return {**lcfg, "models": {**models, "decide": {**(models.get("decide") or {}), "use": use}}}
+
+
 def check_config(cfg: dict) -> None:
     """[plugins.<id>] and each chat's plugins table, as the features read them (a chat's merged with the
     global one, so a clash across the two shows); settings left where they used to be say where they went."""

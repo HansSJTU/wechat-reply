@@ -5,7 +5,7 @@ and tries it at once: a page that can't be read, or doesn't show how the thing s
 so nothing is promised that can't be done. What passes is a row of `watch_items`, checked every `poll_minutes`:
 
   the page's text is as it was        nothing more: no model is asked
-  it changed                          the `decide` model looks at the changed lines only
+  it changed                          the `decide` model (or `judge_model`) looks at the changed lines only
   that says the thing may be there    the `proactive` model reads the page and has to quote it; the quote must be there.
                                       At most `looks_per_day` times a day for each task: what changes after that is
                                       kept for the next day
@@ -30,12 +30,11 @@ from ..core.config import chat_llm_cfg, chat_timezone
 from ..core.log import log
 from ..infra import jina, llm, net, reply_steps
 from ..readers import sites
-from . import (Ability, ChatAttachable, Pusher, TurnContext, TurnContribution, chat_plugin_cfg, links,
-               register_attachable, register_pusher, register_reply_feature)
+from . import (JUDGE_META, Ability, ChatAttachable, Pusher, TurnContext, TurnContribution, chat_plugin_cfg,
+               check_judge_model, judge_cfg, links, register_attachable, register_pusher, register_reply_feature)
 
 MAX_TEXT = 24_000       # characters of a page that are read, kept and compared
 MAX_CHANGES = 6_000     # of its changed lines, for the first look
-MAYBE = 0.3             # P(it is there) from which the page is read properly: a wrong yes costs a call, a wrong no the news
 MAX_UNQUOTED = 3        # a yes whose quote is not on the page: look again at the next checks, this often
 PER_TICK = 3            # pages fetched in one round: the other plugins wait for this one
 JINA_AFTER_FAILS = 3    # a page we could read before: this many checks in a row before Jina is asked, not at every hiccup
@@ -115,14 +114,14 @@ def look(lcfg: dict, what: str, text: str) -> dict:
             "unquoted": bool(res.get("met")) and not found, "answer": llm._clean(res.get("answer") or "")}
 
 
-def _maybe(lcfg: dict, what: str, diff: str) -> bool:
-    """Whether the changed lines are worth a proper look."""
+def _maybe(lcfg: dict, what: str, diff: str, threshold: float) -> bool:
+    """Whether the changed lines are worth a proper look: a wrong yes costs a call, a wrong no the news."""
     if not ai.ready(lcfg, "decide"):
         return True
     with usage.scope(action="judge_change"):
         p = llm.decide_predicates(JUDGE, f"【在等的事】{what}\n\n【网页的变化】\n{diff}",
                                   {"met": "从这些变化看，等的这件事可能已经发生了。"}, cfg=lcfg)
-    return p["met"] >= MAYBE
+    return p["met"] >= threshold
 
 
 def find_pages(lcfg: dict, what: str) -> list[str]:
@@ -197,7 +196,8 @@ def _check_item(cfg: dict, wcfg: dict, store, chat: str, lcfg: dict, item: dict,
         st.update(error="", fails=0, fail_since=0, odd=[])
         store.set_state(key, st, at=now)  # before any model call: a failed one is tried at the next check, not the next tick
         if text != old and (res or may_look()):  # else the old text stays, and the change is judged tomorrow
-            if not res and _maybe(lcfg, what, changes(old, text)):
+            if not res and _maybe(judge_cfg(lcfg, wcfg), what, changes(old, text),
+                                      float(wcfg["judge_threshold"])):
                 res = look_now(text)
             if res.get("met"):
                 _finish(store, chat, item, f"{asked}有结果了：{res['answer']}\n{params['url']}", now)
@@ -241,15 +241,20 @@ class WatchPlugin(ChatAttachable, Pusher):
     category = "资讯"
     ability = "有人让盯的事在网页上有了结果，就说一声"
     stale_hours = 72  # still news after a weekend with the computer off
-    defaults = {"poll_minutes": 60, "days": 30, "max_items": 10, "looks_per_day": 1, "jina": True}
+    defaults = {"poll_minutes": 60, "days": 30, "max_items": 10, "looks_per_day": 1, "judge_model": "",
+                "judge_threshold": 0.5, "jina": True}
+    global_only = ("judge_model", "judge_threshold")
     secrets = ({"key": jina.KEY, "label": "Jina API Key", "advanced": True,
                 "help": "可以不填：不用 Key 每分钟能读 20 次，足够了；填了会按网页长度扣 Key 里的 token"},)
     param_meta = {
         "days": {"label": "最多盯多久", "unit": "天", "help": "没说盯到什么时候就按这个；到期还没等到会说一声"},
         "max_items": {"label": "同时最多盯", "unit": "件"},
         "looks_per_day": {"label": "每件事每天最多核对", "unit": "次",
-                          "help": "网页变了，先由「发言判断」模型粗看；像是等到了，才用回复用的大模型读整页核对，花费主要在这一步。"
-                                  "当天次数用完，后面的变化留到第二天再看，通知可能晚一天"},
+                          "help": "网页变了，先由判断模型粗看，它价格低廉，所以不限次数。它认为可能等到了，才用回复用的大模型读整页核对；"
+                                  "大模型一般较贵，所以限制每天核对的次数。当天次数用完，后面的变化留到第二天再看，通知可能晚一天"},
+        "judge_model": JUDGE_META,
+        "judge_threshold": {"label": "核对阈值", "min": 0, "max": 1, "step": 0.05, "card": "model",
+                            "help": "判断模型会给出「可能等到了」的概率（0～1），达到这个数才让大模型核对。调低更不容易漏，调高更省钱"},
         "jina": {"label": "读不到时用 Jina 代读",
                  "help": "有些网站不让机器人打开，这时请 Jina Reader 代读。只发网址，不发聊天内容；网址里像是带登录信息或个人信息的不发"},
         "poll_minutes": {"label": "检查间隔", "unit": "分钟", "advanced": True, "help": "网页的文字没变化时不调用模型"},
@@ -260,7 +265,9 @@ class WatchPlugin(ChatAttachable, Pusher):
             "现在没有在盯的，有人说一声就能盯"
 
     def validate_config(self, wcfg: dict, pfx: str) -> None:
-        for k, lo, hi in (("poll_minutes", 15, None), ("days", 1, MAX_DAYS), ("max_items", 0, None), ("looks_per_day", 1, None)):
+        check_judge_model(wcfg, pfx)
+        for k, lo, hi in (("poll_minutes", 15, None), ("days", 1, MAX_DAYS), ("max_items", 0, None), ("looks_per_day", 1, None),
+                          ("judge_threshold", 0, 1)):
             if k in wcfg:
                 schema.check_num(wcfg[k], f"{pfx}.{k}", lo=lo, hi=hi)
         if not isinstance(wcfg.get("jina", False), bool):

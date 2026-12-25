@@ -24,7 +24,8 @@ from ..core.log import log
 from ..core.lunar import day_start, in_quiet_hours
 from ..core.store import Store
 from ..infra import llm
-from . import ChatAttachable, Pusher, chat_plugin_cfg, register_attachable, register_pusher
+from . import (JUDGE_META, ChatAttachable, Pusher, chat_plugin_cfg, check_judge_model, judge_cfg, register_attachable,
+               register_pusher)
 
 UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"}
 HTML_TAG = re.compile(r"<[^>]+>")
@@ -292,7 +293,7 @@ def check_news(cfg, store, profiles: dict[str, dict], is_chat_on, now: float | N
             try:
                 with usage.scope(action="judge", chat=chat):
                     probs = llm.decide_predicates(instructions, user_text, NEWS_PREDICATES,
-                                                  cfg=chat_llm_cfg(cfg, chat, resolved=profiles))
+                                                  cfg=judge_cfg(chat_llm_cfg(cfg, chat, resolved=profiles), ncfg))
             except Exception as e:  # not marked as judged: the next poll tries again
                 log(f"[{chat}] news judge failed: {e}")
                 continue
@@ -337,12 +338,15 @@ class NewsPlugin(ChatAttachable, Pusher):
         "max_per_day": 2,
         "news_threshold": 0.90,
         "rss_urls": ["https://openai.com/news/rss.xml"],
+        "judge_model": "",
     }
-    global_only = ("rss_urls",)  # a chat's own feeds are in its list
+    global_only = ("rss_urls", "judge_model")  # a chat's own feeds are in its list
     # how the /agent panel shows each setting: label, help, unit, advanced (folded under 高级设置), enum {value: label}
     param_meta = {
         "max_per_day": {"label": "每日推送上限", "unit": "条"},
-        "news_threshold": {"label": "推送阈值", "help": "0～1，越高越少推", "min": 0, "max": 1, "step": 0.01},
+        "judge_model": JUDGE_META,
+        "news_threshold": {"label": "推送阈值", "help": "判断模型会给出「够重大」的概率（0～1），达到这个数才推送。越高推得越少",
+                           "min": 0, "max": 1, "step": 0.01, "card": "model"},
         "rss_urls": {"label": "RSS 订阅源", "help": "开了重大新闻的会话都看这些，输入 RSS / Atom 链接后回车添加；只给某个会话看的，加在它自己的插件页", "advanced": True},
         "max_age_hours": {"label": "新闻时效", "unit": "小时", "advanced": True},
         "poll_minutes": {"label": "新闻轮询间隔", "unit": "分钟", "advanced": True},
@@ -350,6 +354,7 @@ class NewsPlugin(ChatAttachable, Pusher):
     }
 
     def validate_config(self, ncfg: dict, pfx: str) -> None:
+        check_judge_model(ncfg, pfx)
         if "rss_urls" in ncfg:
             schema.check_str_list(ncfg["rss_urls"], f"{pfx}.rss_urls")
         if "news_threshold" in ncfg:

@@ -336,7 +336,7 @@ const EDITORS = {
       return out;
     },
   },
-  // Paired rows (供应商 + 模型 ID) inside role / chat_model detail sub-pages
+  // Paired rows (供应商 + 模型 ID): a role's page and modelSettingHtml, both by modelPairHtml
   model: {
     read: f => {
       const src = f.querySelector(".mdl-src").value;
@@ -520,6 +520,7 @@ const subPageHtml = (back, title, body, go = "closeSub()") => {
 function settingRow(scope, path, item, field = null, opts = {}) {
   const m = fieldMeta(path, field);
   const kind = detectKind(m, item.value, item.default);
+  if (kind === "model") return modelSettingHtml(path, item, m);
   const own = item.source === "chat" || item.source === "local";
   const hasDef = item.default !== undefined;
   // a chat's row inherits the global value; opts.inheritable makes a 系统设定 row do the same (a role's params)

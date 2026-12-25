@@ -54,8 +54,10 @@ from .targets import summary_targets_content as summary_targets_content
 LABELS = {
     "model": {
         "label": "分析模型",
-        "placeholder": "openai/gpt-6.2-sol（留空跟随主力回复模型）",
-        "help": "写成「供应商/模型」（如 openai/gpt-6.2-sol）；留空则跟随主力回复模型，仍使用下方推理强度",
+        "kind": "model",
+        "needs": "generate",
+        "follows": "reply",
+        "help": "跟随主力模型时，推理强度仍按下面的设置",
     },
     "effort": {
         "label": "推理强度",
