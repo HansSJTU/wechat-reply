@@ -97,6 +97,7 @@ const PLUGIN_STYLE = {
   market: [UI_ICONS.trend, "#FF3B30"],
   news: [UI_ICONS.news, "#FF9500"],
   path: [UI_ICONS.train, "#5856D6"],
+  watch: [UI_ICONS.globe, "#30B0C7"],
   amap: BRAND.amap,
   google_maps: BRAND.google_maps,
   svg: [UI_ICONS.draw, "#F57C1F"],

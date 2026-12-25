@@ -117,7 +117,7 @@ async function addReminder() {
       is_leap: $("#rLeap").checked,
       weekday: $("#rWd").value, hour: hh, minute: mm, advance_days: $("#rAdv").value,
       cron_expr: $("#rCron").value,
-      allow_quiet_hours: $("#rQuiet").checked,
+      allow_quiet_hours: $("#rQuiet").checked, look_up: $("#rLook").checked,
     });
     toast("已添加提醒");
     await refresh();

@@ -39,6 +39,22 @@ def members_note(members):
     return f"\n\n{MEMBERS_HEAD}\n{members}" if members else ""
 
 
+def can_search(cfg, role="reply") -> bool:
+    """`role`'s model can search the web in this chat ([llm] web_search is on and its provider has one)."""
+    try:
+        return bool(cfg.get("web_search", True) and ai.resolve(cfg, role).options.get("web_search"))
+    except ValueError:  # a model that does not resolve: the call itself says what is wrong
+        return False
+
+
+def web_search_tool(cfg) -> dict:
+    """The web_search tool for ai.generate, from the chat's [llm] table."""
+    tool = {"type": "web_search"}
+    if cfg.get("location"):  # e.g. {country = "CN", city = "Beijing"}: "今天天气" means here
+        tool["user_location"] = {"type": "approximate", **cfg["location"]}
+    return tool
+
+
 def structured(cfg, role, instructions, user_text, schema, name="result", timeout=None):
     """One answer from `role`'s model in a strict JSON schema, parsed. `user_text` may also be a ready
     `input` list (e.g. with an image)."""

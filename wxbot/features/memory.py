@@ -17,7 +17,7 @@ from ..core.log import log
 from ..core.lunar import (calendar_table, in_quiet_hours, next_trigger_at, parse_local_iso, parse_lunar_iso,
                           parse_lunar_parts, repeat_rule)
 from ..infra import llm
-from . import Ability, TurnContext, TurnContribution, register_ability
+from . import Ability, TurnContext, TurnContribution, chat_plugin_cfg, register_ability
 
 EXTRACT_SCHEMA = {
     "type": "object",
@@ -114,6 +114,7 @@ EXTRACT_INSTRUCTIONS = """你是一个微信群/私聊的长期记忆整理助�
 3. implicit_reminders（静默捕捉的待办提醒）：
    - 仅当聊天中明确提到需要记住去做的具体事项（例如“别忘了明天带身份证”“周五下午三点要复查”“今晚记得交水电费”）才提取。
    - 忽略模糊客套（如“改天一起吃饭”“有空去玩”）、已经完成的事，以及【已有待触发提醒】里已经覆盖的事项。
+   - 等消息、等条件的（如“公布了告诉我”“降价了说一声”）没有时间可定，不是待办提醒，不要提取。
    - 机器人自己说的话不是新待办的来源：它发出的提醒是已有提醒到点的结果，不要据此再建提醒。
    - 对照下方【未来14天日历】把相对时间换算成群当地精确时间 trigger_local_iso（格式 YYYY-MM-DD HH:MM）：
      * 如果说了具体时刻（如“明天下午3点”），has_exact_time=true，trigger_local_iso 设为提前约 30 分钟或该时刻；
@@ -180,6 +181,17 @@ def _address_ok(category: str, subject: str, content: str) -> bool:
         return True  # not a 称呼 fact
     return (category == "preference" and 0 < len(who) <= ADDRESS_MAX_NAME
             and 0 < len(content) <= ADDRESS_MAX_CHARS and not any(c in content + who for c in "\r\n"))
+
+
+def look_up_error(lcfg: dict, rule: dict | None, tz) -> str:
+    """Why a reminder that searches first (到点先查) can't be had, "" when it can: each firing is a paid web search."""
+    if not llm.can_search(lcfg, "proactive"):
+        return "写提醒的模型不能联网搜索，没法到点先查"
+    if rule and rule["type"] == "cron":
+        ts = Cron(rule["expr"]).upcoming(tz, time.time())
+        if any(b - a < 22 * 3600 for a, b in zip(ts, ts[2:])):  # 22: a day is 23 h when clocks change
+            return "到点先查的提醒一天最多两次"
+    return ""
 
 
 class MemoryManager:
@@ -305,6 +317,7 @@ class MemoryManager:
                 who = f"（{r['target_who']}）" if r["target_who"] else ""
                 rule = r["repeat_rule"] or {}
                 rep = f" 〔cron {rule['expr']}〕" if rule.get("type") == "cron" else ""
+                rep += " 〔到点先查〕" if r["payload"].get("look_up") else ""
                 return f"- #{r['id']} [{dt.strftime(fmt)}] {r['title']}{who}{rep}"
 
             week = now + 7 * 86400
@@ -391,10 +404,13 @@ class MemoryManager:
                     return any(in_quiet_hours(t, tz, quiet) for t in Cron(rule["expr"]).upcoming(tz, trig - 1))
                 return has_clock and in_quiet_hours(trig, tz, quiet)
 
+            def _look_up_error(rule: dict | None) -> str:
+                return look_up_error(chat_llm_cfg(self.cfg, chat, resolved=self.profiles), rule, tz)
+
             def _manage_reminder(action: str, title: str = "", trigger_local_iso: str = "",
                                  target_who: str = "", reminder_id: int | None = None,
                                  repeat_type: str = "", calendar_type: str = "solar", context_note: str = "",
-                                 cron_expr: str = ""):
+                                 cron_expr: str = "", look_up: bool | None = None):
                 cur_now = time.time()
                 rem = None
                 if action in ("cancel", "update"):
@@ -488,8 +504,13 @@ class MemoryManager:
                         upd["repeat_rule"] = None
                     elif rule is not None:
                         upd["repeat_rule"] = rule
+                    if look_up is not None and bool(rem["payload"].get("look_up")) != look_up:
+                        upd["payload"] = {"look_up": True} if look_up else None
                     if not upd:
                         return {"ok": False, "error": "nothing to update"}
+                    looks = rem["payload"].get("look_up") if look_up is None else look_up
+                    if looks and (err := _look_up_error(upd.get("repeat_rule", old_rule))):
+                        return {"ok": False, "error": err}
                     self.store.update_reminder(rem["id"], **upd)
                     final_rule = upd["repeat_rule"] if "repeat_rule" in upd else old_rule
                     res = {"ok": True, "updated_id": rem["id"], "repeat_type": (final_rule or {}).get("type") or "none"}
@@ -502,11 +523,14 @@ class MemoryManager:
 
                 if not title.strip() or trig is None:
                     return {"ok": False, "error": "title and valid trigger_local_iso required"}
+                if look_up and (err := _look_up_error(rule)):
+                    return {"ok": False, "error": err}
                 allow_q = _quiet_ok(trig, has_clock, rule)  # an explicit night clock time bypasses quiet hours
                 rid = self.store.add_reminder(chat=chat, kind="explicit", title=title.strip(), trigger_at=trig,
                                               target_who=target_who.strip(), calendar_type=cal, repeat_rule=rule,
                                               pre_check=True, allow_quiet_hours=allow_q,
-                                              context_note=context_note.strip())
+                                              context_note=context_note.strip(),
+                                              payload={"look_up": True} if look_up else None)
                 res = {"ok": True, "id": rid, "trigger_local": datetime.datetime.fromtimestamp(trig, tz).strftime(
                     "%Y-%m-%d %H:%M"), "timezone": tz_name, "allow_quiet_hours": allow_q}
                 if rule and rule["type"] == "cron":
@@ -522,7 +546,7 @@ class MemoryManager:
                     "type": "object",
                     "additionalProperties": False,
                     "required": ["action", "title", "trigger_local_iso", "target_who", "reminder_id",
-                                 "repeat_type", "calendar_type", "context_note", "cron_expr"],
+                                 "repeat_type", "calendar_type", "context_note", "cron_expr", "look_up"],
                     "properties": {
                         "action": {"type": "string", "enum": ["add", "cancel", "update"]},
                         "title": {"type": "string", "description": "提醒什么"},
@@ -539,6 +563,9 @@ class MemoryManager:
                                                      f"两次间隔不少于 {cron_gap:g} 分钟，只支持公历。其他情况传空字符串"},
                         "calendar_type": {"type": "string", "enum": ["solar", "lunar"]},
                         "context_note": {"type": "string", "description": "简短背景"},
+                        "look_up": {"type": ["boolean", "null"],
+                                    "description": "到点要先上网查、把结果发出来的传 true（如每天早上报金价），title 写清查什么，一天最多两次；"
+                                                   "只是提醒传 false；update 时不改传 null"},
                     },
                 },
             })
@@ -847,7 +874,11 @@ register_ability(Ability(
     "memory", "记住聊过的事", "以前聊过的事：重要的会自动记住，也能翻旧聊天记录", group="find", tools=("search_memory",),
     on=lambda ctx: chat_memory_enabled(ctx.cfg, ctx.chat, resolved=ctx.profiles)))
 def _reminder_text(ctx: TurnContext) -> str:
-    text = "设提醒，到点在这里发消息：一次性、每天每周每月、农历生日都行，也能改和取消；只能按时间，不能盯着网页等有变化再说"
+    text = "设提醒，到点在这里发消息：一次性、每天每周每月、农历生日都行，也能改和取消"
+    if llm.can_search(ctx.lcfg, "proactive"):
+        text += "；到点先上网查了再说也行（如每天早上报金价）"
+    if not chat_plugin_cfg(ctx.cfg, ctx.chat, "watch", resolved=ctx.profiles)["enabled"]:
+        text += "；只能按时间，不能盯着网页等有变化再说"
     if (ctx.cfg.get("proactive") or {}).get("dry_run"):
         text += "。现在在试运行：到点只在后台记一笔，不会真的发消息，设好时顺带说明这一点"
     return text

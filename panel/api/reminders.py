@@ -3,10 +3,11 @@ import time
 
 from panel.api import shared
 from wxbot import features
-from wxbot.core.config import chat_timezone
+from wxbot.core.config import chat_llm_cfg, chat_timezone
 from wxbot.core.cron import CronError
 from wxbot.core.cron import build_rule as build_cron_rule
 from wxbot.core.lunar import next_trigger_at, parse_local_iso, parse_lunar_iso, repeat_rule
+from wxbot.features import memory
 
 
 def _build_repeat_rule(body: dict) -> dict | None:
@@ -71,6 +72,9 @@ def mutate_reminder(body: dict, cfg: dict | None = None, db_path: str | None = N
             raise ValueError("请填写有效的触发时间或周期规则")
         if rule is None and trig < time.time() - 60:
             raise ValueError("触发时间已经过了（按该群时区），请填一个将来的时间")
+        look_up = bool(body.get("look_up", False)) and kind != "anniversary"
+        if look_up and (err := memory.look_up_error(chat_llm_cfg(cfg, chat, resolved=profiles), rule, tz)):
+            raise ValueError(err)
         rid = st.add_reminder(
             chat=chat,
             kind=kind if kind in ("explicit", "implicit", "anniversary") else "explicit",
@@ -82,6 +86,7 @@ def mutate_reminder(body: dict, cfg: dict | None = None, db_path: str | None = N
             pre_check=bool(body.get("pre_check", kind != "anniversary")),
             allow_quiet_hours=bool(body.get("allow_quiet_hours", False)),
             context_note=(body.get("context_note") or "").strip(),
+            payload={"look_up": True} if look_up else None,
         )
         return {"ok": True, "id": rid, "trigger_at": trig}
     raise ValueError(f"unknown action: {action}")
@@ -110,7 +115,10 @@ def mutate_watch(body: dict, db_path: str | None = None) -> dict:
             raise ValueError(f"chat, watcher ({allowed}), and item_key required")
         params = body.get("params") if isinstance(body.get("params"), dict) else {}
         key, label, params = plug.normalize_watch_item(key, label=(body.get("label") or "").strip(), params=params)
+        rows = st.list_watch_items(chat, watcher=watcher)
         raw_id = body.get("id")
+        old = next((r for r in rows if (str(r["id"]) == str(raw_id) if raw_id else r["item_key"] == key)), None)
+        params = plug.watch_item_changed(old["params"], params) if old else params
         if raw_id is not None and raw_id != "" and not isinstance(raw_id, bool):
             wid = int(raw_id)
             if not any(row["id"] == wid for row in st.list_watch_items(chat, watcher=watcher)):

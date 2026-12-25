@@ -45,7 +45,7 @@ class _Case(unittest.TestCase):
 
 class TestOffered(_Case):
     def test_offered_only_where_the_push_is_on_and_somebody_asks(self):
-        for fid, plugin in (("watchlist", "market"), ("weather_place", "weather")):
+        for fid, plugin in (("watchlist", "market"), ("weather_place", "weather"), ("watch_page", "watch")):
             on = self.ctx({plugin: True})
             self.assertEqual(len(self.turn(fid, on).specs), 1, fid)
             cut_in = dataclasses.replace(on, addressed=False, unprompted=True)
@@ -60,7 +60,8 @@ class TestWatchlist(_Case):
         return self.turn("watchlist", ctx).handlers["manage_watchlist"](action=action, symbol=symbol, **rules)
 
     def specs(self, ctx):
-        return {s["symbol"]: s["params"] for s in market._chat_watch_specs(self.store, CHAT)}
+        return {s["symbol"]: {k: v for k, v in s["params"].items() if k != "armed"}
+                for s in market._chat_watch_specs(self.store, CHAT)}
 
     def test_add_change_and_remove(self):
         ctx = self.ctx({"market": True})
@@ -78,6 +79,7 @@ class TestWatchlist(_Case):
 
     def test_a_price_alone_is_the_only_alert(self):
         ctx = self.ctx({"market": True})
+        self.assertIn("个股 4%，指数、期货、汇率 2%", self.turn("watchlist", ctx).context)  # before the first one too
         mcfg = {"default_change_pct": 4.0, "index_change_pct": 2.0}
         def alerts(price, pct):
             spec = market._chat_watch_specs(self.store, CHAT)[0]
@@ -91,6 +93,7 @@ class TestWatchlist(_Case):
         # already watched by the default move: a price comes on top of it, unless the move is taken away
         self.assertEqual(self.call(ctx, "set", "NVDA", target_below=100)["rule"], "涨跌 4%，跌到 100")
         self.assertEqual(self.call(ctx, "set", "NVDA", change_pct=0)["rule"], "跌到 100")
+        self.assertIn("个股 4%，指数、期货、汇率 2%", self.turn("watchlist", ctx).context)  # what to set to have both
 
     def test_a_code_without_a_quote_and_bad_numbers_change_nothing(self):
         ctx = self.ctx({"market": True})
@@ -111,6 +114,16 @@ class TestWatchlist(_Case):
         self.assertFalse(self.call(ctx, "set", "NVDA", target_below=170)["ok"])  # against the one already set
         self.assertTrue(self.call(ctx, "set", "NVDA", target_above=0, target_below=170)["ok"])
         self.assertEqual(self.specs(ctx), {"usNVDA": {"target_below": 170.0}})
+
+    def test_the_panel_takes_the_same_numbers_as_the_chat(self):
+        save = lambda **params: market.PLUGIN.normalize_watch_item("NVDA", "英伟达", params)[2]
+        for bad, why in (({"change_pct": -5}, "涨跌幅"), ({"change_pct": 101}, "涨跌幅"), ({"target_above": float("nan")}, "涨破价"),
+                         ({"target_below": "一百"}, "跌破价"), ({"target_above": 100, "target_below": 120}, "上面的价")):
+            with self.assertRaisesRegex(ValueError, why):
+                save(**bad)
+        self.assertEqual(save(change_pct=0), {})
+        self.assertEqual({k: v for k, v in save(change_pct=3, target_above="160").items() if k != "armed"},
+                         {"change_pct": 3.0, "target_above": 160.0})
 
     def test_the_panel_and_the_chat_change_the_same_list(self):
         ctx = self.ctx({"market": True})

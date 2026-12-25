@@ -296,14 +296,14 @@ function fmtRepeatRule(rule, cal) {
 }
 
 function viewReminders(d) {
-  const kindLabel = {explicit: "定时提醒", implicit: "聊天里记下", anniversary: "纪念日 / 生日", weather: "天气"};
+  const kindLabel = {explicit: "定时提醒", implicit: "聊天里记下", anniversary: "纪念日 / 生日", weather: "天气", watch: "盯消息", market: "股市异动"};
   const rows = d.reminders.map(r => {
     const on = r.status === "pending", cal = r.calendar_type === "lunar" ? "农历" : "公历";
     // no button that could only fail (panel/api/reminders.py): a one-off whose time has passed can't be turned on
     // again, and a plugin's own row (source_key) would be back at its next check, so it is only ever turned off
     const canSwitch = on || r.repeat_rule || (r.trigger_at || 0) > Date.now() / 1000;
     return `<tr class="${on ? "" : "off"}">
-      <td class="nowrap">${tagHtml(kindLabel[r.kind] || r.kind)}${r.calendar_type === 'lunar' ? tagHtml("农历") : ''}</td>
+      <td class="nowrap">${tagHtml(kindLabel[r.kind] || r.kind)}${r.calendar_type === 'lunar' ? tagHtml("农历") : ''}${r.payload?.look_up ? tagHtml("到点先查") : ''}</td>
       <td class="main"><b>${esc(r.title)}</b>${r.target_who ? ` <span class="muted">（${esc(r.target_who)}）</span>` : ''}
         ${r.repeat_rule ? `<div class="muted">${esc(fmtRepeatRule(r.repeat_rule, cal))}</div>` : ''}
         ${r.context_note ? `<div class="muted">${esc(r.context_note)}</div>` : ''}</td>
@@ -345,6 +345,7 @@ function viewReminders(d) {
         <input id="rAdv" value="1,0" placeholder="提前天数(如 1,0)" style="width:135px;display:none">
         <input id="rCron" placeholder="分 时 日 月 周，如 0 8 * * 1-5（工作日 8 点）" style="width:300px;display:none"
           title="当地时间；周 0/7=周日 1=周一；支持 * , - /，以及 @daily @weekly 等">
+        <label class="muted" id="rLookWrap" title="到点先上网搜索事项里写的内容，把结果发出来；每次触发都要搜一次"><input id="rLook" type="checkbox"> 到点先查</label>
         <label class="muted"><input id="rQuiet" type="checkbox"> 允许突破免打扰</label>
         <button type="button" class="ios-btn pri" onclick="addReminder()">添加</button>
       </div>
@@ -372,6 +373,7 @@ function syncRemForm() {
   $("#rLeapWrap").style.display = (cal === "lunar" && (rep === "yearly" || rep === "none")) ? "" : "none";
   $("#rWd").style.display = rep === "weekly" ? "" : "none";
   $("#rAdv").style.display = rep === "yearly" ? "" : "none";
+  $("#rLookWrap").style.display = kind === "anniversary" ? "none" : "";
 }
 
 const WD_NAMES = ["", "周一", "周二", "周三", "周四", "周五", "周六", "周日"];
@@ -564,15 +566,15 @@ function renderPluginBody(d, pid, p) {
     const mSnap = p.snapshot || {};
     return `
       <div class="form" style="margin-bottom:10px">
-        <input id="mSym" class="grow" style="min-width:140px" placeholder="代码如 sh600519 / hk00700 / NVDA">
+        <input id="mSym" class="grow" style="min-width:140px" placeholder="代码如 sh600519 / hk00700 / NVDA / GC=F">
         <input id="mLbl" placeholder="简称（可选）" style="width:95px">
-        <input id="mPct" type="number" step="0.5" placeholder="阈值%" style="width:75px">
-        <input id="mAbove" type="number" step="0.1" placeholder="涨破价" style="width:80px">
-        <input id="mBelow" type="number" step="0.1" placeholder="跌破价" style="width:80px">
+        <input id="mPct" type="number" min="0" max="100" step="0.5" placeholder="阈值%" style="width:75px">
+        <input id="mAbove" type="number" min="0" step="0.1" placeholder="涨破价" style="width:80px">
+        <input id="mBelow" type="number" min="0" step="0.1" placeholder="跌破价" style="width:80px">
         <button type="button" class="ios-btn" id="mCancel" onclick="renderTab()" hidden>取消</button>
         <button type="button" class="ios-btn pri" id="mSave" onclick="saveMarket()">添加</button>
       </div>
-      <div class="muted" style="margin-bottom:10px">只填价格就只在到价时提醒；阈值和价格都不填，按默认阈值提醒。</div>
+      <div class="muted" style="margin-bottom:10px">只填价格就只在到价时提醒；阈值和价格都不填，按默认阈值提醒。黄金填 GC=F，美元兑人民币填 CNY=X，比特币填 BTC-USD。</div>
       ${mItems.length ? `<table><tr><th>标的</th><th>规则</th><th>最新行情</th><th class="ops">操作</th></tr>
         ${mItems.map(x => {
           const q = mSnap[x.item_key];
@@ -584,7 +586,7 @@ function renderPluginBody(d, pid, p) {
             <td class="muted">${q ? `${q.price} (${q.change_pct > 0 ? '+' : ''}${q.change_pct}%)` : '—'}</td>
             ${watchOps(x, rowBtn("编辑", `editMarket(${x.id})`))}
           </tr>`;
-        }).join("")}</table>` : '<div class="muted">暂无自选标的（支持 A股/港股/美股）</div>'}`;
+        }).join("")}</table>` : '<div class="muted">暂无自选标的（支持 A股/港股/美股、金价、汇率、加密货币）</div>'}`;
   }
 
   if (pid === "news") {
@@ -600,6 +602,24 @@ function renderPluginBody(d, pid, p) {
           <td>${tagHtml(x.item_key.startsWith("http") ? "RSS" : "关键词")}</td>
           ${watchOps(x)}
         </tr>`).join("")}</table>` : '<div class="muted">留空则仅靠高门槛财经/科技突发自动筛选，或在此添加关注主题词 / RSS</div>'}`;
+  }
+
+  if (pid === "watch") {
+    const items = (d.watch_items || []).filter(x => x.watcher === "watch");
+    const now = Date.now() / 1000;
+    return `<div class="muted" style="margin-bottom:10px">在聊天里说一声就能加，如「名单公布了告诉我」；等到了、到期了会说一声，然后自己从这里去掉。</div>
+      ${items.length ? `<table><tr><th>在等什么</th><th>最近检查</th><th class="ops">操作</th></tr>
+        ${items.map(x => {
+          const pr = x.params || {}, s = p.snapshot?.[x.id] || {};
+          return `<tr class="${x.enabled ? "" : "off"}">
+            <td class="main"><b>${esc(x.label)}</b>${pr.who ? ` <span class="muted">（${esc(pr.who)}）</span>` : ""}
+              <div class="muted"><a href="${esc(safeHttpUrl(pr.url))}" target="_blank" rel="noopener noreferrer" title="${esc(pr.url)}" style="color:inherit">${esc(_remoteHostLabel(pr.url))}</a>
+                · ${pr.until > now ? `盯到 ${esc(fullTime(pr.until).split(" ")[0])}` : "已到期，下次检查后结束"}${s.jina ? " · Jina 代读" : ""}</div></td>
+            <td class="nowrap">${s.error ? stateHtml("warn", "读不到", s.error) : ""}
+              <span class="muted">${s.checked_at ? `${esc(when(s.checked_at))} 看过` : "还没看过"}</span></td>
+            ${watchOps(x)}
+          </tr>`;
+        }).join("")}</table>` : '<div class="muted">现在没有在盯的</div>'}`;
   }
 
   if (pid === "path") {

@@ -1,7 +1,8 @@
-"""A-share / HK / US market anomaly plugin (Tencent primary, Yahoo Finance fallback, zero API keys).
+"""A-share / HK / US market anomaly plugin, with futures (gold), currencies and coins (Tencent primary, Yahoo Finance
+fallback, zero API keys).
 
-Polls only during the target market's trading hours; triggers on step thresholds (e.g. +-4% stocks,
-+-2% indices) or user-configured price targets.
+Polls only while the target market trades; triggers on step thresholds (e.g. +-4% stocks, +-2% indices, once per step
+and day) or user-configured price targets (once each, until the target is set again).
 """
 import datetime
 import json
@@ -30,11 +31,16 @@ UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit
 
 
 def normalize_symbol(raw: str) -> tuple[str, str]:
-    """Return (market_code 'A'|'HK'|'US', canonical_symbol)."""
+    """Return (market_code 'A'|'HK'|'US'|'FX'|'COIN', canonical_symbol). FX: Yahoo's futures (GC=F) and currencies
+    (CNY=X: yuan for a dollar), COIN: BTC-USD."""
     s = (raw or "").strip()
     if not s:
         return "US", ""
     lo = s.lower()
+    if re.fullmatch(r"[a-z0-9]{1,8}=[fx]", lo):
+        return "FX", re.sub(r"^USD(?=[A-Z]{3}=X$)", "", s.upper())
+    if re.fullmatch(r"[a-z0-9]{2,10}-usd", lo):
+        return "COIN", s.upper()
     if re.fullmatch(r"(sh|sz)\d{6}", lo):
         return "A", lo
     if re.fullmatch(r"\d{6}\.(ss|sz)", lo):
@@ -62,7 +68,8 @@ def normalize_symbol(raw: str) -> tuple[str, str]:
 
 
 def is_index(symbol: str) -> bool:
-    return symbol in INDEX_SYMBOLS or symbol.startswith("^") or symbol.startswith("us.")
+    """An index, a future or a currency: moves less than a stock, so it alerts at index_change_pct."""
+    return symbol in INDEX_SYMBOLS or symbol.startswith(("^", "us.")) or symbol.endswith(("=F", "=X"))
 
 
 def is_market_open(market: str, now: float | None = None) -> bool:
@@ -85,7 +92,18 @@ def is_market_open(market: str, now: float | None = None) -> bool:
             return False
         hm = dt.hour * 60 + dt.minute
         return 9 * 60 + 30 <= hm <= 16 * 60 + 10
-    return False
+    if market == "FX":  # round the clock from Sunday evening to Friday evening, New York time
+        dt = datetime.datetime.fromtimestamp(now, TZ_US)
+        return not (dt.weekday() == 5 or (dt.weekday() == 4 and dt.hour >= 17) or (dt.weekday() == 6 and dt.hour < 18))
+    return market == "COIN"
+
+
+def session_day(market: str, quote: dict, now: float) -> str | None:
+    """The trading day `quote` belongs to; None for the last session's (a holiday, or not traded yet today)."""
+    if market in ("FX", "COIN"):  # no session to be of: any quote of the last hours will do
+        return None if now - (quote.get("at") or now) > 6 * 3600 else quote.get("day") or trade_day_for(market, now)
+    today = trade_day_for(market, now)
+    return today if quote.get("day") in (None, today) else None
 
 
 def trade_day_for(market: str, now: float) -> str:
@@ -112,7 +130,7 @@ def _to_yahoo(symbol: str) -> str:
 
 def fetch_tencent_quotes(symbols: list[str], timeout: float = 10.0) -> dict[str, dict]:
     """Batch-fetch quotes from Tencent Finance (`qt.gtimg.cn`)."""
-    req = [s for s in symbols if not s.startswith("^")]
+    req = [s for s in symbols if normalize_symbol(s)[0] not in ("FX", "COIN") and not s.startswith("^")]
     if not req:
         return {}
     url = "https://qt.gtimg.cn/q=" + ",".join(req)
@@ -177,6 +195,8 @@ def fetch_yahoo_quote(symbol: str, timeout: float = 10.0) -> dict | None:
         "prev_close": float(prev),
         "change_pct": round(pct, 2),
         "day": day,
+        "at": t,
+        "currency": meta.get("currency") or "",
         "source": "yahoo",
     }
 
@@ -208,6 +228,18 @@ def _chat_watch_specs(store, chat: str) -> list[dict]:
             for i in (store.list_watch_items(chat, watcher="market", enabled_only=True) if store is not None else ())]
 
 
+TARGET_ONCE_HOURS = 365 * 24
+
+
+def arm(params: dict, old: dict | None = None, again=()) -> dict:
+    """`params` with when each of its target prices was set: one speaks once from then. It stays as in `old` for a
+    price that is the same there and not in `again` (asked for anew), so that changing something else wakes nothing."""
+    old = old or {}
+    armed = {k: (old.get("armed") or {}).get(k, 0) if k not in again and old.get(k) == params[k] else int(time.time())
+             for k in ("target_above", "target_below") if params.get(k)}
+    return {**{k: v for k, v in params.items() if k != "armed"}, **({"armed": armed} if armed else {})}
+
+
 def move_threshold(params: dict, sym: str, mcfg: dict) -> float:
     """The % move that alerts: the item's own, else the default; 0 (none) where only target prices were set."""
     if params.get("change_pct"):
@@ -226,22 +258,26 @@ def evaluate_quote(chat: str, spec: dict, quote: dict, mcfg: dict, trade_day: st
     pct = float(quote["change_pct"])
     price = float(quote["price"])
 
-    def event(key, trigger, **extra):
-        return {"chat": chat, "source": "market", "dedup_key": f"market:{sym}:{trade_day}:{key}",
-                "dedup_window_hours": 20,
+    def event(key, trigger, target=False, **extra):
+        return {"chat": chat, "source": "market", "dedup_key": f"market:{sym}:{key}",
+                "dedup_window_hours": TARGET_ONCE_HOURS if target else 20,
+                **({"defer_quiet": f"{name}{trigger}"} if target else {}),
                 "payload": {"symbol": sym, "name": name, "price": price, "prev_close": quote["prev_close"],
                             "change_pct": pct, **extra, "trigger": trigger}}
 
     events: list[dict] = []
     if th > 0 and abs(pct) >= th:
         step = max(1, int(abs(pct) // th))
-        events.append(event(f"{'up' if pct > 0 else 'down'}:{step}", f"{'大涨' if pct > 0 else '大跌'} {pct:+.2f}%",
+        # a future trades through the evening into the next day: its move is one as long as it is measured from the same close
+        base = f"from{quote['prev_close']}" if sym.endswith("=F") else trade_day
+        events.append(event(f"{base}:{'up' if pct > 0 else 'down'}:{step}", f"{'大涨' if pct > 0 else '大跌'} {pct:+.2f}%",
                             threshold_pct=th))
     above, below = params.get("target_above"), params.get("target_below")
+    armed = params.get("armed") or {}  # said once, however often the price crosses the line, until it is set again
     if above not in (None, "") and price >= float(above):
-        events.append(event(f"above:{above}", f"突破目标价 {above}（现价 {price}）"))
+        events.append(event(f"above:{above}:{armed.get('target_above', 0)}", f"突破目标价 {above}（现价 {price}）", target=True))
     if below not in (None, "") and price <= float(below):
-        events.append(event(f"below:{below}", f"跌破目标价 {below}（现价 {price}）"))
+        events.append(event(f"below:{below}:{armed.get('target_below', 0)}", f"跌破目标价 {below}（现价 {price}）", target=True))
     return events
 
 
@@ -283,9 +319,8 @@ def check_market(cfg, store, profiles: dict[str, dict], is_chat_on, now: float |
             if not q:
                 continue
             snap[s["symbol"]] = {**q, "label": s["label"] or q["name"]}
-            tday = trade_day_for(s["market"], now)
-            if q.get("day") not in (None, tday):
-                continue  # a holiday, or not traded yet today: the quote is the last session's move
+            if (tday := session_day(s["market"], q, now)) is None:
+                continue
             out_events.extend(evaluate_quote(chat, s, q, mcfg, tday))
         if snap:
             prev_snap = store.get_state(f"market:snapshot:{chat}", {}) or {}
@@ -298,9 +333,10 @@ class MarketPlugin(ChatAttachable, Pusher):
     id = "market"
     name = "股市异动"
     brings = "watchlist"
-    description = "A股 / 港股 / 美股盘中行情监控，达到阶梯涨跌幅或目标价时联网查明原因提醒"
+    description = "A股 / 港股 / 美股和金价、汇率、加密货币的行情监控，达到阶梯涨跌幅或目标价时联网查明原因提醒"
     category = "财经"
-    ability = "自选的股票和指数大涨大跌、到目标价时，主动说一声并查原因"
+    ability = "自选的股票、指数、金价、汇率、加密货币大涨大跌、到目标价时，主动说一声并查原因"
+    stale_hours = 72  # only target prices wait (`defer_quiet`): still wanted when the computer was off in the morning
     supports_watch_items = True
     supports_test = True
     defaults = {
@@ -328,12 +364,19 @@ class MarketPlugin(ChatAttachable, Pusher):
     check = staticmethod(check_market)
 
     def draft_event(self, scheduler, ev: dict, now: float) -> str:
-        chat = ev["chat"]
-        payload = ev.get("payload") or {}
+        return self._draft(scheduler, ev["chat"], ev.get("payload") or {})
+
+    def draft_reminders(self, scheduler, chat: str, batch: list[dict], tz, now: float) -> str:
+        return self._draft(scheduler, chat, [
+            {**r["payload"], "reached_at": f"{datetime.datetime.fromtimestamp(r['created_at'], tz):%m-%d %H:%M}"} for r in batch],
+            "这是夜里发生的，现在才说：讲清是几点到的价。")
+
+    @staticmethod
+    def _draft(scheduler, chat: str, payload: dict | list[dict], more: str = "") -> str:
         instructions = (
-            "你是一个关注财经的亲友微信群助手。下面的股票/指数刚出现显著异动。"
+            "你是一个关注财经的亲友微信群助手。下面盯着的行情刚出现显著异动或到了目标价。"
             "先联网搜索最新消息查明异动原因，再用 1~2 句简短自然的简体中文（不用 Markdown）告诉大家涨跌情况和主要原因。"
-            "如果查不到明确原因就实说暂未见明确催化，别编造。"
+            "如果查不到明确原因就实说暂未见明确催化，别编造。" + more
         )
         return scheduler.generate(chat, instructions, f"异动数据：{json.dumps(payload, ensure_ascii=False)}",
                                    web_search=True)
@@ -342,7 +385,12 @@ class MarketPlugin(ChatAttachable, Pusher):
         _, norm = normalize_symbol(item_key)
         if not norm:
             raise ValueError("股票代码无效")
-        return norm, label, params
+        params = {k: v for k, v in check_rules(params).items() if v}
+        check_prices(params)
+        return norm, label, arm(params)
+
+    def watch_item_changed(self, old: dict, params: dict) -> dict:
+        return arm(params, old)
 
     def test_chat(self, cfg: dict, store, chat: str, profiles: dict[str, dict]) -> dict:
         now = time.time()
@@ -374,24 +422,50 @@ register_pusher(PLUGIN)
 
 # ---- manage_watchlist: the same watch_items as the panel's, changed by whoever asks in the chat ----
 WATCH_MAX = 30  # per chat
-_RULES = {"change_pct": 100.0, "target_above": None, "target_below": None}  # a watch item's params -> the most it may be
+# a watch item's params -> what the panel calls it, the most it may be
+_RULES = {"change_pct": ("涨跌幅", 100.0), "target_above": ("涨破价", None), "target_below": ("跌破价", None)}
 
 WATCH_SPEC = {
     "type": "function", "name": "manage_watchlist", "strict": True,
-    "description": "有人明确要求盯着、不再盯某只股票或指数，或改它的提醒条件时调用。一次改一只。"
+    "description": "有人明确要求盯着、不再盯某只股票、指数、金价、汇率或加密货币，或改它的提醒条件时调用。一次改一只。"
+                   "返回的 currency 是报价的货币，跟对方说的单位（如元/克）不一样就先换算好再设，并说明是换算的。"
                    "返回的 name 不是对方说的那只，就把它去掉、换个代码重来，别将错就错。",
     "parameters": {
         "type": "object", "additionalProperties": False,
         "required": ["action", "symbol", "change_pct", "target_above", "target_below"],
         "properties": {
             "action": {"type": "string", "enum": ["set", "remove"], "description": "set 加上，或改已有的提醒条件；remove 不再盯"},
-            "symbol": {"type": "string", "description": "代码：A股 sh600519 / sz000001，港股 hk00700，美股 NVDA，指数 sh000001、^GSPC"},
-            "change_pct": {"type": ["number", "null"], "description": "涨或跌超过百分之几就提醒，如 5；没说传 null：只说了价格就只按价格提醒，都没说就按默认幅度。不要幅度或改回默认传 0"},
+            "symbol": {"type": "string", "description": "代码：A股 sh600519 / sz000001，港股 hk00700，美股 NVDA，指数 sh000001、^GSPC，"
+                                                       "黄金期货 GC=F（美元/盎司），美元兑人民币 CNY=X，比特币 BTC-USD"},
+            "change_pct": {"type": ["number", "null"], "description": "涨或跌超过百分之几就提醒，如 5；没说传 null：只说了价格就只按价格提醒，都没说就按默认幅度。传 0 去掉单独设的幅度：有目标价就只按价格提醒，没有就回到默认幅度。目标价和默认幅度都要，就填默认幅度的数"},
             "target_above": {"type": ["number", "null"], "description": "涨到这个价就提醒；没说传 null，取消传 0"},
             "target_below": {"type": ["number", "null"], "description": "跌到这个价就提醒；没说传 null，取消传 0"},
         },
     },
 }
+
+
+def check_rules(rules: dict) -> dict:
+    """The numbers among `rules` that were given (0: take that one away); ValueError for one that can't be."""
+    out = {}
+    for k, (name, most) in _RULES.items():
+        if (v := rules.get(k)) in (None, ""):
+            continue
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            raise ValueError(f"{name}要填数字") from None
+        if not math.isfinite(v) or v < 0 or (most and v > most):
+            raise ValueError(f"{name}不对（{v:g}）")
+        out[k] = v
+    return out
+
+
+def check_prices(params: dict) -> None:
+    """ValueError where one of the two target prices is always true: it would go off at once."""
+    above, below = params.get("target_above"), params.get("target_below")
+    if above and below and above <= below:
+        raise ValueError(f"涨到 {above:g} 提醒、跌到 {below:g} 提醒，上面的价要比下面的高")
 
 
 def _rule_text(params: dict, sym: str, mcfg: dict) -> str:
@@ -416,22 +490,15 @@ def change_watchlist(store, chat: str, mcfg: dict, action: str, symbol: str, **r
         raise ValueError(f"unknown action {action}")
     params = dict(specs[sym]["params"] or {}) if sym in specs else {}
     by_default = sym in specs and not params
-    for k, v in rules.items():
-        if v is None:
-            continue
-        v, most = float(v), _RULES[k]
-        if not math.isfinite(v) or v < 0 or (most and v > most):
-            return {"ok": False, "error": f"没有改：{k} 不对（{v:g}）"}
-        if v:
-            params[k] = v
-        else:
-            params.pop(k, None)
-    above, below = params.get("target_above"), params.get("target_below")
-    if above and below and above <= below:  # one of them is always true: it would go off at once, every day
-        return {"ok": False, "error": f"没有改：涨到 {above:g} 提醒、跌到 {below:g} 提醒，上面的价要比下面的高；不要的那个传 0"}
+    try:
+        params = {k: v for k, v in {**params, **check_rules(rules)}.items() if v}
+        check_prices(params)
+    except ValueError as e:
+        return {"ok": False, "error": f"没有改：{e}；不要的那个传 0"}
     label = specs[sym]["label"] if sym in specs else ""
     if sym not in specs and len(specs) >= WATCH_MAX:
         return {"ok": False, "error": f"自选股最多 {WATCH_MAX} 只，要先去掉几只"}
+    params = arm(params, specs[sym]["params"] if sym in specs else None, again=[k for k in rules if rules[k]])
     quote = fetch_quotes([sym]).get(sym)
     if quote is None and sym not in specs:
         return {"ok": False, "error": f"查不到 {sym} 的行情，没有加；核对代码再试"}
@@ -440,7 +507,8 @@ def change_watchlist(store, chat: str, mcfg: dict, action: str, symbol: str, **r
         params["change_pct"] = move_threshold({}, sym, mcfg)
     store.upsert_watch_item(chat, "market", sym, label=label, params=params)
     return {"ok": True, "name": label or sym, "symbol": sym, "rule": _rule_text(params, sym, mcfg),
-            **({"price": quote["price"], "today_pct": quote["change_pct"]} if quote else {})}
+            **({"price": quote["price"], "today_pct": quote["change_pct"],
+                **({"currency": quote["currency"]} if quote.get("currency") else {})} if quote else {})}
 
 
 def _watch_on(ctx: TurnContext) -> bool:
@@ -452,7 +520,7 @@ def _watch_on(ctx: TurnContext) -> bool:
 class _WatchlistFeature:
     id = "watchlist"
     order = 62
-    abilities = (Ability("watchlist", "加减自选股", "盯股票和指数，涨跌到多少、到什么价就提醒：加一只、去掉一只、改条件", asked=True, on=_watch_on,
+    abilities = (Ability("watchlist", "加减自选股", "盯股票、指数、金价、汇率、加密货币，涨跌到多少、到什么价就提醒：加一只、去掉一只、改条件", asked=True, on=_watch_on,
                          tools=("manage_watchlist",)),)
 
     def prepare_turn(self, ctx: TurnContext) -> TurnContribution:
@@ -468,12 +536,14 @@ class _WatchlistFeature:
 
         specs = _chat_watch_specs(ctx.store, ctx.chat)
         rows = [f"- {s['label'] or s['symbol']}（{s['symbol']}）：{_rule_text(s['params'] or {}, s['symbol'], mcfg)}" for s in specs]
+        usual = (f"（默认幅度：个股 {mcfg.get('default_change_pct', 4.0):g}%，"
+                 f"指数、期货、汇率 {mcfg.get('index_change_pct', 2.0):g}%）")
         return TurnContribution(
             specs=[WATCH_SPEC],
             handlers={"manage_watchlist": reply_steps.label(
                 manage_watchlist, lambda a: {"name": f"{'不再盯' if a.get('action') == 'remove' else '盯着'} {reply_steps.short(a.get('symbol'))}"},
                 lambda res: res.get("name") or res.get("removed") or res.get("error") or "")},
-            context="【这里盯着的股票】\n" + "\n".join(rows) if rows else "",
+            context="\n".join([f"【这里盯着的股票】{usual}", *(rows or ["还没有"])]),
         )
 
 

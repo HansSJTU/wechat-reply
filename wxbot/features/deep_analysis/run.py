@@ -10,7 +10,7 @@ import ai
 from ai import usage
 
 from ...core.log import log
-from ...infra import runtime, webrender
+from ...infra import llm, runtime, webrender
 from ...media import long_audio
 from . import report
 from .common import (
@@ -65,14 +65,6 @@ def _should_use_web_search(s: dict, src: dict, req: AnalysisRequest) -> bool:
         return False
     body = (src.get("body") or "").strip()
     return len(body) < 2000 or _asks_to_look_up(s, req)
-
-
-def _web_search_spec(cfg: dict, lcfg: dict) -> dict:
-    tool: dict = {"type": "web_search"}
-    loc = (lcfg or {}).get("location") or ((cfg or {}).get("llm") or {}).get("location")
-    if isinstance(loc, dict) and loc:
-        tool["user_location"] = {"type": "approximate", **loc}
-    return tool
 
 
 def _build_user_prompt(src: dict, req: AnalysisRequest, tz) -> str:
@@ -137,7 +129,7 @@ def run_analysis(req: AnalysisRequest, cfg: dict, lcfg: dict, *, tz=None,
             try:
                 return ai.generate(
                     lcfg, target, WRITER_SYSTEM_PROMPT, inp,
-                    web_search=_web_search_spec(cfg, lcfg) if _should_use_web_search(s, src, req) else None,
+                    web_search=llm.web_search_tool(lcfg) if _should_use_web_search(s, src, req) else None,
                     timeout=timeout,
                     params=params,
                     action="analyze",

@@ -1008,16 +1008,18 @@ class Store:
     def add_reminder(self, chat: str, kind: str, title: str, trigger_at: float | None, target_who: str = "",
                      calendar_type: str = "solar", repeat_rule=None, pre_check: bool = True,
                      allow_quiet_hours: bool = False, source_msg_id: int | None = None,
-                     context_note: str = "", at: float | None = None) -> int:
+                     context_note: str = "", payload: dict | None = None, at: float | None = None) -> int:
+        """payload {"look_up": true}: when it is due, the web is searched for `title` and the answer is the message."""
         now = time.time() if at is None else at
         rule_s = json.dumps(repeat_rule, ensure_ascii=False) if repeat_rule else None
         with self.lock:
             cur = self.db.execute(
                 "insert into reminders (chat, kind, title, target_who, trigger_at, calendar_type, repeat_rule, "
-                "pre_check, allow_quiet_hours, status, source_msg_id, context_note, created_at, updated_at) "
-                "values (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)",
+                "pre_check, allow_quiet_hours, status, source_msg_id, context_note, created_at, updated_at, payload) "
+                "values (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)",
                 (chat, kind, title.strip(), target_who.strip(), trigger_at, calendar_type, rule_s,
-                 int(pre_check), int(allow_quiet_hours), source_msg_id, context_note.strip(), now, now),
+                 int(pre_check), int(allow_quiet_hours), source_msg_id, context_note.strip(), now, now,
+                 json.dumps(payload, ensure_ascii=False) if payload else ""),
             )
             return cur.lastrowid
 
@@ -1115,12 +1117,14 @@ class Store:
 
     def update_reminder(self, rid: int, at: float | None = None, **fields) -> bool:
         allowed = {"kind", "title", "target_who", "trigger_at", "calendar_type", "repeat_rule",
-                   "pre_check", "allow_quiet_hours", "status", "context_note", "last_fired_at"}
+                   "pre_check", "allow_quiet_hours", "status", "context_note", "last_fired_at", "payload"}
         clean = {k: v for k, v in fields.items() if k in allowed}
         if not clean:
             return False
         if "repeat_rule" in clean:
             clean["repeat_rule"] = json.dumps(clean["repeat_rule"], ensure_ascii=False) if clean["repeat_rule"] else None
+        if "payload" in clean:
+            clean["payload"] = json.dumps(clean["payload"], ensure_ascii=False) if clean["payload"] else ""
         for bk in ("pre_check", "allow_quiet_hours"):
             if bk in clean:
                 clean[bk] = int(bool(clean[bk]))
@@ -1155,9 +1159,9 @@ class Store:
         return [self._watch_row(r) for r in rows]
 
     def upsert_watch_item(self, chat: str, watcher: str, item_key: str, label: str = "",
-                          params: dict | None = None, enabled: bool = True) -> int:
+                          params: dict | None = None, enabled: bool = True, at: float | None = None) -> int:
         pjson = json.dumps(params or {}, ensure_ascii=False)
-        now = time.time()
+        now = time.time() if at is None else at
         with self.lock:
             self.db.execute(
                 "insert into watch_items (chat, watcher, item_key, label, params, enabled, created_at) "

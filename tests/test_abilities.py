@@ -22,7 +22,7 @@ with open(os.path.join(os.path.dirname(__file__), "..", "config.toml"), "rb") as
 GROUP, DM = "g1@chatroom", "wxid_friend"
 EVERYTHING = {"memory": True, "proactive": True, "red_packet": True, "location": {"location_id": "101010100"}, "plugins": {
     "weather": True, "market": True, "news": True, "path": True, "amap": True, "google_maps": True, "svg": True,
-    "deep_analysis": True, "fortune": True}}
+    "deep_analysis": True, "fortune": True, "watch": True}}
 
 
 class TestAbilities(unittest.TestCase):
@@ -84,7 +84,7 @@ class TestAbilities(unittest.TestCase):
         self.assertNotIn("表情包", p["can"])  # no stickers yet
 
         p = self.parts(self.cut_in(EVERYTHING))
-        self.assertIn("设提醒、深度分析、加减自选股、改天气提醒的位置、算命", p["ask"])
+        self.assertIn("设提醒、深度分析、加减自选股、改天气提醒的位置、盯网页上的消息、算命", p["ask"])
         self.assertNotIn("提醒", p["can"])
 
     def test_what_a_chat_has_not_turned_on_is_not_mentioned_anywhere(self):
@@ -145,6 +145,10 @@ class TestAbilities(unittest.TestCase):
         p = self.parts(self.ctx({**EVERYTHING, "location": {"name": "北京"}}))
         self.assertIn("和风天气（还没设这里的位置，有人说一声就能设）", p["unset"])  # a name alone is no place to ask QWeather about
         self.assertIn("股市异动（还没加自选股，有人说一声就能加）", p["unset"])
+        self.assertIn("盯消息（现在没有在盯的，有人说一声就能盯）", p["unset"])
+        self.assertIn("〔watch_page〕", p["can"])
+        self.assertNotIn("不能盯着网页", p["can"])  # nor does the reminders' line deny it
+        self.assertIn("不能盯着网页", self.parts(self.ctx({"proactive": True}))["can"])
         self.assertIn("〔manage_watchlist〕", p["can"])  # and it can
         self.assertIn("〔set_weather_place〕", p["can"])
         self.assertNotIn("股票", p["auto"])

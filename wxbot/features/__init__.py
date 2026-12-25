@@ -57,6 +57,10 @@ class ChatAttachable:
         """`(item_key, label, params)` as stored in `watch_items`."""
         return item_key, label, params
 
+    def watch_item_changed(self, old: dict, params: dict) -> dict:
+        """The params to store for a row saved again in /agent (normalized; `old`: as it was)."""
+        return params
+
     def watch_item_deleted(self, store, item: dict) -> None:
         """A row of this plugin was deleted in /agent: drop what else it kept about it."""
 
@@ -92,6 +96,7 @@ class Pusher:
     id: str = ""
     ability: str = ""     # when it speaks up, for its Ability (required)
     min_gap: bool = True  # False: urgent pushes neither wait for [proactive] min_gap_minutes nor hold others back
+    stale_hours: float = 6  # a scheduled message this late (the Mac was off) is dropped: its moment has passed
 
     def daily_cap(self, cfg: dict, chat: str, profiles: dict[str, dict] | None = None) -> int | None:
         """Per-chat daily send limit: the `max_per_day` setting, None (unlimited) without one."""
@@ -104,7 +109,8 @@ class Pusher:
 
     def check(self, cfg: dict, store, profiles: dict[str, dict], is_chat_on, now: float | None = None,
               force: bool = False, sent_statuses: tuple[str, ...] = ("sent",)) -> list[dict]:
-        """Poll and return events to say right away (`{chat, source, dedup_key, payload, ...}`). A pusher that
+        """Poll and return events to say right away (`{chat, source, dedup_key, payload, ...}`; with `defer_quiet`, a
+        title, one that comes in quiet hours goes to `draft_reminders` in the morning). A pusher that
         schedules its messages instead writes reminder rows of `kind = <id>` and implements `draft_reminders`."""
         return []
 

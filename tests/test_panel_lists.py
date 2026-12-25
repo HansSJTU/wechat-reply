@@ -135,7 +135,7 @@ must(viewEpisodes(state.detail).includes('id="sQ" class="grow" value=""'), "noth
 const box = value => ({ value, checked: false, focus() { said.push("focus"); } });
 const form = { "#rKind": box("anniversary"), "#rCal": box("solar"), "#rRep": box("yearly"), "#rTitle": box(""), "#rWho": box(""),
   "#rOnce": box(""), "#rMonth": box(""), "#rDay": box(""), "#rLeap": box(""), "#rWd": box("0"), "#rTime": box("08:00"), "#rAdv": box("1,0"),
-  "#rCron": box(""), "#rQuiet": box(""), "#fContent": box(" "), "#mSym": box(""), "#nKey": box("") };
+  "#rCron": box(""), "#rQuiet": box(""), "#rLook": box(""), "#fContent": box(" "), "#mSym": box(""), "#nKey": box("") };
 document.querySelector = s => form[s] ?? null;
 state.detail = { chat: "c1" };
 const stopped = async (fn, word) => {

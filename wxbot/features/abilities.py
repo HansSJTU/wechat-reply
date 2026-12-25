@@ -11,6 +11,7 @@ voice summaries the pipeline posts.
 import ai
 
 from ..core.config import chat_summary_cfg
+from ..infra import llm
 from ..media import stt, videos
 from . import Ability, TurnContext, TurnContribution, all_abilities, register_ability, register_reply_feature
 
@@ -65,16 +66,7 @@ def guide(ctx: TurnContext) -> str:
     return "\n".join(parts) + "\n\n" + rules(ctx)
 
 
-def _searches(ctx: TurnContext) -> bool:
-    if not ctx.lcfg.get("web_search", True):
-        return False
-    try:
-        return bool(ai.resolve(ctx.lcfg, "reply").options.get("web_search"))
-    except ValueError:  # a model that does not resolve: the reply itself says what is wrong
-        return False
-
-
-register_ability(Ability("web_search", "上网搜索", "上网搜索：天气、新闻、行情、价格等实时信息", on=_searches, group="find",
+register_ability(Ability("web_search", "上网搜索", "上网搜索：天气、新闻、行情、价格等实时信息", on=lambda ctx: llm.can_search(ctx.lcfg), group="find",
                          covers=("llm",)))
 register_ability(Ability("images", "看图", "聊天里发的图片", group="see",
                          on=lambda ctx: int(ctx.lcfg.get("max_images", 3)) > 0))

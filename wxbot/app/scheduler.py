@@ -147,6 +147,11 @@ class _DryRunStore:
                                    source_key=source_key, payload=payload)
             return rid, True
 
+    def get_source_reminder(self, chat, source_key):
+        with self._lock:
+            mem = next((dict(r) for r in self._rems.values() if r["chat"] == chat and r["source_key"] == source_key), None)
+        return mem or self._real.get_source_reminder(chat, source_key)
+
     def source_keys(self, chat, kind):
         with self._lock:
             mem = {r["source_key"] for r in self._rems.values() if r["chat"] == chat and r["kind"] == kind}
@@ -168,6 +173,16 @@ class _DryRunStore:
             for r in gone:
                 r.update(status="deleted", source_key=f"deleted:{r['id']}")  # ids count the rows: none may go
             return out
+
+    # a dry run leaves the panel's rows and what plugins keep about them as they are
+    def update_watch_item(self, wid, **fields):
+        return True
+
+    def delete_watch_item(self, wid):
+        return True
+
+    def delete_state_prefix(self, prefix, **kw):
+        return 0
 
     def _mem_rems(self, chat=None, status=None):
         with self._lock:
@@ -452,6 +467,8 @@ class ProactiveScheduler:
             ikey = None
             if rem["kind"] == "anniversary":
                 text = self._draft_anniversary(rem, tz, now)
+            elif rem["payload"].get("look_up"):
+                text = self._draft_look_up(rem, tz, now)
             elif rem.get("pre_check"):
                 text, verdict = self._pre_check_and_draft(rem, tz, now)
                 if verdict == "cancel":
@@ -487,8 +504,6 @@ class ProactiveScheduler:
             self._clear_inflight(occ_key, now)
 
     # ---- plugin reminders (scheduled by a plugin's check(), e.g. weather) ----------
-    PLUGIN_REMINDER_STALE_HOURS = 6  # more than this late (the Mac was off): the moment has passed, drop it
-
     def _finish_rows(self, rows: list[dict], status: str, now: float):
         for r in rows:
             self.store.update_reminder(r["id"], status=status, last_fired_at=now, at=now)
@@ -507,7 +522,7 @@ class ProactiveScheduler:
             self._finish_rows([rem], "dry_run" if self.shadow else "sent", now)
             return
         overdue = now - float(rem["trigger_at"] or now)
-        if overdue > self.PLUGIN_REMINDER_STALE_HOURS * 3600:
+        if overdue > plugin.stale_hours * 3600:
             self._finish_rows([rem], "expired", now)
             self.store.log_proactive(chat, source, key, "expired", rem["title"], f"overdue {overdue / 3600:.1f}h",
                                      at=now)
@@ -610,6 +625,24 @@ class ProactiveScheduler:
         who = f"{rem['target_who']}，" if rem["target_who"] and rem["target_who"] != "全群" else ""
         return f"提醒一下：{who}别忘了「{rem['title']}」哦。"
 
+    def _draft_look_up(self, rem: dict, tz, now: float) -> str:
+        """What the web says now about the reminder's title. A failed search is said, not tried again every tick."""
+        chat = rem["chat"]
+        lcfg = chat_llm_cfg(self.cfg, chat, resolved=self.profiles)
+        instructions = ("你是一个亲友微信群/私聊的贴心助手。有人之前要你到这个时间去查一件事。先联网搜索最新情况，再直接说结果："
+                        "1~3 句简体中文纯文本，不用 Markdown，关键数字写清是哪天的；查不到就照实说没查到，别编。"
+                        + self._members(chat))
+        user_text = (f"现在是群当地时间 {datetime.datetime.fromtimestamp(now, tz):%Y-%m-%d %H:%M}\n要查的事：{rem['title']}\n"
+                     f"谁要的：{rem['target_who'] or '全群'}\n备注：{rem['context_note'] or '（无）'}")
+        try:
+            if llm.can_search(lcfg, "proactive"):  # else it would answer from memory
+                with usage.scope(feature="reminder", action="look_up", chat=chat):
+                    if text := self.generate(chat, instructions, user_text, web_search=True):
+                        return text
+        except Exception as e:
+            log(f"[{chat}] reminder #{rem['id']} look-up failed: {type(e).__name__}: {e}")
+        return f"到点该查「{rem['title']}」了，不过这次没查成，要的话再叫我查一次。"
+
     def _draft_simple_reminder(self, rem: dict, tz, now: float) -> str:
         """A plain reminder without pre-check (e.g. created in the panel with it off)."""
         chat = rem["chat"]
@@ -662,6 +695,12 @@ class ProactiveScheduler:
         if not self._can_deliver(chat):
             return
 
+        # it came in the night and waits for the morning (or was switched off there): the reminder thread says it, and
+        # while that one is still drafting nothing is in proactive_log yet
+        kept = self.store.get_source_reminder(chat, dedup_key) if ev.get("defer_quiet") else None
+        if kept and kept["status"] in ("pending", "disabled"):
+            return
+
         # 1. Dedup: any earlier send attempt (sent, or dropped for lack of a seed) in the window
         if self.store.has_proactive_dedup(chat, source, dedup_key, since=now - window_sec,
                                           statuses=self.dedup_statuses):
@@ -671,9 +710,17 @@ class ProactiveScheduler:
                 if ("ev", chat, source, dedup_key) in self._dry_seen:
                     return
 
-        # 2. Quiet hours: these are only news while they are fresh, so they are dropped, not deferred
+        # 2. Quiet hours: these are only news while they are fresh, so they are dropped; one somebody asked to be told
+        # of (`defer_quiet`: a target price) becomes a reminder for the morning
         tz = chat_timezone(self.cfg, chat, resolved=self.profiles)
-        if in_quiet_hours(now, tz, chat_quiet_hours(self.cfg, chat, resolved=self.profiles)):
+        quiet = chat_quiet_hours(self.cfg, chat, resolved=self.profiles)
+        if in_quiet_hours(now, tz, quiet):
+            if title := ev.get("defer_quiet"):
+                if kept and not self.dry_run:  # it was dropped unsaid (expired, backed out of) and has happened again
+                    self.store.delete_reminder(kept["id"])
+                self.store.upsert_source_reminder(chat, source, dedup_key, title, quiet_end_timestamp(now, tz, quiet),
+                                                  ev["payload"], at=now)
+                return
             self._log_skip(chat, source, dedup_key, "skipped_quiet", brief, "quiet hours", now, window_sec)
             return
 

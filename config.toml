@@ -482,6 +482,15 @@ rss_urls = [                # optional extra RSS/Atom feeds, for every chat with
   "https://openai.com/news/rss.xml",
 ]
 
+[plugins.watch]             # 盯消息: "公布了告诉我": public pages people asked to be told about (watch_page), kept in bot.db
+poll_minutes = 60           # how often each page is fetched (>= 15); an unchanged page costs no model call
+days = 30                   # give up after this long when nobody said how long, and say so
+max_items = 10              # per chat
+looks_per_day = 1           # per task (>= 1): a change goes to [models.decide] first; what looks like the news is read by
+                            # [models.proactive], this often a day. Later changes wait for the next day
+jina = true                 # a page that turns us away is read through Jina Reader (r.jina.ai), which is told its address
+                            # only, never one that looks personal; false: never. No key needed (optional: jina_api_key)
+
 [plugins.path]              # NYC/NJ PATH train commute disruption monitor (official PANYNJ alerts, zero API keys)
 poll_minutes = 3            # poll cadence inside commute windows (zero requests outside windows)
 timezone = "America/New_York"  # commute schedule timezone ("" = use the chat's timezone)
@@ -516,6 +525,7 @@ max_per_day = 6             # hard daily cap per chat
 # weather = true            # or { enabled = true, temp_drop_threshold = 7.0 }
 # market = true             # which stocks: added in /agent or by asking in the chat, kept in bot.db
 # news = true               # keywords and feeds to follow: added in /agent, kept in bot.db
+# watch = true              # 盯消息: what to wait for is asked for in the chat, kept in bot.db
 # path = true               # or { enabled = true, lines = ["NWK-WTC", "JSQ-33"] }
 # amap = true               # 高德地图 in replies (China); a reply tool: needs the key, not proactive
 # google_maps = true        # Google 地图 in replies (abroad); with both, the model picks by where the place is
