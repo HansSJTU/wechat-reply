@@ -391,6 +391,18 @@ const watchOps = (x, first = "") => `<td class="ops">${first}
   ${switchHtml(x.enabled, `onchange="toggleWatch(${x.id}, this)"`, { title: "启用" })}
   ${delBtn(`delWatch(${x.id})`)}</td>`;
 
+// 盯消息: whom a task is for (@-ed when it speaks), each with ×, and the members it could still tell
+function watchWhoHtml(d, x) {
+  if (!d.is_group) return "";
+  const who = x.params?.who || [], has = new Set(who.map(p => p.id || p.name));
+  const chip = p => `<span class="chip-item"${p.id ? "" : ' title="没对上是哪位成员：只写名字，不会 @"'}>${esc(p.name)}<button type="button" title="去掉"
+    data-who="${esc(p.id || p.name)}" onclick="setWatchWho(${x.id}, this.dataset.who, false)">${X_TINY_SVG}</button></span>`;
+  const more = (d.members || []).filter(m => !has.has(m.id));
+  return `<div class="wt-who"><span class="muted">等到了 @</span>${who.map(chip).join("")}${more.length
+    ? popupHtml([["", who.length ? "加人" : "选人"], ...more.map(m => [m.id, m.name])], "",
+        { attrs: `aria-label="加上要 @ 的人" onchange="setWatchWho(${x.id}, this.value, true)"`, muted: true }) : ""}</div>`;
+}
+
 const isMapId = id => id === "amap" || id === "google_maps";
 
 // what the 生辰档案 form shows for profile `x` (null: a new one, bound to the other side of a 1:1 chat once)
@@ -612,9 +624,10 @@ function renderPluginBody(d, pid, p) {
         ${items.map(x => {
           const pr = x.params || {}, s = p.snapshot?.[x.id] || {};
           return `<tr class="${x.enabled ? "" : "off"}">
-            <td class="main"><b>${esc(x.label)}</b>${pr.who ? ` <span class="muted">（${esc(pr.who)}）</span>` : ""}
+            <td class="main"><b>${esc(x.label)}</b>
               <div class="muted"><a href="${esc(safeHttpUrl(pr.url))}" target="_blank" rel="noopener noreferrer" title="${esc(pr.url)}" style="color:inherit">${esc(_remoteHostLabel(pr.url))}</a>
-                · ${pr.until > now ? `盯到 ${esc(fullTime(pr.until).split(" ")[0])}` : "已到期，下次检查后结束"}${s.jina ? " · Jina 代读" : ""}</div></td>
+                · ${pr.until > now ? `盯到 ${esc(fullTime(pr.until).split(" ")[0])}` : "已到期，下次检查后结束"}${s.jina ? " · Jina 代读" : ""}</div>
+              ${watchWhoHtml(d, x)}</td>
             <td class="nowrap">${s.error ? stateHtml("warn", "读不到", s.error) : ""}
               <span class="muted">${s.checked_at ? `${esc(when(s.checked_at))} 看过` : "还没看过"}</span></td>
             ${watchOps(x)}

@@ -7,15 +7,18 @@ import unittest
 from unittest.mock import MagicMock, patch
 from zoneinfo import ZoneInfo
 
+from fake_transport import fake_transport
 from helpers import close_panel_store, temp_store
 
 import ai
 from panel.api import reminders as reminders_api
 from wxbot import features
+from wxbot.app.delivery import Delivery
 from wxbot.app.scheduler import ProactiveScheduler
 from wxbot.core.config import chat_llm_cfg, resolve_chat_profiles
 from wxbot.features import market, watch
 from wxbot.features.memory import MemoryManager
+from wxbot.transport import Unsupported
 
 REAL_FETCH_HTML = watch.jina.fetch_html
 CHAT = "g1@chatroom"
@@ -33,6 +36,9 @@ def config(**plugins):
         "proactive": {"timezone": "Asia/Shanghai", "quiet_hours": ["23:00", "06:00"]}, "reply": {"stop_file": "/nonexistent"},
         "chat_profiles": {CHAT: {"proactive": True, "plugins": plugins or {"watch": True}}},
     }
+
+
+RAIN, MING = {"id": "wxid_rain", "name": "小雨"}, {"id": "wxid_ming", "name": "陈明（小明）"}
 
 
 def verdict(visible=True, met=False, quote="十二月名单尚未公布", answer="还没公布"):
@@ -75,17 +81,18 @@ class _Case(unittest.TestCase):
     def scheduler(self, **kw):
         def deliver(chat, text, **meta):
             self.sent.append(text)
+            self.told = meta.get("mentions")
             return "sent"
         return ProactiveScheduler(self.cfg, self.store, None, deliver, profiles=self.profiles, **kw)
 
 
 class TestTrial(_Case):
     def test_a_page_that_shows_how_it_stands_is_kept(self):
-        res = self.add(who="小雨", days=7)
+        res = self.add(who=[RAIN], days=7)
         self.assertTrue(res["ok"], res)
         self.assertEqual((res["url"], res["now"], res["days"]), (URL, "还没公布", 7))
         item, = self.items()
-        self.assertEqual((item["label"], item["params"]["who"], item["params"]["until"]), ("十二月名单公布", "小雨", NOON + 7 * 86400))
+        self.assertEqual((item["label"], item["params"]["who"], item["params"]["until"]), ("十二月名单公布", [RAIN], NOON + 7 * 86400))
 
     def test_what_cannot_be_seen_is_refused_and_nothing_is_kept(self):
         cases = [({"error": "RuntimeError: HTTP 403"}, verdict(), "不让程序打开"), ({"text": ""}, verdict(), "读不到"),
@@ -141,7 +148,7 @@ class TestTrial(_Case):
 class TestChecks(_Case):
     def setUp(self):
         super().setUp()
-        self.add(who="小雨")
+        self.add(who=[RAIN])
         for m in (self.fetch, self.structured, self.decide):
             m.reset_mock()
 
@@ -193,7 +200,7 @@ class TestChecks(_Case):
         self.page, self.verdict = {"text": NEW}, verdict(met=True, quote="十二月名单已经公布，共三十人", answer="公布了，共 30 人")
         self.check(NOON + HOUR)
         self.assertEqual(self.items(), [])
-        self.assertEqual(self.queued(), [f"小雨，之前让我盯的「十二月名单公布」有结果了：公布了，共 30 人\n{URL}"])
+        self.assertEqual(self.queued(), [f"之前让我盯的「十二月名单公布」有结果了：公布了，共 30 人\n{URL}"])
         s = self.scheduler()
         s.tick_reminders(NOON + HOUR + 30)
         s.tick_reminders(NOON + HOUR + 60)
@@ -344,6 +351,102 @@ class TestChecks(_Case):
         self.assertEqual(len(s.store.list_reminders(CHAT, status="pending")), 1)
         self.assertEqual((self.queued(), len(self.items())), ([], 1))
         self.assertEqual(self.store.get_state(watch._state_key(self.items()[0])), before)
+
+
+class TestWho(_Case):
+    def turn(self, *batch, **kw):
+        names = {"wxid_rain": ["小雨"], "wxid_ming": ["陈明（小明）", "陈明"], "wxid_hua": ["小华"], "wxid_hua2": ["小华"]}
+        ctx = features.TurnContext(cfg=self.cfg, lcfg=chat_llm_cfg(self.cfg, CHAT, resolved=self.profiles), chat=CHAT, profiles=self.profiles,
+                                   history=[{"role": "user", "text": f"看 {URL}"}], is_group=True, store=self.store,
+                                   live_batch=[{"sender": "wxid_rain", "sender_name": "小雨", **b} for b in batch or ({},)],
+                                   member_names=lambda u: names.get(u, ()), group_members=lambda: list(names), **kw)
+        return features.reply_feature("watch_page").prepare_turn(ctx)
+
+    def call(self, turn, **kw):
+        return turn.handlers["watch_page"](**{"action": "add", "what": "十二月名单公布", "url": URL, "days": None, "who": [], "id": None, **kw})
+
+    def who(self):
+        return self.items()[0]["params"]["who"]
+
+    def test_who_asked_and_whom_else_to_tell(self):
+        res = self.call(self.turn(), who=["小雨", "@小明"])
+        self.assertEqual(res["will_tell"], ["小雨", "陈明（小明）"])
+        self.assertEqual(self.who(), [RAIN, MING])
+        self.assertIn("要告诉：小雨、陈明（小明）", self.turn().context)
+
+    def test_nobody_named_is_the_one_who_speaks_and_everybody_is_nobody(self):
+        self.call(self.turn())
+        self.assertEqual(self.who(), [RAIN])
+        self.call(self.turn(), who=["大家"])
+        self.assertEqual(self.who(), [])
+
+    def test_a_name_two_have_is_kept_as_a_name_unless_one_of_them_is_here(self):
+        res = self.call(self.turn(), who=["小华"])
+        self.assertIn("小华", res["note_who"])
+        self.assertEqual(self.who(), [{"id": "", "name": "小华"}])
+        self.call(self.turn({"mentioned_ids": ["wxid_hua2"]}), action="who", id=self.items()[0]["id"], who=["小华"])
+        self.assertEqual(self.who(), [{"id": "wxid_hua2", "name": "小华"}])
+
+    def test_somebody_joins_and_leaves(self):
+        self.call(self.turn())
+        wid = self.items()[0]["id"]
+        self.assertTrue(self.call(self.turn(), action="who", id=wid, who=["小雨", "陈明"])["ok"])
+        self.assertEqual(self.who(), [RAIN, MING])
+        self.call(self.turn(), action="who", id=wid, who=["小明"])
+        self.assertEqual(self.who(), [MING])
+        self.assertFalse(self.call(self.turn(), action="who", id=999, who=["小明"])["ok"])
+
+    def test_they_are_told_as_the_list_is_then(self):
+        self.add(who=[RAIN])
+        self.page, self.verdict = {"text": NEW}, verdict(met=True, quote="十二月名单已经公布，共三十人", answer="公布了")
+        real = watch._maybe
+
+        def meanwhile(*a):  # changed in the panel while the page is read
+            self.addCleanup(close_panel_store)
+            reminders_api.mutate_watch({"action": "who", "id": self.items()[0]["id"], "who": [RAIN, MING]}, db_path=os.path.join(self.dir, "bot.db"))
+            return real(*a)
+        with patch.object(watch, "_maybe", side_effect=meanwhile):
+            self.check(NOON + HOUR)
+        self.scheduler().tick_reminders(NOON + HOUR + 1)
+        self.assertEqual(self.told, [RAIN, MING])
+        self.assertTrue(self.sent[0].startswith("之前让我盯的"))
+
+    def test_the_panel_takes_no_nonsense(self):
+        self.add()
+        self.addCleanup(close_panel_store)
+        for bad in (None, ["小雨"], [{"id": "a b", "name": "x"}], [{"id": "x", "name": ""}], [RAIN] * 21):
+            with self.assertRaises(ValueError):
+                reminders_api.mutate_watch({"action": "who", "id": self.items()[0]["id"], "who": bad}, db_path=os.path.join(self.dir, "bot.db"))
+
+    def test_two_at_once_say_which_is_whose(self):
+        rows = [{"payload": {"text": "甲", "who": [RAIN]}}, {"payload": {"text": "乙", "who": [MING, RAIN]}}, {"payload": {"text": "丙", "who": []}}]
+        self.assertEqual(watch.PLUGIN.draft_reminders(None, CHAT, rows, TZ, NOON), "小雨：甲\n\n小明、小雨：乙\n\n丙")
+        self.assertEqual(watch.PLUGIN.mentions(rows), [RAIN, MING])
+
+
+class TestMentions(unittest.TestCase):
+    """Delivery @s them, or names them where it can't."""
+
+    def deliver(self, chat=CHAT, refuse=False, **kw):
+        sent, _, store = [], *temp_store(self)
+
+        def send_text(c, text, **more):
+            sent.append((text, more))
+            if refuse and more.get("mentions"):
+                raise Unsupported("mention_member_unavailable")
+            return {"client_msg_id": 1, "task_id": 1, "detail": "ok"}
+        t = fake_transport(send_text=send_text, supports_idempotency_key=True, **kw)
+        d = Delivery(store, t, dict, lambda: False, lambda *a, **k: None)
+        self.assertEqual(d.deliver_proactive(chat, "公布了", "watch", idempotency_key="k", mentions=[RAIN, MING, {"id": "", "name": "小华"}]), "sent")
+        return sent, store.history(chat, 0)[-1]["text"]
+
+    def test_each_way(self):
+        self.assertEqual(self.deliver(can_mention=True), (
+            [("小华，公布了", {"mentions": ["wxid_rain", "wxid_ming"], "idempotency_key": "k"})], "@小雨 @小明 小华，公布了"))
+        plain = "小雨、小明、小华，公布了"
+        self.assertEqual(self.deliver(), ([(plain, {"idempotency_key": "k"})], plain))
+        sent, said = self.deliver(can_mention=True, refuse=True)  # one of them has left the group
+        self.assertEqual((sent[1:], said), ([(plain, {"idempotency_key": "k-named"})], plain))
 
 
 class TestJina(_Case):

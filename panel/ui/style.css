@@ -856,6 +856,9 @@ body.show-keys .set-key { display: inline; }
 .chip-item button { border: 0; background: transparent; padding: 0; width: 15px; height: 15px; border-radius: 50%;
   display: inline-flex; align-items: center; justify-content: center; color: var(--muted); cursor: pointer; transition: background .12s, color .12s; }
 .chip-item button:hover { background: var(--hover-pill); color: var(--ink); }
+.wt-who { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; font-size: 12.5px; }
+.wt-who .ios-popup { margin-right: 0; }
+.wt-who .ios-popup select { height: 24px; font-size: 12.5px; }
 /* Backspace once: the last chip is selected (as in a macOS token field); a second Backspace deletes it */
 .chip-item.armed { background: var(--accent); color: var(--accent-ink); box-shadow: none; }
 .chip-item.armed button { color: inherit; }

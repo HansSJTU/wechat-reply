@@ -21,6 +21,7 @@ class LocalTransport:
     can_open_red_packets = False
     supports_idempotency_key = False  # send_text(chat, text) only
     can_quote = False
+    can_mention = False
     held_notice = "微信机器人有待发的回复：请在调试版微信里手动发一条文字"
 
     def __init__(self, cfg, store, *, dry_run=False, on_ready=None, on_status=None):

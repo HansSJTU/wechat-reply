@@ -80,6 +80,7 @@ class AgentWeChat(Watch):
     can_open_red_packets = True
     supports_idempotency_key = True
     can_quote = True
+    can_mention = True
     held_notice = "微信机器人有待发的回复：agent-wechat 没连上或没登录（打开 http://127.0.0.1:8766/agent 扫码登录）"
     _retry_base = 2.0
     _retry_max_age = 300.0
@@ -613,9 +614,9 @@ class AgentWeChat(Watch):
         pass
 
     @contextlib.contextmanager
-    def _track_sent(self, kind: str, chat: str, text: str = ""):
+    def _track_sent(self, kind: str, chat: str, text: str = "", mentions=()):
         """Register an outgoing send immediately before POST /sends so early echoes correlate deterministically."""
-        entry = {"kind": kind, "chat": chat, "text": text, "at": time.time(), "ids": set(),
+        entry = {"kind": kind, "chat": chat, "text": text, "mentions": bool(mentions), "at": time.time(), "ids": set(),
                  "job_id": None, "done": threading.Event()}
         with self._sent_lock:
             self._sent = [e for e in self._sent if time.time() - e["at"] < 300] + [entry]
@@ -648,11 +649,11 @@ class AgentWeChat(Watch):
         finally:
             entry["done"].set()
 
-    def send_text(self, chat, text, *, quote=None, idempotency_key=None) -> dict:
+    def send_text(self, chat, text, *, quote=None, mentions=(), idempotency_key=None) -> dict:
         if self._identity_mismatch:
             raise NotReady("agent-wechat account identity mismatch")
-        with self._track_sent("text", chat, text) as tr:
-            r = send.send_text(self.client, self.account, chat, text, quote=quote, on_auth_error=self._reload_token,
+        with self._track_sent("text", chat, text, mentions) as tr:
+            r = send.send_text(self.client, self.account, chat, text, quote=quote, mentions=mentions, on_auth_error=self._reload_token,
                                idempotency_key=idempotency_key)
             tr.finish(r)
             return r
@@ -689,7 +690,8 @@ class AgentWeChat(Watch):
             if e["ids"] or e["chat"] != chat or now - e["at"] >= 300:
                 return False
             if mtype == 1:
-                return e.get("kind", "text") == "text" and e["text"] == body
+                return e.get("kind", "text") == "text" and (
+                    e["text"] == body or bool(e.get("mentions")) and body.startswith("@") and body.endswith("\u2005" + e["text"]))
             return media_kind is not None and e.get("kind") == media_kind
 
         with self._sent_lock:

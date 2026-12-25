@@ -445,12 +445,29 @@ class Contacts(BaseContacts):
         m = r.get("member") if "member" in r else r
         if not m or not isinstance(m, dict):
             return None  # unconfirmed / incomplete saved list: a later message tries again
+        return self._keep_member(key, m)
+
+    def _keep_member(self, key, m: dict) -> dict | None:
         m = {k: m.get(k) for k in ("remark", "nickname", "displayName", "roomDisplayName")}
         if not any(m.values()):
             return None
         with self._members_lock:
             self._members[key] = m
         return m
+
+    def members(self, room: str) -> list[str]:
+        """The daemon's saved list; it keeps each one's names for member_aliases()."""
+        if not str(room).endswith("@chatroom"):
+            return []
+        try:
+            found = {m["id"]: m for m in self.client.pages(f"/accounts/{self.account}/groups/{quote(room, safe='')}/members", limit=200)
+                     if m.get("id") and not m.get("deleted")}
+        except Exception as e:
+            log_throttled("agent-wechat:members", f"agent-wechat: group members not loaded ({type(e).__name__}: {e})", every=300)
+            return []
+        for uid, m in found.items():
+            self._keep_member((room, uid), m)
+        return [uid for uid in found if uid != self.me]
 
     def member_name(self, room, user):
         """A group member's name, `原名（群昵称）` (base.member_label): 原名 is a saved contact's remark, else their own

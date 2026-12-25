@@ -10,6 +10,8 @@ from typing import Any
 
 from lunar_python import Lunar, LunarMonth, LunarYear, Solar
 
+from ..people import LABEL, name_forms
+
 WATCHER = "fortune"
 NO_PROFILE_MSG = "没有可用的生辰"
 AMBIGUOUS_PROFILE_MSG = "本会话有多个同名的可查档案，请提供更具体的区分或直接报生辰"
@@ -28,7 +30,6 @@ SELF_PRONOUNS = frozenset({"我", "本人", "自己", "我自己"})
 
 _DATE_RE = re.compile(r"^\s*(\d{4})-(\d{1,2})-(\d{1,2})\s*$")
 _TIME_RE = re.compile(r"^\s*(\d{1,2}):(\d{2})\s*$")
-_MEMBER_LABEL_RE = re.compile(r"^(.+)（([^（）]+)）$")
 _AT = r"(?<![a-z0-9._%+-])[@＠]"
 _PICKED_AT_RE = re.compile(_AT + "([^@＠\u2005]{1,64})\u2005")  # WeChat ends a mention picked from its list with U+2005
 _LOOSE_AT_RE = re.compile(_AT + r"\s*([^\s@＠,，。.!！?？:：;；、)）\]】\"'」』~～]+)")
@@ -371,7 +372,7 @@ _BIRTH_GONE = "（出生日期已按本人要求删除）"
 def birth_redactor(birth: dict | None, names: Iterable[str]) -> tuple[Callable[[str], str], Callable[[dict], bool]]:
     """(redact, drop_fact) for Store.scrub_memory: what long-term memory may hold of a member's birth. `birth`: their
     profile's fields, matched as a full date in either calendar, and without its year only next to one of `names`."""
-    people = {f for n in names for f in _expand_alias_forms(n)}
+    people = {f for n in names for f in name_forms(n)}
     full = partial = None
     if birth and birth.get("year"):
         y, m, d = (int(birth[k]) for k in ("year", "month", "day"))
@@ -399,7 +400,7 @@ def birth_redactor(birth: dict | None, names: Iterable[str]) -> tuple[Callable[[
 
     def drop_fact(fact: dict) -> bool:
         content = fact.get("content") or ""
-        theirs = bool(people.intersection(_expand_alias_forms(fact.get("subject") or "")))
+        theirs = bool(people.intersection(name_forms(fact.get("subject") or "")))
         return redact(content) != content or (theirs and _BIRTH_WORD_RE.search(content) is not None)
 
     return redact, drop_fact
@@ -478,23 +479,6 @@ def _text_mentions_name(text: str, name_norm: str) -> bool:
     return re.search(pat, text_norm) is not None
 
 
-def _expand_alias_forms(raw: str, *, exclude_norm: str = "") -> list[str]:
-    """Normalized display-name forms for a member alias, expanding `原名（群昵称）` into its parts too."""
-    s = _collapse_ws(raw)
-    if not s:
-        return []
-    forms = [s]
-    m = _MEMBER_LABEL_RE.match(s)
-    if m:
-        forms.extend((m.group(1), m.group(2)))
-    out: list[str] = []
-    for item in forms:
-        norm = normalize_name(item)
-        if norm and norm != exclude_norm and norm not in out:
-            out.append(norm)
-    return out
-
-
 def _mentioned_members(ev: dict, who_forms: list[str], claimed: Callable[[str], set[str]],
                        bots: set[str]) -> list[str] | None:
     """The members the `@who` in `ev` stands for. None: `who` is not @-mentioned there (or only typed by hand);
@@ -530,7 +514,7 @@ def _mentioned_members(ev: dict, who_forms: list[str], claimed: Callable[[str], 
 def fit_name(name: str) -> str:
     """A member's display name as a profile's name when they gave none: `原名（群昵称）` too long for one is cut to 原名."""
     s = _collapse_ws(name)
-    if len(s) > MAX_NAME_LEN and (m := _MEMBER_LABEL_RE.match(s)):
+    if len(s) > MAX_NAME_LEN and (m := LABEL.match(s)):
         s = m.group(1).strip()
     return s[:MAX_NAME_LEN].strip()
 
@@ -626,9 +610,9 @@ def lookup_profile(
             except Exception:
                 raw_names = ()
             for nm in raw_names:
-                found.update(_expand_alias_forms(str(nm or ""), exclude_norm=exclude))
+                found.update(name_forms(str(nm or ""), exclude_norm=exclude))
         for nm in event_aliases.get(sid_s, ()):
-            found.update(_expand_alias_forms(nm, exclude_norm=exclude))
+            found.update(name_forms(nm, exclude_norm=exclude))
         alias_cache[sid_s] = found
         return found
 
@@ -645,7 +629,7 @@ def lookup_profile(
     explicit_target_sids: list[str] = []
     unresolved = False
     if who_norm not in bot_names_norm:
-        who_forms = _expand_alias_forms(who_norm)
+        who_forms = name_forms(who_norm)
         for ev in actor_events:
             found = _mentioned_members(ev, who_forms, _claimed_names, bot_names_norm | _EVERYONE)
             unresolved = unresolved or found == []

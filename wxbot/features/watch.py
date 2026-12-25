@@ -13,6 +13,8 @@ so nothing is promised that can't be done. What passes is a row of `watch_items`
 With `jina` on, a page that turns us away is read through Jina Reader (infra/jina.py) instead, where its address may be
 told to a third party; a task found that way keeps to it.
 
+Who asked is kept with the task (`who`, features/people.py; more can join), and @-ed when it speaks.
+
 Each task speaks once and is gone: it came, `days` went by, or the page stayed unreadable for days. The message is a
 reminder row of kind "watch", so what comes at night waits for the morning (app/scheduler.py)."""
 import datetime
@@ -31,7 +33,7 @@ from ..core.log import log
 from ..infra import jina, llm, net, reply_steps
 from ..readers import sites
 from . import (JUDGE_META, Ability, ChatAttachable, Pusher, TurnContext, TurnContribution, chat_plugin_cfg,
-               check_judge_model, judge_cfg, links, register_attachable, register_pusher, register_reply_feature)
+               check_judge_model, judge_cfg, links, people, register_attachable, register_pusher, register_reply_feature)
 
 MAX_TEXT = 24_000       # characters of a page that are read, kept and compared
 MAX_CHANGES = 6_000     # of its changed lines, for the first look
@@ -138,7 +140,8 @@ def _finish(store, chat: str, item: dict, text: str, now: float) -> None:
         cur = store.get_watch_item(item["id"])
         if not cur or not cur["enabled"] or cur["created_at"] != item["created_at"]:
             return
-        store.upsert_source_reminder(chat, "watch", _state_key(item), item["label"], now, {"text": text}, at=now)
+        store.upsert_source_reminder(chat, "watch", _state_key(item), item["label"], now,
+                                     {"text": text, "who": cur["params"].get("who") or []}, at=now)
         PLUGIN.watch_item_deleted(store, item)
         store.delete_watch_item(item["id"])
     log(f"[{chat}] watch #{item['id']} done: {text[:80]!r}")
@@ -146,7 +149,7 @@ def _finish(store, chat: str, item: dict, text: str, now: float) -> None:
 
 def _check_item(cfg: dict, wcfg: dict, store, chat: str, lcfg: dict, item: dict, tz, now: float) -> None:
     what, params = item["label"], item["params"]
-    asked = f"{params['who'] + '，' if params.get('who') else ''}之前让我盯的「{what}」"
+    asked = f"之前让我盯的「{what}」"
     key = _state_key(item)
     st = {**(store.get_state(key) or {}), "checked_at": now}
     may = _jina_may(wcfg, params["url"])
@@ -276,7 +279,17 @@ class WatchPlugin(ChatAttachable, Pusher):
     check = staticmethod(check_watch)
 
     def draft_reminders(self, scheduler, chat: str, batch: list[dict], tz, now: float) -> str:
-        return "\n\n".join(r["payload"]["text"] for r in batch)  # written when the page was read
+        if len(batch) == 1:
+            return batch[0]["payload"]["text"]  # written when the page was read
+        return "\n\n".join("、".join(map(people.called, r["payload"]["who"])) + ("：" if r["payload"]["who"] else "")
+                           + r["payload"]["text"] for r in batch)
+
+    def mentions(self, batch: list[dict]) -> list[dict]:
+        return list({p["id"] or p["name"]: p for r in batch for p in r["payload"]["who"]}.values())
+
+    def set_who(self, store, item: dict, who: list[dict]) -> None:
+        """Whom a task is for from now on."""
+        store.update_watch_item(item["id"], params={**item["params"], "who": people.check(who)})
 
     def snapshot(self, store, chat: str, cfg: dict, profiles: dict[str, dict]) -> dict:
         """{row id: when it was last checked, through Jina or not, and what went wrong}."""
@@ -295,20 +308,23 @@ register_pusher(PLUGIN)
 # ---- watch_page: how a task gets there and goes, by whoever asks in the chat ----
 SPEC = {
     "type": "function", "name": "watch_page", "strict": True,
-    "description": "有人明确要求等某件事有了结果告诉他（公布了、开售了、补货了、降到多少了），或不用再盯时调用。只盯公开网页，隔一阵看一次。"
+    "description": "有人明确要求等某件事有了结果告诉他（公布了、开售了、补货了、降到多少了），不用再盯，或改要告诉谁时调用。只盯公开网页，隔一阵看一次。"
                    "会当场试一次，要等一会儿；盯不了或已经有结果会说明，照着说。"
                    "快递、订单、个人办事进度这类要登录的，抢票抢号这类要马上反应的，盯不了，别调用。"
                    "到点提醒、行情到价有各自的工具，不用这个。",
     "parameters": {
         "type": "object", "additionalProperties": False, "required": ["action", "what", "url", "days", "who", "id"],
         "properties": {
-            "action": {"type": "string", "enum": ["add", "remove"]},
+            "action": {"type": "string", "enum": ["add", "remove", "who"],
+                       "description": "who 改已经在盯的一件要告诉谁：有人说“也告诉我”“不用叫我了”，或要的事已经在盯，就用它，别再 add 一件"},
             "what": {"type": "string", "description": "等什么：一句脱离聊天也看得懂的话，对象、时间、数字写全，别写人名和私事；"
-                                                      "太含糊（如“有好消息”“降价了”没说多少）先问清。remove 传空字符串"},
+                                                      "太含糊（如“有好消息”“降价了”没说多少）先问清。remove、who 传空字符串"},
             "url": {"type": ["string", "null"], "description": "聊天里有人发过要盯的网页就填它；没有传 null，会自己去找"},
             "days": {"type": ["integer", "null"], "description": f"最多盯几天，1～{MAX_DAYS}；没说传 null"},
-            "who": {"type": "string", "description": "谁要的：群里填成员名，单聊传空字符串"},
-            "id": {"type": ["integer", "null"], "description": "remove 时填，见参考资料里在盯的事"},
+            "who": {"type": "array", "items": {"type": "string"},
+                    "description": "等到了要 @ 谁：成员名，照聊天记录里的写。add 时填要的人，说了还要告诉谁就一起填，告诉大家就填“大家”（不 @ 谁）；"
+                                   "action 为 who 时填改完后的全部人。单聊、remove 传空数组"},
+            "id": {"type": ["integer", "null"], "description": "remove、who 时填，见参考资料里在盯的事"},
         },
     },
 }
@@ -323,10 +339,10 @@ def _unwatchable(url: str) -> str:
 
 
 def add_watch(cfg: dict, lcfg: dict, store, chat: str, wcfg: dict, what: str, url: str | None = None,
-              days: int | None = None, who: str = "", shared=(), now: float | None = None) -> dict:
+              days: int | None = None, who=(), shared=(), now: float | None = None) -> dict:
     """watch_page's `add`: the page is read and judged now, and only one that shows how things stand is kept."""
     now = time.time() if now is None else now
-    what, who = " ".join(what.split())[:120], " ".join(who.split())[:20]
+    what = " ".join(what.split())[:120]
     if not what:
         return {"ok": False, "error": "没有加：要说清等什么"}
     if len(store.list_watch_items(chat, watcher="watch")) >= int(wcfg["max_items"]):
@@ -363,7 +379,7 @@ def add_watch(cfg: dict, lcfg: dict, store, chat: str, wcfg: dict, what: str, ur
             continue
         key = hashlib.sha1(f"{page}\n{what}".encode()).hexdigest()[:16]
         wid = store.upsert_watch_item(chat, "watch", key, label=what,
-                                      params={"url": page, "until": now + days * 86400, "who": who}, at=now)
+                                      params={"url": page, "until": now + days * 86400, "who": list(who)}, at=now)
         store.set_state(_state_key(store.get_watch_item(wid)), {"text": text, "checked_at": now, "jina": through_jina}, at=now)
         return {"ok": True, "id": wid, "url": page, "now": res["answer"], "days": days,
                 "every_minutes": wcfg["poll_minutes"], "note": "告诉对方在看哪个网页、多久看一次、最多盯多少天"}
@@ -390,28 +406,46 @@ class _WatchPageFeature:
         def items() -> list[dict]:
             return ctx.store.list_watch_items(ctx.chat, watcher="watch")
 
-        def watch_page(action: str, what: str = "", url=None, days=None, who: str = "", id=None):
-            if action == "remove":
+        def told(whom) -> dict:
+            """What the model is to know of whom the task is for: it wrote names, which may not say who is meant."""
+            lost = [p["name"] for p in whom if not p["id"]]
+            return {**({"will_tell": [p["name"] for p in whom]} if whom else {}),
+                    **({"note_who": f"没对上是哪位成员：{'、'.join(lost)}；到时只写名字，@ 不到"} if lost else {})}
+
+        def watch_page(action: str, what: str = "", url=None, days=None, who=(), id=None):
+            whom = people.find(ctx, who) if ctx.is_group and action != "remove" else []
+            if action in ("remove", "who"):
                 item = next((i for i in items() if i["id"] == id), None)
                 if item is None:
                     return {"ok": False, "error": "没有在盯这一件"}
+                if action == "who":
+                    if not ctx.is_group:
+                        return {"ok": False, "error": "单聊里不用设"}
+                    PLUGIN.set_who(ctx.store, item, whom)
+                    return {"ok": True, "changed": item["label"], **told(whom)}
                 PLUGIN.watch_item_deleted(ctx.store, item)
                 ctx.store.delete_watch_item(item["id"])
                 return {"ok": True, "removed": item["label"]}
             with usage.scope(kind="plugin", feature="watch", chat=ctx.chat):
-                res = add_watch(ctx.cfg, ctx.lcfg, ctx.store, ctx.chat, wcfg, what, url, days,
-                                who if ctx.is_group else "", shared)
+                if ctx.is_group and not who and (asker := people.speaker(ctx)):
+                    whom = [asker]
+                res = add_watch(ctx.cfg, ctx.lcfg, ctx.store, ctx.chat, wcfg, what, url, days, whom, shared)
+                if res["ok"]:
+                    res.update(told(whom))
             log(f"[{ctx.chat}] watch, asked in the chat: {what[:60]!r} -> {res.get('url') or res.get('error')}")
             return res
 
-        rows = [f"- #{i['id']} {i['label']}（{urlsplit(i['params']['url']).hostname}）{'' if i['enabled'] else '：已暂停'}"
+        def for_whom(i) -> str:
+            return f"；要告诉：{'、'.join(p['name'] for p in i['params']['who'])}" if i["params"].get("who") else ""
+
+        rows = [f"- #{i['id']} {i['label']}（{urlsplit(i['params']['url']).hostname}{for_whom(i)}）{'' if i['enabled'] else '：已暂停'}"
                 for i in items()]
         return TurnContribution(
             specs=[SPEC],
             handlers={"watch_page": reply_steps.label(
                 watch_page,
-                lambda a: {"name": "不再盯" if a.get("action") == "remove" else f"试着盯 {reply_steps.short(a.get('what'))}"},
-                lambda res: res.get("error") or res.get("removed") or reply_steps.short(res.get("now"), 60))},
+                lambda a: {"name": {"remove": "不再盯", "who": "改要告诉谁"}.get(a.get("action")) or f"试着盯 {reply_steps.short(a.get('what'))}"},
+                lambda res: res.get("error") or res.get("removed") or res.get("changed") or reply_steps.short(res.get("now"), 60))},
             context="【这里在盯的网页消息】\n" + "\n".join(rows) if rows else "",
         )
 

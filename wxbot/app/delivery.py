@@ -4,9 +4,10 @@ import os
 import threading
 import time
 
+from ..core.config import is_group_chat
 from ..core.log import log
 from ..core.notify import notice
-from ..features import svg
+from ..features import people, svg
 from ..infra import webrender
 from ..media import emoticons
 from ..media import svg as svg_media
@@ -353,16 +354,34 @@ class Delivery:
 
     def deliver_proactive(self, chat, text, source="proactive", **meta) -> str:
         """Send a proactive reminder / watcher alert. If the transport cannot send now (NotReady: no send seed,
-        daemon down), drop immediately without queueing or retrying later."""
-        ikey = meta.pop("idempotency_key", None)
+        daemon down), drop immediately without queueing or retrying later. mentions: whom it is for in a group
+        (features/people.py), @-ed where the transport can, else named in front of the text."""
+        ikey, whom = meta.pop("idempotency_key", None), meta.pop("mentions", None) or []
+        at = [p for p in whom if p["id"]] if self.transport.can_mention and is_group_chat(chat) else []
+
+        def naming(some) -> str:
+            return "、".join(people.called(p) for p in some) + "，" + text if some else text
+
+        def send(body, suffix="", **kw):
+            if ikey and self.transport.supports_idempotency_key:
+                kw["idempotency_key"] = ikey + suffix
+            return self.transport.send_text(chat, body, **kw)
+
         if self.dry_run:
-            log(f"[{chat}] (dry run, {source}) would send {text!r}")
+            log(f"[{chat}] (dry run, {source}) would send {naming(whom)!r}")
             return "dry_run"
         try:
-            if ikey and self.transport.supports_idempotency_key:
-                r = self.transport.send_text(chat, text, idempotency_key=ikey)
-            else:
-                r = self.transport.send_text(chat, text)
+            try:
+                body = naming([p for p in whom if p not in at])
+                r = send(body, **({"mentions": [p["id"] for p in at]} if at else {}))
+                text = "".join(f"@{people.called(p)} " for p in at) + body
+            except Unsupported as e:
+                if not at:
+                    raise
+                log(f"[{chat}] proactive ({source}): can't @ ({e}); naming them instead")
+                body = naming(whom)
+                r = send(body, "-named")  # the refused one has taken the key
+                text = body
         except NotReady as e:
             log(f"[{chat}] proactive ({source}) skipped (cannot send now, not retried): {e}")
             return "skipped_no_seed"

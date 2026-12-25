@@ -332,7 +332,8 @@ class ProactiveScheduler:
 
     def _send(self, chat: str, text: str, source: str, **meta) -> str:
         if self.shadow:
-            log(f"[{chat}] (proactive dry run, {source}) would send: {text!r}")
+            to = "".join(f"@{p['name']} " for p in meta.get("mentions") or ())
+            log(f"[{chat}] (proactive dry run, {source}) would send: {to + text!r}")
             return "dry_run"
         return self.deliver(chat, text, source=source, **meta)
 
@@ -561,7 +562,8 @@ class ProactiveScheduler:
                                          r["title"], "已经说过，没有新内容", at=now)
             return
         ikey = ikey or self._save_inflight(occ_key, text, now)
-        status = self._send(chat, text, source, reminder_id=rem["id"],
+        people = plugin.mentions(batch)
+        status = self._send(chat, text, source, reminder_id=rem["id"], **({"mentions": people} if people else {}),
                             **({"idempotency_key": ikey} if ikey else {}))
         final = status if status in ("sent", "uncertain", "dry_run", "skipped_no_seed") else "error"
         tx = self.store.transaction() if hasattr(self.store, "transaction") else contextlib.nullcontext()

@@ -105,6 +105,12 @@ def mutate_watch(body: dict, db_path: str | None = None) -> dict:
     if action == "toggle":
         wid = int(body["id"])
         return {"ok": st.update_watch_item(wid, enabled=bool(body.get("enabled", True)))}
+    if action == "who":  # 盯消息: whom a task is for
+        item = st.get_watch_item(int(body["id"]))
+        if item is None or item["watcher"] != "watch":
+            return {"ok": False}
+        features.attachable("watch").set_who(st, item, body.get("who"))
+        return {"ok": True}
     if action == "upsert":
         chat = (body.get("chat") or "").strip()
         watcher = (body.get("watcher") or "").strip()

@@ -1,0 +1,82 @@
+"""Members of a group by what they are called: the reply model writes names, an @ needs the member's ID.
+
+A person is {"id", "name"}: `id` "" when it can't be told whom the name means; `name` as the chat log shows them."""
+import re
+
+LABEL = re.compile(r"^(.+)（([^（）]+)）$")  # transport.base.member_label: 原名（群昵称）
+MAX_PEOPLE = 20
+EVERYONE = frozenset(("全群", "大家", "所有人", "全体", "全体成员", "各位", "all"))  # nobody in particular: said to the group, no @
+_ID = re.compile(r"[A-Za-z0-9_@.-]{1,128}")
+
+
+def normalize(name) -> str:
+    """Lowercase, whitespace collapsed: for exact matching."""
+    return " ".join(str(name or "").split()).lower()
+
+
+def name_forms(raw: str, *, exclude_norm: str = "") -> list[str]:
+    """Normalized forms of a member's name, `原名（群昵称）` expanded into its parts too."""
+    s = " ".join(str(raw or "").split())
+    m = LABEL.match(s)
+    forms = map(normalize, [s, *(m.groups() if m else ())])
+    return list(dict.fromkeys(f for f in forms if f and f != exclude_norm))
+
+
+def called(person: dict) -> str:
+    """What to call them in a message: the 群昵称 everybody sees, else the name."""
+    m = LABEL.match(person["name"])
+    return m[2] if m else person["name"]
+
+
+def check(people) -> list[dict]:
+    """`people` as a panel sends them, each once; ValueError for what is none."""
+    if not isinstance(people, list) or len(people) > MAX_PEOPLE:
+        raise ValueError(f"最多 {MAX_PEOPLE} 个人")
+    out = {}
+    for p in people:
+        uid, name = (str((p if isinstance(p, dict) else {}).get(k) or "").strip() for k in ("id", "name"))
+        if not name or len(name) > 100 or (uid and not _ID.fullmatch(uid)):
+            raise ValueError("成员不对")
+        out.setdefault(uid or name, {"id": uid, "name": name})
+    return list(out.values())
+
+
+def speaker(ctx) -> dict | None:
+    """Who the reply answers: the last one to speak in its batch."""
+    ev = next((e for e in reversed(ctx.live_batch) if e.get("sender") and not e.get("is_self")), None)
+    return {"id": ev["sender"], "name": ev.get("sender_name") or ev["sender"]} if ev else None
+
+
+def find(ctx, names) -> list[dict]:
+    """The members `names` mean: first among those the messages being answered are from or @, then the whole group."""
+    near: dict[str, list[str]] = {}
+    for ev in ctx.live_batch:
+        if ev.get("sender") and not ev.get("is_self"):
+            near.setdefault(ev["sender"], []).append(ev.get("sender_name") or "")
+        if (q := ev.get("quote") or {}).get("sender_id"):
+            near.setdefault(q["sender_id"], []).append(q.get("sender") or "")
+        for uid in ev.get("mentioned_ids") or ():
+            near.setdefault(uid, [])
+    group = None
+
+    def match(name: str, ids) -> dict | None:
+        hits = []
+        for uid in ids:
+            known = [*near.get(uid, ()), *(ctx.member_names(uid) if ctx.member_names else ())]
+            if any(form in name_forms(k) for k in known for form in name_forms(name)):
+                hits.append({"id": uid, "name": next((k for k in known if k), name)})
+        return hits[0] if len(hits) == 1 else None
+
+    out = {}
+    for raw in names or ():
+        if not (name := " ".join(str(raw or "").split()).lstrip("@＠").strip()[:100]) or name in EVERYONE:
+            continue
+        if name in ("我", "自己", "本人"):
+            p = speaker(ctx)
+        elif (p := match(name, near)) is None:
+            if group is None:
+                group = list(ctx.group_members()) if ctx.group_members else []
+            p = match(name, [u for u in group if u not in near])
+        p = p or {"id": "", "name": name}
+        out.setdefault(p["id"] or p["name"], p)
+    return list(out.values())[:MAX_PEOPLE]

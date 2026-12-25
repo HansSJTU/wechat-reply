@@ -77,11 +77,21 @@ def _post_send_admitted(client, account: str, payload: dict, key: str, *, on_aut
             raise
 
 
-def send_text(client, account: str, chat: str, text: str, *, quote=None, on_auth_error=None, idempotency_key=None) -> dict:
+def send_text(client, account: str, chat: str, text: str, *, quote=None, mentions=(), on_auth_error=None,
+              idempotency_key=None) -> dict:
     """POST /sends once (its idempotency key makes a retried request return the same send), then wait for WeChat
     to accept it. Raises NotReady when nothing was submitted; TerminalSendError when the send definitively failed;
     any other error is final (never resent). quote: {"message_id", "server_id"} of the message it replies to; when
-    the daemon can't quote that (recalled, not a quotable kind) nothing went out, and the text is sent without it."""
+    the daemon can't quote that (recalled, not a quotable kind) nothing went out, and the text is sent without it. mentions: the members to @ (not with a quote); Unsupported when
+    the daemon can't (one left the group), and nothing went out."""
+    if mentions:
+        try:
+            return _send_text(client, account, {"threadId": chat, "text": text, "mentions": {"userIds": list(mentions)}},
+                              on_auth_error, idempotency_key)
+        except (ApiError, TerminalSendError) as e:
+            if "mention" in e.code:
+                raise Unsupported(str(e)) from e
+            raise
     if quote:
         ref = {k: str(v) for k, v in (("messageId", quote.get("message_id")), ("serverId", quote.get("server_id"))) if v}
         try:

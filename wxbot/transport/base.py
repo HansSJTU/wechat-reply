@@ -45,6 +45,7 @@ class Transport(Protocol):
     can_open_red_packets: bool
     supports_idempotency_key: bool    # send_text takes idempotency_key=
     can_quote: bool                   # send_text takes quote=
+    can_mention: bool                 # send_text takes mentions=
     held_notice: str                  # the macOS notification while replies wait for NotReady to clear
 
     @property
@@ -72,7 +73,9 @@ class Transport(Protocol):
     def send_text(self, chat: str, text: str) -> dict:
         """{"client_msg_id", "task_id"?, "detail"}; raises NotReady when nothing was submitted (the pipeline
         holds the reply), anything else is final. With can_quote, quote={"message_id", "server_id"} replies to that
-        message; "quoted" in the result says whether WeChat took it as one (else it went out as plain text)."""
+        message; "quoted" in the result says whether WeChat took it as one (else it went out as plain text). With can_mention,
+        mentions=[member IDs] @s them in a group: their names go in front of `text`. Unsupported, and nothing sent, when
+        one of them can't be."""
 
     def set_typing(self, chat: str, active: bool) -> bool:
         """Show (or clear) 正在输入… in a 1:1 chat; False when it isn't shown there. Never raises."""
@@ -231,6 +234,10 @@ class BaseContacts:
     def name(self, user):
         c = self.by_user.get(user)
         return (c and (c["remark"] or c["nick"] or c["alias"])) or user
+
+    def members(self, room: str) -> list[str]:
+        """The IDs of a group's members but this account; [] when they can't be had."""
+        return []
 
     def member_aliases(self, room: str, user: str) -> tuple[str, ...]:
         """Known display names for `user` in `room` (remark, nickname, alias), excluding bare user id."""

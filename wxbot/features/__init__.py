@@ -122,6 +122,10 @@ class Pusher:
         """One WeChat message for due reminder rows of `kind = <id>` (merged within `merge_minutes`); "" = skip."""
         raise NotImplementedError(f"plugin {self.id!r} does not schedule reminders")
 
+    def mentions(self, batch: list[dict]) -> list[dict]:
+        """Whom that message is for (features/people.py): they are @-ed, or named where that can't be done."""
+        return []
+
 
 class ToolProvider(Protocol):
     """Reply-model tools for a chat: `tools(cfg, chat, resolved=)` -> (specs, handlers, instructions), or
@@ -166,7 +170,8 @@ class TurnContext:
     media_downloader: Callable[[str, dict], Any] | None = None
     delivery: DeliveryHooks | None = None
     reply_to: str | None = None
-    member_names: Callable[[str], Iterable[str]] | None = None
+    member_names: Callable[[str], Iterable[str]] | None = None  # what a member (ID) is called here, 原名（群昵称） first
+    group_members: Callable[[], Iterable[str]] | None = None    # the IDs of everyone in the group
     bot_names: tuple[str, ...] = ()
 
     @property

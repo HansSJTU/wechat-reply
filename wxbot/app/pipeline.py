@@ -767,6 +767,7 @@ class Pipeline:
             ),
             reply_to=to,
             member_names=_member_names if contacts is not None else None,
+            group_members=(lambda: contacts.members(chat)) if hasattr(contacts, "members") else None,
             bot_names=bot_names,
         )
         # the 正在回复 bubble and the chain of tool calls in the chat view (wxbot/infra/reply_steps.py)

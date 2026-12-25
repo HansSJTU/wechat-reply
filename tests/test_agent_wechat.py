@@ -614,6 +614,44 @@ class TestRun(Base):
                 t.send_text("fam@chatroom", "七点", quote=target)
             self.assertEqual(len(self.fake.posted(f"/accounts/{A}/sends")), 1)
 
+    def test_members_are_mentioned_by_id_and_a_refusal_sends_nothing(self):
+        path = f"/accounts/{A}/sends"
+        room = "fam@chatroom"
+        t = self.make(base_routes({("POST", path): Resp(202, {"id": "s1", "state": "accepted"})}))
+        t.ensure()
+        t.send_text(room, "公布了", mentions=["wxid_a", "wxid_b"], idempotency_key="k")
+        self.assertEqual(self.fake.posted(path)[-1]["json"],
+                         {"threadId": room, "text": "公布了", "mentions": {"userIds": ["wxid_a", "wxid_b"]}})
+        gone = Resp(409, {"error": {"code": "mention_member_unavailable", "message": "gone"}})
+        late = Resp(202, {"id": "s1", "state": "failed", "errorCode": "mention_group_membership_unavailable"})
+        for refusal in (gone, late):
+            t = self.make(base_routes({("POST", path): refusal}))
+            t.ensure()
+            with self.assertRaises(aw_transport.Unsupported):
+                t.send_text(room, "公布了", mentions=["wxid_a"])
+            self.assertEqual(len(self.fake.posted(path)), 1)
+
+    def test_the_echo_of_a_mention_has_the_names_in_front(self):
+        t = self.make(base_routes())
+        t.ensure()
+        out = {"threadId": "fam@chatroom", "type": 1}
+        for body, mentions, ours in (("@小雨\u2005@小明\u2005公布了", ["wxid_a", "wxid_b"], True), ("@小雨\u2005公布了", (), False),
+                                     ("@小雨\u2005还没公布了", ["wxid_a"], False)):
+            with t._track_sent("text", "fam@chatroom", "公布了", mentions):
+                pass
+            self.assertEqual(t._is_echo({**out, "id": "o1", "body": body}), ours, body)
+            t._sent.clear()
+
+    def test_everyone_in_a_group_but_the_bot(self):
+        path = f"/accounts/{A}/groups/fam%40chatroom/members"
+        t = self.make(base_routes({("GET", path): Resp(body={"items": [
+            {"id": "wxid_a", "nickname": "陈明", "roomDisplayName": "小明"}, {"id": "wxid_x", "deleted": True},
+            {"id": ME, "nickname": "助手"}], "nextCursor": None})}))
+        t.ensure()
+        self.assertEqual(t.contacts.members("fam@chatroom"), ["wxid_a"])
+        self.assertEqual(t.contacts.member_aliases("fam@chatroom", "wxid_a")[0], "陈明（小明）")  # not asked for again
+        self.assertEqual(t.contacts.members("wxid_mom"), [])
+
     def test_a_quote_replys_echo_before_its_id_is_known(self):
         t = self.make(base_routes({("POST", f"/accounts/{A}/sends"): Resp(202, {"id": "s2", "state": "needs_review"})}))
         t.send_text("fam@chatroom", "七点", quote={"message_id": "m1"})

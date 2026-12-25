@@ -182,6 +182,19 @@ const toggleWatch = (id, input) => flip(input, async enabled => {
   await refresh();
 });
 
+async function setWatchWho(id, key, add) {
+  const x = state.detail?.watch_items?.find(w => w.id === id), m = state.detail?.members?.find(p => p.id === key);
+  if (!x || !key || (add && !m)) return;
+  const who = x.params?.who || [];
+  try {
+    await api("/api/agent/watch", { action: "who", id,
+      who: add ? [...who, { id: m.id, name: m.name }] : who.filter(p => (p.id || p.name) !== key) });
+  } catch (e) {
+    toast("没改成：" + e.message);
+  }
+  await refresh();
+}
+
 async function delWatch(id) {
   const x = state.detail?.watch_items?.find(w => w.id === id);
   const name = x ? x.label || x.item_key : "";

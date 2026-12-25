@@ -14,7 +14,7 @@ class _EveryChat(dict):
 
 def fake_transport(**kw):
     t = dict(kind="test", can_send_stickers=True, can_send_images=True, can_open_red_packets=False,
-             supports_idempotency_key=False, can_quote=False, set_typing=lambda chat, active: False,
+             supports_idempotency_key=False, can_quote=False, can_mention=False, set_typing=lambda chat, active: False,
              read_article=lambda mid: None, held_notice="held", mode=_EveryChat(), settle_ready=lambda timeout: None,
              send_text=lambda chat, text: {"client_msg_id": 1, "task_id": 1, "detail": "ok"},
              send_emoji=lambda chat, st: {"client_msg_id": "em", "new_msg_id": 1},
