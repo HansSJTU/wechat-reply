@@ -45,6 +45,7 @@ function setupTodo(chats = mergedChats()) {
     if (r.error) out.push({ title: `「${r.label}」的模型设置有问题`, detail: r.error, go: { label: "去改", act: "role", arg: r.id } });
     else if (!r.key_set) byProvider.set(r.provider, [...(byProvider.get(r.provider) || []), r.label]);
   }
+  for (const p of (c.models?.providers || []).filter(p => p.used_by?.length && !p.set)) byProvider.set(p.id, p.used_by);  // plugins' own models too
   for (const [pid, labels] of byProvider) {
     const p = (c.models.providers || []).find(x => x.id === pid);
     out.push({ title: `还没配置 ${p?.label || pid} 的 API Key`, detail: `${labels.join("、")}要用它`,

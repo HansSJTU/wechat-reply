@@ -85,11 +85,13 @@ def send_text(client, account: str, chat: str, text: str, *, quote=None, mention
     the daemon can't quote that (recalled, not a quotable kind) nothing went out, and the text is sent without it. mentions: the members to @ (not with a quote); Unsupported when
     the daemon can't (one left the group), and nothing went out."""
     if mentions:
+        if not chat.endswith("@chatroom"):  # WeCom's @im.chatroom: the daemon has no members of it
+            raise Unsupported("no @ in this chat")
         try:
             return _send_text(client, account, {"threadId": chat, "text": text, "mentions": {"userIds": list(mentions)}},
                               on_auth_error, idempotency_key)
         except (ApiError, TerminalSendError) as e:
-            if "mention" in e.code:
+            if "mention" in e.code or getattr(e, "status", None) in (400, 422):  # or a daemon that knows no mentions
                 raise Unsupported(str(e)) from e
             raise
     if quote:

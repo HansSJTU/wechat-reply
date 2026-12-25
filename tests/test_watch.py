@@ -16,7 +16,7 @@ from wxbot import features
 from wxbot.app.delivery import Delivery
 from wxbot.app.scheduler import ProactiveScheduler
 from wxbot.core.config import chat_llm_cfg, resolve_chat_profiles
-from wxbot.features import market, watch
+from wxbot.features import market, people, watch
 from wxbot.features.memory import MemoryManager
 from wxbot.transport import Unsupported
 
@@ -377,8 +377,8 @@ class TestWho(_Case):
     def test_nobody_named_is_the_one_who_speaks_and_everybody_is_nobody(self):
         self.call(self.turn())
         self.assertEqual(self.who(), [RAIN])
-        self.call(self.turn(), who=["大家"])
-        self.assertEqual(self.who(), [])
+        self.call(self.turn(), what="另一件", who=["大家"])
+        self.assertEqual(self.items()[1]["params"]["who"], [])
 
     def test_a_name_two_have_is_kept_as_a_name_unless_one_of_them_is_here(self):
         res = self.call(self.turn(), who=["小华"])
@@ -418,10 +418,37 @@ class TestWho(_Case):
             with self.assertRaises(ValueError):
                 reminders_api.mutate_watch({"action": "who", "id": self.items()[0]["id"], "who": bad}, db_path=os.path.join(self.dir, "bot.db"))
 
-    def test_two_at_once_say_which_is_whose(self):
-        rows = [{"payload": {"text": "甲", "who": [RAIN]}}, {"payload": {"text": "乙", "who": [MING, RAIN]}}, {"payload": {"text": "丙", "who": []}}]
-        self.assertEqual(watch.PLUGIN.draft_reminders(None, CHAT, rows, TZ, NOON), "小雨：甲\n\n小明、小雨：乙\n\n丙")
-        self.assertEqual(watch.PLUGIN.mentions(rows), [RAIN, MING])
+    def test_two_at_once_are_two_messages_each_for_its_own(self):
+        for i, who in enumerate(([RAIN], [MING, {"id": "", "name": "老王"}])):
+            self.store.upsert_source_reminder(CHAT, "watch", f"k{i}", f"事{i}", NOON, {"text": f"结果{i}", "who": who}, at=NOON)
+        said = []
+
+        def deliver(chat, text, **meta):
+            said.append((text, [p["name"] for p in meta["mentions"]]))
+            return "sent"
+        s = ProactiveScheduler(self.cfg, self.store, None, deliver, profiles=self.profiles)
+        s.tick_reminders(NOON + 5)
+        s.tick_reminders(NOON + 60)
+        self.assertEqual(said, [("结果0", ["小雨"]), ("结果1", ["陈明（小明）", "老王"])])
+
+    def test_who_asked_is_not_who_only_spoke_last(self):
+        asked, chatter = {"mentions_me": True}, {"sender": "wxid_ming", "sender_name": "陈明（小明）", "text": "哈哈"}
+        for who in ([], ["我"]):
+            self.call(self.turn(asked, chatter), who=who)
+            self.assertEqual(self.who(), [RAIN], who)
+        self.assertEqual(people.speaker(MagicMock(live_batch=[{"sender": "a"}, {"sender": "b", "sender_name": "乙"}])), {"id": "b", "name": "乙"})
+
+    def test_asked_for_again_by_somebody_else_is_for_both(self):
+        self.cfg["plugins"] = {"watch": {"max_items": 1}}
+        self.profiles = resolve_chat_profiles(self.cfg)
+        self.call(self.turn())
+        res = self.call(self.turn({"sender": "wxid_ming", "sender_name": "陈明（小明）"}))
+        self.assertEqual((res["ok"], res["will_tell"]), (True, ["小雨", "陈明（小明）"]))
+        self.assertEqual(self.who(), [RAIN, MING])
+        self.assertIn("最多同时盯 1 件", self.call(self.turn(), what="另一件")["error"])
+
+    def test_everybody_however_it_is_written(self):
+        self.assertEqual(people.find(MagicMock(live_batch=[], group_members=None, member_names=None), ["All", "ALL", "大家"]), [])
 
 
 class TestMentions(unittest.TestCase):
@@ -479,6 +506,8 @@ class TestJina(_Case):
                         "https://a.example/orders/550e8400%2De29b%2D41d4%2Da716%2D446655440000": False,
                         "https://a.example/u/me@b.example": False, "https://a.example/u/me%40b.example/list": False,
                         "https://a.example/@somebody/list": True,  # a public account's page
+                        "https://a.example/Org/SomeVeryLongRepositoryName/releases": True, "https://a.example/GraduateAdmissionsNoticeBoard": True,
+                        "https://a.example/s/aBcDkXyZqRtLmNoPwVuTs": False,
                         **{f"https://a.example/x?{q}": False for q in (
                             "accessToken=1", "api_key=1", "apikey=1", "user_id=1", "userid=1", "sessionid=1", "code=1", "order_no=1")},
                         **{f"https://a.example/x?{q}": True for q in (

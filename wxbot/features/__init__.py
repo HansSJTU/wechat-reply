@@ -96,6 +96,7 @@ class Pusher:
     id: str = ""
     ability: str = ""     # when it speaks up, for its Ability (required)
     min_gap: bool = True  # False: urgent pushes neither wait for [proactive] min_gap_minutes nor hold others back
+    merges: bool = True   # its reminder rows due together are one message (`merge_minutes`); False: each its own
     stale_hours: float = 6  # a scheduled message this late (the Mac was off) is dropped: its moment has passed
 
     def daily_cap(self, cfg: dict, chat: str, profiles: dict[str, dict] | None = None) -> int | None:

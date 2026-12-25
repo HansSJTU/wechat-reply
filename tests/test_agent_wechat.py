@@ -624,12 +624,20 @@ class TestRun(Base):
                          {"threadId": room, "text": "公布了", "mentions": {"userIds": ["wxid_a", "wxid_b"]}})
         gone = Resp(409, {"error": {"code": "mention_member_unavailable", "message": "gone"}})
         late = Resp(202, {"id": "s1", "state": "failed", "errorCode": "mention_group_membership_unavailable"})
-        for refusal in (gone, late):
+        older = Resp(400, {"error": {"code": "invalid_request", "message": "unknown field `mentions`"}})
+        for refusal in (gone, late, older):
             t = self.make(base_routes({("POST", path): refusal}))
             t.ensure()
             with self.assertRaises(aw_transport.Unsupported):
                 t.send_text(room, "公布了", mentions=["wxid_a"])
             self.assertEqual(len(self.fake.posted(path)), 1)
+        with self.assertRaises(aw_transport.Unsupported):  # a WeCom group: the daemon has no members of it
+            t.send_text("fam@im.chatroom", "公布了", mentions=["wxid_a"])
+        self.assertEqual(len(self.fake.posted(path)), 1)
+        t = self.make(base_routes({("POST", path): Resp(500, {"error": {"code": "internal", "message": "x"}})}))
+        t.ensure()
+        with self.assertRaises(aw.ApiError):  # it may have gone out
+            t.send_text(room, "公布了", mentions=["wxid_a"])
 
     def test_the_echo_of_a_mention_has_the_names_in_front(self):
         t = self.make(base_routes())

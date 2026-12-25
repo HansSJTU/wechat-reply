@@ -707,6 +707,16 @@ const ownJudge = judge("openai/gpt-x", "local");
 must(ownJudge.includes('value="custom" selected') && ownJudge.includes('data-type="model"') && ownJudge.includes('value="gpt-x"')
   && !/model-pair"[^>]* hidden>/.test(ownJudge) && /model-now" hidden/.test(ownJudge)
   && !ownJudge.includes('type="text" class="ios-inline-in f-val"'), "its own: a provider and a model: " + ownJudge);
+// back to following: what was typed for a model of its own is dropped, or no redraw comes and a later save sends it
+const el = o => ({{ dataset: {{}}, classList: {{ add() {{}}, remove() {{}} }}, closest: () => null, querySelector: () => null, ...o }});
+const pair = el({{ matches: q => q.includes(".model-pair"), hidden: false, dataset: {{ dirty: "1", retry: "1", note: "填上模型 ID" }} }});
+const ctl = el({{ closest: () => el({{ nextElementSibling: pair }}) }});
+const [realQuery, realWrite] = [document.querySelector, writeConfig];
+document.querySelector = () => el({{}}); writeConfig = () => Promise.reject(new Error("x")); toast = () => {{}};
+switchModel(ctl, false, "sys", {{}}, () => {{}});
+must(pair.dataset.dirty === "0" && !("retry" in pair.dataset) && pair.hidden, "left behind: " + JSON.stringify(pair.dataset));
+document.querySelector = realQuery; writeConfig = realWrite;
+must(watchWhoHtml({{ is_group: true, members: [] }}, {{ id: 1, params: {{ who: [] }} }}) === "", "nobody to tell and nobody to pick");
 must(judge("openai/gpt-x", "local").includes("直接返回概率") && !modelPairHtml("sys", "models.reply.use", "openai/x", {{ needs: "generate" }}).includes("直接返回概率"), "模拟打分 is explained");
 must(plug.includes('data-path="plugins.weather.morning" data-type="time"'), "HH:MM is a time picker");
 must(plug.includes('data-path="plugins.weather.alert_min_severity" data-type="enum"'), "param_meta enum");

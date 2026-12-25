@@ -41,9 +41,15 @@ def check(people) -> list[dict]:
     return list(out.values())
 
 
+def merged(*lists) -> list[dict]:
+    """The people of all of `lists`, each once."""
+    return list({p["id"] or p["name"]: p for who in lists for p in who}.values())
+
+
 def speaker(ctx) -> dict | None:
-    """Who the reply answers: the last one to speak in its batch."""
-    ev = next((e for e in reversed(ctx.live_batch) if e.get("sender") and not e.get("is_self")), None)
+    """Who the reply answers: the last one in its batch to speak to the bot, else the last to speak."""
+    said = [e for e in ctx.live_batch if e.get("sender") and not e.get("is_self")]
+    ev = next(reversed([e for e in said if e.get("mentions_me") or e.get("quotes_me")] or said), None)
     return {"id": ev["sender"], "name": ev.get("sender_name") or ev["sender"]} if ev else None
 
 
@@ -69,7 +75,7 @@ def find(ctx, names) -> list[dict]:
 
     out = {}
     for raw in names or ():
-        if not (name := " ".join(str(raw or "").split()).lstrip("@＠").strip()[:100]) or name in EVERYONE:
+        if not (name := " ".join(str(raw or "").split()).lstrip("@＠").strip()[:100]) or name.lower() in EVERYONE:
             continue
         if name in ("我", "自己", "本人"):
             p = speaker(ctx)

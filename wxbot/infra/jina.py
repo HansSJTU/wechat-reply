@@ -41,7 +41,13 @@ def _personal_name(name: str) -> bool:
 
 
 def _random_piece(s: str) -> bool:
-    return bool(_UUID.search(s) or _RANDOM.search(s) or any(len(_MIXED.findall(x)) >= 4 for x in _LONG_ID.findall(s)))
+    return bool(_UUID.search(s) or _RANDOM.search(s) or any(_jumbled(x) for x in _LONG_ID.findall(s)))
+
+
+def _jumbled(s: str) -> bool:
+    """Capitals, small letters and digits by turns, and no CamelCase: its words are longer than two or three letters."""
+    words = _WORD.findall(s)
+    return len(_MIXED.findall(s)) >= 4 and sum(map(len, words)) < 4 * len(words)
 
 
 def shareable(url: str) -> bool:

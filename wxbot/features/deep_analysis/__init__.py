@@ -61,6 +61,7 @@ LABELS = {
     },
     "effort": {
         "label": "推理强度",
+        "card": "model",
         "seg": True,
         "enum": {"": "默认", "minimal": "最低", "low": "低", "medium": "中", "high": "高"},
         "help": "深度调研与研报提炼建议保持「高」",

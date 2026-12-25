@@ -541,7 +541,10 @@ const roleInUse = r => r.in_use !== false;
 
 function sysCategoryBadges(c) {
   if (!c || c.fetchError) return {};
-  const missingModels = (c.models?.roles || []).filter(r => roleInUse(r) && (r.error || !r.key_set)).length;
+  const badRoles = (c.models?.roles || []).filter(r => roleInUse(r) && (r.error || !r.key_set));
+  // and the providers without a key that only a plugin's own model uses
+  const missingModels = badRoles.length + (c.models?.providers || []).filter(p => p.used_by?.length && !p.set
+    && !badRoles.some(r => r.provider === p.id)).length;
   const badSources = (c.sources || []).filter(x => x.attention && !isToolSource(x.id)).length;
   const badToolSources = (c.sources || []).filter(x => x.attention && isToolSource(x.id)).length;
   const keyless = (c.available_plugins || []).filter(p => p.secrets_ready === false && pluginUsers(p.id).length);

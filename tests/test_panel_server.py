@@ -2025,6 +2025,13 @@ must(roleBody("judge").includes("「判断模式」选「模型判断」") && !r
 must(mp.includes("默认同时服务回复、语音总结、发言判断（模型）；"), "主力模型 note");
 must(sysCategoryBadges(state.config).models === 0, "an unused role's missing key counts in the badge");
 must(!setupTodo().some(t => t.title.includes("SiliconFlow")), "概览 asks for a key nothing uses");
+// only a plugin's own model needs it: said on 概览 and by the badge, once
+const before = sysCategoryBadges(state.config).models;
+models.providers[1].used_by = ["盯消息"];
+const ask = setupTodo().filter(t => t.title.includes("SiliconFlow"));
+must(ask.length === 1 && ask[0].detail.includes("盯消息") && ask[0].go.arg === "siliconflow", "概览: " + JSON.stringify(ask));
+must(sysCategoryBadges(state.config).models === before + 1, "模型与密钥's badge");
+models.providers[1].used_by = [];
 state.sub = "role:stt";
 must(viewSystemModels(state.config).includes("模型选择") && viewSystemModels(state.config).includes('class="idlebox"'),
      "an unused role's page doesn't say so");

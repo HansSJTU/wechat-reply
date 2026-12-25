@@ -12,6 +12,7 @@ from ai import keys as ai_keys
 from ai import registry as ai_registry
 from ai import usage
 from panel.api import shared, sources
+from wxbot.core import schema
 from wxbot.core.config import (chat_emoji_cfg, chat_group_cfg, chat_llm_cfg, chat_memory_enabled, chat_models_cfg,
                                chat_proactive_enabled)
 from wxbot.core.paths import DATA
@@ -89,15 +90,23 @@ def _follows(models: dict, rid: str) -> list[str]:
 
 
 def plugin_models(cfg: dict) -> set[tuple[str, str]]:
-    """(plugin's name, "provider/model" or the role it follows) of each model setting (param_meta kind "model") of the
-    plugins some chat has on; `cfg` as roles_in_use takes it."""
+    """(plugin's name, "provider/model" or the role it follows) of each model setting (kind "model" in its param_meta or
+    its Configurable's labels) of the plugins some chat has on; `cfg` as roles_in_use takes it."""
+    out = set()
     try:
         table = {f"#{i}": p for i, p in enumerate((cfg.get("chat_profiles") or {}).values()) if isinstance(p, dict)}
-        return {(a.name, str(p.get(k) or "").strip() or m["follows"])
-                for a in attachables().values() for k, m in a.param_meta.items() if m.get("kind") == "model"
-                for c in table if (p := chat_plugin_cfg(cfg, c, a.id, resolved=table))["enabled"]}
+        for a in attachables().values():
+            c = schema.configurable(a.id)
+            if c and not c.enabled(cfg):
+                continue
+            keys = {k: m for k, m in {**(c.labels if c else {}), **a.param_meta}.items() if m.get("kind") == "model"}
+            base = {**schema.defaults(c.section), **c.table(cfg)} if c and keys else {}
+            for chat in table if keys else ():
+                if (p := {**base, **chat_plugin_cfg(cfg, chat, a.id, resolved=table)})["enabled"]:
+                    out.update((a.name, str(p.get(k) or "").strip() or m["follows"]) for k, m in keys.items())
     except (AttributeError, KeyError, TypeError, ValueError):  # a hand-edited config.local.toml of the wrong shape
         return set()
+    return out
 
 
 def roles_in_use(cfg: dict) -> set[str] | None:

@@ -171,6 +171,11 @@ async function switchModel(ctl, own, scope, body, undo) {
     }
   };
   fold(own);
+  const pair = row.nextElementSibling;
+  if (!own && pair?.matches(".model-pair")) {  // what was typed there is dropped: it would hold back every redraw, and go along with a later save
+    markField(pair, null);
+    delete pair.dataset.retry;
+  }
   try {
     applyConfigResult(await writeConfig(scope, body), { quiet: true });
   } catch (e) {

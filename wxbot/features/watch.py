@@ -243,6 +243,7 @@ class WatchPlugin(ChatAttachable, Pusher):
     description = "有人说「公布了告诉我」「补货了说一声」，就定时去看那个网页，等到了在这里说一声"
     category = "资讯"
     ability = "有人让盯的事在网页上有了结果，就说一声"
+    merges = False    # each has its own people to @
     stale_hours = 72  # still news after a weekend with the computer off
     defaults = {"poll_minutes": 60, "days": 30, "max_items": 10, "looks_per_day": 1, "judge_model": "",
                 "judge_threshold": 0.5, "jina": True}
@@ -279,13 +280,10 @@ class WatchPlugin(ChatAttachable, Pusher):
     check = staticmethod(check_watch)
 
     def draft_reminders(self, scheduler, chat: str, batch: list[dict], tz, now: float) -> str:
-        if len(batch) == 1:
-            return batch[0]["payload"]["text"]  # written when the page was read
-        return "\n\n".join("、".join(map(people.called, r["payload"]["who"])) + ("：" if r["payload"]["who"] else "")
-                           + r["payload"]["text"] for r in batch)
+        return batch[0]["payload"]["text"]  # written when the page was read
 
     def mentions(self, batch: list[dict]) -> list[dict]:
-        return list({p["id"] or p["name"]: p for r in batch for p in r["payload"]["who"]}.values())
+        return batch[0]["payload"]["who"]
 
     def set_who(self, store, item: dict, who: list[dict]) -> None:
         """Whom a task is for from now on."""
@@ -345,7 +343,11 @@ def add_watch(cfg: dict, lcfg: dict, store, chat: str, wcfg: dict, what: str, ur
     what = " ".join(what.split())[:120]
     if not what:
         return {"ok": False, "error": "没有加：要说清等什么"}
-    if len(store.list_watch_items(chat, watcher="watch")) >= int(wcfg["max_items"]):
+    def key_of(page: str) -> str:
+        return hashlib.sha1(f"{page}\n{what}".encode()).hexdigest()[:16]
+
+    have = {i["item_key"]: i for i in store.list_watch_items(chat, watcher="watch")}
+    if len(have) >= int(wcfg["max_items"]) and not (url and key_of(url) in have):
         return {"ok": False, "error": f"没有加：这里最多同时盯 {int(wcfg['max_items'])} 件，要先去掉几件"}
     days = int(wcfg["days"] if days is None else days)
     if not 1 <= days <= MAX_DAYS:
@@ -377,11 +379,13 @@ def add_watch(cfg: dict, lcfg: dict, store, chat: str, wcfg: dict, what: str, ur
         if not res["visible"]:
             why = "网页打得开，但看不出这件事现在的情况" + (f"（{res['answer']}）" if res["answer"] else "")
             continue
-        key = hashlib.sha1(f"{page}\n{what}".encode()).hexdigest()[:16]
+        key = key_of(page)
+        if key in have:  # watched already, and somebody else wants it too
+            who = people.merged(have[key]["params"].get("who") or [], who)
         wid = store.upsert_watch_item(chat, "watch", key, label=what,
                                       params={"url": page, "until": now + days * 86400, "who": list(who)}, at=now)
         store.set_state(_state_key(store.get_watch_item(wid)), {"text": text, "checked_at": now, "jina": through_jina}, at=now)
-        return {"ok": True, "id": wid, "url": page, "now": res["answer"], "days": days,
+        return {"ok": True, "id": wid, "url": page, "now": res["answer"], "days": days, "who": list(who),
                 "every_minutes": wcfg["poll_minutes"], "note": "告诉对方在看哪个网页、多久看一次、最多盯多少天"}
     return {"ok": False, "error": f"没有加：{why}"}
 
@@ -431,7 +435,7 @@ class _WatchPageFeature:
                     whom = [asker]
                 res = add_watch(ctx.cfg, ctx.lcfg, ctx.store, ctx.chat, wcfg, what, url, days, whom, shared)
                 if res["ok"]:
-                    res.update(told(whom))
+                    res.update(told(res.pop("who")))
             log(f"[{ctx.chat}] watch, asked in the chat: {what[:60]!r} -> {res.get('url') or res.get('error')}")
             return res
 

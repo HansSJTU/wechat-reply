@@ -537,7 +537,7 @@ class ProactiveScheduler:
         pcfg = chat_plugin_cfg(self.cfg, chat, source, resolved=self.profiles)
         window = float(pcfg.get("merge_minutes", 0)) * 60.0
         batch = [rem] + [r for r in self.store.list_reminders(chat, status="pending", limit=200)
-                         if r["kind"] == source and r["id"] != rem["id"] and r["trigger_at"]
+                         if plugin.merges and r["kind"] == source and r["id"] != rem["id"] and r["trigger_at"]
                          and r["trigger_at"] <= now + window]
         occ_key = f"prem:{chat}:{source}:{key}:{int(rem['trigger_at'] or 0)}"
         resumed = self._load_inflight(occ_key, now)

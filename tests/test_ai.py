@@ -662,6 +662,12 @@ class TestModelsPanel(unittest.TestCase):
         self.assertEqual(models_api.plugin_models(whole), {("重大新闻", "openai/gpt-x")})
         used = {p["id"]: p["used_by"] for p in models_api.models_view(base, in_use={"reply"}, plugins=models_api.plugin_models(whole))["providers"]}
         self.assertEqual(used["openai"], ["重大新闻"])
+        # 深度分析: its settings are in a table of their own
+        deep = lambda **tbl: models_api.plugin_models(_merge(copy.deepcopy(base), {  # noqa: E731
+            **chat({"plugins": {"deep_analysis": True}}), "deep_analysis": tbl}))
+        self.assertEqual(deep(), {("深度分析", "openai/gpt-6.2-sol")})
+        self.assertEqual(deep(model=""), {("深度分析", "reply")})
+        self.assertEqual(deep(enabled=False), set())
         # a role another one in use follows is in use too; a role of the user's own always is
         self.assertIn("vision", use({**everything_off, "models": {"summary": {"use": "vision"}}}))
         self.assertIn("mine", use({**everything_off, "models": {"mine": {"use": "reply"}}}))

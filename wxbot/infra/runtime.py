@@ -122,7 +122,8 @@ class SharedSteps:
 
     def steps(self) -> Steps:
         part = {}  # stays empty, and out of the chain, for a reader that finds nothing to do
-        self._parts.append(part)
+        with self._lock:
+            self._parts.append(part)
         return Steps(lambda progress: self._put(part, progress))
 
     def _put(self, part, progress):

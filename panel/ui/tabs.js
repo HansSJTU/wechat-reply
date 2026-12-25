@@ -398,6 +398,7 @@ function watchWhoHtml(d, x) {
   const chip = p => `<span class="chip-item"${p.id ? "" : ' title="没对上是哪位成员：只写名字，不会 @"'}>${esc(p.name)}<button type="button" title="去掉"
     data-who="${esc(p.id || p.name)}" onclick="setWatchWho(${x.id}, this.dataset.who, false)">${X_TINY_SVG}</button></span>`;
   const more = (d.members || []).filter(m => !has.has(m.id));
+  if (!who.length && !more.length) return "";
   return `<div class="wt-who"><span class="muted">等到了 @</span>${who.map(chip).join("")}${more.length
     ? popupHtml([["", who.length ? "加人" : "选人"], ...more.map(m => [m.id, m.name])], "",
         { attrs: `aria-label="加上要 @ 的人" onchange="setWatchWho(${x.id}, this.value, true)"`, muted: true }) : ""}</div>`;
