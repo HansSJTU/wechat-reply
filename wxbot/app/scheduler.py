@@ -330,6 +330,10 @@ class ProactiveScheduler:
                 and chat_proactive_enabled(self.cfg, chat, resolved=self.profiles)
                 and self.is_chat_on(chat))
 
+    def _can_push(self, chat: str, plugin_id: str) -> bool:
+        """_can_deliver, and the chat has the plugin on: what it scheduled before it was switched off is not said."""
+        return self._can_deliver(chat) and bool(chat_plugin_cfg(self.cfg, chat, plugin_id, resolved=self.profiles)["enabled"])
+
     def _send(self, chat: str, text: str, source: str, **meta) -> str:
         if self.shadow:
             to = "".join(f"@{p['name']} " for p in meta.get("mentions") or ())
@@ -515,8 +519,8 @@ class ProactiveScheduler:
         chat, source = rem["chat"], plugin.id
         key = rem.get("source_key") or f"rem:{rem['id']}"
         tz = chat_timezone(self.cfg, chat, resolved=self.profiles)
-        if not self._can_deliver(chat):
-            return
+        if not self._can_push(chat, source):
+            return  # stays pending, as in _process_reminder
         if self.dry_run and not self._dry_once(("prem", chat, key)):
             return
         if self.store.has_proactive_dedup(chat, source, key, statuses=self.dedup_statuses):
@@ -548,8 +552,8 @@ class ProactiveScheduler:
             with usage.scope(kind="plugin", feature=plugin.id, action="draft_reminders", chat=chat):
                 text = plugin.draft_reminders(self, chat, batch, tz, now)
 
-        # drafting took seconds: re-check the chat switch, STOP file, and that the rows are still pending
-        if not self._can_deliver(chat):
+        # drafting took seconds: re-check the switches, STOP file, and that the rows are still pending
+        if not self._can_push(chat, source):
             return
         batch = [r for r in batch if (cur := self.store.get_reminder(r["id"])) and cur["status"] == "pending"
                  and cur["trigger_at"] == r["trigger_at"]]

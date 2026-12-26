@@ -196,6 +196,13 @@ class TestChecks(_Case):
         self.assertIn("+今日访问 128 人", self.decide.call_args.args[1])
         self.assertEqual(len(self.items()), 1)
 
+    def test_a_list_whose_every_row_changes_does_not_hide_the_new_one(self):
+        rows = lambda hours: "\n".join(f"{i + hours}小时前 · 第 {i} 条公告：关于办理有关事项的通知，请按时完成并反馈" for i in range(150))
+        diff = watch.changes(rows(1), rows(2) + "\n十二月名单已经公布")
+        self.assertIn("+十二月名单已经公布", diff)
+        self.assertNotIn("\n-", diff)
+        self.assertIn("-" + OLD.splitlines()[2], watch.changes(OLD, NEW))  # a short one goes with what is gone
+
     def test_it_came_is_said_once_and_the_task_goes(self):
         self.page, self.verdict = {"text": NEW}, verdict(met=True, quote="十二月名单已经公布，共三十人", answer="公布了，共 30 人")
         self.check(NOON + HOUR)
@@ -272,6 +279,16 @@ class TestChecks(_Case):
         self.assertEqual(self.sent, [])
         s.tick_reminders(night + 5 * HOUR + 39 * HOUR)
         self.assertEqual(len(self.sent), 1)
+
+    def test_switched_off_before_the_morning_it_is_not_said(self):
+        self.page, self.verdict = {"text": NEW}, verdict(met=True, quote="十二月名单已经公布，共三十人")
+        night = datetime.datetime(2026, 12, 25, 2, 0, tzinfo=TZ).timestamp()
+        self.check(night)
+        for on, sent in ((False, 0), (True, 1)):  # on again while it is still news: said after all
+            self.cfg["chat_profiles"][CHAT]["plugins"]["watch"] = on
+            self.profiles = resolve_chat_profiles(self.cfg)
+            self.scheduler().tick_reminders(night + 5 * HOUR)
+            self.assertEqual(len(self.sent), sent)
 
     def test_unreadable_for_days_and_out_of_time_are_said(self):
         self.page = {"error": "HTTP 500"}
@@ -509,7 +526,8 @@ class TestJina(_Case):
                         "https://a.example/Org/SomeVeryLongRepositoryName/releases": True, "https://a.example/GraduateAdmissionsNoticeBoard": True,
                         "https://a.example/s/aBcDkXyZqRtLmNoPwVuTs": False,
                         **{f"https://a.example/x?{q}": False for q in (
-                            "accessToken=1", "api_key=1", "apikey=1", "user_id=1", "userid=1", "sessionid=1", "code=1", "order_no=1")},
+                            "accessToken=1", "api_key=1", "apikey=1", "user_id=1", "userid=1", "sessionid=1", "code=1", "order_no=1",
+                            "orderNumber=12345678", "trackingNumber=12345678", "tracknum=1", "trknbr=1")},
                         **{f"https://a.example/x?{q}": True for q in (
                             "keyword=名单", "author=教务处", "design=1", "assign=2", "sort_order=desc", "orderby=time",
                             "city_code=310000", "stock_code=600519", "page=2", "categoryId=12")},

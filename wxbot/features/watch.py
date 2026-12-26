@@ -36,7 +36,7 @@ from . import (JUDGE_META, Ability, ChatAttachable, Pusher, TurnContext, TurnCon
                check_judge_model, judge_cfg, links, people, register_attachable, register_pusher, register_reply_feature)
 
 MAX_TEXT = 24_000       # characters of a page that are read, kept and compared
-MAX_CHANGES = 6_000     # of its changed lines, for the first look
+MAX_CHANGES = 6_000     # of its changed lines, for the first look; past it only the new ones go, all of them
 MAX_UNQUOTED = 3        # a yes whose quote is not on the page: look again at the next checks, this often
 PER_TICK = 3            # pages fetched in one round: the other plugins wait for this one
 JINA_AFTER_FAILS = 3    # a page we could read before: this many checks in a row before Jina is asked, not at every hiccup
@@ -80,9 +80,12 @@ def quoted(quote: str, text: str) -> bool:
 
 
 def changes(old: str, new: str) -> str:
-    """The lines that differ, + new and - gone, each with a few lines around it."""
-    diff = difflib.unified_diff(old.splitlines(), new.splitlines(), n=4, lineterm="")
-    return "\n".join(x for i, x in enumerate(diff) if i > 1 and not x.startswith("@@"))[:MAX_CHANGES]
+    """The lines that differ, + new and - gone, each with a few lines around it. Where that is long (a list whose every
+    row says how many hours ago) only the new ones, but all of them: what is left out here is never looked at again."""
+    diff = [x for i, x in enumerate(difflib.unified_diff(old.splitlines(), new.splitlines(), n=4, lineterm=""))
+            if i > 1 and not x.startswith("@@")]
+    text = "\n".join(diff)
+    return text if len(text) <= MAX_CHANGES else "\n".join(x for x in diff if x.startswith("+")) or text[:MAX_CHANGES]
 
 
 def read(cfg: dict, url: str, through_jina: bool = False) -> tuple[str, str]:

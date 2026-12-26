@@ -19,7 +19,8 @@ MAX_HTML = 8_000_000
 _PERSONAL_WORDS = frozenset(
     "token key sig sign signature auth authorization session sid uid uin user username openid unionid account ticket secret "
     "password passwd passcode pwd otp jwt credential credentials email mail phone mobile tel invite share card idcard".split())
-_PERSONAL_NAMES = frozenset("code name realname fullname orderid orderno ordersn trackingno".split())  # only as the whole name
+_PERSONAL_NAMES = frozenset(  # only as the whole name
+    "code name realname fullname orderid orderno ordernum ordernumber ordersn trackingno trackingnum trackingnumber tracknum trknbr".split())
 _PERSONAL_ENDS = ("token", "secret", "password", "apikey", "appkey", "authkey", "userid", "sessionid", "signature", "ticket")
 _WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
 # a piece nobody would type: a UUID, 20 letters and digits in a row, or as long an id with - and _ in it (base64url)
