@@ -1354,7 +1354,7 @@ class TestWeather(unittest.TestCase):
             self.assertEqual((rows[0]["trigger_at"], rows[0]["status"]), (ny(2026, 11, 25, 20, 30), "pending"))
             self.assertEqual(rows[0]["payload"]["start_at"], ny(2026, 11, 26, 10, 0))
             self.assertEqual(rows[0]["context_note"], "可能停电，前一晚准备")
-            self.assertTrue(rows[0]["title"].startswith("天气："))
+            self.assertTrue(rows[0]["title"].endswith(" 大风关注"), rows[0]["title"])  # not the English headline
             sched.tick_reminders(ny(2026, 11, 25, 20, 30))  # on the minute, not at the next 20-min poll
             self.assertEqual(sent, ["明天上午10点起有大风"])
             for t in (ny(2026, 11, 25, 21, 0), ny(2026, 11, 26, 8, 0)):  # still in the feed: not again
@@ -1438,6 +1438,10 @@ class TestWeather(unittest.TestCase):
         self.assertEqual((p["drop_min"], p["drop_max"]), (8.0, -1.0))
         self.assertEqual(weather.drop_text(p), "最低气温降 8°C，最高气温反而升 1°C（冷在早晚，白天不冷）")
         self.assertIn("降温：最低气温降 8°C", weather._reminder_title(evs[0]))
+        warn = lambda title, name: weather._reminder_title({"kind": "warning", "location": "杭州", "payload": {"title": title, "type": name}})
+        self.assertEqual(warn("杭州市气象台发布大风黄色预警", "大风"), "杭州市气象台发布大风黄色预警")
+        self.assertEqual(warn("Flood Watch issued December 26 at 1:53AM EST", "洪水关注"), "杭州 洪水关注")
+        self.assertEqual((warn("Flood Watch", ""), warn("", "")), ("Flood Watch", "气象预警"))
         self.assertEqual(weather.drop_text({"drop_min": 7.5, "drop_max": 9}), "最低气温降 7.5°C，最高气温降 9°C")
 
     def test_weather_reminder_cancelled_when_alert_lifted(self):
@@ -1477,17 +1481,17 @@ class TestWeather(unittest.TestCase):
         self.assertEqual(st.list_reminders(chat), [])
 
     def test_weather_rows_stay_out_of_chat_facing_context(self):
-        """The "天气：" title and the timing note are for the panel: replies and drafts never see them."""
+        """A weather row's title and timing note are for the panel: replies and drafts never see them."""
         _, st = temp_store(self)
         chat = "g1@chatroom"
         mem = MemoryManager(_base_cfg(chat), st, is_chat_on=lambda c: True)
         now = time.time()
         st.add_reminder(chat, "explicit", "交电费", now + 3600, pre_check=False)
-        st.upsert_source_reminder(chat, "weather", "warning:x", "天气：大风黄色预警", now + 3600, {},
+        st.upsert_source_reminder(chat, "weather", "warning:x", "大风黄色预警", now + 3600, {},
                                   context_note="睡前关窗")
         ctx = mem.memory_data(chat, now=now)
         self.assertIn("交电费", ctx)
-        self.assertNotIn("天气：", ctx)
+        self.assertNotIn("大风黄色预警", ctx)
         self.assertNotIn("睡前关窗", ctx)
 
 

@@ -610,14 +610,18 @@ def evaluate_weather(chat: str, loc_name: str, snap: dict, wcfg: dict, prev_stat
 
 
 def _reminder_title(ev: dict) -> str:
+    """The row's name in the panel's lists, which already say it is weather."""
     p = ev.get("payload") or {}
     loc = ev.get("location") or ""
     if ev.get("kind") == "warning":
-        return f"天气：{p.get('title') or p.get('type') or '气象预警'}"
+        headline, name = p.get("title") or "", p.get("type") or ""
+        if name and not re.search(r"[\u4e00-\u9fff]", headline):  # NWS: "Flood Watch issued December 26 at 1:53AM EST …"
+            return f"{loc} {name}".strip()
+        return headline or "气象预警"
     if ev.get("kind") == "temp_drop":
-        return f"天气：{loc} {p.get('date')} 降温：{drop_text(p)}（{p.get('day')}）"
+        return f"{loc} {p.get('date')} 降温：{drop_text(p)}（{p.get('day')}）"
     words = "、".join(p.get("severe_words") or []) or f"大风 {p.get('wind') or ''}".strip()
-    return f"天气：{loc} {p.get('date')} {words}"
+    return f"{loc} {p.get('date')} {words}"
 
 
 def sync_weather_reminders(store, chat: str, events: list[dict], fetched_alerts: bool, tz, quiet, now: float):

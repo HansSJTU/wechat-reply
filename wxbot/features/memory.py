@@ -307,8 +307,8 @@ class MemoryManager:
                 parts.append("【近期对话摘要】\n" + "\n".join(ep_lines))
 
         if pro_on:
-            # plugin rows (e.g. kind 'weather') are the bot's own schedule (title prefix, timing note: debugging
-            # aids for the panel); the chat never hears about them until they are sent, so replies don't see them
+            # plugin rows (e.g. kind 'weather') are the bot's own schedule (their timing note: a debugging
+            # aid for the panel); the chat never hears about them until they are sent, so replies don't see them
             rems = [r for r in self.store.list_reminders(chat, status="pending", limit=200)
                     if r["kind"] in ("explicit", "implicit", "anniversary") and r["trigger_at"]]
 

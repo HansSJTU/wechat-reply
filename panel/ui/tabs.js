@@ -297,20 +297,22 @@ function fmtRepeatRule(rule, cal) {
 
 function viewReminders(d) {
   const kindLabel = {explicit: "定时提醒", implicit: "聊天里记下", anniversary: "纪念日 / 生日", weather: "天气", watch: "盯消息", market: "股市异动"};
+  // a row without 删除 keeps its room, so the switches stay in one column
+  const noDel = d.reminders.some(r => !r.source_key) ? '<span class="ios-btn" style="visibility:hidden" aria-hidden="true">删除</span>' : "";
   const rows = d.reminders.map(r => {
     const on = r.status === "pending", cal = r.calendar_type === "lunar" ? "农历" : "公历";
     // no button that could only fail (panel/api/reminders.py): a one-off whose time has passed can't be turned on
     // again, and a plugin's own row (source_key) would be back at its next check, so it is only ever turned off
     const canSwitch = on || r.repeat_rule || (r.trigger_at || 0) > Date.now() / 1000;
     return `<tr class="${on ? "" : "off"}">
-      <td class="nowrap">${tagHtml(kindLabel[r.kind] || r.kind)}${r.calendar_type === 'lunar' ? tagHtml("农历") : ''}${r.payload?.look_up ? tagHtml("到点先查") : ''}</td>
+      <td class="nowrap">${tagHtml(kindLabel[r.kind] || r.kind)}${r.calendar_type === "lunar" && !r.repeat_rule ? tagHtml("农历") : ""}${r.payload?.look_up ? tagHtml("到点先查") : ''}</td>
       <td class="main"><b>${esc(r.title)}</b>${r.target_who ? ` <span class="muted">（${esc(r.target_who)}）</span>` : ''}
         ${r.repeat_rule ? `<div class="muted">${esc(fmtRepeatRule(r.repeat_rule, cal))}</div>` : ''}
         ${r.context_note ? `<div class="muted">${esc(r.context_note)}</div>` : ''}</td>
       <td class="nowrap" title="#${r.id}">${esc(r.trigger_local || '—')}</td>
       <td class="nowrap">${pushStateHtml(r.status)}</td>
       <td class="ops">${canSwitch ? switchHtml(on, `onchange="toggleReminder(${r.id}, this)"`, { title: "启用" }) : ""}
-        ${r.source_key ? "" : delBtn(`delReminder(${r.id})`)}</td>
+        ${r.source_key ? noDel : delBtn(`delReminder(${r.id})`)}</td>
     </tr>`;
   }).join("");
   return `

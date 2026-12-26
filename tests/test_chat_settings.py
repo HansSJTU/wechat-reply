@@ -258,14 +258,14 @@ class TestWeatherPlace(_Case):
     def test_moving_drops_the_old_places_reminder_and_schedules_the_new_ones(self):
         ctx = self.ctx({"weather": True}, profile={"location": self.HOME})
         self.poll(ctx, self.T0)
-        self.assertEqual(self.rows(), [("天气：北京", "pending")])
+        self.assertEqual(self.rows(), [("北京", "pending")])
         self.move(ctx, "杭州", "浙江", 30.27, 120.16)
         self.assertEqual(self.rows(), [])  # at once: it may be due before the next poll
         self.poll(ctx, self.T0 + 60)
-        self.assertEqual(self.rows(), [("天气：杭州", "pending")])  # the same day's cold snap
+        self.assertEqual(self.rows(), [("杭州", "pending")])  # the same day's cold snap
         self.move(ctx, "北京", "北京", 39.9, 116.4)
         self.poll(ctx, self.T0 + 120)
-        self.assertEqual(self.rows(), [("天气：北京", "pending")])
+        self.assertEqual(self.rows(), [("北京", "pending")])
 
     def test_what_was_said_about_one_city_does_not_silence_another(self):
         ctx = self.ctx({"weather": True}, profile={"location": self.HOME})
@@ -274,10 +274,10 @@ class TestWeatherPlace(_Case):
         self.move(ctx, "杭州", "浙江", 30.27, 120.16)
         second = self.poll(ctx, self.T0 + 60, rain=True)
         self.assertEqual([e["dedup_key"] for e in first + second], ["rain", "rain:120.16,30.27"])
-        self.assertCountEqual(self.rows(), [("天气：北京", "sent"), ("天气：杭州", "pending")])
+        self.assertCountEqual(self.rows(), [("北京", "sent"), ("杭州", "pending")])
         self.move(ctx, "北京", "北京", 39.9, 116.4)
         self.poll(ctx, self.T0 + 120)
-        self.assertEqual(self.rows(), [("天气：北京", "sent")])  # said already: not again on coming back
+        self.assertEqual(self.rows(), [("北京", "sent")])  # said already: not again on coming back
 
     def test_a_place_changed_in_the_panel_drops_them_even_when_the_new_one_cannot_be_asked(self):
         self.poll(self.ctx({"weather": True}, profile={"location": self.HOME}), self.T0)
@@ -285,7 +285,7 @@ class TestWeatherPlace(_Case):
         self.poll(moved, self.T0 + 60, fail=True)
         self.assertEqual(self.rows(), [])
         self.poll(moved, self.T0 + 120)
-        self.assertEqual(self.rows(), [("天气：上海", "pending")])
+        self.assertEqual(self.rows(), [("上海", "pending")])
 
     def test_a_state_saved_before_it_knew_its_place_moves_too_and_an_unmoved_chat_keeps_its_keys(self):
         ctx = self.ctx({"weather": True}, profile={"location": self.HOME})
@@ -316,7 +316,7 @@ class TestWeatherPlace(_Case):
         self.poll(moved, self.T0 + 60)
         self.poll(ctx, self.T0 + 120)
         self.assertIn("temp_drop:121.50,31.20:2026-12-24", [r["dedup_key"] for r in self.store.list_proactive_log(CHAT)])
-        self.assertEqual([(r["title"].split()[0], r["status"]) for r in real.list_reminders(CHAT)], [("天气：北京", "pending")])
+        self.assertEqual([(r["title"].split()[0], r["status"]) for r in real.list_reminders(CHAT)], [("北京", "pending")])
 
     def test_a_place_taken_out_of_the_config_by_hand_takes_its_reminders_along(self):
         self.poll(self.ctx({"weather": True}, profile={"location": self.HOME}), self.T0)
@@ -336,7 +336,7 @@ class TestWeatherPlace(_Case):
                             'location = { name = "北京", lat = 39.9, lon = 116.4 }\n')
                 self.store.set_state(f"weather:state:{CHAT}", None)
                 self.poll(self.ctx({"weather": True}, profile={"location": self.HOME}), self.T0)
-                self.assertEqual(self.rows(), [("天气：北京", "pending")])
+                self.assertEqual(self.rows(), [("北京", "pending")])
                 config_api.save_chat_config({"chat": CHAT, **edit}, root=self.dir, db_path=db)
                 self.assertEqual(len(self.rows()), left, (key, edit))  # saved as it was: nothing to drop
 

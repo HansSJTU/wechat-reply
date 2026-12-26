@@ -84,6 +84,7 @@ must(has("停着没到", "toggleReminder(2") && !has("停着没到", "checked"),
 must(!has("停着已过", "toggleReminder") && has("停着已过", "delReminder(3)"), "its time has passed: turning it on could only fail");
 must(has("每天的", "toggleReminder(4") && has("每天的", "每天 08:05"), "a repeating one says so, and can go on again");
 must(has("降温", "toggleReminder(5") && !has("降温", "delReminder"), "a plugin's own row would come back: only its switch");
+must(has("降温", 'visibility:hidden" aria-hidden="true">删除') && !has("还没到", "visibility:hidden"), "it keeps the button's room: switches line up");
 must(has("停着已过", 'class="off"') && !has("还没到", 'class="off"'), "one that is off is greyed");
 """)
 
