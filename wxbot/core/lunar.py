@@ -245,3 +245,23 @@ def next_trigger_at(rule: dict | None, calendar_type: str, tz: ZoneInfo, after_t
             if nxt is not None:
                 return nxt
     return None
+
+
+def upcoming(rule: dict | None, calendar_type: str, tz: ZoneInfo, trigger_at: float | None, now: float,
+             days: int = 371) -> dict:
+    """When a reminder is on, for a calendar: {"days": local dates within `days` from now, "time": "HH:MM", "often"}.
+    A yearly rule counts the day itself, not the days it is announced ahead. One that comes more than once a week
+    is `often`: only its next day is given, it would fill the calendar. Without a rule: the day of `trigger_at`."""
+    if not rule:
+        at = datetime.datetime.fromtimestamp(trigger_at, tz) if trigger_at else None
+        return {"days": [at.date().isoformat()] if at else [], "time": f"{at:%H:%M}" if at else "", "often": False}
+    rule = {**rule, "advance_days": [0]}
+    out, clock, t = [], "", now
+    while (t := next_trigger_at(rule, calendar_type, tz, t)) and t <= now + days * 86400:
+        at = datetime.datetime.fromtimestamp(t, tz)
+        clock, day = clock or f"{at:%H:%M}", at.date()
+        if out and day != out[-1] and (day - out[-1]).days < 7:
+            return {"days": [out[0].isoformat()], "time": clock, "often": True}
+        if not out or day != out[-1]:
+            out.append(day)
+    return {"days": [d.isoformat() for d in out], "time": clock, "often": False}

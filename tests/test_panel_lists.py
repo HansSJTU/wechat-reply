@@ -61,32 +61,92 @@ for (const st of all) {
 }
 must(pushStateHtml("error").includes("dot red") && pushStateHtml("skipped_quiet").includes("dot gray"), "red is for what failed");
 must(pushStateHtml("<new>").includes("&lt;new&gt;") && pushStateHtml("<new>").includes("dot gray"), "an unknown one still shows");
-const d = { timezone: "Asia/Shanghai", available_plugins: [], plugins: {}, reminders: [
-  { id: 1, kind: "explicit", title: "甲", status: "error", trigger_at: 1, calendar_type: "solar", trigger_local: "x" }],
+rem.ended = true;
+rem.chat = undefined;
+const d = { timezone: "Asia/Shanghai", today: "2026-03-04", available_plugins: [], plugins: {}, reminders: [
+  { id: 1, kind: "explicit", title: "甲", status: "error", trigger_at: 1, calendar_type: "solar", trigger_local: "x", days: ["1970-01-01"], time: "08:00" }],
   proactive_log: [{ time_local: "x", source: "reminder", status: "error", summary: "甲" }] };
 must(viewReminders(d).includes(pushStateHtml("error")) && viewLogs(d).includes(pushStateHtml("error")), "one look in both lists");
 """)
 
 
 class TestRows(unittest.TestCase):
+    REM = """
+const later = Date.now() / 1000 + 9e4, past = 1e9;
+const rm = more => ({ kind: "explicit", calendar_type: "solar", status: "pending", trigger_at: later, trigger_local: "2026-03-05 08:00",
+  days: ["2026-03-05"], time: "08:00", often: false, payload: {}, ...more });
+const page = (...reminders) => { state.detail = { chat: "c1", timezone: "Asia/Shanghai", today: "2026-03-04", reminders };
+  return viewReminders(state.detail); };
+const it = (html, text) => html.split('<div class="rem-it').find(x => x.includes(text)) || "";
+const part = (html, title) => (html.split("<section").find(x => x.includes(`<h3>${title}`)) || "").split("rem-ended")[0];
+"""
+
     def test_a_reminder_offers_only_what_can_work(self):
-        run_ui_js(self, SETUP + """
-const later = Date.now() / 1000 + 9e4, past = 1e9, base = { kind: "explicit", calendar_type: "solar", trigger_local: "x" };
-const html = viewReminders({ timezone: "Asia/Shanghai", reminders: [
-  { ...base, id: 1, title: "还没到", status: "pending", trigger_at: later },
-  { ...base, id: 2, title: "停着没到", status: "disabled", trigger_at: later },
-  { ...base, id: 3, title: "停着已过", status: "disabled", trigger_at: past },
-  { ...base, id: 4, title: "每天的", status: "disabled", trigger_at: past, repeat_rule: { type: "daily", hour: 8, minute: 5 } },
-  { ...base, id: 5, title: "降温", kind: "weather", status: "pending", trigger_at: later, source_key: "w1" }] });
-const has = (t, what) => row(html, t).includes(what);
-must(has("还没到", "toggleReminder(1") && has("还没到", "checked") && has("还没到", "delReminder(1)"), "pending: on, and it can go");
-must(has("停着没到", "toggleReminder(2") && !has("停着没到", "checked"), "off, but its time is still to come");
-must(!has("停着已过", "toggleReminder") && has("停着已过", "delReminder(3)"), "its time has passed: turning it on could only fail");
-must(has("每天的", "toggleReminder(4") && has("每天的", "每天 08:05"), "a repeating one says so, and can go on again");
-must(has("降温", "toggleReminder(5") && !has("降温", "delReminder"), "a plugin's own row would come back: only its switch");
-must(has("降温", 'visibility:hidden" aria-hidden="true">删除') && !has("还没到", "visibility:hidden"), "it keeps the button's room: switches line up");
-must(has("停着已过", 'class="off"') && !has("还没到", 'class="off"'), "one that is off is greyed");
+        run_ui_js(self, SETUP + self.REM + """
+const rows = [rm({ id: 1, title: "还没到" }), rm({ id: 2, title: "停着没到", status: "disabled" }),
+  rm({ id: 3, title: "停着已过", status: "disabled", trigger_at: past }),
+  rm({ id: 4, title: "每天的", status: "disabled", trigger_at: past, often: true, repeat_rule: { type: "daily", hour: 8, minute: 5 } }),
+  rm({ id: 5, title: "降温", kind: "weather", source_key: "w1" })];
+page(...rows);
+rem.ended = true;
+const opened = key => { rem.open = key; return page(...rows); }, has = (html, t, what) => it(html, t).includes(what);
+must(has(opened("s1"), "还没到", "remSwitch([1]") && has(opened("s1"), "还没到", " checked") && has(opened("s1"), "还没到", "remDelete([1])")
+     && has(opened("s1"), "还没到", "改时间"), "pending: on, and it can go or move");
+must(has(opened("s2"), "停着没到", "remSwitch([2]") && !has(opened("s2"), "停着没到", " checked") && it(page(...rows), "停着没到").startsWith(" off"), "off, greyed, its time still to come");
+const over = opened("e3").split("rem-ended")[1];
+must(over.includes("停着已过") && !over.includes("remSwitch") && !over.includes("改时间") && over.includes("remDelete([3])"), "its time has passed: turning it on could only fail");
+must(has(opened("r4"), "每天的", "remSwitch([4]") && has(opened("r4"), "每天的", "每天 08:05"), "a repeating one says so, and can go on again");
+must(has(opened("s5"), "降温", "remSwitch([5]") && !has(opened("s5"), "降温", "remDelete") && !has(opened("s5"), "降温", "改时间"), "a plugin's own row: only its switch");
 """)
+
+    def test_where_each_reminder_stands(self):
+        run_ui_js(self, SETUP + self.REM + """
+const html = page(rm({ id: 1, title: "复查" }), rm({ id: 2, title: "续保", days: ["2026-03-11"] }),
+  rm({ id: 3, title: "倒垃圾", repeat_rule: { type: "weekly", weekday: 3, hour: 20, minute: 0 }, days: ["2026-03-05", "2026-03-12"] }),
+  rm({ id: 4, title: "量血压", repeat_rule: { type: "daily", hour: 8, minute: 0 }, often: true }),
+  rm({ id: 5, title: "外婆 农历生日", kind: "anniversary", calendar_type: "lunar", repeat_rule: { type: "yearly", month: 2, day: 16 }, days: ["2026-04-03"] }),
+  rm({ id: 6, title: "外婆 阳历生日", kind: "anniversary", repeat_rule: { type: "yearly", month: 3, day: 8 }, days: ["2026-03-08"] }));
+const week = part(html, "接下来 7 天");
+must(["复查", "倒垃圾", "外婆"].every(t => week.includes(t)) && !week.includes("续保") && !week.includes("量血压"), "7 days, and nothing that comes every day: " + week);
+must(week.includes("3月4日 – 3月10日") && it(week, "复查").includes("<b>5</b><i>明天</i>") && it(week, "外婆").includes("<b>8</b><i>周日</i>"), "the days: " + week);
+must(["量血压", "倒垃圾"].every(t => part(html, "固定重复").includes(t)), "both repeating ones are with the repeating ones");
+const people = part(html, "生日和纪念日");
+must(people.split('<div class="rem-it').length === 2 && people.includes("农历二月十六 · 3月8日") && people.includes("remSwitch([6,5]"), "one person, one row: " + people);
+must(part(html, "7 天之外").includes("续保") && !part(html, "7 天之外").includes("外婆"), "further off");
+const cell = day => html.split("<button").find(x => x.includes(`remPick('${day}')`));
+must(cell("2026-03-05").includes("dot once") && cell("2026-03-05").includes("dot rep") && cell("2026-03-08").includes("dot bd") && cell("2026-03-03").includes("disabled"), "the calendar's dots");
+must(!cell("2026-03-06").includes("dot"), "an everyday one has none");
+""")
+
+    def test_the_pages_day_is_the_chats_not_the_browsers(self):
+        with open(os.path.join(server.UI, "reminders.js"), encoding="utf-8") as f:
+            js = f.read()
+        self.assertIsNone(re.search(r"new Date\(\)|\.get(Date|Day|Month|FullYear|Hours)\(", js))
+
+    def test_changing_a_time_sends_what_the_rule_takes(self):
+        run_ui_js(self, SETUP + self.REM + fail("""
+page(rm({ id: 1, title: "a" }), rm({ id: 2, title: "b", repeat_rule: { type: "cron", expr: "30 7 * * 1-5" } }),
+  rm({ id: 3, title: "c", repeat_rule: { type: "cron", expr: "0 8-20/2 * * *" } }), rm({ id: 4, title: "d", repeat_rule: { type: "yearly", month: 1, day: 2 } }));
+const box = { value: "x", focus() {} };
+document.querySelector = s => s === "#remWhen" ? box : null;
+for (const [ids, key] of [[[1], "trigger_local"], [[2], "time"], [[3], "cron_expr"], [[4, 5], "time"]]) {
+  calls.length = 0;
+  await remSave(ids);
+  must(calls.length === ids.length + 1 && calls.slice(0, -1).every((c, i) => c[1].action === "update" && c[1].id === ids[i] && c[1][key] === "x"), JSON.stringify(calls));
+}
+"""))
+
+    def test_a_deleted_reminder_can_be_brought_back(self):
+        run_ui_js(self, SETUP + self.REM + fail("""
+let act;
+toast = (m, o = {}) => { said.push(m); act = o.act; };
+page(rm({ id: 3, title: "取蛋糕" }));
+await remDelete([3]);
+must(!asked.length && calls[0][1].action === "delete" && calls[0][1].id === 3 && said.at(-1) === "已删除「取蛋糕」" && act[0] === "撤销", JSON.stringify([calls, said]));
+calls.length = 0;
+await act[1]();
+must(calls[0][1].action === "restore" && calls[0][1].id === 3 && calls[1][0] === "refresh", JSON.stringify(calls));
+"""))
 
     def test_a_cron_rule_reads_as_words_where_it_can(self):
         run_ui_js(self, """
@@ -99,9 +159,9 @@ for (const [expr, want] of [["0 8 * * 1-5", "周一至周五 08:00"], ["30 19 * 
     def test_deleting_asks_first_and_names_the_row(self):
         run_ui_js(self, SETUP + fail("""
 state.detail = { chat: "c1", facts: [{ id: 1, content: "不吃香菜" }], episodes: [{ id: 2, title: "周六聚餐" }],
-  reminders: [{ id: 3, title: "取蛋糕", status: "pending" }], watch_items: [{ id: 4, watcher: "market", item_key: "sh600000", label: "示例银行" }] };
+  watch_items: [{ id: 4, watcher: "market", item_key: "sh600000", label: "示例银行" }] };
 const rows = [[delFact, 1, "不吃香菜", "/api/agent/fact"], [delEpisode, 2, "周六聚餐", "/api/agent/episode"],
-              [delReminder, 3, "取蛋糕", "/api/agent/reminder"], [delWatch, 4, "示例银行", "/api/agent/watch"]];
+              [delWatch, 4, "示例银行", "/api/agent/watch"]];
 for (const [del, id, name, url] of rows) {
   answer = false;
   calls.length = asked.length = 0;
@@ -134,28 +194,33 @@ must(viewEpisodes(state.detail).includes('id="sQ" class="grow" value=""'), "noth
     def test_a_form_says_what_is_missing_instead_of_guessing_it(self):
         run_ui_js(self, SETUP + fail("""
 const box = value => ({ value, checked: false, focus() { said.push("focus"); } });
-const form = { "#rKind": box("anniversary"), "#rCal": box("solar"), "#rRep": box("yearly"), "#rTitle": box(""), "#rWho": box(""),
-  "#rOnce": box(""), "#rMonth": box(""), "#rDay": box(""), "#rLeap": box(""), "#rWd": box("0"), "#rTime": box("08:00"), "#rAdv": box("1,0"),
-  "#rCron": box(""), "#rQuiet": box(""), "#rLook": box(""), "#fContent": box(" "), "#mSym": box(""), "#nKey": box("") };
-document.querySelector = s => form[s] ?? null;
+const form = { "#rTitle": box(""), "#rWho": box(""), "#rDate": box(""), "#rMonth": box("2"), "#rDay": box("16"), "#rLunar": box(""), "#rLeap": box(""),
+  "#rTime": box("08:00"), "#rAdv": box("1,0"), "#rCron": box(""), "#rQuiet": box(""), "#rLook": box(""), "#fContent": box(" "), "#mSym": box(""), "#nKey": box("") };
+let rep = "birthday";
+document.querySelector = s => s.startsWith("input[name=") ? { value: rep } : form[s] ?? null;
 state.detail = { chat: "c1" };
 const stopped = async (fn, word) => {
-  await fn();
+  must(!(await fn()), word + ": a form stays open");
   must(!calls.length && said.at(-2).includes(word) && said.at(-1) === "focus", word + ": " + JSON.stringify([said, calls]));
 };
 await stopped(addReminder, "事项");
 form["#rTitle"].value = "外婆生日";
-await stopped(addReminder, "几月");  // it used to become 1 月 1 日
-form["#rMonth"].value = "3";
-await stopped(addReminder, "几号");
-form["#rRep"].value = "none";
-await stopped(addReminder, "触发时间");
-form["#rRep"].value = "cron";
+await stopped(addReminder, "日期");  // it used to become 1 月 1 日
+rep = "cron";
 await stopped(addReminder, "cron");
 for (const [fn, word] of [[addFact, "记住"], [saveMarket, "代码"], [addNews, "关键词"]]) await stopped(fn, word);
-form["#rRep"].value = "daily";
-await addReminder();
-must(calls[0][1].repeat_type === "daily" && calls[0][1].title === "外婆生日", "a daily one needs no date: " + JSON.stringify(calls));
+const sent = async () => { calls.length = 0; must(await addReminder(), "saved"); return calls[0][1]; };
+rep = "daily";
+must((await sent()).repeat_type === "daily", "a daily one needs no date");
+form["#rDate"].value = "2026-03-05";
+rep = "weekly";
+must((await sent()).weekday === 3, "a date gives the weekday, 0 = 周一: " + JSON.stringify(calls[0]));
+rep = "none";
+must((await sent()).trigger_local === "2026-03-05 08:00", JSON.stringify(calls[0]));
+rep = "birthday";
+form["#rLunar"].checked = true;
+const x = await sent();
+must(x.kind === "anniversary" && x.repeat_type === "yearly" && x.calendar_type === "lunar" && x.month === 2 && x.day === 16, JSON.stringify(x));
 """))
 
     def test_a_watched_stock_is_changed_in_the_form_it_was_added_with(self):

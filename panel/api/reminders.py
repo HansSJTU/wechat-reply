@@ -1,4 +1,5 @@
 """A chat's reminders and watch items in /agent."""
+import re
 import time
 
 from panel.api import shared
@@ -8,6 +9,47 @@ from wxbot.core.cron import CronError
 from wxbot.core.cron import build_rule as build_cron_rule
 from wxbot.core.lunar import next_trigger_at, parse_local_iso, parse_lunar_iso, repeat_rule
 from wxbot.features import memory
+
+
+_deleted: dict[int, dict] = {}  # the rows deleted last, for 撤销; gone when the panel restarts
+
+
+def _change_time(st, body: dict, tz, min_gap: float) -> dict:
+    """改时间: `trigger_local` for a one-off, `time` (HH:MM) for a repeating one, `cron_expr` for a cron rule no single
+    time of day says. An on/off state stays as it is."""
+    rem = st.get_reminder(int(body["id"]))
+    if not rem:
+        raise ValueError("没有这条提醒，可能已经删掉了")
+    if rem.get("source_key"):  # its plugin plans the time (store.upsert_source_reminder)
+        raise ValueError("这是插件自己排的，时间改不了；不想听就关掉它")
+    now, rule = time.time(), rem["repeat_rule"]
+    if rule is None:
+        trig = parse_local_iso(body.get("trigger_local") or "", tz, default_hour=8)
+        if trig is None:
+            raise ValueError("请填写有效的触发时间")
+        if trig < now - 60:
+            raise ValueError("触发时间已经过了（按该群时区），请填一个将来的时间")
+        return {"ok": st.update_reminder(rem["id"], trigger_at=trig), "trigger_at": trig}
+    expr = (body.get("cron_expr") or "").strip()
+    if not expr:
+        m = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", (body.get("time") or "").strip())
+        if not m:
+            raise ValueError("请填写有效的时间，如 08:00")
+        hour, minute = int(m[1]), int(m[2])
+        rule = {**rule, "hour": hour, "minute": minute}
+    if rem["repeat_rule"].get("type") == "cron":
+        try:
+            rule, trig = build_cron_rule(expr or " ".join([str(minute), str(hour), *rem["repeat_rule"]["expr"].split()[2:]]),
+                                         tz, now, min_gap)
+        except CronError as e:
+            raise ValueError(f"cron 表达式无效：{e}") from None
+    elif expr:
+        raise ValueError("这条提醒不是 cron 规则，只能改几点")
+    else:
+        trig = next_trigger_at(rule, rem["calendar_type"], tz, now)
+    if not trig:
+        raise ValueError("无法计算下一次触发时间")
+    return {"ok": st.update_reminder(rem["id"], repeat_rule=rule, trigger_at=trig), "trigger_at": trig}
 
 
 def _build_repeat_rule(body: dict) -> dict | None:
@@ -24,17 +66,33 @@ def mutate_reminder(body: dict, cfg: dict | None = None, db_path: str | None = N
     action = body.get("action")
     chat = (body.get("chat") or "").strip()
     tz = chat_timezone(cfg, chat, resolved=profiles)
+    min_gap = float((cfg.get("proactive") or {}).get("cron_min_gap_minutes", 30))
 
+    if action == "update":
+        return _change_time(st, body, tz, min_gap)
+    if action == "restore":
+        row = _deleted.pop(int(body["id"]), None)
+        if not row or not st.restore_reminder(row):
+            raise ValueError("找不回来了，请重新添加")
+        return {"ok": True}
     if action == "delete":
         rem = st.get_reminder(int(body["id"]))
         if rem and rem.get("source_key"):  # a watcher row: deleting it would let the next poll re-add it
             return {"ok": st.update_reminder(rem["id"], status="disabled")}
-        return {"ok": st.delete_reminder(int(body["id"]))}
+        ok = st.delete_reminder(int(body["id"]))
+        if ok and rem:
+            _deleted[rem["id"]] = rem
+            while len(_deleted) > 50:
+                del _deleted[next(iter(_deleted))]
+        return {"ok": ok}
     if action == "toggle":
         rem = st.get_reminder(int(body["id"]))
         if not rem:
             raise ValueError("没有这条提醒，可能已经删掉了")
-        new_status = "disabled" if rem["status"] == "pending" else "pending"
+        is_on = rem["status"] == "pending"
+        if body.get("on", not is_on) == is_on:  # `on`: what it should be, when the page may be behind
+            return {"ok": True, "status": rem["status"]}
+        new_status = "disabled" if is_on else "pending"
         upd = {"status": new_status}
         if new_status == "pending" and (not rem["trigger_at"] or rem["trigger_at"] <= time.time()):
             if not rem["repeat_rule"]:  # re-enabling would fire (or expire) at once
@@ -53,9 +111,8 @@ def mutate_reminder(body: dict, cfg: dict | None = None, db_path: str | None = N
         cal = body.get("calendar_type") or "solar"
         cal = cal if cal in ("solar", "lunar") else "solar"
         if (body.get("repeat_type") or "").strip() == "cron":
-            gap = float((cfg.get("proactive") or {}).get("cron_min_gap_minutes", 30))
             try:
-                rule, trig = build_cron_rule(body.get("cron_expr") or "", tz, time.time(), gap)
+                rule, trig = build_cron_rule(body.get("cron_expr") or "", tz, time.time(), min_gap)
             except CronError as e:
                 raise ValueError(f"cron 表达式无效：{e}") from None
             cal = "solar"
@@ -63,6 +120,10 @@ def mutate_reminder(body: dict, cfg: dict | None = None, db_path: str | None = N
             rule = _build_repeat_rule(body)
             if rule is not None:
                 trig = next_trigger_at(rule, cal, tz, time.time())
+            elif cal == "lunar" and not body.get("trigger_local"):  # a month and a day: the next time they come
+                trig = next_trigger_at(repeat_rule("yearly", int(body.get("hour", 8)), int(body.get("minute", 0)),
+                                                   month=int(body.get("month", 1)), day=int(body.get("day", 1)),
+                                                   is_leap=bool(body.get("is_leap", False))), cal, tz, time.time())
             elif cal == "lunar":
                 trig = parse_lunar_iso(body.get("trigger_local") or "", tz, default_hour=8,
                                        is_leap=bool(body.get("is_leap", False)))

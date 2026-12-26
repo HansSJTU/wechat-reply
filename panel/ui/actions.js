@@ -1,4 +1,4 @@
-// Buttons: facts, episodes, reminders, watches, plugins.
+// Buttons: facts, episodes, watches, plugins (reminders: reminders.js).
 // ---- Actions ----
 async function refresh() {
   await loadChats(true);
@@ -99,42 +99,6 @@ async function runSearch() {
 function delEpisode(id) {
   const e = state.detail?.episodes?.find(x => x.id === id);
   return delRow(e ? `删除「${e.title}」？` : "删除这段日志？", "只删这段摘要，原来的聊天记录还能搜到。删除后找不回来。", "/api/agent/episode", { id });
-}
-
-async function addReminder() {
-  const rep = $("#rRep").value;
-  if (!$("#rTitle").value.trim()) return missing("#rTitle", "请填写提醒的事项");
-  if (rep === "none" && !$("#rOnce").value.trim()) return missing("#rOnce", "请选好触发时间");
-  if (rep === "yearly" && !$("#rMonth").value) return missing("#rMonth", "请填写是几月");
-  if (["yearly", "monthly"].includes(rep) && !$("#rDay").value) return missing("#rDay", "请填写是几号");
-  if (rep === "cron" && !$("#rCron").value.trim()) return missing("#rCron", "请填写 cron 表达式");
-  const [hh, mm] = ($("#rTime").value || "08:00").split(":").map(x => parseInt(x, 10) || 0);
-  try {
-    await api("/api/agent/reminder", {
-      action: "add", chat: state.detail.chat, kind: $("#rKind").value, calendar_type: $("#rCal").value,
-      repeat_type: rep, title: $("#rTitle").value, target_who: $("#rWho").value,
-      trigger_local: $("#rOnce").value, month: $("#rMonth").value || 1, day: $("#rDay").value || 1,
-      is_leap: $("#rLeap").checked,
-      weekday: $("#rWd").value, hour: hh, minute: mm, advance_days: $("#rAdv").value,
-      cron_expr: $("#rCron").value,
-      allow_quiet_hours: $("#rQuiet").checked, look_up: $("#rLook").checked,
-    });
-    toast("已添加提醒");
-    await refresh();
-  } catch (e) { toast("添加失败：" + e.message); }
-}
-
-const toggleReminder = (id, input) => flip(input, async on => {
-  await api("/api/agent/reminder", { action: "toggle", id, chat: state.detail.chat });
-  toast(on ? "已启用提醒" : "已停用提醒");
-  await refresh();
-});
-
-function delReminder(id) {
-  const r = state.detail?.reminders?.find(x => x.id === id);
-  return delRow(r ? `删除「${r.title}」？` : "删除这条提醒？",
-    `删除后找不回来。${r?.status === "pending" ? (r.repeat_rule ? "以后每次都不再提醒；" : "") + "只想先停一停，关掉它的开关就行。" : ""}`,
-    "/api/agent/reminder", { id, chat: state.detail.chat });
 }
 
 // the form above the list, filled with one row of it: saving writes that row again (its code stays)

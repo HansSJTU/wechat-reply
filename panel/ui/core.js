@@ -162,11 +162,18 @@ async function flip(input, save) {
 
 // The floating bubble for messages (errors, 已恢复默认, a login check…), centered at the bottom of the content
 // pane. A setting's own save says so in the top-right status instead (saved() in autosave.js).
-function toast(msg, { ms = 2400 } = {}) {
+// `act`: [words, what it does], a button in the bubble (撤销).
+function toast(msg, { ms = 2400, act = null } = {}) {
   const el = $("#toast");
   const main = document.querySelector("main")?.getBoundingClientRect();
   if (main?.width) el.style.left = `${main.left + main.width / 2}px`;
   el.textContent = msg;
+  el.classList[act ? "add" : "remove"]("has-act");
+  if (act) {
+    const b = document.createElement("button");
+    Object.assign(b, { type: "button", textContent: act[0], onclick() { el.classList.remove("show"); act[1](); } });
+    el.append(b);
+  }
   el.classList.remove("show");
   void el.offsetWidth;  // restart the rise when one bubble follows another
   el.classList.add("show");
@@ -174,8 +181,9 @@ function toast(msg, { ms = 2400 } = {}) {
   el._t = setTimeout(() => el.classList.remove("show"), ms);
 }
 
-// One glass modal for every confirm and prompt, never the browser's own: a Promise of true/false, or of the text / null
-const _dlg = { open: false, kind: "", resolve: null, prevFocus: null, seq: 0, closeTimer: null };
+// One glass modal for every confirm, prompt and form, never the browser's own: a Promise of true/false, or of the text /
+// null. A form's `submit` runs on 确定, and the modal closes once it returns true
+const _dlg = { open: false, submit: null, busy: false, kind: "", resolve: null, prevFocus: null, seq: 0, closeTimer: null };
 
 // a click on the dim backdrop closes; a press that starts inside the sheet and is dragged out doesn't
 function bindDimClose(el, close) {
@@ -195,7 +203,7 @@ function _openUiDialog(kind, opts) {
   _dlg.seq++;
   const {
     title = "", body = "", okText = "确定", cancelText = "取消", danger = false,
-    value = "", placeholder = "", multiline = false, mono = false, rows = 3,
+    value = "", placeholder = "", multiline = false, mono = false, rows = 3, html = "", submit = null,
   } = opts;
   const isPrompt = kind === "prompt";
   const inCls = `${multiline ? "ios-ta grow" : "ios-field"}${mono ? " mono" : ""} dlg-in`;
@@ -205,10 +213,10 @@ function _openUiDialog(kind, opts) {
       : `<input id="dlgInput" type="text" class="${inCls}" value="${esc(value)}" placeholder="${esc(placeholder)}" autocomplete="off">`
   }</div>`;
   const okCls = danger ? "ios-btn dlg-btn danger-fill" : "ios-btn pri dlg-btn";
-  root.innerHTML = `<div class="dlg${isPrompt ? " is-prompt" : ""}" role="dialog" aria-modal="true" aria-labelledby="dlgTitle"${body ? ' aria-describedby="dlgBody"' : ""}>
+  root.innerHTML = `<div class="dlg${isPrompt || html ? " is-prompt" : ""}" role="dialog" aria-modal="true" aria-labelledby="dlgTitle"${body ? ' aria-describedby="dlgBody"' : ""}>
     <h3 class="dlg-title" id="dlgTitle">${esc(title)}</h3>
     ${body ? `<p class="dlg-body" id="dlgBody">${esc(body)}</p>` : ""}
-    ${inputHtml}
+    ${inputHtml}${html}
     <div class="dlg-acts">
       <button type="button" class="ios-btn dlg-btn" data-dlg="cancel" onclick="closeUiDialog(false)">${esc(cancelText)}</button>
       <button type="button" class="${okCls}" data-dlg="ok" onclick="closeUiDialog(true)">${esc(okText)}</button>
@@ -223,8 +231,9 @@ function _openUiDialog(kind, opts) {
   }
   _dlg.open = true;
   _dlg.kind = kind;
+  _dlg.submit = submit;
   if (isPrompt && multiline) autosizeTextareas(root);
-  const input = $("#dlgInput");
+  const input = $("#dlgInput") || (html ? root.querySelector("input") : null);
   if (input) {
     input.focus();
     if (multiline) input.setSelectionRange(input.value.length, input.value.length);
@@ -238,6 +247,7 @@ function _openUiDialog(kind, opts) {
 
 function closeUiDialog(confirmed = false) {
   if (!_dlg.open) return;
+  if (confirmed && _dlg.submit) return void submitUiDialog();
   const root = $("#uiDialog");
   const { kind, resolve, prevFocus } = _dlg;
   const val = kind === "prompt" ? (confirmed ? $("#dlgInput").value : null) : Boolean(confirmed);
@@ -263,6 +273,17 @@ function closeUiDialog(confirmed = false) {
   flushDeferredRedraw();  // a redraw held back while the dialog was up
 }
 
+async function submitUiDialog() {
+  if (_dlg.busy) return;
+  const { seq, submit } = _dlg;
+  let ok = false;
+  _dlg.busy = true;
+  try { ok = await submit(); } finally { _dlg.busy = false; }
+  if (!ok || !_dlg.open || _dlg.seq !== seq) return;
+  _dlg.submit = null;
+  closeUiDialog(true);
+}
+
 function _onUiDialogKey(e) {
   if (!_dlg.open || e.isComposing || e.keyCode === 229) return;
   const root = $("#uiDialog");
@@ -273,7 +294,7 @@ function _onUiDialogKey(e) {
     return;
   }
   if (e.key === "Tab") {
-    const items = [...root.querySelectorAll("textarea, input, button:not([disabled])")];
+    const items = [...root.querySelectorAll("textarea, input, select, summary, button:not([disabled])")].filter(x => !x.closest("[hidden], details:not([open]) > :not(summary)"));
     if (items.length) {
       const first = items[0], last = items[items.length - 1];
       const active = document.activeElement;
@@ -290,6 +311,7 @@ function _onUiDialogKey(e) {
   if (e.key === "Enter") {
     const t = e.target;
     if (t?.tagName === "TEXTAREA" && e.shiftKey && !e.metaKey && !e.ctrlKey) return;  // Shift+Enter: a new line
+    if (t?.tagName === "SUMMARY" || t?.tagName === "BUTTON" && !t.dataset?.dlg) return;  // a form's own button does its own thing
     e.preventDefault();
     if (e.repeat) return;  // an Enter still held from the key that opened it confirms nothing
     closeUiDialog(t?.dataset?.dlg !== "cancel");
@@ -298,6 +320,8 @@ function _onUiDialogKey(e) {
 
 const uiConfirm = opts => _openUiDialog("confirm", typeof opts === "string" ? { title: opts } : opts);
 const uiPrompt = (opts, value = "") => _openUiDialog("prompt", typeof opts === "string" ? { title: opts, value } : opts);
+// `html`: the form's fields; `ready` runs once they are on the page
+const uiForm = ({ ready, ...opts }) => { const done = _openUiDialog("form", opts); ready?.(); return done; };
 // a step behind a confirm that is often not needed: it runs at once when `ok` is a plain boolean (nothing to ask,
 // so no frame is lost), after the answer when `ok` is a dialog's Promise; returns fn()'s value, or a Promise of it
 const afterConfirm = (ok, fn) => typeof ok?.then === "function" ? ok.then(yes => yes ? fn() : false) : (ok ? fn() : false);

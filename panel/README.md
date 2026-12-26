@@ -15,6 +15,11 @@ the chat has, whose settings open on the right; a light-blue dot before the name
 switches, parameters, QR-code login and their last read), 记忆, 提醒, 抢红包, 插件 (推送插件; 回复工具: 高德地图 / Google 地图 with their key, SVG 画图; 技能: the skills in data/skills, made, imported and edited here), 存储与高级, 表情包库 (the sticker catalog in
 bot.db: each sticker's description, tags and whether the bot may send it) and 用量统计 (model calls and tokens).
 
+- **提醒与纪念日** (`ui/reminders.js`) is one column: 接下来 7 天, 固定重复, 生日和纪念日 (one person's 农历 and 公历 days are
+  one row, matched by the title without those words), 7 天之外, and what has ended, folded. A wide page has a month at its left with
+  a dot per kind; a day opens alone. What is due in 7 days also stays in its own section, except what comes more than
+  once a week. A row opens for 改时间 and 删除 (undone from the bubble for as long as the panel runs); 新建 is a dialog.
+  The days come from the server in the chat's timezone (`wxbot/core/lunar.py` `upcoming`).
 - **聊天** is a WeChat-style view of the chat (`chat_view.py`): each chat's 开启/关闭 state, the messages and the
   bot's replies, a strip of 开启/关闭 periods with a tick per switch, a marker at every switch, under each voice
   the transcription, step timeline (live while the voice waits or goes through it), and any details returned by

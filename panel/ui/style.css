@@ -342,6 +342,10 @@ button.plus:hover, .phone-back:hover { color: var(--accent); background: var(--c
 .dot.orange { background: light-dark(#F08C1A, #FFB650); }  /* brighter than --orange, which has to be readable as text */
 .dot.red { background: var(--warn); }
 .dot.gray { background: var(--chevron); }
+.dot.once { background: light-dark(#0764CF, #85BFFF); }  /* 提醒与纪念日: a color per kind */
+.dot.rep { background: light-dark(#7A4FD0, #BBA1FF); }
+.dot.bd { background: light-dark(#D03A72, #FF8DB3); }
+.dot.bot { background: light-dark(#C2640A, #FFB650); }
 .dot.new { background: light-dark(#3FAEFF, #5CBEFF); }  /* a plugin just added, as iOS marks a new app */
 
 #chatList {
@@ -1033,6 +1037,75 @@ td.ops > * + * { margin-left: 4px; }
 .card > table :is(th, td):first-child { padding-left: 0; }
 .card > table :is(th, td):last-child { padding-right: 0; }
 .muted { color: var(--muted); font-size: 12px; }
+
+/* ---- 提醒与纪念日 (reminders.js): one column of rows; a wide page has a calendar at its left ---- */
+.rem-bar { margin: 0 4px 12px; }
+.rem-cal { display: none; }
+.rem-sec h3 { display: flex; align-items: center; justify-content: space-between; min-height: 24px; margin: 0 4px 7px; font-size: 14px; font-weight: 600; }
+.rem-sec h3 .muted { font-weight: 400; }
+.rem-sec, .rem-sec + .rem-ended { margin-bottom: 20px; }
+.rem-page .card { margin-bottom: 0; padding-block: 0; }
+.rem-page .card > :is(.muted, .bar) { padding: 16px 0; }
+.rem-it + .rem-it, .rem-fold + .rem-it { border-top: 1px solid var(--line); }
+.rem-row { display: flex; align-items: center; gap: 10px; }
+.rem-hit { flex: 1; min-width: 0; min-height: 60px; display: flex; align-items: center; gap: 8px; margin-left: -8px; padding: 9px 0;
+  border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: 10px; }
+:is(.rem-hit, .rem-fold, .rem-cal button):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.rem-day { flex: none; width: 48px; text-align: center; }
+.rem-day b { display: block; font-size: 20px; line-height: 1.15; font-weight: 600; font-variant-numeric: tabular-nums; }
+.rem-day b.w { font-size: 14.5px; line-height: 1.5; white-space: nowrap; }
+.rem-day i { font-style: normal; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.rem-tx { flex: 1; min-width: 0; }
+.rem-tx > b { display: block; font-size: 14.5px; font-weight: 600; overflow-wrap: anywhere; }
+.rem-tx > span { display: flex; align-items: baseline; gap: 6px; font-size: 12.5px; color: var(--muted); }
+.rem-tx > span > .dot { translate: 0 -1px; }
+.rem-tx .state { font-size: 12px; }
+.rem-at { flex: none; font-size: 13px; color: var(--label-2); font-variant-numeric: tabular-nums; }
+.rem-it.off .rem-hit { opacity: .5; }
+.rem-more { padding: 0 0 14px 48px; font-size: 12.5px; color: var(--label-2); }
+.rem-more p { margin: 0 0 8px; overflow-wrap: anywhere; }
+.rem-more .form > .danger { margin-left: auto; }
+.rem-dates { margin-bottom: 10px; padding: 0 12px; border-radius: 12px; background: var(--field-bg); }
+.rem-dates > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; }
+.rem-dates > div + div { border-top: 1px solid var(--line); }
+.rem-dates small { display: block; }
+.rem-fold { width: 100%; min-height: 46px; display: flex; align-items: center; justify-content: space-between; padding: 0;
+  border: 0; background: none; font: inherit; font-size: 13px; color: var(--muted); cursor: pointer; }
+@container (min-width: 660px) {
+  .rem-page { display: grid; grid-template-columns: minmax(280px, 340px) minmax(0, 1fr); gap: 20px; align-items: start; }
+  .rem-cal { display: block; position: sticky; top: 0; padding: 12px 12px 14px !important; }
+}
+.rem-cal-hd { display: flex; align-items: center; justify-content: space-between; font-size: 13.5px; }
+.rem-cal button { border: 0; background: none; font: inherit; color: inherit; cursor: pointer; border-radius: 10px; }
+.rem-cal button:disabled { opacity: .45; cursor: default; }
+.rem-cal-hd button { width: 36px; height: 34px; }
+.rem-grid { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; }
+.rem-grid em { font-style: normal; font-size: 11.5px; color: var(--muted); padding: 5px 0; }
+.rem-grid button { position: relative; height: 44px; padding: 0 0 10px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.rem-grid button:not(:disabled):hover { background: var(--hover-pill); }
+.rem-grid button.today { color: var(--accent); font-weight: 700; }
+.rem-grid button[aria-pressed="true"] { background: var(--soft); box-shadow: inset 0 0 0 1.5px var(--accent); font-weight: 600; }
+.rem-grid button > span { position: absolute; left: 0; right: 0; bottom: 6px; display: flex; justify-content: center; gap: 2px; }
+.rem-key { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; margin: 8px 6px 0; padding-top: 11px; border-top: 1px solid var(--line); font-size: 12px; color: var(--label-2); }
+.rem-key span { display: flex; align-items: center; gap: 7px; }
+
+/* 新建 */
+.rem-form { display: grid; gap: 11px; margin-top: 14px; }
+.rem-form [hidden] { display: none !important; }
+.rem-form .ios-field { width: 100%; min-width: 0; height: 36px; border-radius: 10px; font-size: 13.5px; }
+.rem-line { display: flex; gap: 8px; }
+.rem-line #rTime { width: 112px; flex: none; }
+.rem-picks { display: flex; flex-wrap: wrap; gap: 6px; }
+.rem-picks input { position: absolute; opacity: 0; pointer-events: none; }
+.rem-picks :is(label > span, button) { display: block; padding: 6px 12px; border: 0; border-radius: 99px; background: var(--btn-bg); font: inherit; font-size: 12.5px; color: inherit; cursor: pointer; }
+.rem-picks :is(input:checked + span, button[aria-pressed="true"]) { background: var(--chip); color: var(--chip-ink); font-weight: 600; }
+.rem-picks input:focus-visible + span { box-shadow: 0 0 0 3px var(--focus-ring); }
+.rem-checks { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12.5px; }
+.rem-checks:not(:has(> :not([hidden]))) { display: none; }
+.rem-checks label { display: inline-flex; align-items: center; gap: 6px; }
+.rem-form p { margin: 0; }
+.rem-form .def { margin: 0; font-size: 12.5px; }
+.rem-form .def > :not(summary) { margin-top: 9px; }
 .pre { white-space: pre-wrap; font-size: 12.5px; background: var(--field-bg); border: 0.5px solid var(--field-border);
   border-radius: 8px; padding: 10px 12px; max-height: 260px; overflow-y: auto; }
 .pre.tall { max-height: none; }
@@ -1057,6 +1130,8 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: va
   opacity: 0; pointer-events: none; transition: opacity .2s, transform .28s cubic-bezier(0.32, 0.72, 0, 1);
   z-index: 60; white-space: nowrap; max-width: min(560px, calc(100vw - 32px)); overflow: hidden; text-overflow: ellipsis; }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+.toast.show.has-act { pointer-events: auto; }
+.toast button { font: inherit; font-weight: 600; color: var(--accent); background: none; border: 0; cursor: pointer; padding: 8px 4px 8px 16px; margin: -8px 0; }
 @media (prefers-reduced-motion: reduce) { .toast { transition: opacity .2s; } }
 
 /* A modal over the dimmed page: the 「+」 chat picker (.pk) and uiConfirm / uiPrompt (.dlg) share dim and glass */
@@ -1085,6 +1160,7 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: va
 .dlg-btn.danger-fill { background: light-dark(#D13244, #E04355); color: #FFFFFF;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .24); }
 .dlg-btn.danger-fill:hover { opacity: .91; background: light-dark(#D13244, #E04355); }
+.dlg:has(.rem-form) { max-height: calc(100dvh - 40px); overflow-y: auto; }
 .dlg-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* 「+」 chat picker: a WeChat-style 选择联系人 sheet */

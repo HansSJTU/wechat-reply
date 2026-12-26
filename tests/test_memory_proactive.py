@@ -571,6 +571,61 @@ class TestReminderTool(unittest.TestCase):
             self.assertTrue(pr["ok"])
             self.assertEqual(pr["trigger_at"], datetime.datetime(2027, 1, 30, 9, 0, tzinfo=TZ_SH).timestamp())
 
+    def test_changing_the_time_turning_off_and_undoing_a_delete(self):
+        """The page's 改时间, switch and 撤销 (panel/api/reminders.py)."""
+        d, st = temp_store(self)
+        chat, cfg = "g1@chatroom", _base_cfg("g1@chatroom", stop_file=os.path.join(d, "STOP"))
+        at = lambda *a: datetime.datetime(*a, tzinfo=TZ_SH).timestamp()
+        now = at(2026, 11, 24, 10, 0)
+        with patch("panel.api.shared.chat_name_map", return_value={chat: {"chat": chat, "name": "群", "on": True}}), \
+             patch("panel.api.reminders.time.time", return_value=now):
+            close_panel_store()
+            call = lambda action, **kw: reminders_api.mutate_reminder({"action": action, "chat": chat, **kw}, cfg=cfg, db_path=os.path.join(d, "bot.db"))
+            once = call("add", title="取蛋糕", trigger_local="2026-11-25 09:00")["id"]
+            self.assertEqual(call("update", id=once, trigger_local="2026-11-26T18:30")["trigger_at"], at(2026, 11, 26, 18, 30))
+            for bad in ({"trigger_local": "2026-11-23 09:00"}, {"trigger_local": ""}, {"time": "09:00"}):
+                self.assertRaises(ValueError, call, "update", id=once, **bad)
+
+            bday = call("add", title="外婆生日", kind="anniversary", calendar_type="lunar", repeat_type="yearly", month=2, day=16,
+                        advance_days="1,0")["id"]
+            call("toggle", id=bday, on=False)
+            call("toggle", id=bday, on=False)  # said twice: still off
+            self.assertEqual(call("update", id=bday, time="07:15")["trigger_at"], at(2027, 3, 22, 7, 15))
+            row = st.get_reminder(bday)
+            self.assertEqual((row["status"], row["repeat_rule"]["advance_days"], row["repeat_rule"]["month"]), ("disabled", [1, 0], 2))
+            self.assertRaises(ValueError, call, "update", id=bday, time="25:00")
+
+            cron = call("add", title="吃药", repeat_type="cron", cron_expr="0 8 * * 1-5")["id"]
+            self.assertEqual(call("update", id=cron, time="21:05")["trigger_at"], at(2026, 11, 24, 21, 5))
+            self.assertEqual(st.get_reminder(cron)["repeat_rule"]["expr"], "5 21 * * 1-5")
+            self.assertRaises(ValueError, call, "update", id=cron, cron_expr="* * * * *")
+
+            self.assertTrue(call("delete", id=bday)["ok"])
+            self.assertIsNone(st.get_reminder(bday))
+            self.assertTrue(call("restore", id=bday)["ok"])
+            self.assertEqual(st.get_reminder(bday), row)
+            self.assertRaises(ValueError, call, "restore", id=bday)
+
+            wid, _ = st.upsert_source_reminder(chat, "weather", "warning:x", "大风", now + 3600, {})
+            self.assertRaises(ValueError, call, "update", id=wid, trigger_local="2026-11-26 09:00")
+            eve = call("add", title="小年扫尘", calendar_type="lunar", repeat_type="none", month=12, day=23, hour=9)
+            self.assertEqual(eve["trigger_at"], at(2027, 1, 30, 9, 0))
+
+    def test_upcoming_days_for_the_calendar(self):
+        now = datetime.datetime(2026, 12, 26, 10, 0, tzinfo=TZ_SH).timestamp()
+        up = lambda rule, cal="solar", trig=None: lunar.upcoming(rule, cal, TZ_SH, trig, now)
+        self.assertEqual(up(None, trig=now + 86400), {"days": ["2026-12-27"], "time": "10:00", "often": False})
+        self.assertEqual(up(None), {"days": [], "time": "", "often": False})
+        week = up({"type": "weekly", "weekday": 3, "hour": 20, "minute": 0})
+        self.assertEqual((week["days"][:2], len(week["days"]), week["often"]), (["2026-12-31", "2027-01-07"], 53, False))
+        self.assertEqual(up({"type": "yearly", "month": 2, "day": 16, "hour": 8, "minute": 0, "advance_days": [7, 1, 0]}, "lunar")["days"],
+                         ["2027-03-23"])  # the day itself, not those it is announced on
+        for often in ({"type": "daily", "hour": 8, "minute": 30}, {"type": "cron", "expr": "30 8 * * 1-5"}, {"type": "cron", "expr": "30 8-20/2 * * *"}):
+            got = up(often)
+            self.assertEqual((len(got["days"]), got["often"]), (1, True), often)
+        self.assertEqual(up({"type": "cron", "expr": "0 9 1,15 * *"})["days"][:2], ["2027-01-01", "2027-01-15"])
+        self.assertEqual(up({"type": "cron", "expr": "bad"})["days"], [])
+
     def test_update_reminder_clears_repeat_and_rejects_invalid_time(self):
         d, st = temp_store(self)
         chat = "g1@chatroom"

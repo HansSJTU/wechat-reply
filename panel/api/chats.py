@@ -10,6 +10,7 @@ from wxbot import features, transport
 from wxbot.core.config import (chat_group_cfg, chat_llm_cfg, chat_memory_enabled, chat_proactive_enabled, chat_profile,
                                chat_quiet_hours, chat_timezone, is_group_chat, load_config)
 from wxbot.core.log import log
+from wxbot.core.lunar import upcoming
 from wxbot.core.store import PROFILE_IDS_KEY, Store
 from wxbot.features import chat_attached_plugins, chat_plugin_cfg, red_packet, weather
 from wxbot.features.memory import MemoryManager
@@ -156,7 +157,8 @@ def get_chat_detail(chat: str, cfg: dict | None = None, db_path: str | None = No
     facts = [{**f, "updated_local": _fmt_ts(f["updated_at"]), "valid_until_local": _fmt_ts(f["valid_until"], tz)}
              for f in st.list_facts(chat, status=None)]
     episodes = st.list_episodes(chat, limit=80)
-    reminders = [{**r, "trigger_local": _fmt_ts(r["trigger_at"], tz), "last_fired_local": _fmt_ts(r["last_fired_at"])}
+    now = time.time()
+    reminders = [{**r, **upcoming(r["repeat_rule"], r["calendar_type"], tz, r["trigger_at"], now), "trigger_local": _fmt_ts(r["trigger_at"], tz), "last_fired_local": _fmt_ts(r["last_fired_at"])}
                  for r in st.list_reminders(chat, status=None, limit=120)]
     watch_items = st.list_watch_items(chat)
     logs = [{**l, "time_local": _fmt_ts(l["created_at"])} for l in st.list_proactive_log(chat, limit=120)]
@@ -168,6 +170,7 @@ def get_chat_detail(chat: str, cfg: dict | None = None, db_path: str | None = No
         "members": _group_members(chat) if is_group else [],
         "on": on,
         "timezone": tz.key,
+        "today": datetime.datetime.fromtimestamp(now, tz).date().isoformat(),
         "quiet_hours": list(chat_quiet_hours(cfg, chat, resolved=profiles)),
         "profile": prof,
         "weather_place": weather.place(cfg, st, chat, profiles),  # profile.location, or what the chat asked for since

@@ -110,6 +110,8 @@ function detail(chat) {
     timezone: prof.timezone || c.shared.proactive.timezone, quiet_hours: prof.quiet_hours || c.shared.proactive.quiet_hours, bot_names: g.names || [],
     red_packet_enabled: !!(S.logs[chat].on && section(chat, "red_packet").enabled), plugins: plugins(chat),
     reply_role: prof.models?.reply ? roleRow(role, prof.models.reply, {...c.shared.models}) : {...role}});
+  d.today = local(now()).slice(0, 10);
+  for (const r of d.reminders) Object.assign(r, upcoming(r));
   d.prompt_preview = {...d.prompt_preview, context: preview(d)};
   return d;
 }
@@ -188,16 +190,16 @@ function fact({action, chat, id, category = "fact", subject = "", content, valid
 
 const lunarOf = (() => { let f; return t => { f ||= new Intl.DateTimeFormat("en-u-ca-chinese", {month: "numeric", day: "numeric", timeZone: "Asia/Shanghai"}); const p = Object.fromEntries(f.formatToParts(new RealDate(t * 1000)).map(x => [x.type, x.value])); return {month: parseInt(p.month), day: +p.day, leap: /bis/.test(p.month)}; }; })();
 const cronField = (s, lo, hi) => new Set(s.split(",").flatMap(part => { const [r, by] = part.split("/"), [a, b] = r === "*" ? [lo, hi] : r.split("-").map(Number); const end = b ?? (by ? hi : a); if (!(a >= lo && end <= hi)) fail("cron 表达式无效"); const o = []; for (let i = a; i <= end; i += +(by || 1)) o.push(i); return o; }));
-function nextTrigger(rule, cal) {
+function nextTrigger(rule, cal, from = now()) {
   if (rule.type === "cron") {
     const f = rule.expr.trim().split(/\s+/); if (f.length !== 5) fail("cron 表达式无效：要有 5 段");
     const [mi, h, d, mo, w] = f.map((x, i) => cronField(x, [0, 0, 1, 1, 0][i], [59, 23, 31, 12, 7][i]));
-    for (let t = Math.ceil(now() / 60) * 60, i = 0; i < 527040; i++, t += 60) { const x = new Date(t * 1000); if (mi.has(x.getMinutes()) && h.has(x.getHours()) && d.has(x.getDate()) && mo.has(x.getMonth() + 1) && (w.has(x.getDay()) || (x.getDay() === 0 && w.has(7)))) return t; }
+    for (let t = Math.floor(from / 60) * 60 + 60, i = 0; i < 527040; i++, t += 60) { const x = new Date(t * 1000); if (mi.has(x.getMinutes()) && h.has(x.getHours()) && d.has(x.getDate()) && mo.has(x.getMonth() + 1) && (w.has(x.getDay()) || (x.getDay() === 0 && w.has(7)))) return t; }
     return null;
   }
-  const s = new Date(), day0 = epoch(s.getFullYear(), s.getMonth() + 1, s.getDate(), rule.hour, rule.minute), adv = rule.advance_days || [0];
+  const s = new Date(from * 1000), day0 = epoch(s.getFullYear(), s.getMonth() + 1, s.getDate(), rule.hour, rule.minute), adv = rule.advance_days || [0];
   for (let i = 0; i < 800; i++) {
-    const t = day0 + i * 86400; if (t <= now()) continue;
+    const t = day0 + i * 86400; if (t <= from) continue;
     if (rule.type === "daily") return t;
     if (rule.type === "weekly" && (new Date(t * 1000).getDay() + 6) % 7 === rule.weekday) return t;
     if (rule.type === "monthly" && new Date(t * 1000).getDate() === rule.day) return t;
@@ -205,23 +207,44 @@ function nextTrigger(rule, cal) {
   }
   return null;
 }
+function upcoming(r) {  // as wxbot/core/lunar.py upcoming
+  if (!r.repeat_rule) return {days: r.trigger_at ? [local(r.trigger_at).slice(0, 10)] : [], time: r.trigger_at ? local(r.trigger_at).slice(11) : "", often: false};
+  const rule = {...r.repeat_rule, advance_days: [0]}, out = []; let time = "", t = now(), last = 0;
+  while ((t = nextTrigger(rule, r.calendar_type, t)) && t <= now() + 371 * 86400) {
+    const day = local(t).slice(0, 10); time ||= local(t).slice(11);
+    if (out.length && day !== out.at(-1) && t - last < 6.5 * 86400) return {days: out.slice(0, 1), time, often: true};
+    if (day !== out.at(-1)) out.push(day); last = t;
+  }
+  return {days: out, time, often: false};
+}
 function addReminder({chat, kind = "explicit", title, target_who = "", calendar_type = "solar", repeat_type, trigger_local, hour = 8, minute = 0, weekday = 0, month = 1, day = 1, is_leap, advance_days = "0", cron_expr, trigger_at, pre_check, allow_quiet_hours = false}) {
   if (!title?.trim()) fail("请填写提醒内容");
   const t = repeat_type, at = {hour: +hour, minute: +minute};
   const rule = t === "daily" ? {type: t, ...at} : t === "weekly" ? {type: t, weekday: +weekday, ...at} : t === "monthly" ? {type: t, day: +day, ...at}
     : t === "yearly" ? {type: t, month: +month, day: +day, is_leap: !!is_leap, ...at, advance_days: String(advance_days).split(",").map(Number).filter(x => x >= 0).sort((a, b) => b - a)} : t === "cron" ? {type: t, expr: cron_expr || ""} : null;
   const m = /^(\d+)-(\d+)-(\d+)(?:[T ](\d+):(\d+))?/.exec(trigger_local || "");
-  const trig = trigger_at || (rule ? nextTrigger(rule, calendar_type) : m && epoch(+m[1], +m[2], +m[3], +(m[4] ?? 8), +(m[5] ?? 0)));
+  const trig = trigger_at || (rule ? nextTrigger(rule, calendar_type) : calendar_type === "lunar" && !m ? nextTrigger({type: "yearly", month: +month, day: +day, is_leap: !!is_leap, ...at}, "lunar") : m && epoch(+m[1], +m[2], +m[3], +(m[4] ?? 8), +(m[5] ?? 0)));
   if (!trig) fail("请填写有效的触发时间或周期规则");
   if (trig < now() - 60) fail("触发时间已经过了（按该群时区），请填一个将来的时间");
   const r = {id: ++S.id, chat, kind, title: title.trim(), target_who, trigger_at: trig, calendar_type, repeat_rule: rule, pre_check: pre_check ?? kind !== "anniversary", allow_quiet_hours, status: "pending", source_msg_id: null, context_note: "", created_at: now(), updated_at: now(), last_fired_at: null, source_key: null, payload: {}, trigger_local: local(trig), last_fired_local: ""};
   S.details[chat].reminders.push(r); S.details[chat].reminders.sort((a, b) => a.trigger_at - b.trigger_at);
   return {ok: true, id: r.id, trigger_at: trig};
 }
+const gone = new Map();  // deleted, for 撤销
 function reminder(b) {
   if (b.action === "add") return addReminder(b);
-  if (b.action === "delete") return drop("reminders", b.id);
-  const r = one(b.chat, "reminders", b.id); r.status = r.status === "pending" ? "disabled" : "pending";
+  if (b.action === "restore") { const r = gone.get(+b.id) || fail("找不回来了，请重新添加"); gone.delete(+b.id); S.details[r.chat].reminders.push(r); return {ok: true}; }
+  const r = one(b.chat, "reminders", b.id);
+  if (b.action === "delete") { gone.set(r.id, r); return drop("reminders", b.id); }
+  if (b.action === "update") {
+    const rule = r.repeat_rule, m = /^(\d+)-(\d+)-(\d+)[T ](\d+):(\d+)/.exec(b.trigger_local || ""), [h, mi] = (b.time || "").split(":").map(Number);
+    const next = !rule ? null : rule.type === "cron" ? {...rule, expr: b.cron_expr || [mi, h, ...rule.expr.trim().split(/\s+/).slice(2)].join(" ")} : {...rule, hour: h, minute: mi};
+    const t = next ? nextTrigger(next, r.calendar_type) : m && epoch(...m.slice(1).map(Number));
+    if (!t) fail("请填写有效的触发时间"); if (t < now() - 60) fail("触发时间已经过了（按该群时区），请填一个将来的时间");
+    Object.assign(r, {repeat_rule: next, trigger_at: t, trigger_local: local(t)}); return {ok: true, trigger_at: t};
+  }
+  if ((b.on ?? r.status !== "pending") === (r.status === "pending")) return {ok: true, status: r.status};
+  r.status = r.status === "pending" ? "disabled" : "pending";
   return {ok: true, status: r.status};
 }
 function watch(b) {
