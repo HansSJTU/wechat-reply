@@ -23,7 +23,7 @@ function starInviteHtml({ stage, replies, account, failed }) {
   const overview = stage === "overview";
   const title = overview ? `助手已经回复了 <span class="star-count">${replies}</span> 次`
     : esc(starSidebarTitle());
-  const copy = failed ? "没点成功，请到 GitHub 页面上点。"
+  const copy = failed ? "一键点星暂时不可用，欢迎到 GitHub 支持我们。"
     : overview ? "谢谢你一直在用 wechat-reply。喜欢的话，欢迎在 GitHub 上点颗星。"
     : "给 wechat-reply 点颗星，让更多人发现它。";
   const disabled = starInvite.busy ? "disabled" : "";

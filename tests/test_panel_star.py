@@ -74,6 +74,14 @@ class PanelStarTest(unittest.TestCase):
         self.now += 1
         self.assertEqual(star.invitation(), {"stage": "overview", "replies": 140})
 
+    def test_unknown_decision_keeps_the_chat_list(self):
+        self.add(140)
+        for value in ("later", {}, {"closed_at": None}, [], 1):
+            self.st.set_state(star._KEY, value)
+            with patch.object(server.chat_view, "chats", return_value=[{"chat": "x"}]):
+                code, raw, _ = request(server.Handler, "GET", "/api/chats")
+            self.assertEqual((code, json.loads(raw)), (200, {"chats": [{"chat": "x"}], "star": None}), value)
+
     def test_first_open_over_100_and_already_starred(self):
         self.add(140)
         self.gh.return_value = self.account(starred=True)
@@ -171,7 +179,7 @@ api = async (url, body) => {
   await Promise.all([actOnStar("star"), actOnStar("star")]);
   syncStarInvite(offer(110));
   must(clicks === 1 && !alerts.length && !side.html, "double click");
-  must(ov.html.includes("没点成功") && ov.html.includes("去 GitHub 点星") && !ov.html.includes("@demo"), "failed star has no link");
+  must(ov.html.includes("一键点星暂时不可用") && ov.html.includes("去 GitHub 点星") && !ov.html.includes("@demo"), "failed star has no link");
   await actOnStar("web");
   syncStarInvite(offer(111));
   must(clicks === 2 && !ov.html && !side.html, "card revived");

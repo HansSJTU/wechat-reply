@@ -44,13 +44,12 @@ def _replies(st) -> int:
 def invitation() -> dict | None:
     st = shared.get_store()
     decision = st.get_state(_KEY)
-    if decision in ("starred", "dismissed"):
-        return None
+    closed_at = decision.get("closed_at") if isinstance(decision, dict) else None
     if decision is None:
         stage, needed = "sidebar", _FIRST_REPLIES
-    elif time.time() - decision["closed_at"] >= _SECOND_AFTER:
+    elif isinstance(closed_at, (int, float)) and time.time() - closed_at >= _SECOND_AFTER:
         stage, needed = "overview", _SECOND_REPLIES
-    else:
+    else:  # decided, too soon, or a value this version doesn't know: it must not fail /api/chats
         return None
     replies = _replies(st)
     return {"stage": stage, "replies": replies} if replies >= needed else None
