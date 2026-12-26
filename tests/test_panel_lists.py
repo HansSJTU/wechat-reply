@@ -99,6 +99,44 @@ must(has(opened("r4"), "每天的", "remSwitch([4]") && has(opened("r4"), "每�
 must(has(opened("s5"), "降温", "remSwitch([5]") && !has(opened("s5"), "降温", "remDelete") && !has(opened("s5"), "降温", "改时间"), "a plugin's own row: only its switch");
 """)
 
+    def test_empty_history_only_and_finished_status_column(self):
+        run_ui_js(self, SETUP + self.REM + """
+const empty = page();
+must(empty.includes("还没有提醒") && !empty.includes("rem-ended"), "an unused list");
+const done = rm({ id: 8, title: "去车站接人", target_who: "🌵阿禾", status: "sent", trigger_at: past,
+  trigger_local: "2026-03-02 07:30", repeat_rule: { type: "daily" } });
+const gone = rm({ id: 9, title: "大风", kind: "weather", source_key: "wind", status: "cancelled_by_source" });
+const folded = page(done, gone);
+must(folded.includes("暂无待发送的提醒") && !folded.includes("还没有提醒") && folded.includes("已结束 2 条"), "history only");
+must(!folded.includes("大风") && !folded.includes("去车站接人"), "folded");
+rem.ended = true;
+const history = page(done, gone), sent = it(history, "去车站接人");
+must(!history.includes("remSwitch(") && !history.includes("接下来 7 天"), "a cancelled forecast stays ended");
+must(sent.includes("🌵阿禾") && sent.includes('<span class="rem-tail"><span class="rem-at">07:30</span>' + pushStateHtml("sent")),
+  "the scheduled time and result are together, separate from the name");
+must(sent.includes("<b>2</b>") && !sent.includes("08:00"), "history uses the recorded date, not a projected recurrence");
+""")
+
+    def test_paused_dates_and_overdue_one_offs(self):
+        run_ui_js(self, SETUP + self.REM + """
+const solar = rm({ id: 1, title: "外婆公历生日", kind: "anniversary", status: "disabled",
+  repeat_rule: { type: "yearly", month: 3, day: 5 } });
+const lunar = rm({ id: 2, title: "外婆农历生日", kind: "anniversary", calendar_type: "lunar", time: "19:30",
+  days: ["2026-03-08"], repeat_rule: { type: "yearly", month: 1, day: 20 } });
+const waiting = rm({ id: 3, title: "昨天没发", days: ["2026-03-03"], trigger_at: past });
+const noDate = rm({ id: 4, title: "等通知", days: [], trigger_at: null, trigger_local: "", time: "" });
+const html = page(solar, lunar, waiting, noDate);
+const birthdays = part(html, "生日和纪念日");
+must(birthdays.includes("部分启用") && birthdays.includes("<b>8</b>") && birthdays.includes("19:30") && !birthdays.includes("08:00"),
+  "the upcoming birthday supplies both date and time");
+must(part(html, "已过提醒时间").includes("昨天没发") && !part(html, "接下来 7 天").includes("昨天没发"), "overdue");
+must(part(html, "时间未定").includes("等通知") && !part(html, "7 天之外").includes("等通知"), "undated");
+rem.open = "b1"; rem.edit = true;
+must(part(page(solar, lunar), "生日和纪念日").includes('value="19:30"'), "edit opens at the enabled time");
+const off = page(solar);
+must(off.includes("已停用") && !off.includes("还有 1 天") && !off.includes("rem-empty"), "paused rows are still accessible");
+""")
+
     def test_where_each_reminder_stands(self):
         run_ui_js(self, SETUP + self.REM + """
 const html = page(rm({ id: 1, title: "复查" }), rm({ id: 2, title: "续保", days: ["2026-03-11"] }),
@@ -130,6 +168,23 @@ must(contents("2026-03-04") === "看新闻18:00", "no daily dose left today");
 must(contents("2026-03-05") === "吃药08:00", "no cron on Thursday");
 must(contents("2026-03-06") === "看新闻07:00 早餐07:30 吃药08:00", "Friday, in time order");
 must(contents("2026-03-04") === "看新闻18:00", "the next time is unchanged");
+""")
+
+    def test_return_to_chat_month_clears_day_filter_across_years(self):
+        run_ui_js(self, SETUP + self.REM + """
+const body = { scrollTop: 250 };
+document.querySelector = s => s === "#body" ? body : null;
+const d = state.detail = { chat: "ny", timezone: "America/New_York", today: "2026-12-31",
+  reminders: [rm({ id: 1, title: "跨年聚餐", days: ["2026-12-31"] })] };
+must(!viewReminders(d).includes("回到本月"), "hidden in the current month");
+remMonth(1); remMonth(1);
+remPick("2027-02-05");
+const future = viewReminders(d);
+must(future.includes("2027 年 2 月") && future.includes("回到本月") && future.includes("看全部"), "available in day view");
+remThisMonth();
+const reset = viewReminders(d);
+must(rem.month === "2026-12" && !rem.sel && reset.includes("跨年聚餐"), "back to the chat month and the full list");
+must(!reset.includes("回到本月") && !reset.includes("看全部"), "no stale controls");
 """)
 
     def test_the_pages_day_is_the_chats_not_the_browsers(self):

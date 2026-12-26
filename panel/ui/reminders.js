@@ -55,11 +55,13 @@ const rem = { chat: null, open: "", edit: false, sel: "", month: "", ended: fals
 
 // what a row is, by the colors of the calendar's dots
 const REM_KINDS = { once: "单次提醒", rep: "固定重复", bd: "生日和纪念日", bot: "插件安排" };
-const remKind = r => r.source_key ? "bot" : !r.repeat_rule ? "once" : r.kind === "anniversary" ? "bd" : "rep";
+const remKind = r => r.source_key ? "bot" : !r.repeat_rule ? "once" : r.kind === "anniversary" && r.repeat_rule.type === "yearly" ? "bd" : "rep";
 const remOn = r => r.status === "pending";
 // still to come: on, or it can be turned on again. A one-off whose time has passed can't be (panel/api/reminders.py)
-const remLive = r => remOn(r) || Boolean(r.repeat_rule) || (r.trigger_at || 0) > Date.now() / 1000;
-const remSort = list => [...list].sort((a, b) => ((a.days[0] || "9") + a.time).localeCompare((b.days[0] || "9") + b.time));
+const remLive = r => remOn(r) || (r.status === "disabled" && (Boolean(r.repeat_rule) || (r.trigger_at || 0) > Date.now() / 1000));
+const remOrder = (a, b) => ((a.days[0] || "9") + a.time).localeCompare((b.days[0] || "9") + b.time);
+const remSort = list => [...list].sort(remOrder);
+const remTime = r => r.time || r.trigger_local?.slice(11, 16) || "";
 const remFind = id => state.detail?.reminders?.find(r => r.id === id);
 
 // one person's 农历生日 and 公历生日 are one row
@@ -70,8 +72,9 @@ function remPeople(list) {
     const k = `${remName(r)}|${r.target_who || ""}`;
     by.set(k, [...(by.get(k) || []), r]);
   }
-  return [...by.values()];
+  return [...by.values()].sort((a, b) => remOrder(remNext(a), remNext(b)));
 }
+const remNext = rows => rows.find(remOn) || rows[0];  // groups are already in date order
 
 // ---- words
 const remDay = r => {  // a birthday's own date
@@ -106,33 +109,34 @@ function remAbout(r) {
 
 // ---- rows: the day, what it is, its time, its switch. The rest (改时间, 删除) opens under it
 function remRow(key, rows, [big, small], sub, more = "") {
-  const r = rows[0], ids = rows.map(x => x.id), on = rows.some(remOn), live = rows.some(remLive), open = rem.open === key;
-  const expandable = !r.source_key || live || more;
+  const r = remNext(rows), ids = rows.map(x => x.id), on = rows.some(remOn), live = rows.some(remLive), open = rem.open === key;
   const name = rows.length > 1 || remKind(r) === "bd" ? remName(r) : r.title;
-  const odd = live && rows.find(x => !["pending", "disabled"].includes(x.status));  // off by itself: say why
+  const expandable = !r.source_key || live || more;
+  const details = open && (more + remActs(rows, live));
+  const status = !on ? pushStateHtml(r.status) : rows.every(remOn) ? "" : stateHtml("idle", "部分启用");
   return `<div class="rem-it${live && !on ? " off" : ""}">
     <div class="rem-row">
       <button type="button" class="rem-hit" data-k="${key}" ${expandable ? `aria-expanded="${open}" onclick="remOpen('${key}')"` : "disabled"} title="${ids.map(id => `#${id}`).join(" ")}">
         <span class="rem-day"><b${/\d/.test(big) ? "" : ' class="w"'}>${esc(big)}</b><i>${esc(small)}</i></span>
-        <span class="rem-tx"><b>${esc(name)}</b><span>${live ? dotHtml(remKind(r)) : ""}<span>${esc(sub)}${odd ? ` ${pushStateHtml(odd.status)}` : ""}${live ? "" : pushStateHtml(r.status)}</span></span></span>
-        <span class="rem-at">${esc(r.time)}</span>${expandable ? CHEV_SVG : ""}
+        <span class="rem-tx"><b>${esc(name)}</b><span class="rem-meta">${sub ? `<span>${on ? dotHtml(remKind(r)) : ""}${esc(sub)}</span>` : ""}${live ? status : ""}</span></span>
+        <span class="rem-tail"><span class="rem-at">${esc(remTime(r))}</span>${live ? "" : status}</span>${CHEV_SVG}
       </button>
       ${live ? switchHtml(on, `data-k="sw-${key}" onchange="remSwitch([${ids}], this)"`, { title: `启用「${name}」` }) : ""}
     </div>
-    ${open && expandable ? `<div class="rem-more">${more}${remActs(rows, live)}</div>` : ""}
+    ${details ? `<div class="rem-more">${details}</div>` : ""}
   </div>`;
 }
 
 function remActs(rows, live) {
-  const r = rows[0], ids = rows.map(x => x.id);
+  const r = remNext(rows), ids = rows.map(x => x.id);
   if (r.source_key) return live ? '<p class="muted">插件自己排的，不想听就关掉。</p>' : "";
   const del = rowBtn("删除", `remDelete([${ids}])`, "danger");
   if (!live) return `<div class="form">${del}</div>`;
   if (!rem.edit) return `<div class="form">${rowBtn("改时间", "remEdit(true)")}${del}</div>`;
   const cron = r.repeat_rule?.type === "cron" && !remCronAt(r.repeat_rule.expr);
-  return `<div class="form">
+  return `<div class="form rem-edit">
     <input id="remWhen" aria-label="新时间" ${cron ? `value="${esc(r.repeat_rule.expr)}" title="分 时 日 月 周"`
-      : r.repeat_rule ? `type="time" value="${esc(r.time)}"` : `type="datetime-local" value="${esc((r.trigger_local || "").replace(" ", "T"))}"`}>
+      : r.repeat_rule ? `type="time" value="${esc(remTime(r))}"` : `type="datetime-local" value="${esc((r.trigger_local || "").replace(" ", "T"))}"`}>
     ${rowBtn("取消", "remEdit(false)")}
     <button type="button" class="ios-btn pri" onclick="remSave([${ids}])">保存</button></div>`;
 }
@@ -141,21 +145,30 @@ const remPs = list => list.filter(Boolean).map(x => `<p>${esc(x)}</p>`).join("")
 const remNotes = r => remPs([r.repeat_rule && fmtRepeatRule(r.repeat_rule, r.calendar_type === "lunar" ? "农历" : "公历"), r.context_note,
   r.allow_quiet_hours && !r.source_key && "免打扰时段也发"]);
 // a row under the day it comes next
-const remDayRow = (d, sec, r, day = r.days[0]) =>
-  remRow(sec + r.id, [r], day ? [+day.slice(8), remRel(day, d.today)] : ["—", ""], remAbout(r), remNotes(r));
+function remDayRow(d, sec, r, day = r.days[0]) {
+  // A finished rule's calendar dates can point at its next theoretical occurrence.
+  const scheduled = sec === "e" && /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d/.test(r.trigger_local) && r.trigger_local;
+  if (scheduled) {
+    day = scheduled.slice(0, 10);
+    r = { ...r, time: scheduled.slice(11, 16) };
+  }
+  return remRow(sec + r.id, [r], day ? [+day.slice(8), remRel(day, d.today)] : ["—", ""], remAbout(r),
+    remPs([scheduled && `原定时间 ${scheduled}`]) + remNotes(r));
+}
 function remRepRow(d, r) {
   const { at, text, long } = remRule(r), next = r.days[0], n = next && remLeft(next, d.today);
-  return remRow(`r${r.id}`, [r], at, [long && text, next && `下次${n < 3 ? remRel(next, d.today) : ` ${remMd(next)}`}`, r.target_who && `提醒${r.target_who}`,
+  const when = next ? `下次${n < 3 ? remRel(next, d.today) : ` ${remMd(next)}`}` : r.trigger_local && `下次 ${r.trigger_local.slice(0, 10)}`;
+  return remRow(`r${r.id}`, [r], at, [long && text, remOn(r) && when, r.target_who && `提醒${r.target_who}`,
     r.payload?.look_up && "到点先查"].filter(Boolean).join(" · "), remNotes(r));
 }
 function remBdRow(d, rows) {
-  const next = remSort(rows.filter(remOn))[0] || rows[0], day = next.days[0];
+  const next = remNext(rows), day = next.days[0];
   const both = rows.length > 1 ? `<div class="rem-dates">${rows.map(r => `<div><span>${esc(r.calendar_type === "lunar" ? remDay(r) : `公历${remDay(r)}`)}
-    <small class="muted">${r.days[0] ? `下次 ${remMd(r.days[0])}` : ""}</small></span>
+    <small class="muted">${remOn(r) ? (r.days[0] ? `下次 ${remMd(r.days[0])}` : "") : "已停用"} ${esc(remTime(r))}</small></span>
     ${switchHtml(remOn(r), `data-k="one-${r.id}" onchange="remSwitch([${r.id}], this)"`, { title: `启用「${r.title}」` })}</div>`).join("")}</div>` : "";
   const n = day ? remLeft(day, d.today) : 0, notes = both ? remPs(rows.map(r => r.context_note)) : remNotes(next);
   return remRow(`b${rows[0].id}`, rows, day ? [+day.slice(8), `${+day.slice(5, 7)}月`] : ["—", ""], remBirthday(rows),
-    remPs([n > 0 && `还有 ${n} 天`]) + notes + both);
+    remPs([remOn(next) && n > 0 && `还有 ${n} 天`]) + notes + both);
 }
 
 const remSec = (title, rows, note = "") => rows.length ? `<section class="rem-sec">
@@ -164,14 +177,22 @@ const remSec = (title, rows, note = "") => rows.length ? `<section class="rem-se
 function remList(d) {
   const live = d.reminders.filter(remLive), of = k => live.filter(r => remKind(r) === k);
   // one that comes most days stays with the repeating ones: it would be in the way here every day
-  const soon = r => r.days[0] && !r.often && remLeft(r.days[0], d.today) < 7;
+  const soon = r => r.days[0] >= d.today && !r.often && remLeft(r.days[0], d.today) < 7;
   const people = remPeople(of("bd")), once = [...of("once"), ...of("bot")];
   const ended = d.reminders.filter(r => !remLive(r)).sort((a, b) => (b.trigger_at || 0) - (a.trigger_at || 0));
-  return (live.length ? "" : '<div class="card"><div class="muted">还没有提醒。点「新建」加一条，或者在聊天里说一声。</div></div>')
+  const empty = `<div class="card rem-empty">
+    <span class="rem-bell">${UI_ICONS.proactive}</span>
+    <strong>${ended.length ? "暂无待发送的提醒" : "还没有提醒"}</strong>
+    <span class="muted">试试在聊天里说「明早 8 点提醒我带伞」</span>
+  </div>`;
+  const dated = once.filter(r => r.days[0]);
+  return (live.length ? "" : empty)
+    + remSec("已过提醒时间", remSort(dated.filter(r => r.days[0] < d.today)).map(r => remDayRow(d, "p", r)))
     + remSec("接下来 7 天", remSort(live.filter(soon)).map(r => remDayRow(d, "s", r)), `${remMd(d.today)} – ${remMd(remPlus(d.today, 6))}`)
     + remSec("固定重复", remSort(of("rep")).map(r => remRepRow(d, r)))
     + remSec("生日和纪念日", people.map(p => remBdRow(d, p)))
-    + remSec("7 天之外", remSort(once.filter(r => !soon(r))).map(r => remDayRow(d, "f", r)))
+    + remSec("7 天之外", remSort(dated.filter(r => remLeft(r.days[0], d.today) >= 7)).map(r => remDayRow(d, "f", r)))
+    + remSec("时间未定", once.filter(r => !r.days[0]).map(r => remDayRow(d, "u", r)))
     + (ended.length ? `<div class="card rem-ended"><button type="button" class="rem-fold" data-k="ended" aria-expanded="${rem.ended}" onclick="remEnded()">
         <span>已结束 ${ended.length} 条</span><span>${rem.ended ? "收起" : "展开"}</span></button>
         ${rem.ended ? ended.map(r => remDayRow(d, "e", r)).join("") : ""}</div>` : "");
@@ -193,8 +214,13 @@ function remCalendar(d) {
       aria-label="${esc([remMd(day), ...kinds.map(k => REM_KINDS[k])].join("，"))}" onclick="remPick('${day}')"><span class="rem-num">${i + 1}</span><span class="rem-dots">${kinds.map(k => dotHtml(k)).join("")}</span></button>`;
   });
   const nav = (step, label, icon, off) => `<button type="button" data-k="m${step}" aria-label="${label}" title="${label}" ${off ? "disabled" : ""} onclick="remMonth(${step})">${icon}</button>`;
+  const current = d.today.slice(0, 7);
   return `<div class="card rem-cal">
-    <div class="rem-cal-hd">${nav(-1, "上个月", BACK_SVG, rem.month <= d.today.slice(0, 7))}<b>${y} 年 ${m} 月</b>${nav(1, "下个月", CHEV_SVG, rem.month >= remPlus(d.today, 340).slice(0, 7))}</div>
+    <div class="rem-cal-hd">
+      ${nav(-1, "上个月", BACK_SVG, rem.month <= current)}
+      <div class="rem-month"><b>${y} 年 ${m} 月</b>${rem.month === current ? "" : rowBtn("回到本月", "remThisMonth()", "sm tint")}</div>
+      ${nav(1, "下个月", CHEV_SVG, rem.month >= remPlus(d.today, 340).slice(0, 7))}
+    </div>
     <div class="rem-grid">${[..."一二三四五六日"].map(x => `<em>${x}</em>`).join("")}${"<i></i>".repeat(lead)}${days.join("")}</div>
     <div class="rem-key">${Object.entries(REM_KINDS).map(([k, text]) => `<span>${dotHtml(k)}${text}</span>`).join("")}</div>
   </div>`;
@@ -212,7 +238,7 @@ function viewReminders(d) {
   if (rem.sel < d.today) rem.sel = "";
   return `<div class="bar rem-bar"><span class="muted">按会话时区 ${esc(d.timezone)}</span>
       <button type="button" class="ios-btn pri" data-k="new" onclick="newReminder(rem.sel)">新建</button></div>
-    <div class="rem-page">${remCalendar(d)}<div>${rem.sel ? remDayView(d) : remList(d)}</div></div>`;
+    <div class="rem-page">${remCalendar(d)}<div class="rem-list">${rem.sel ? remDayView(d) : remList(d)}</div></div>`;
 }
 
 // ---- what the page's buttons do
@@ -224,11 +250,20 @@ function remDraw() {  // the caret stays on the button that was pressed
 function remOpen(key) { rem.open = rem.open === key ? "" : key; rem.edit = false; remDraw(); }
 function remEdit(on) { rem.edit = on; remDraw(); if (on) $("#remWhen")?.focus(); }
 function remEnded() { rem.ended = !rem.ended; remDraw(); }
-function remPick(day) { Object.assign(rem, { sel: rem.sel === day ? "" : day, open: "", edit: false }); remDraw(); }
+function remPick(day) {
+  Object.assign(rem, { sel: rem.sel === day ? "" : day, open: "", edit: false });
+  remDraw();
+  $("#body").scrollTop = 0;
+}
 function remMonth(step) {
   const [y, m] = rem.month.split("-").map(Number);
   Object.assign(rem, { month: remIso(new Date(Date.UTC(y, m - 1 + step, 1))).slice(0, 7), sel: "" });
   remDraw();
+}
+function remThisMonth() {
+  rem.month = state.detail.today.slice(0, 7);
+  remPick("");
+  $('.rem-grid [aria-current="date"]')?.focus({ preventScroll: true });
 }
 
 // a row may stand for two reminders (农历 and 公历): each is asked in turn, and the page shows what came of it
