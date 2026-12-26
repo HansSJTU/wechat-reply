@@ -16,6 +16,12 @@ def search_chat_memory(chat: str, query: str = "", speaker: str = "", days_back:
     return res
 
 
+def episode_messages(chat: str, ep_id: int, offset: int = 0, db_path: str | None = None) -> dict:
+    size = 40
+    messages = shared.get_store(db_path).episode_messages(chat, ep_id, max(0, offset), size + 1)
+    return {"messages": messages[:size], "more": len(messages) > size}
+
+
 def mutate_fact(body: dict, cfg: dict | None = None, db_path: str | None = None) -> dict:
     cfg, st, profiles, _, _ = shared.request_context(cfg, db_path)
     action = body.get("action")
@@ -63,6 +69,10 @@ def trigger_extract(chat: str, cfg: dict | None = None, db_path: str | None = No
 
 # ---- routes (panel/server.py): GET handlers take the query, POST handlers the JSON body
 GET = {
+    "/api/agent/episode/messages": lambda q: episode_messages(
+        q.get("c", ""), int(q.get("id", "0")), int(q.get("offset", "0"))),
+    "/api/agent/episodes": lambda q: {"episodes": shared.get_store().episodes_on_day(
+        q.get("c", ""), q.get("day", ""))},
     "/api/agent/search": lambda q: search_chat_memory(
         q.get("c", ""), query=q.get("q", ""), speaker=q.get("speaker", ""),
         days_back=int(q["days"].strip()) if q.get("days", "").strip().isdigit() else None),

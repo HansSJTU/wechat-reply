@@ -153,8 +153,8 @@ def get_chat_detail(chat: str, cfg: dict | None = None, db_path: str | None = No
             return ""
         return datetime.datetime.fromtimestamp(ts, zone).strftime("%Y-%m-%d %H:%M")
 
-    # Panel audit timestamps follow the host clock; chat-scoped schedules/expiry dates stay in the chat's timezone.
-    facts = [{**f, "updated_local": _fmt_ts(f["updated_at"]), "valid_until_local": _fmt_ts(f["valid_until"], tz)}
+    # Facts, schedules and expiry dates are in the chat's timezone; the push log and last_fired follow the host clock.
+    facts = [{**f, "updated_local": _fmt_ts(f["updated_at"], tz), "valid_until_local": _fmt_ts(f["valid_until"], tz)}
              for f in st.list_facts(chat, status=None)]
     episodes = st.list_episodes(chat, limit=80)
     now = time.time()
@@ -192,6 +192,7 @@ def get_chat_detail(chat: str, cfg: dict | None = None, db_path: str | None = No
         "plugins": plugins_api.chat_plugins(cfg, chat, prof, profiles, st=st),
         "facts": facts,
         "episodes": episodes,
+        "episode_days": st.episode_counts(chat) if len(episodes) == 80 else None,
         "reminders": reminders,
         "watch_items": watch_items,
         "proactive_log": logs,

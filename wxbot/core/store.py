@@ -937,6 +937,21 @@ class Store:
                 "order by period_end desc, id desc limit ?", (chat, since, limit)).fetchall()
         return [self._episode_row(r) for r in rows]
 
+    def episode_counts(self, chat: str) -> dict[str, int]:
+        with self.lock:
+            return dict(self.db.execute(
+                "select day, count(*) from memory_episodes where chat = ? group by day", (chat,)))
+
+    def episode_messages(self, chat: str, ep_id: int, offset: int, limit: int) -> list[dict]:
+        """Indexed messages in this episode's time window, not necessarily the exact quotes it summarized."""
+        with self.lock:
+            rows = self.db.execute(
+                "select m.msg_id, m.time, m.role, m.text from memory_episodes e "
+                "join memory_raw_docs m on m.chat = e.chat and m.time between e.period_start and e.period_end "
+                "where e.chat = ? and e.id = ? order by m.time, m.msg_id limit ? offset ?",
+                (chat, ep_id, limit, offset)).fetchall()
+        return [dict(id=r[0], time=r[1], role=r[2], text=r[3]) for r in rows]
+
     def episode_days_to_roll(self, chat: str, before_day: str, limit: int = 7) -> list[str]:
         """Finished days (before `before_day`, chat-local YYYY-MM-DD) that still have several episodes, newest first."""
         with self.lock:

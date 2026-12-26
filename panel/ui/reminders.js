@@ -205,24 +205,31 @@ function remOnDay(d, day) {
     .sort((a, b) => a.time.localeCompare(b.time));
 }
 function remCalendar(d) {
-  const [y, m] = rem.month.split("-").map(Number), first = `${rem.month}-01`;
+  const marks = day => Object.keys(REM_KINDS).filter(k => d.reminders.some(r =>
+    remOn(r) && !r.often && remKind(r) === k && r.days.includes(day)));
+  return monthCalendar(d, rem, "rem", marks, REM_KINDS);
+}
+
+// The two calendars share their grid, keyboard targets and reset control. Logs look back, reminders ahead.
+function monthCalendar(d, page, prefix, marks, legend, history = false) {
+  const [y, m] = page.month.split("-").map(Number), first = `${page.month}-01`;
   const lead = (remDate(first).getUTCDay() + 6) % 7, n = new Date(Date.UTC(y, m, 0)).getUTCDate();
   const days = Array.from({ length: n }, (_, i) => {
-    const day = remPlus(first, i), past = day < d.today;
-    const kinds = past ? [] : Object.keys(REM_KINDS).filter(k => d.reminders.some(r => remOn(r) && !r.often && remKind(r) === k && r.days.includes(day)));
-    return `<button type="button" data-k="d${day}" ${day === d.today ? 'aria-current="date"' : ""} ${past ? "disabled" : ""} aria-pressed="${rem.sel === day}"
-      aria-label="${esc([remMd(day), ...kinds.map(k => REM_KINDS[k])].join("，"))}" onclick="remPick('${day}')"><span class="rem-num">${i + 1}</span><span class="rem-dots">${kinds.map(k => dotHtml(k)).join("")}</span></button>`;
+    const day = remPlus(first, i), disabled = history ? day > d.today : day < d.today;
+    const kinds = disabled ? [] : marks(day);
+    return `<button type="button" data-k="d${day}" ${day === d.today ? 'aria-current="date"' : ""} ${disabled ? "disabled" : ""} aria-pressed="${page.sel === day}"
+      aria-label="${esc([remMd(day), ...kinds.map(k => legend[k])].join("，"))}" onclick="${prefix}Pick('${day}')"><span class="rem-num">${i + 1}</span><span class="rem-dots">${kinds.map(k => dotHtml(k)).join("")}</span></button>`;
   });
-  const nav = (step, label, icon, off) => `<button type="button" data-k="m${step}" aria-label="${label}" title="${label}" ${off ? "disabled" : ""} onclick="remMonth(${step})">${icon}</button>`;
+  const nav = (step, label, icon, off) => `<button type="button" data-k="m${step}" aria-label="${label}" title="${label}" ${off ? "disabled" : ""} onclick="${prefix}Month(${step})">${icon}</button>`;
   const current = d.today.slice(0, 7);
   return `<div class="card rem-cal">
     <div class="rem-cal-hd">
-      ${nav(-1, "上个月", BACK_SVG, rem.month <= current)}
-      <div class="rem-month"><b>${y} 年 ${m} 月</b>${rem.month === current ? "" : rowBtn("回到本月", "remThisMonth()", "sm tint")}</div>
-      ${nav(1, "下个月", CHEV_SVG, rem.month >= remPlus(d.today, 340).slice(0, 7))}
+      ${nav(-1, "上个月", BACK_SVG, history ? page.month <= page.first : page.month <= current)}
+      <div class="rem-month"><b>${y} 年 ${m} 月</b>${page.month === current ? "" : rowBtn("回到本月", prefix + "ThisMonth()", "sm tint")}</div>
+      ${nav(1, "下个月", CHEV_SVG, history ? page.month >= current : page.month >= remPlus(d.today, 340).slice(0, 7))}
     </div>
     <div class="rem-grid">${[..."一二三四五六日"].map(x => `<em>${x}</em>`).join("")}${"<i></i>".repeat(lead)}${days.join("")}</div>
-    <div class="rem-key">${Object.entries(REM_KINDS).map(([k, text]) => `<span>${dotHtml(k)}${text}</span>`).join("")}</div>
+    <div class="rem-key">${Object.entries(legend).map(([k, text]) => `<span>${dotHtml(k)}${text}</span>`).join("")}</div>
   </div>`;
 }
 function remDayView(d) {
@@ -242,23 +249,23 @@ function viewReminders(d) {
 }
 
 // ---- what the page's buttons do
-function remDraw() {  // the caret stays on the button that was pressed
+function redrawList() {  // the caret stays on the button that was pressed
   const k = document.activeElement?.dataset?.k;
   renderTab();
   if (k) document.querySelector(`#body [data-k="${k}"]`)?.focus({ preventScroll: true });
 }
-function remOpen(key) { rem.open = rem.open === key ? "" : key; rem.edit = false; remDraw(); }
-function remEdit(on) { rem.edit = on; remDraw(); if (on) $("#remWhen")?.focus(); }
-function remEnded() { rem.ended = !rem.ended; remDraw(); }
+function remOpen(key) { rem.open = rem.open === key ? "" : key; rem.edit = false; redrawList(); }
+function remEdit(on) { rem.edit = on; redrawList(); if (on) $("#remWhen")?.focus(); }
+function remEnded() { rem.ended = !rem.ended; redrawList(); }
 function remPick(day) {
   Object.assign(rem, { sel: rem.sel === day ? "" : day, open: "", edit: false });
-  remDraw();
+  redrawList();
   $("#body").scrollTop = 0;
 }
 function remMonth(step) {
   const [y, m] = rem.month.split("-").map(Number);
   Object.assign(rem, { month: remIso(new Date(Date.UTC(y, m - 1 + step, 1))).slice(0, 7), sel: "" });
-  remDraw();
+  redrawList();
 }
 function remThisMonth() {
   rem.month = state.detail.today.slice(0, 7);
@@ -284,7 +291,7 @@ async function remSave(ids) {
     rem.edit = false;
     await remCall(ids, { action: "update", ...what });
     toast("时间改好了");
-  } catch (e) { rem.edit = true; remDraw(); toast("没改成：" + e.message, { ms: 4000 }); }
+  } catch (e) { rem.edit = true; redrawList(); toast("没改成：" + e.message, { ms: 4000 }); }
 }
 // it is gone at once, and 撤销 brings it back: nothing to answer first
 async function remDelete(ids) {

@@ -12,39 +12,39 @@ function missing(box, msg) {
   $(box)?.focus?.();
 }
 
-async function addFact() {
-  if (!$("#fContent").value.trim()) return missing("#fContent", "请填写要记住的内容");
+async function addFact(chat = state.detail?.chat, f = null, restore = false) {
+  const box = f ? "#dlgInput" : "#fContent", content = $(box).value.trim();
+  if (!content) return missing(box, "请填写要记住的内容");
+  const expiry = $("#fExp")?.value, changed = !f || expiry !== f.valid_until_local?.slice(0, 10);
+  if (expiry && (changed ? expiry < state.detail.today : restore)) return missing("#fExp", "请更新或清除已过期的日期");
+  const body = { action: f ? "update" : "add", id: f?.id, chat, content,
+    category: $("#fCat")?.value, subject: $("#fSubj")?.value };
+  // Editing text should not change an existing expiry's hour.
+  if (changed) body.valid_until = expiry;
+  if (restore) body.status = "active";
   try {
-    await api("/api/agent/fact", {
-      action: "add", chat: state.detail.chat, category: $("#fCat").value, subject: $("#fSubj").value,
-      content: $("#fContent").value, valid_until: $("#fExp").value,
-    });
-    toast("已添加核心记忆");
+    await api("/api/agent/fact", body);
+    if (!f || restore) resetFacts(chat);
+    toast(restore ? "已恢复" : f ? "已更新" : "已添加核心记忆");
     await refresh();
-  } catch (e) { toast("添加失败：" + e.message); }
-}
-
-async function editFact(id) {
-  const chat = state.detail?.chat;
-  const f = state.detail?.facts?.find(x => x.id === id);
-  if (!f) return;
-  const content = await uiPrompt({
-    title: "修改记忆内容",
-    body: f.subject ? `主体：${f.subject}` : "",
-    value: f.content,
-    multiline: true,
-    rows: 3,
-    okText: "保存",
-  });
-  if (content === null || !content.trim()) return;
-  try {
-    await api("/api/agent/fact", { action: "update", id, chat, content: content.trim() });
-    toast("已更新");
-    await refresh();
+    return true;
   } catch (e) { toast("保存失败：" + e.message); }
 }
 
+function editFact(id, restore = false) {
+  const d = state.detail, f = d?.facts?.find(x => x.id === id);
+  if (!f) return;
+  return uiPrompt({
+    title: restore ? "更新有效期并恢复记忆" : "编辑核心记忆",
+    body: f.subject ? `主体：${f.subject}` : "",
+    value: f.content, multiline: true, html: factFields(d, f),
+    okText: restore ? "恢复" : "保存", submit: () => addFact(d.chat, f, restore),
+  });
+}
+
 async function factAct(action, id) {
+  const f = state.detail.facts.find(x => x.id === id);
+  if (action === "restore" && f?.valid_until && f.valid_until <= Date.now() / 1000) return editFact(id, true);
   try { await api("/api/agent/fact", { action, id, chat: state.detail.chat }); toast(action === "archive" ? "已归档" : "已恢复"); await refresh(); }
   catch (e) { toast("操作失败：" + e.message); }
 }
@@ -77,28 +77,37 @@ function extractText(r) {
 }
 
 async function runExtract(btn) {
+  const label = btn.textContent;
   btn.disabled = true; btn.textContent = "提取中…";
   try {
     const r = await api("/api/agent/extract", { chat: state.detail.chat });
     toast(extractText(r.result), { ms: 4000 });
     await refresh();
   } catch (e) { toast("提取失败：" + e.message); }
-  finally { btn.disabled = false; btn.textContent = "立即提取未处理消息"; }
+  finally { btn.disabled = false; btn.textContent = label; }
 }
 
 async function runSearch() {
+  const detail = state.detail, seq = ++journal.searchSeq;
   try {
-    const q = $("#sQ").value, spk = $("#sSpk").value, days = $("#sDays").value;
+    const field = $("#sQ"), q = field.value, spk = $("#sSpk").value, days = $("#sDays").value;
+    journal.draft = null;  // what is typed from here on is the next search
     const res = await api(`/api/agent/search?c=${encodeURIComponent(state.detail.chat)}&q=${encodeURIComponent(q)}&speaker=${encodeURIComponent(spk)}&days=${encodeURIComponent(days)}`);
+    if (detail !== state.detail || journal.searchSeq !== seq || $("#sQ") !== field) return;
     state.searchRes = { ...res, q, spk, days };  // what was asked stays in the boxes, to be changed and asked again
     renderTab();
     $("#sQ")?.focus();
   } catch (e) { toast("搜索失败：" + e.message); }
 }
 
-function delEpisode(id) {
-  const e = state.detail?.episodes?.find(x => x.id === id);
-  return delRow(e ? `删除「${e.title}」？` : "删除这段日志？", "只删这段摘要，原来的聊天记录还能搜到。删除后找不回来。", "/api/agent/episode", { id });
+async function delEpisode(id) {
+  const e = findEpisode(id), found = state.searchRes;
+  const ok = await delRow(e ? `删除「${e.title}」？` : "删除这段日志？", "只删这段摘要，原来的聊天记录还能搜到。删除后找不回来。", "/api/agent/episode", { id });
+  if (ok && found && state.searchRes === found) {  // the search stays, without the row
+    state.searchRes = { ...found, episodes: found.episodes.filter(x => x.id !== id) };
+    if (state.tab === "episodes") renderTab();
+  }
+  return ok;
 }
 
 // the form above the list, filled with one row of it: saving writes that row again (its code stays)

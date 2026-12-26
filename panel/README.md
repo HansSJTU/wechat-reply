@@ -15,6 +15,11 @@ the chat has, whose settings open on the right; a light-blue dot before the name
 switches, parameters, QR-code login and their last read), 记忆, 提醒, 抢红包, 插件 (推送插件; 回复工具: 高德地图 / Google 地图 with their key, SVG 画图; 技能: the skills in data/skills, made, imported and edited here), 存储与高级, 表情包库 (the sticker catalog in
 bot.db: each sticker's description, tags and whether the bot may send it) and 用量统计 (model calls and tokens).
 
+- **核心记忆** (`ui/memory.js`) is a card per subject, the unnamed ones under 全群 / 本会话. A row opens for 编辑, 归档 and 删除;
+  the filters show 已归档, and restoring one whose 有效期 has passed asks for a new date first. 回复预览 shows what a reply carries.
+- **情景日志** (`ui/memory.js`) is the summaries by day beside a month with a dot on each day that has some. The page starts with the
+  newest 80; an older day is fetched when it is picked. A summary opens next to the chat messages of the same time span, all in
+  the chat's timezone.
 - **提醒与纪念日** (`ui/reminders.js`) is one column: 已过提醒时间 (still on, its day has passed), 接下来 7 天, 固定重复, 生日和纪念日
   (one person's 农历 and 公历 days are one row, matched by the title without those words), 7 天之外, 时间未定, and what has ended, folded.
   A wide page has a month at its left with a dot per kind. Frequent reminders skip the dots and 接下来 7 天 but still appear on each matching day, sorted by
@@ -58,7 +63,7 @@ existing star or following that link ends reminders.
 | `chat_view.py` | data for the 聊天 tab: a chat's events and history from bot.db, with what is in progress |
 | `usage_stats.py` | the 统计 aggregation over `model_usage` in bot.db |
 | `ui/index.html`, `ui/style.css` | the page |
-| `ui/*.js` | the page's scripts, loaded in the order `index.html` lists them (`SCRIPTS` in `server.py` reads it): `core`, `stats`, `tabs`, `schema`, the settings (`logos`, `widgets`, `nav`, `autosave`, `config`, `qr`, `wxlogin`, `contacts`), `skills`, `star`, `overview`, `stickers`, `chatlog`, `actions`, `main` (start-up, last) |
+| `ui/*.js` | the page's scripts, loaded in the order `index.html` lists them (`SCRIPTS` in `server.py` reads it): `core`, `stats`, `tabs`, `reminders`, `memory`, `schema`, the settings (`logos`, `widgets`, `nav`, `autosave`, `config`, `qr`, `wxlogin`, `contacts`), `skills`, `star`, `overview`, `stickers`, `chatlog`, `actions`, `main` (start-up, last) |
 
 One look for each thing, so a page draws none of its own: `.ios-btn` (plain, `.pri`, `.tint`, `.danger`, `.sm`), `switchHtml`
 for on / off, `.ios-seg` for one of several, `tagHtml` for what something is, `stateHtml` for the state it is in (a dot and a

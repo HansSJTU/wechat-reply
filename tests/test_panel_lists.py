@@ -246,6 +246,94 @@ await delFact(1);
 must(said.at(-1) === "删除失败：库锁着", said.at(-1));
 """))
 
+    def test_memory_cards_group_by_subject_and_keep_archives_separate(self):
+        run_ui_js(self, SETUP + """
+const d = {chat:"c", is_group:true, cursor:{last_msg_id:1}, facts:[
+  {id:1,subject:"<妈妈>", category:"member", content:"周三跳舞", status:"active"},
+  {id:2,subject:"<妈妈>", category:"preference", content:"少糖", status:"active"},
+  {id:3,subject:"", category:"fact", content:"去看日出", status:"archived"}]};
+const html = viewFacts(d);
+must(html.split("card mem-person").length === 2 && html.includes("2 条记忆") && html.includes("&lt;妈妈&gt;"), html);
+must(!html.includes("去看日出") && !html.includes("<妈妈>"), "archive hidden and name escaped");
+factPage.q = "少糖";
+must(!factCards(d).includes("周三跳舞") && factCards(d).includes("少糖"), "search within subjects");
+factPage.q = ""; factPage.archive = true;
+must(factCards(d).includes("全群") && factCards(d).includes("去看日出"), "unnamed shared memory");
+must(viewFacts({...d,chat:"other",facts:[]}).includes("还没有核心记忆"), "clear filters on chat change");
+""")
+
+    def test_journal_fetches_partial_days_and_ignores_late_answers(self):
+        run_ui_js(self, SETUP + fail("""
+const d = state.detail = {chat:"c",today:"2026-12-01",episode_days:{"2026-11-30":2},
+  episodes:[{id:1,day:"2026-11-30",title:"晚餐",summary:"周六"}]};
+state.sel = d.chat; state.tab = "episodes";
+const body = {};
+document.querySelector = k => k === "#body" ? body : null;
+viewEpisodes(d); journalMonth(-1);
+const cal = viewEpisodes(d);
+must(cal.includes("回到本月") && cal.includes("11月30日，有日志的日期"), cal);
+let finish;
+api = url => new Promise(resolve => { calls.push(url); finish = resolve; });
+const wait = journalPick("2026-11-30");
+must(calls[0].includes("day=2026-11-30"), "the rest of that day was requested");
+journalThisMonth();
+finish({episodes:[{id:2},d.episodes[0]]}); await wait;
+must(!journal.sel && !journal.rows && journal.month === "2026-12", "a late answer cannot reopen a day");
+api = async () => ({episodes:[{...d.episodes[0],id:2,title:"早餐"},d.episodes[0]]});
+await journalPick("2026-11-30");
+must(journalFeed(d).includes("早餐") && findEpisode(2).title === "早餐", "older episodes open too");
+"""))
+
+    def test_journal_stays_put_when_the_same_chat_loads_again(self):
+        run_ui_js(self, SETUP + fail("""
+const row = (id, day) => ({id, day, title:"t" + id, summary:"s"});
+const load = (chat, episodes) => ({chat, today:"2026-12-10", timezone:"Asia/Shanghai", facts:[], episodes});
+const body = {}, d = state.detail = load("c", [row(1,"2026-11-30"), row(2,"2026-11-30")]);
+state.sel = "c"; state.tab = "episodes";
+document.querySelector = k => k === "#body" ? body : null;
+viewEpisodes(d); journalMonth(-1); await journalPick("2026-11-30");
+journal.source = "auto"; journal.draft = {q:"没搜的词", spk:"", days:""};
+must(viewEpisodes(d).includes('value="没搜的词"'), "words not searched yet survive a redraw");
+viewEpisodes(state.detail = load("c", [row(2,"2026-11-30")]));
+must(journal.sel === "2026-11-30" && journal.month === "2026-11" && journal.source === "auto", "same place");
+must(journal.rows.length === 1 && journal.counts["2026-11-30"] === 1, "without the deleted row");
+viewEpisodes(state.detail = load("other", []));
+must(!journal.sel && !journal.source && !journal.draft && journal.month === "2026-12", "another chat starts afresh");
+state.searchRes = {q:"医院，复查", episodes:[], messages:[]};
+must(logTerms().join() === "医院,复查", "terms split as the server does: " + logTerms());
+"""))
+
+    def test_cancelling_a_journal_delete_goes_back_to_the_summary(self):
+        run_ui_js(self, SETUP + fail("""
+state.detail = {chat:"c", timezone:"Asia/Shanghai", facts:[], episodes:[
+  {id:1, day:"2026-12-01", title:"晚餐", summary:"周六", source_type:"auto", period_start:1, period_end:2}]};
+loadEpisodeText = () => {};  // no dialog on this page to fill
+answer = false;
+await dropEpisode(1);
+must(asked.map(o => o.title).join() === "删除「晚餐」？,日志详情", asked.map(o => o.title).join());
+asked.length = 0; answer = true;
+await dropEpisode(1);
+must(asked.length === 1 && calls.some(c => c[1]?.action === "delete"), "deleted: nothing opens again");
+"""))
+
+    def test_a_memory_cannot_be_saved_already_expired(self):
+        run_ui_js(self, SETUP + fail("""
+state.detail = {chat:"c", today:"2026-12-10", facts:[]};
+const box = {"#fContent":{value:"x"}, "#dlgInput":{value:"x"}, "#fExp":{value:"2026-12-09"}, "#fCat":{value:"fact"}, "#fSubj":{value:""}};
+document.querySelector = k => box[k] || null;
+refresh = async () => {};
+api = async (url, b) => { calls.push(b); return {ok:true}; };
+await addFact("c");
+must(!calls.length, "a new memory with a past date");
+const old = {id:1, valid_until_local:"2026-12-09 23:00"};
+await addFact("c", old, true);
+must(!calls.length, "restoring with the date that passed");
+await addFact("c", old);
+must(calls.length === 1 && !("valid_until" in calls[0]), "editing the text of an archived one leaves its date");
+box["#fExp"].value = "2026-12-10"; await addFact("c", old, true);
+must(calls[1].valid_until === "2026-12-10" && calls[1].status === "active", JSON.stringify(calls[1]));
+"""))
+
     def test_a_search_keeps_what_was_asked_in_its_boxes(self):
         run_ui_js(self, SETUP + fail("""
 const boxes = { "#sQ": { value: "蛋糕 <b>", focus() { said.push("focus"); } }, "#sSpk": { value: "小雨" }, "#sDays": { value: "7" } };

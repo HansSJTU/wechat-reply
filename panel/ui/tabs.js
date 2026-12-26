@@ -11,7 +11,7 @@ async function selectChat(chat, layer = "menu") {
     if (cv.data?.chat !== chat) cv.data = null;
   }
   state.sel = state.shown = chat;
-  state.searchRes = null;
+  if (switched) state.searchRes = null;
   store("chatsSel", chat);
   if (switched) {
     if (state.detail?.chat !== chat) state.detail = null;
@@ -78,7 +78,7 @@ function renderHeader() {
   const tabs = [
     ["chat", "聊天"],
     ["facts", `核心记忆${n(d => d.facts.filter(f => f.status === 'active').length)}`],
-    ["episodes", `情景日志${n(d => d.episodes.length)}`],
+    ["episodes", `情景日志${n(d => d.episode_days ? Object.values(d.episode_days).reduce((a, b) => a + b, 0) : d.episodes.length)}`],
     ["reminders", `提醒与纪念日${n(d => d.reminders.filter(r => r.status === 'pending').length)}`],
     ["plugins", `插件${n(d => Object.keys(d.plugins || {}).length)}`],
     ["logs", `推送日志${n(d => d.proactive_log.length)}`],
@@ -171,81 +171,6 @@ const promptTools = groups => {
         <summary>${esc(g.name)}（${g.tools.length} 个，${g.n} 字）</summary>${g.tools.map(t => tool(t)).join("")}</details>`).join("")
     || '<div class="pre">（空）</div>'}</details>`;
 };
-
-function viewFacts(d) {
-  const catName = {member: "成员", ongoing: "进行中", fact: "事实", preference: "习惯"};
-  const rows = d.facts.map(f => {
-    const active = f.status === "active";
-    return `
-    <tr class="${active ? "" : "off"}">
-      <td>${tagHtml(catName[f.category] || f.category)}</td>
-      <td class="who">${esc(f.subject || '全群')}</td>
-      <td class="main">${esc(f.content)}${f.valid_until_local ? `<div class="muted">有效期至 ${esc(f.valid_until_local)}</div>` : ''}</td>
-      <td class="nowrap">${active ? stateHtml("ok", "生效中") : stateHtml("idle", "已归档")}<div class="muted">${esc(f.updated_local)}</div></td>
-      <td class="ops">
-        ${rowBtn("编辑", `editFact(${f.id})`)}
-        ${active ? rowBtn("归档", `factAct('archive', ${f.id})`) : rowBtn("恢复", `factAct('restore', ${f.id})`)}
-        ${delBtn(`delFact(${f.id})`)}
-      </td>
-    </tr>`;
-  }).join("");
-  return `
-    <div class="card">
-      <h3>新增核心记忆
-        <button type="button" class="ios-btn" onclick="runExtract(this)">立即提取未处理消息</button>
-      </h3>
-      <div class="form">
-        <select id="fCat"><option value="member">成员</option><option value="ongoing">进行中</option><option value="fact" selected>事实</option><option value="preference">习惯</option></select>
-        <input id="fSubj" placeholder="主体（如 妈妈 / 全群）" style="width:140px">
-        <input id="fContent" class="grow" placeholder="一句话长期事实，例如：妈妈对海鲜过敏 / 周五去复查">
-        <label class="muted" title="可选：按会话时区（${esc(d.timezone)}）到期后自动归档">过期日 <input id="fExp" type="date"></label>
-        <button type="button" class="ios-btn pri" onclick="addFact()">添加</button>
-      </div>
-    </div>
-    <div class="card">
-      <h3>核心记忆列表 <span class="muted">已提取至消息 #${d.cursor.last_msg_id}</span></h3>
-      ${d.facts.length ? `<table><tr><th>分类</th><th>主体</th><th>内容</th><th>状态</th><th class="ops">操作</th></tr>${rows}</table>` : '<div class="muted">暂无核心记忆</div>'}
-    </div>
-    <div class="card">
-      <h3>回复时带给模型的内容 <span class="muted">有人跟机器人说话时，除了人设和聊天记录还带上这些</span></h3>
-      ${promptPart("context", "记得的事、提醒和各种清单", d.prompt_preview.context, true)}
-      ${promptPart("guide", "会做什么、怎么用工具", d.prompt_preview.guide)}
-      ${promptTools(d.prompt_preview.tools)}
-    </div>`;
-}
-
-function viewEpisodes(d) {
-  let sHtml = "";
-  const r = state.searchRes;
-  if (r) {
-    sHtml = `<div style="margin-top:10px">
-      <div class="muted">命中情景摘要 ${r.episodes.length} 条 · 原文消息 ${r.messages.length} 条</div>
-      ${r.episodes.map(e => `<div style="padding:6px 0;border-bottom:1px solid var(--line)"><b>[${esc(e.day)}] ${esc(e.title)}</b><div>${esc(e.summary)}</div></div>`).join("")}
-      ${r.messages.map(m => `<div class="muted" style="padding:4px 0">[${esc(m.time_local)}] ${esc(m.text)}</div>`).join("")}
-    </div>`;
-  }
-  return `
-    <div class="card">
-      <h3>搜索记忆 <span class="muted">和机器人翻旧账时搜到的一样</span></h3>
-      <div class="form">
-        <input id="sQ" class="grow" value="${esc(r?.q)}" placeholder="输入关键词（空格分隔），如：医院 复查 / 杭州">
-        <input id="sSpk" value="${esc(r?.spk)}" placeholder="发言人（可选）" style="width:130px">
-        <input id="sDays" value="${esc(r?.days)}" type="number" placeholder="最近N天" style="width:95px">
-        <button type="button" class="ios-btn pri" onclick="runSearch()">搜索</button>
-      </div>
-      ${sHtml}
-    </div>
-    <div class="card">
-      <h3>情景日志（按日期倒序）</h3>
-      ${d.episodes.length ? `<table><tr><th>日期</th><th>标题与摘要</th><th>来源</th><th class="ops">操作</th></tr>
-        ${d.episodes.map(e => `<tr>
-          <td class="nowrap">${esc(e.day)}</td>
-          <td class="main"><b>${esc(e.title)}</b><div>${esc(e.summary)}</div>${e.entities ? `<div class="muted">关键词：${esc(e.entities)}</div>` : ''}</td>
-          <td>${tagHtml({auto: "对话", voice_summary: "语音总结", daily: "当日汇总"}[e.source_type] || e.source_type)}</td>
-          <td class="ops">${delBtn(`delEpisode(${e.id})`)}</td>
-        </tr>`).join("")}</table>` : '<div class="muted">暂无情景日志</div>'}
-    </div>`;
-}
 
 // what became of a reminder or a push: [words, tone]
 const PUSH_STATES = {

@@ -1693,6 +1693,32 @@ for (const f of process.argv.slice(1)) vm.runInContext(fs.readFileSync(f, "utf8"
                 self.assertEqual((code, data), (200, b"RIFFWAVE"))
                 self.assertEqual(hdr["Content-Type"], "audio/wav")
 
+    def test_episode_calendar_and_originals_stay_in_the_selected_chat(self):
+        _, st = temp_store(self)
+        day = "2026-12-09"
+        eid = st.add_episode("a", 10, 20, day, "约饭", "周末见")
+        st.add_episode("b", 10, 20, day, "另一群", "周末见")
+        for i in range(80):
+            st.add_episode("a", 30, 40 + i, "2026-12-10", "新日志", "新内容")
+        self.assertEqual(st.episode_counts("a"), {day: 1, "2026-12-10": 80})
+        for i in range(41):
+            st.add_memory_raw(i + 1, "a", 10 if i < 40 else 20, "user", str(i))
+        st.add_memory_raw(51, "a", 9, "user", "before")
+        st.add_memory_raw(52, "a", 21, "user", "after")
+        st.add_memory_raw(53, "b", 15, "user", "other")
+        with patch.object(shared, "get_store", return_value=st):
+            rows = memory_api.GET["/api/agent/episodes"]({"c": "a", "day": day})
+            self.assertEqual([e["id"] for e in rows["episodes"]], [eid])
+            page = memory_api.GET["/api/agent/episode/messages"]
+            first = page({"c": "a", "id": str(eid)})
+            last = page({"c": "a", "id": str(eid), "offset": "40"})
+            self.assertTrue(first["more"])
+            self.assertFalse(last["more"])
+            self.assertEqual([m["id"] for m in first["messages"] + last["messages"]], list(range(1, 42)))
+            self.assertEqual(page({"c": "b", "id": str(eid)})["messages"], [])
+            st.delete_episode(eid)
+            self.assertEqual(page({"c": "a", "id": str(eid)})["messages"], [])
+
     def test_agent_api_routes_and_csrf_guard(self):
         chat = "g1@chatroom"
         cfg = {"chat_profiles": {chat: {"memory": True, "proactive": True, "timezone": "Asia/Shanghai"}},
@@ -1720,10 +1746,9 @@ for (const f of process.argv.slice(1)) vm.runInContext(fs.readFileSync(f, "utf8"
             self.assertEqual(code, 200)
             self.assertIn("episodes", json.loads(raw))
 
-    def test_panel_timezones_follow_host_for_audit_and_chat_for_schedules(self):
-        """Panel audit timestamps (updated_local, last_fired_local, proactive_log, search messages) use the
-        host clock, while chat-scoped schedules and expiry dates (trigger_local, valid_until_local) stay in
-        the chat's timezone."""
+    def test_panel_times_follow_the_chat_except_the_push_log_and_search(self):
+        """A fact's update and expiry and a reminder's schedule (updated_local, valid_until_local, trigger_local)
+        are in the chat's timezone; last_fired_local, proactive_log and search messages use the host clock."""
         chat = "g_tz@chatroom"
         chat_tz_name = "Pacific/Kiritimati"  # UTC+14: distinct from typical host zones
         chat_tz = ZoneInfo(chat_tz_name)
@@ -1750,7 +1775,7 @@ for (const f of process.argv.slice(1)) vm.runInContext(fs.readFileSync(f, "utf8"
             st.log_proactive(chat, "reminder", "k1", "sent", "已提醒", at=ts)
 
             detail = chats_api.get_chat_detail(chat, cfg=cfg)
-            self.assertEqual(detail["facts"][0]["updated_local"], host_fmt)
+            self.assertEqual(detail["facts"][0]["updated_local"], chat_fmt)
             self.assertEqual(detail["facts"][0]["valid_until_local"], chat_fmt)
             self.assertEqual(detail["reminders"][0]["trigger_local"], chat_fmt)
             self.assertEqual(detail["reminders"][0]["last_fired_local"], host_fmt)

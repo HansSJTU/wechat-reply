@@ -112,7 +112,7 @@ function detail(chat) {
     reply_role: prof.models?.reply ? roleRow(role, prof.models.reply, {...c.shared.models}) : {...role}});
   d.today = local(now()).slice(0, 10);
   for (const r of d.reminders) Object.assign(r, upcoming(r));
-  d.prompt_preview = {...d.prompt_preview, context: preview(d)};
+  d.prompt_preview = {guide: d.prompt_preview?.guide || "", tools: d.prompt_preview?.tools || [], context: preview(d)};
   return d;
 }
 
@@ -174,7 +174,7 @@ function addChat(chat) {
 // ---- memory, reminders
 const one = (chat, list, id) => S.details[chat]?.[list].find(x => x.id === +id) || Object.values(S.details).flatMap(d => d[list]).find(x => x.id === +id) || fail("没有这一条");
 const drop = (list, id) => { for (const d of Object.values(S.details)) d[list] = d[list].filter(x => x.id !== +id); return {ok: true}; };
-function fact({action, chat, id, category = "fact", subject = "", content, valid_until}) {
+function fact({action, chat, id, status, category = "fact", subject = "", content, valid_until}) {
   if (action === "delete") return drop("facts", id);
   const until = valid_until ? epoch(...valid_until.slice(0, 10).split("-").map(Number), 23) : null;
   if (action === "add") {
@@ -183,7 +183,10 @@ function fact({action, chat, id, category = "fact", subject = "", content, valid
     S.details[chat].facts.push(f); return {ok: true, id: f.id};
   }
   const f = one(chat, "facts", id);
-  if (action === "archive") f.status = "archived"; else if (action === "restore") f.status = "active"; else if (content) f.content = content;
+  if (action === "archive") f.status = "archived"; else if (action === "restore") f.status = "active"; else if (content) {
+    Object.assign(f, {content, category, subject, status: status || f.status});
+    if (valid_until !== undefined) Object.assign(f, {valid_until: until, valid_until_local: until ? local(until) : ""});
+  }
   f.updated_at = now(); f.updated_local = local(f.updated_at);
   return {ok: true};
 }
@@ -280,12 +283,21 @@ function watch(b) {
   return {ok: true, id: row.id, item_key: key};
 }
 
+function rawMessages(chat) {
+  return (S.logs[chat]?.items || []).filter(i => i.kind === "msg" && !i.pending).map(i => ({id: i.time, time: i.time, role: i.bot ? "assistant" : "user", text: i.bot ? i.text : `${i.sender}：${i.type === "voice" ? "[语音] " + (i.mandarin || "") : i.text}`, time_local: local(i.time)}));
+}
+function episodeMessages(q) {
+  const e = S.details[q.c].episodes.find(e => e.id === +q.id);
+  const rows = rawMessages(q.c).filter(m => e && m.time >= e.period_start && m.time <= e.period_end);
+  const offset = Number(q.offset || 0);
+  return {messages: rows.slice(offset, offset + 40), more: rows.length > offset + 40};
+}
 function search(q) {
   const d = S.details[q.c], terms = (q.q || "").toLowerCase().split(/[\s,，。、;；:：?!？！]+/).filter(Boolean), spk = (q.speaker || "").trim(), since = q.days ? now() - q.days * 86400 : 0;
   const hit = (s, t) => t >= since && (!spk || s.includes(spk)) && (!terms.length || terms.some(x => s.toLowerCase().includes(x)));
   const score = s => terms.filter(x => s.toLowerCase().includes(x)).length, text = e => [e.title, e.summary, e.entities].join("\n");
   return {episodes: d.episodes.filter(e => hit(text(e), e.period_end)).sort((a, b) => score(text(b)) - score(text(a)) || b.period_end - a.period_end).slice(0, 15),
-    messages: S.logs[q.c].items.filter(i => i.kind === "msg" && !i.pending).map(i => ({id: i.time, time: i.time, role: i.bot ? "assistant" : "user", text: i.bot ? i.text : `${i.sender}：${i.type === "voice" ? "[语音] " + (i.mandarin || "") : i.text}`, time_local: local(i.time)}))
+    messages: rawMessages(q.c)
       .filter(m => hit(m.text, m.time)).reverse().sort((a, b) => score(b.text) - score(a.text)).slice(0, 15)};
 }
 
@@ -339,6 +351,8 @@ const GET = {
   "/api/chat": q => chatLog(q.c), "/api/chat/stamp": () => ({stamp: String(S.rev)}),
   "/api/agent/chats": () => ({chats: chatRows()}), "/api/agent/chat": q => detail(q.c), "/api/agent/config": configView,
   "/api/agent/directory": () => ({chats: F.directory.map(r => ({...r, watched: S.added.has(r.chat)})), error: null}),
+  "/api/agent/episode/messages": episodeMessages,
+  "/api/agent/episodes": q => ({episodes: S.details[q.c].episodes.filter(e => e.day === q.day).reverse()}),
   "/api/agent/search": search, "/api/agent/usage": usage, "/api/agent/stickers": () => ({stickers: S.stickers}),
   "/api/agent/skill": q => ({skill: S.skills[q.name] || fail("没有这个技能")}), "/api/agent/skill/file": q => ({text: F.skillFiles[q.name]?.[q.path] ?? fail("没有这个文件")}),
   "/api/agent/wechat/status": () => F.wx,
