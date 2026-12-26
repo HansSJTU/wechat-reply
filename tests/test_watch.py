@@ -404,6 +404,19 @@ class TestWho(_Case):
         self.call(self.turn({"mentioned_ids": ["wxid_hua2"]}), action="who", id=self.items()[0]["id"], who=["小华"])
         self.assertEqual(self.who(), [{"id": "wxid_hua2", "name": "小华"}])
 
+    def test_two_with_one_nickname_are_told_apart_by_their_whole_name(self):
+        both = [MING, {"id": "wxid_wang", "name": "王明（小明）"}]
+        wang = {"sender": "wxid_wang", "sender_name": "王明（小明）"}
+        ming = {"sender": "wxid_ming", "sender_name": "陈明（小明）"}
+        find = lambda names, *batch: people.find(MagicMock(
+            live_batch=batch, group_members=lambda: ["wxid_ming", "wxid_wang", "wxid_li"],
+            member_names=lambda u: {"wxid_ming": ["陈明（小明）", "陈明", "小明"], "wxid_wang": ["王明（小明）", "王明", "小明"],
+                                    "wxid_li": ["李明（小明）", "李明", "小明"]}[u]), names)
+        self.assertEqual(find(["陈明（小明）", "王明（小明）"], wang), both)  # 王明 says 也告诉我: 陈明 stays
+        self.assertEqual(find(["陈明（明明）"], wang), [MING])  # under a 群昵称 since changed
+        self.assertEqual(find(["小明"], wang), both[1:])
+        self.assertEqual(find(["小明"], wang, ming), [{"id": "", "name": "小明"}])  # either: not the third, who is not here
+
     def test_somebody_joins_and_leaves(self):
         self.call(self.turn())
         wid = self.items()[0]["id"]
@@ -527,10 +540,11 @@ class TestJina(_Case):
                         "https://a.example/s/aBcDkXyZqRtLmNoPwVuTs": False,
                         **{f"https://a.example/x?{q}": False for q in (
                             "accessToken=1", "api_key=1", "apikey=1", "user_id=1", "userid=1", "sessionid=1", "code=1", "order_no=1",
-                            "orderNumber=12345678", "trackingNumber=12345678", "tracknum=1", "trknbr=1")},
+                            "orderNumber=12345678", "trackingNumber=12345678", "tracknum=1", "trknbr=1",
+                            "next=%2Faccount%3Ftoken%3Dabc", "q=a%3D1%26sid%3Dabc", "u=%2Fa%3Fnext%3D%252Fb%253Ftoken%253Dabc")},
                         **{f"https://a.example/x?{q}": True for q in (
                             "keyword=名单", "author=教务处", "design=1", "assign=2", "sort_order=desc", "orderby=time",
-                            "city_code=310000", "stock_code=600519", "page=2", "categoryId=12")},
+                            "city_code=310000", "stock_code=600519", "page=2", "categoryId=12", "next=%2Flist%3Fpage%3D2")},
                         "https://a.example/iphone-17-pro-max-256gb-5g-a3258-silver": True}.items():
             self.assertEqual(watch.jina.shareable(url), ok, url)
         with patch("wxbot.infra.net._public", return_value=False):

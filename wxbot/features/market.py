@@ -349,7 +349,7 @@ class MarketPlugin(ChatAttachable, Pusher):
     param_meta = {
         "default_change_pct": {"label": "个股异动阈值", "unit": "%", "help": "涨跌超过这个幅度时提醒"},
         "index_change_pct": {"label": "指数异动阈值", "unit": "%", "help": "涨跌超过这个幅度时提醒"},
-        "max_per_day": {"label": "每日推送上限", "unit": "条"},
+        "max_per_day": {"label": "每日推送上限", "unit": "条", "help": "夜里到了的目标价留到早上说，不受这个上限限制"},
         "poll_minutes": {"label": "行情轮询间隔", "unit": "分钟", "advanced": True},
     }
 

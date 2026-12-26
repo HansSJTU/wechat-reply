@@ -51,6 +51,12 @@ def _jumbled(s: str) -> bool:
     return len(_MIXED.findall(s)) >= 4 and sum(map(len, words)) < 4 * len(words)
 
 
+def _personal_query(query: str) -> bool:
+    """Also in an address inside it (next=/account?token=...)."""
+    return any(_personal_name(k) or _random_piece(v) or "@" in v or ("=" in v and _personal_query(v.partition("?")[2] or v))
+               for k, v in parse_qsl(query, keep_blank_values=True))
+
+
 def shareable(url: str) -> bool:
     """Whether a third party may be given `url`: public, with no login in it and nothing that looks personal."""
     try:
@@ -61,7 +67,7 @@ def shareable(url: str) -> bool:
     path = unquote(p.path)
     if p.username or p.password or _random_piece(path) or _EMAIL.search(path):
         return False
-    return not any(_personal_name(k) or _random_piece(v) or "@" in v for k, v in parse_qsl(p.query, keep_blank_values=True))
+    return not _personal_query(p.query)
 
 
 def _led_to(url: str, page: str) -> str:

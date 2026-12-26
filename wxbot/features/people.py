@@ -54,7 +54,8 @@ def speaker(ctx) -> dict | None:
 
 
 def find(ctx, names) -> list[dict]:
-    """The members `names` mean: first among those the messages being answered are from or @, then the whole group."""
+    """The members `names` mean. `原名（群昵称）` goes by the whole of it, then 原名, and only then the 群昵称, which others
+    may have too; each first among those the messages being answered are from or @, then in the whole group."""
     near: dict[str, list[str]] = {}
     for ev in ctx.live_batch:
         if ev.get("sender") and not ev.get("is_self"):
@@ -63,26 +64,30 @@ def find(ctx, names) -> list[dict]:
             near.setdefault(q["sender_id"], []).append(q.get("sender") or "")
         for uid in ev.get("mentioned_ids") or ():
             near.setdefault(uid, [])
+    known: dict[str, list[str]] = {}
     group = None
 
-    def match(name: str, ids) -> dict | None:
-        hits = []
+    def called_so(form: str, ids) -> list[str]:
         for uid in ids:
-            known = [*near.get(uid, ()), *(ctx.member_names(uid) if ctx.member_names else ())]
-            if any(form in name_forms(k) for k in known for form in name_forms(name)):
-                hits.append({"id": uid, "name": next((k for k in known if k), name)})
-        return hits[0] if len(hits) == 1 else None
+            if uid not in known:
+                known[uid] = [k for k in (*near.get(uid, ()), *(ctx.member_names(uid) if ctx.member_names else ())) if k]
+        return [uid for uid in ids if any(form in name_forms(k) for k in known[uid])]
+
+    def match(name: str) -> dict | None:
+        nonlocal group
+        for form in name_forms(name):
+            if not (hits := called_so(form, near)):
+                if group is None:
+                    group = [u for u in (ctx.group_members() if ctx.group_members else ()) if u not in near]
+                hits = called_so(form, group)
+            if hits:  # more than one: it can't be told which
+                return {"id": hits[0], "name": known[hits[0]][0]} if len(hits) == 1 else None
+        return None
 
     out = {}
     for raw in names or ():
         if not (name := " ".join(str(raw or "").split()).lstrip("@＠").strip()[:100]) or name.lower() in EVERYONE:
             continue
-        if name in ("我", "自己", "本人"):
-            p = speaker(ctx)
-        elif (p := match(name, near)) is None:
-            if group is None:
-                group = list(ctx.group_members()) if ctx.group_members else []
-            p = match(name, [u for u in group if u not in near])
-        p = p or {"id": "", "name": name}
+        p = (speaker(ctx) if name in ("我", "自己", "本人") else match(name)) or {"id": "", "name": name}
         out.setdefault(p["id"] or p["name"], p)
     return list(out.values())[:MAX_PEOPLE]
