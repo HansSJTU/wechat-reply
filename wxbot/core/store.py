@@ -1142,15 +1142,14 @@ class Store:
             return cur.rowcount > 0
 
     def restore_reminder(self, row: dict) -> bool:
-        """Put a deleted row (as get_reminder gave it) back under its id; False when that id is in use."""
+        """Put a deleted row (as get_reminder gave it) back, under a new id when a newer reminder got its own."""
         vals = {**row, "repeat_rule": json.dumps(row["repeat_rule"], ensure_ascii=False) if row["repeat_rule"] else None,
                 "payload": json.dumps(row["payload"], ensure_ascii=False) if row["payload"] else "",
                 "pre_check": int(row["pre_check"]), "allow_quiet_hours": int(row["allow_quiet_hours"])}
         cols = self.REMINDER_COLS.split(", ")
+        sql = f"insert or ignore into reminders ({self.REMINDER_COLS}) values ({', '.join('?' * len(cols))})"
         with self.lock:
-            cur = self.db.execute(f"insert or ignore into reminders ({self.REMINDER_COLS}) values ({', '.join('?' * len(cols))})",
-                                  [vals[c] for c in cols])
-            return cur.rowcount > 0
+            return any(self.db.execute(sql, [{**vals, "id": rid}[c] for c in cols]).rowcount > 0 for rid in (row["id"], None))
 
     # ---- watch_items (market / news per chat) ------------------------------
     @staticmethod

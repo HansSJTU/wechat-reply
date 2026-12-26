@@ -250,18 +250,35 @@ def next_trigger_at(rule: dict | None, calendar_type: str, tz: ZoneInfo, after_t
 def upcoming(rule: dict | None, calendar_type: str, tz: ZoneInfo, trigger_at: float | None, now: float,
              days: int = 371) -> dict:
     """When a reminder is on, for a calendar: {"days": local dates within `days` from now, "time": "HH:MM", "often"}.
-    A yearly rule counts the day itself, not the days it is announced ahead. One that comes more than once a week
-    is `often`: only its next day is given, it would fill the calendar. Without a rule: the day of `trigger_at`."""
+    A yearly rule counts the day itself, not its advance notices. The month hides dots for frequent rules, but
+    a selected day still needs them. Daily rules cover every day from their first date. Cron can skip days."""
     if not rule:
         at = datetime.datetime.fromtimestamp(trigger_at, tz) if trigger_at else None
         return {"days": [at.date().isoformat()] if at else [], "time": f"{at:%H:%M}" if at else "", "often": False}
     rule = {**rule, "advance_days": [0]}
+    try:
+        cron = Cron(str(rule.get("expr") or "")) if rule.get("type") == "cron" else None
+    except CronError:
+        return {"days": [], "time": "", "often": False}
     out, clock, t = [], "", now
-    while (t := next_trigger_at(rule, calendar_type, tz, t)) and t <= now + days * 86400:
+    often, times = False, {}
+    while True:
+        t = cron.next_after(t, tz) if cron else next_trigger_at(rule, calendar_type, tz, t)
+        if not t or t > now + days * 86400:
+            break
         at = datetime.datetime.fromtimestamp(t, tz)
-        clock, day = clock or f"{at:%H:%M}", at.date()
-        if out and day != out[-1] and (day - out[-1]).days < 7:
-            return {"days": [out[0].isoformat()], "time": clock, "often": True}
-        if not out or day != out[-1]:
-            out.append(day)
-    return {"days": [d.isoformat() for d in out], "time": clock, "often": False}
+        day, hhmm = at.date(), f"{at:%H:%M}"
+        if rule.get("type") == "daily":
+            return {"days": [day.isoformat()], "time": hhmm, "often": True}
+        clock = clock or hhmm
+        if out and (day - out[-1]).days < 7:
+            often = True
+        out.append(day)
+        if hhmm != clock:
+            times[day.isoformat()] = hhmm
+        if cron:  # one row per rule per day, at its first remaining firing
+            t = at.replace(hour=23, minute=59, second=59).timestamp()
+    result = {"days": [d.isoformat() for d in out], "time": clock, "often": often}
+    if times:
+        result["day_times"] = times
+    return result

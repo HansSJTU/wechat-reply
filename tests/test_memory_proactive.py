@@ -600,11 +600,25 @@ class TestReminderTool(unittest.TestCase):
             self.assertEqual(st.get_reminder(cron)["repeat_rule"]["expr"], "5 21 * * 1-5")
             self.assertRaises(ValueError, call, "update", id=cron, cron_expr="* * * * *")
 
+            with patch("wxbot.features.memory.llm.can_search", return_value=True):
+                lookup = call("add", title="查汇率", repeat_type="cron", cron_expr="0 8,18 * * *", look_up=True)["id"]
+                before = st.get_reminder(lookup)
+                with self.assertRaisesRegex(ValueError, "一天最多两次"):
+                    call("update", id=lookup, cron_expr="0 * * * *")
+                self.assertEqual(st.get_reminder(lookup), before)
+                self.assertTrue(call("update", id=lookup, cron_expr="0 9,19 * * *")["ok"])
+
             self.assertTrue(call("delete", id=bday)["ok"])
             self.assertIsNone(st.get_reminder(bday))
             self.assertTrue(call("restore", id=bday)["ok"])
             self.assertEqual(st.get_reminder(bday), row)
             self.assertRaises(ValueError, call, "restore", id=bday)
+
+            last = call("add", title="订位", trigger_local="2026-11-25 18:00")["id"]
+            call("delete", id=last)
+            self.assertEqual(call("add", title="新记下的", trigger_local="2026-11-25 19:00")["id"], last)  # it took the id
+            self.assertTrue(call("restore", id=last)["ok"])
+            self.assertEqual({r["title"] for r in st.list_reminders(chat)} & {"订位", "新记下的"}, {"订位", "新记下的"})
 
             wid, _ = st.upsert_source_reminder(chat, "weather", "warning:x", "大风", now + 3600, {})
             self.assertRaises(ValueError, call, "update", id=wid, trigger_local="2026-11-26 09:00")
@@ -620,9 +634,17 @@ class TestReminderTool(unittest.TestCase):
         self.assertEqual((week["days"][:2], len(week["days"]), week["often"]), (["2026-12-31", "2027-01-07"], 53, False))
         self.assertEqual(up({"type": "yearly", "month": 2, "day": 16, "hour": 8, "minute": 0, "advance_days": [7, 1, 0]}, "lunar")["days"],
                          ["2027-03-23"])  # the day itself, not those it is announced on
-        for often in ({"type": "daily", "hour": 8, "minute": 30}, {"type": "cron", "expr": "30 8 * * 1-5"}, {"type": "cron", "expr": "30 8-20/2 * * *"}):
-            got = up(often)
-            self.assertEqual((len(got["days"]), got["often"]), (1, True), often)
+        self.assertEqual(up({"type": "daily", "hour": 8, "minute": 30}),
+                         {"days": ["2026-12-27"], "time": "08:30", "often": True})
+        weekdays = up({"type": "cron", "expr": "30 8 * * 1-5"})
+        self.assertTrue(weekdays["often"])
+        self.assertEqual(weekdays["days"][:2], ["2026-12-28", "2026-12-29"])
+        self.assertNotIn("2027-01-02", weekdays["days"])
+        frequent = up({"type": "cron", "expr": "30 8-20/2 * * *"})
+        self.assertTrue(frequent["often"])
+        self.assertEqual(frequent["days"][:2], ["2026-12-26", "2026-12-27"])
+        self.assertEqual(frequent["time"], "10:30")
+        self.assertEqual(frequent["day_times"]["2026-12-27"], "08:30")
         self.assertEqual(up({"type": "cron", "expr": "0 9 1,15 * *"})["days"][:2], ["2027-01-01", "2027-01-15"])
         self.assertEqual(up({"type": "cron", "expr": "bad"})["days"], [])
 

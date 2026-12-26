@@ -115,7 +115,21 @@ must(people.split('<div class="rem-it').length === 2 && people.includes("农历�
 must(part(html, "7 天之外").includes("续保") && !part(html, "7 天之外").includes("外婆"), "further off");
 const cell = day => html.split("<button").find(x => x.includes(`remPick('${day}')`));
 must(cell("2026-03-05").includes("dot once") && cell("2026-03-05").includes("dot rep") && cell("2026-03-08").includes("dot bd") && cell("2026-03-03").includes("disabled"), "the calendar's dots");
-must(!cell("2026-03-06").includes("dot"), "an everyday one has none");
+must(!cell("2026-03-06").includes('class="dot '), "an everyday one has none");
+""")
+
+    def test_day_includes_frequent_rules_sorted_by_that_days_time(self):
+        run_ui_js(self, SETUP + self.REM + """
+const html = page(rm({ id: 1, title: "吃药", repeat_rule: { type: "daily" }, often: true }),
+  rm({ id: 2, title: "早餐", days: ["2026-03-06"], time: "07:30" }),
+  rm({ id: 3, title: "看新闻", days: ["2026-03-04", "2026-03-06"], time: "18:00",
+       day_times: { "2026-03-06": "07:00" }, repeat_rule: { type: "cron", expr: "0 7,18 * * 3,5" }, often: true }));
+must(html.includes('aria-current="date"'), "today is marked");
+const contents = day => remOnDay(state.detail, day).map(r => r.title + r.time).join(" ");
+must(contents("2026-03-04") === "看新闻18:00", "no daily dose left today");
+must(contents("2026-03-05") === "吃药08:00", "no cron on Thursday");
+must(contents("2026-03-06") === "看新闻07:00 早餐07:30 吃药08:00", "Friday, in time order");
+must(contents("2026-03-04") === "看新闻18:00", "the next time is unchanged");
 """)
 
     def test_the_pages_day_is_the_chats_not_the_browsers(self):
@@ -152,7 +166,7 @@ must(calls[0][1].action === "restore" && calls[0][1].id === 3 && calls[1][0] ===
         run_ui_js(self, """
 for (const [expr, want] of [["0 8 * * 1-5", "周一至周五 08:00"], ["30 19 * * 1,3,5", "周一、周三、周五 19:30"], ["5 7 * * *", "每天 07:05"],
     ["0 9 1,15 * *", "每月 1、15 日 09:00"], ["0 9 * * 0", "周日 09:00"], ["0 9 * * 7", "周日 09:00"], ["0 9 * * 0-6", "每天 09:00"],
-    ["0 8-20/2 * * *", "cron 0 8-20/2 * * *"], ["0 9 1 * 1", "cron 0 9 1 * 1"], ["@daily", "cron @daily"]])
+    ["0 8-20/2 * * *", "cron 0 8-20/2 * * *"], ["0 9 1 * 1", "cron 0 9 1 * 1"], ["0 24 * * *", "cron 0 24 * * *"], ["@daily", "cron @daily"]])
   must(fmtRepeatRule({ type: "cron", expr }, "公历") === want, expr + ": " + fmtRepeatRule({ type: "cron", expr }, "公历"));
 """)
 

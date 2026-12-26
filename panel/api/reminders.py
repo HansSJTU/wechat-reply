@@ -14,12 +14,14 @@ from wxbot.features import memory
 _deleted: dict[int, dict] = {}  # the rows deleted last, for 撤销; gone when the panel restarts
 
 
-def _change_time(st, body: dict, tz, min_gap: float) -> dict:
+def _change_time(st, body: dict, tz, min_gap: float, check_lookup) -> dict:
     """改时间: `trigger_local` for a one-off, `time` (HH:MM) for a repeating one, `cron_expr` for a cron rule no single
     time of day says. An on/off state stays as it is."""
     rem = st.get_reminder(int(body["id"]))
     if not rem:
         raise ValueError("没有这条提醒，可能已经删掉了")
+    if rem["chat"] != (body.get("chat") or "").strip():
+        raise ValueError("这条提醒不属于当前会话")
     if rem.get("source_key"):  # its plugin plans the time (store.upsert_source_reminder)
         raise ValueError("这是插件自己排的，时间改不了；不想听就关掉它")
     now, rule = time.time(), rem["repeat_rule"]
@@ -29,6 +31,8 @@ def _change_time(st, body: dict, tz, min_gap: float) -> dict:
             raise ValueError("请填写有效的触发时间")
         if trig < now - 60:
             raise ValueError("触发时间已经过了（按该群时区），请填一个将来的时间")
+        if rem["payload"].get("look_up"):
+            check_lookup(None)
         return {"ok": st.update_reminder(rem["id"], trigger_at=trig), "trigger_at": trig}
     expr = (body.get("cron_expr") or "").strip()
     if not expr:
@@ -49,6 +53,8 @@ def _change_time(st, body: dict, tz, min_gap: float) -> dict:
         trig = next_trigger_at(rule, rem["calendar_type"], tz, now)
     if not trig:
         raise ValueError("无法计算下一次触发时间")
+    if rem["payload"].get("look_up"):
+        check_lookup(rule)
     return {"ok": st.update_reminder(rem["id"], repeat_rule=rule, trigger_at=trig), "trigger_at": trig}
 
 
@@ -68,8 +74,12 @@ def mutate_reminder(body: dict, cfg: dict | None = None, db_path: str | None = N
     tz = chat_timezone(cfg, chat, resolved=profiles)
     min_gap = float((cfg.get("proactive") or {}).get("cron_min_gap_minutes", 30))
 
+    def check_lookup(rule):
+        if err := memory.look_up_error(chat_llm_cfg(cfg, chat, resolved=profiles), rule, tz):
+            raise ValueError(err)
+
     if action == "update":
-        return _change_time(st, body, tz, min_gap)
+        return _change_time(st, body, tz, min_gap, check_lookup)
     if action == "restore":
         row = _deleted.pop(int(body["id"]), None)
         if not row or not st.restore_reminder(row):
@@ -134,8 +144,8 @@ def mutate_reminder(body: dict, cfg: dict | None = None, db_path: str | None = N
         if rule is None and trig < time.time() - 60:
             raise ValueError("触发时间已经过了（按该群时区），请填一个将来的时间")
         look_up = bool(body.get("look_up", False)) and kind != "anniversary"
-        if look_up and (err := memory.look_up_error(chat_llm_cfg(cfg, chat, resolved=profiles), rule, tz)):
-            raise ValueError(err)
+        if look_up:
+            check_lookup(rule)
         rid = st.add_reminder(
             chat=chat,
             kind=kind if kind in ("explicit", "implicit", "anniversary") else "explicit",

@@ -189,12 +189,28 @@ function fact({action, chat, id, category = "fact", subject = "", content, valid
 }
 
 const lunarOf = (() => { let f; return t => { f ||= new Intl.DateTimeFormat("en-u-ca-chinese", {month: "numeric", day: "numeric", timeZone: "Asia/Shanghai"}); const p = Object.fromEntries(f.formatToParts(new RealDate(t * 1000)).map(x => [x.type, x.value])); return {month: parseInt(p.month), day: +p.day, leap: /bis/.test(p.month)}; }; })();
-const cronField = (s, lo, hi) => new Set(s.split(",").flatMap(part => { const [r, by] = part.split("/"), [a, b] = r === "*" ? [lo, hi] : r.split("-").map(Number); const end = b ?? (by ? hi : a); if (!(a >= lo && end <= hi)) fail("cron 表达式无效"); const o = []; for (let i = a; i <= end; i += +(by || 1)) o.push(i); return o; }));
+const cronField = (s, lo, hi) => new Set(s.split(",").flatMap(part => {
+  const [r, by] = part.split("/"), [a, b] = r === "*" ? [lo, hi] : r.split("-").map(Number);
+  const end = b ?? (by ? hi : a), step = Number(by ?? 1);
+  if (!(a >= lo && a <= end && end <= hi && Number.isInteger(step) && step > 0)) fail("cron 表达式无效");
+  const out = [];
+  for (let i = a; i <= end; i += step) out.push(i);
+  return out;
+}));
 function nextTrigger(rule, cal, from = now()) {
   if (rule.type === "cron") {
     const f = rule.expr.trim().split(/\s+/); if (f.length !== 5) fail("cron 表达式无效：要有 5 段");
     const [mi, h, d, mo, w] = f.map((x, i) => cronField(x, [0, 0, 1, 1, 0][i], [59, 23, 31, 12, 7][i]));
-    for (let t = Math.floor(from / 60) * 60 + 60, i = 0; i < 527040; i++, t += 60) { const x = new Date(t * 1000); if (mi.has(x.getMinutes()) && h.has(x.getHours()) && d.has(x.getDate()) && mo.has(x.getMonth() + 1) && (w.has(x.getDay()) || (x.getDay() === 0 && w.has(7)))) return t; }
+    const start = new Date(from * 1000), first = epoch(start.getFullYear(), start.getMonth() + 1, start.getDate());
+    const hours = [...h].sort((a, b) => a - b), minutes = [...mi].sort((a, b) => a - b);
+    for (let day = first; day <= first + 366 * 86400; day += 86400) {
+      const x = new Date(day * 1000);
+      if (!d.has(x.getDate()) || !mo.has(x.getMonth() + 1) || !(w.has(x.getDay()) || (x.getDay() === 0 && w.has(7)))) continue;
+      for (const hour of hours) for (const minute of minutes) {
+        const t = day + hour * 3600 + minute * 60;
+        if (t > from) return t;
+      }
+    }
     return null;
   }
   const s = new Date(from * 1000), day0 = epoch(s.getFullYear(), s.getMonth() + 1, s.getDate(), rule.hour, rule.minute), adv = rule.advance_days || [0];
@@ -209,13 +225,20 @@ function nextTrigger(rule, cal, from = now()) {
 }
 function upcoming(r) {  // as wxbot/core/lunar.py upcoming
   if (!r.repeat_rule) return {days: r.trigger_at ? [local(r.trigger_at).slice(0, 10)] : [], time: r.trigger_at ? local(r.trigger_at).slice(11) : "", often: false};
-  const rule = {...r.repeat_rule, advance_days: [0]}, out = []; let time = "", t = now(), last = 0;
-  while ((t = nextTrigger(rule, r.calendar_type, t)) && t <= now() + 371 * 86400) {
-    const day = local(t).slice(0, 10); time ||= local(t).slice(11);
-    if (out.length && day !== out.at(-1) && t - last < 6.5 * 86400) return {days: out.slice(0, 1), time, often: true};
-    if (day !== out.at(-1)) out.push(day); last = t;
+  const rule = {...r.repeat_rule, advance_days: [0]}, days = [], day_times = {}, end = now() + 371 * 86400;
+  let time = "", t = now(), last = 0, often = false;
+  while ((t = nextTrigger(rule, r.calendar_type, t)) && t <= end) {
+    const [day, hhmm] = local(t).split(" ");
+    time ||= hhmm;
+    if (time !== hhmm) day_times[day] = hhmm;
+    days.push(day);
+    if (rule.type === "daily") { often = true; break; }
+    const midnight = epoch(...day.split("-").map(Number));
+    if (last && midnight - last < 7 * 86400) often = true;
+    last = midnight;
+    if (rule.type === "cron") t = midnight + 86400 - 1;
   }
-  return {days: out, time, often: false};
+  return {days, time, often, day_times};
 }
 function addReminder({chat, kind = "explicit", title, target_who = "", calendar_type = "solar", repeat_type, trigger_local, hour = 8, minute = 0, weekday = 0, month = 1, day = 1, is_leap, advance_days = "0", cron_expr, trigger_at, pre_check, allow_quiet_hours = false}) {
   if (!title?.trim()) fail("请填写提醒内容");

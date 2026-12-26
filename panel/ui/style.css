@@ -1051,11 +1051,18 @@ td.ops > * + * { margin-left: 4px; }
 .rem-hit { flex: 1; min-width: 0; min-height: 60px; display: flex; align-items: center; gap: 8px; margin-left: -8px; padding: 9px 0;
   border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: 10px; }
 :is(.rem-hit, .rem-fold, .rem-cal button):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.rem-hit:disabled { cursor: default; }
+.rem-hit > .chev-svg { margin-right: 4px; }
+.rem-hit[aria-expanded="true"] > .chev-svg { transform: rotate(90deg); color: var(--accent); }
+@media (hover: hover) {
+  .rem-hit:enabled:hover { background: var(--hover-pill); }
+  .rem-hit:hover > .chev-svg { color: var(--accent); }
+}
 .rem-day { flex: none; width: 48px; text-align: center; }
 .rem-day b { display: block; font-size: 20px; line-height: 1.15; font-weight: 600; font-variant-numeric: tabular-nums; }
 .rem-day b.w { font-size: 14.5px; line-height: 1.5; white-space: nowrap; }
 .rem-day i { font-style: normal; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
-.rem-tx { flex: 1; min-width: 0; }
+.rem-tx { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .rem-tx > b { display: block; font-size: 14.5px; font-weight: 600; overflow-wrap: anywhere; }
 .rem-tx > span { display: flex; align-items: baseline; gap: 6px; font-size: 12.5px; color: var(--muted); }
 .rem-tx > span > .dot { translate: 0 -1px; }
@@ -1065,6 +1072,7 @@ td.ops > * + * { margin-left: 4px; }
 .rem-more { padding: 0 0 14px 48px; font-size: 12.5px; color: var(--label-2); }
 .rem-more p { margin: 0 0 8px; overflow-wrap: anywhere; }
 .rem-more .form > .danger { margin-left: auto; }
+.rem-more input { min-width: 0; max-width: 100%; }
 .rem-dates { margin-bottom: 10px; padding: 0 12px; border-radius: 12px; background: var(--field-bg); }
 .rem-dates > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; }
 .rem-dates > div + div { border-top: 1px solid var(--line); }
@@ -1072,8 +1080,26 @@ td.ops > * + * { margin-left: 4px; }
 .rem-fold { width: 100%; min-height: 46px; display: flex; align-items: center; justify-content: space-between; padding: 0;
   border: 0; background: none; font: inherit; font-size: 13px; color: var(--muted); cursor: pointer; }
 @container (min-width: 660px) {
-  .rem-page { display: grid; grid-template-columns: minmax(280px, 340px) minmax(0, 1fr); gap: 20px; align-items: start; }
+  .rem-page { display: grid; grid-template-columns: clamp(280px, 36%, 340px) minmax(0, 1fr); gap: 20px; align-items: start; }
   .rem-cal { display: block; position: sticky; top: 0; padding: 12px 12px 14px !important; }
+}
+.rem-page > :last-child { container-type: inline-size; }
+@container (max-width: 420px) {
+  .rem-sec .card, .rem-ended { padding-inline: 12px; }
+  .rem-row { gap: 8px; }
+  .rem-hit { margin-left: -5px; gap: 6px; }
+  .rem-hit > .chev-svg { margin-right: 0; }
+  .rem-day { width: 40px; }
+  .rem-day b.w { font-size: 13px; }
+  .rem-day i { font-size: 11px; }
+  .rem-more { padding-left: 41px; }
+}
+@container (max-width: 310px) {
+  .rem-hit { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; row-gap: 2px; }
+  .rem-day, .rem-hit > .chev-svg { grid-row: 1 / 3; }
+  .rem-hit > .chev-svg { grid-column: 3; }
+  .rem-at { grid-column: 2; }
+  .rem-more { padding-left: 0; }
 }
 .rem-cal-hd { display: flex; align-items: center; justify-content: space-between; font-size: 13.5px; }
 .rem-cal button { border: 0; background: none; font: inherit; color: inherit; cursor: pointer; border-radius: 10px; }
@@ -1083,14 +1109,18 @@ td.ops > * + * { margin-left: 4px; }
 .rem-grid em { font-style: normal; font-size: 11.5px; color: var(--muted); padding: 5px 0; }
 .rem-grid button { position: relative; height: 44px; padding: 0 0 10px; font-size: 13px; font-variant-numeric: tabular-nums; }
 .rem-grid button:not(:disabled):hover { background: var(--hover-pill); }
-.rem-grid button.today { color: var(--accent); font-weight: 700; }
+.rem-num { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; }
+.rem-grid [aria-current="date"] .rem-num { color: var(--chip-ink); background: var(--chip); font-weight: 700; }
 .rem-grid button[aria-pressed="true"] { background: var(--soft); box-shadow: inset 0 0 0 1.5px var(--accent); font-weight: 600; }
-.rem-grid button > span { position: absolute; left: 0; right: 0; bottom: 6px; display: flex; justify-content: center; gap: 2px; }
+.rem-grid .rem-dots { position: absolute; left: 0; right: 0; bottom: 4px; display: flex; justify-content: center; gap: 2px; }
 .rem-key { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; margin: 8px 6px 0; padding-top: 11px; border-top: 1px solid var(--line); font-size: 12px; color: var(--label-2); }
 .rem-key span { display: flex; align-items: center; gap: 7px; }
 
 /* 新建 */
-.rem-form { display: grid; gap: 11px; margin-top: 14px; }
+.rem-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 14px; }
+.rem-mode { margin-bottom: -6px; font-size: 12.5px; color: var(--label-2); }
+.rem-mode button { padding: 4px 0; border: 0; background: transparent; font: inherit; color: var(--accent); cursor: pointer; }
+.rem-mode button:hover { text-decoration: underline; }
 .rem-form [hidden] { display: none !important; }
 .rem-form .ios-field { width: 100%; min-width: 0; height: 36px; border-radius: 10px; font-size: 13.5px; }
 .rem-line { display: flex; gap: 8px; }
@@ -1100,10 +1130,19 @@ td.ops > * + * { margin-left: 4px; }
 .rem-picks :is(label > span, button) { display: block; padding: 6px 12px; border: 0; border-radius: 99px; background: var(--btn-bg); font: inherit; font-size: 12.5px; color: inherit; cursor: pointer; }
 .rem-picks :is(input:checked + span, button[aria-pressed="true"]) { background: var(--chip); color: var(--chip-ink); font-weight: 600; }
 .rem-picks input:focus-visible + span { box-shadow: 0 0 0 3px var(--focus-ring); }
+#rModes { display: grid; grid-template-columns: auto repeat(4, 1fr) auto; text-align: center; }
+#rModes label > span { padding-inline: 9px; }
+@media (max-width: 470px) {
+  #rModes { grid-template-columns: repeat(3, 1fr); }
+  #rModes label > span { padding-inline: 2px; }
+  .rem-line #rTime { width: 94px; }
+  .rem-line select.ios-field { padding-inline: 4px; }
+  .dlg:has(.rem-form) { padding-inline: 16px; }
+}
 .rem-checks { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12.5px; }
 .rem-checks:not(:has(> :not([hidden]))) { display: none; }
 .rem-checks label { display: inline-flex; align-items: center; gap: 6px; }
-.rem-form p { margin: 0; }
+.rem-form p { margin: 0; overflow-wrap: anywhere; }
 .rem-form .def { margin: 0; font-size: 12.5px; }
 .rem-form .def > :not(summary) { margin-top: 9px; }
 .pre { white-space: pre-wrap; font-size: 12.5px; background: var(--field-bg); border: 0.5px solid var(--field-border);
@@ -1130,6 +1169,8 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: va
   opacity: 0; pointer-events: none; transition: opacity .2s, transform .28s cubic-bezier(0.32, 0.72, 0, 1);
   z-index: 60; white-space: nowrap; max-width: min(560px, calc(100vw - 32px)); overflow: hidden; text-overflow: ellipsis; }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+.toast.has-act { display: flex; align-items: center; width: max-content; }
+.toast.has-act button { flex: none; }
 .toast.show.has-act { pointer-events: auto; }
 .toast button { font: inherit; font-weight: 600; color: var(--accent); background: none; border: 0; cursor: pointer; padding: 8px 4px 8px 16px; margin: -8px 0; }
 @media (prefers-reduced-motion: reduce) { .toast { transition: opacity .2s; } }

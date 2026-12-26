@@ -5,7 +5,7 @@
 // a cron rule in words when it is one time on some days of the week or the month, as most are; else as it is
 function cronText(expr) {
   const m = /^(\d{1,2}) (\d{1,2}) (\*|[\d,]+) \* (\*|[0-7](?:[,-][0-7])*)$/.exec(expr.trim());
-  if (!m || (m[3] !== "*" && m[4] !== "*")) return `cron ${expr}`;
+  if (!m || m[1] > 59 || m[2] > 23 || (m[3] !== "*" && m[4] !== "*")) return `cron ${expr}`;
   const at = `${_pad(m[2])}:${_pad(m[1])}`;
   if (m[3] !== "*") return `每月 ${m[3].replaceAll(",", "、")} 日 ${at}`;
   if (m[4] === "*") return `每天 ${at}`;
@@ -107,18 +107,19 @@ function remAbout(r) {
 // ---- rows: the day, what it is, its time, its switch. The rest (改时间, 删除) opens under it
 function remRow(key, rows, [big, small], sub, more = "") {
   const r = rows[0], ids = rows.map(x => x.id), on = rows.some(remOn), live = rows.some(remLive), open = rem.open === key;
+  const expandable = !r.source_key || live || more;
   const name = rows.length > 1 || remKind(r) === "bd" ? remName(r) : r.title;
   const odd = live && rows.find(x => !["pending", "disabled"].includes(x.status));  // off by itself: say why
   return `<div class="rem-it${live && !on ? " off" : ""}">
     <div class="rem-row">
-      <button type="button" class="rem-hit" data-k="${key}" aria-expanded="${open}" title="${ids.map(id => `#${id}`).join(" ")}" onclick="remOpen('${key}')">
+      <button type="button" class="rem-hit" data-k="${key}" ${expandable ? `aria-expanded="${open}" onclick="remOpen('${key}')"` : "disabled"} title="${ids.map(id => `#${id}`).join(" ")}">
         <span class="rem-day"><b${/\d/.test(big) ? "" : ' class="w"'}>${esc(big)}</b><i>${esc(small)}</i></span>
         <span class="rem-tx"><b>${esc(name)}</b><span>${live ? dotHtml(remKind(r)) : ""}<span>${esc(sub)}${odd ? ` ${pushStateHtml(odd.status)}` : ""}${live ? "" : pushStateHtml(r.status)}</span></span></span>
-        <span class="rem-at">${esc(r.time)}</span>
+        <span class="rem-at">${esc(r.time)}</span>${expandable ? CHEV_SVG : ""}
       </button>
       ${live ? switchHtml(on, `data-k="sw-${key}" onchange="remSwitch([${ids}], this)"`, { title: `启用「${name}」` }) : ""}
     </div>
-    ${open ? `<div class="rem-more">${more}${remActs(rows, live)}</div>` : ""}
+    ${open && expandable ? `<div class="rem-more">${more}${remActs(rows, live)}</div>` : ""}
   </div>`;
 }
 
@@ -177,15 +178,19 @@ function remList(d) {
 }
 
 // ---- the calendar: a dot per kind on every day something comes; a day opens alone in the column at its right
-const remOnDay = (d, day) => remSort(d.reminders.filter(r => remLive(r) && r.days.includes(day)));
+function remOnDay(d, day) {
+  return d.reminders.filter(r => remLive(r) && (r.repeat_rule?.type === "daily" ? day >= r.days[0] : r.days.includes(day)))
+    .map(r => ({ ...r, time: r.day_times?.[day] || r.time }))
+    .sort((a, b) => a.time.localeCompare(b.time));
+}
 function remCalendar(d) {
   const [y, m] = rem.month.split("-").map(Number), first = `${rem.month}-01`;
   const lead = (remDate(first).getUTCDay() + 6) % 7, n = new Date(Date.UTC(y, m, 0)).getUTCDate();
   const days = Array.from({ length: n }, (_, i) => {
     const day = remPlus(first, i), past = day < d.today;
     const kinds = past ? [] : Object.keys(REM_KINDS).filter(k => d.reminders.some(r => remOn(r) && !r.often && remKind(r) === k && r.days.includes(day)));
-    return `<button type="button" data-k="d${day}" class="${day === d.today ? "today" : ""}" ${past ? "disabled" : ""} aria-pressed="${rem.sel === day}"
-      aria-label="${esc([remMd(day), ...kinds.map(k => REM_KINDS[k])].join("，"))}" onclick="remPick('${day}')">${i + 1}<span>${kinds.map(k => dotHtml(k)).join("")}</span></button>`;
+    return `<button type="button" data-k="d${day}" ${day === d.today ? 'aria-current="date"' : ""} ${past ? "disabled" : ""} aria-pressed="${rem.sel === day}"
+      aria-label="${esc([remMd(day), ...kinds.map(k => REM_KINDS[k])].join("，"))}" onclick="remPick('${day}')"><span class="rem-num">${i + 1}</span><span class="rem-dots">${kinds.map(k => dotHtml(k)).join("")}</span></button>`;
   });
   const nav = (step, label, icon, off) => `<button type="button" data-k="m${step}" aria-label="${label}" title="${label}" ${off ? "disabled" : ""} onclick="remMonth(${step})">${icon}</button>`;
   return `<div class="card rem-cal">
@@ -259,7 +264,7 @@ async function remDelete(ids) {
 }
 
 // ---- 新建
-const REM_REPEATS = [["none", "不重复"], ["daily", "每天"], ["weekly", "每周"], ["monthly", "每月"], ["yearly", "每年"], ["birthday", "生日 / 纪念日"], ["cron", "cron"]];
+const REM_REPEATS = [["none", "不重复"], ["daily", "每天"], ["weekly", "每周"], ["monthly", "每月"], ["yearly", "每年"], ["birthday", "生日 / 纪念日"]];
 function newReminder(day = "") {
   const today = state.detail.today, start = day || remPlus(today, 1);
   const opts = (list, on) => list.map(([v, t]) => `<option value="${v}"${v === on ? " selected" : ""}>${t}</option>`).join("");
@@ -267,7 +272,8 @@ function newReminder(day = "") {
     title: "新建提醒", okText: "添加", submit: addReminder, ready: syncRemForm,
     html: `<div class="rem-form" oninput="syncRemForm()">
       <input id="rTitle" class="ios-field" aria-label="事项" placeholder="要提醒什么，如：带身份证复查">
-      <div class="rem-picks" role="radiogroup" aria-label="重复">${REM_REPEATS.map(([v, t], i) => `<label><input type="radio" name="rRep" value="${v}"${i ? "" : " checked"}><span>${t}</span></label>`).join("")}</div>
+      <div class="bar rem-mode"><span id="rModeLabel">重复</span><button type="button" id="rMode" aria-controls="rModes rCron" onclick="remAdvanced()">高级重复</button></div>
+      <div id="rModes" class="rem-picks" role="radiogroup" aria-label="重复">${REM_REPEATS.map(([v, t], i) => `<label><input type="radio" name="rRep" value="${v}"${i ? "" : " checked"}><span>${t}</span></label>`).join("")}</div>
       <div class="rem-picks" id="rQuick">${[0, 1, 2].map(i => `<button type="button" data-day="${remPlus(today, i)}" onclick="remQuick(this.dataset.day)">${["今天", "明天", "后天"][i]}</button>`).join("")}</div>
       <div class="rem-line">
         <input id="rDate" class="ios-field" type="date" aria-label="日期" value="${start}">
@@ -281,7 +287,7 @@ function newReminder(day = "") {
         <label id="rLeapWrap"><input id="rLeap" type="checkbox"> 闰月</label>
       </div>
       <select id="rAdv" class="ios-field" aria-label="提前几天说">${opts([["0", "只在当天说"], ["1,0", "提前 1 天和当天说"], ["3,1,0", "提前 3 天、1 天和当天说"], ["7,1,0", "提前 7 天、1 天和当天说"], ["30,7,1,0", "提前 30 天、7 天、1 天和当天说"]], "1,0")}</select>
-      <p class="muted" id="rSays"></p>
+      <p class="muted" id="rSays" aria-live="polite"></p>
       <details class="def"><summary>更多：提醒谁、免打扰、先查再说</summary>
         <input id="rWho" class="ios-field" aria-label="提醒谁" placeholder="提醒谁（可不填）">
         <div class="rem-checks">
@@ -292,7 +298,15 @@ function newReminder(day = "") {
   });
 }
 function remQuick(day) { $("#rDate").value = day; syncRemForm(); }
-const remRep = () => document.querySelector('input[name="rRep"]:checked')?.value || "none";
+function remAdvanced() {
+  const advanced = !$("#rModes").hidden;
+  $("#rModes").hidden = advanced;
+  $("#rModeLabel").textContent = advanced ? "高级重复 · Cron" : "重复";
+  $("#rMode").textContent = advanced ? "常规重复" : "高级重复";
+  syncRemForm();
+  if (advanced) $("#rCron").focus();
+}
+const remRep = () => $("#rModes")?.hidden ? "cron" : document.querySelector('input[name="rRep"]:checked')?.value || "none";
 const remYearly = rep => rep === "yearly" || rep === "birthday";
 const remLunar = rep => ["none", "monthly", "yearly", "birthday"].includes(rep) && $("#rLunar").checked;
 
@@ -315,7 +329,9 @@ function syncRemForm() {
   const on = lunar ? (rep === "monthly" ? lunarDay(+$("#rDay").value) : lunarText) : date && (rep === "monthly" ? ` ${+date.slice(8)} 日` : remMd(date));
   const when = { none: lunar ? `下一个农历${on}` : date && `${on} ${remWd(date)}`, daily: "每天", weekly: date && `每${remWd(date)}`,
                  monthly: on && `${lunar ? "农历" : ""}每月${on}` }[rep] ?? (on && `每年${lunar ? "农历" : ""}${on}`);
-  $("#rSays").textContent = rep === "cron" ? "" : when ? `${when} ${$("#rTime").value}` : "";
+  const expr = $("#rCron").value.trim();
+  $("#rSays").textContent = rep === "cron" ? (expr ? cronText(expr) : "例：0 8 * * 1-5 表示周一至周五 08:00")
+    : when ? `${when} ${$("#rTime").value}` : "";
 }
 
 // true once it is saved: the form closes then, and stays as it is on anything missing or refused

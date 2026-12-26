@@ -167,18 +167,26 @@ function toast(msg, { ms = 2400, act = null } = {}) {
   const el = $("#toast");
   const main = document.querySelector("main")?.getBoundingClientRect();
   if (main?.width) el.style.left = `${main.left + main.width / 2}px`;
-  el.textContent = msg;
+  el.textContent = act ? "" : msg;
   el.classList[act ? "add" : "remove"]("has-act");
   if (act) {
+    const label = document.createElement("span");
+    label.className = "truncate";
+    label.textContent = msg;
     const b = document.createElement("button");
-    Object.assign(b, { type: "button", textContent: act[0], onclick() { el.classList.remove("show"); act[1](); } });
-    el.append(b);
+    Object.assign(b, { type: "button", textContent: act[0], onclick() { hide(); act[1](); } });
+    el.append(label, b);
   }
+  function hide() {
+    el.classList.remove("show");
+    el.inert = true;
+  }
+  el.inert = false;
   el.classList.remove("show");
   void el.offsetWidth;  // restart the rise when one bubble follows another
   el.classList.add("show");
   clearTimeout(el._t);
-  el._t = setTimeout(() => el.classList.remove("show"), ms);
+  el._t = setTimeout(hide, ms);
 }
 
 // One glass modal for every confirm, prompt and form, never the browser's own: a Promise of true/false, or of the text /

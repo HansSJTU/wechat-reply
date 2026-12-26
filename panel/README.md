@@ -17,8 +17,9 @@ bot.db: each sticker's description, tags and whether the bot may send it) and �
 
 - **提醒与纪念日** (`ui/reminders.js`) is one column: 接下来 7 天, 固定重复, 生日和纪念日 (one person's 农历 and 公历 days are
   one row, matched by the title without those words), 7 天之外, and what has ended, folded. A wide page has a month at its left with
-  a dot per kind; a day opens alone. What is due in 7 days also stays in its own section, except what comes more than
-  once a week. A row opens for 改时间 and 删除 (undone from the bubble for as long as the panel runs); 新建 is a dialog.
+  a dot per kind. Frequent reminders skip the dots and 接下来 7 天 but still appear on each matching day, sorted by
+  the first remaining time that day. A row opens for 改时间 and 删除 (undo from the bubble for 8 seconds).
+  新建 offers common schedules directly and Cron under 高级重复.
   The days come from the server in the chat's timezone (`wxbot/core/lunar.py` `upcoming`).
 - **聊天** is a WeChat-style view of the chat (`chat_view.py`): each chat's 开启/关闭 state, the messages and the
   bot's replies, a strip of 开启/关闭 periods with a tick per switch, a marker at every switch, under each voice
