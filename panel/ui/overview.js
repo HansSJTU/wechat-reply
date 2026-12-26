@@ -220,6 +220,7 @@ function overviewHtml() {
       </div>
       <div class="overview-metrics">${statusRows}</div>
     </section>
+    <div id="starOverview"></div>
     ${todoRows ? secHtml("待处理", todoRows) : ""}
     <section class="shortcuts">
       <h3>常用入口</h3>

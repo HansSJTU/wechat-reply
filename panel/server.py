@@ -129,7 +129,7 @@ class Handler(BaseHTTPRequestHandler):
         """GET /api routes -> the answer's maker (run under _answer: a bad parameter is a 400, not a dropped
         connection)."""
         return {
-            "/api/chats": lambda: {"chats": chat_view.chats()},
+            "/api/chats": lambda: {"chats": chat_view.chats(), "star": api.star.invitation()},
             "/api/chat": lambda: chat_view.chat(q.get("c", "")),
             "/api/chat/stamp": lambda: {"stamp": chat_view.stamp()},
             **{path: (lambda fn=fn: fn(q)) for path, fn in api.GET.items()},

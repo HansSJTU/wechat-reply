@@ -227,6 +227,57 @@ button.plus { margin-left: auto; }
 .phone-back, .phone-tab, .phone-symbol, .tabs .chev-svg { display: none; }
 button.plus:hover, .phone-back:hover { color: var(--accent); background: var(--card); }
 #sysBar { flex: none; padding: 12px; border-top: 1px solid var(--line); }
+
+/* A single invitation, in the sidebar first and later on 系统设定 → 概览. */
+#starSidebar { flex: none; }
+.star-invite {
+  position: relative; display: grid; align-items: center; grid-template-columns: auto 1fr;
+  gap: 6px 8px; margin: 8px 12px 14px; padding: 14px; border-radius: 17px;
+  background: linear-gradient(120deg, light-dark(#fff5df, #403542), var(--panel) 74%);
+  box-shadow: var(--card-shadow); font-size: 12px; overflow-wrap: anywhere;
+}
+.star-medal { display: grid; place-items: center; color: light-dark(#b87100, #ffca53); }
+.star-medal svg { fill: light-dark(#ffda70, #91601c); }
+.star-invite strong { padding-right: 18px; font-size: 14px; font-weight: 620; }
+.star-invite p, .star-account, .star-actions { grid-column: 1 / -1; margin: 0; color: var(--muted); }
+.star-account { font-size: 11.5px; }
+.star-actions { display: flex; gap: 6px; margin-top: 6px; }
+.star-actions .pri { display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 33px; flex: 1; text-decoration: none; }
+.star-actions svg { width: 15px; height: 15px; }
+.star-close { position: absolute; top: 5px; right: 5px; display: grid; place-items: center;
+  width: 32px; height: 32px; border: none; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; }
+.star-close:not(:disabled):hover { background: var(--hover-pill); color: var(--ink); }
+.star-close svg { width: 12px; height: 12px; }
+#starOverview .star-invite {
+  grid-template-columns: auto 1fr auto; margin: 0 0 24px; padding: 20px 44px 20px 20px; gap: 4px 16px;
+}
+#starOverview .star-medal { grid-row: 1 / 4; width: 52px; height: 52px; border-radius: 16px;
+  background: var(--card); box-shadow: var(--card-shadow); }
+#starOverview .star-medal svg { width: 28px; height: 28px; }
+#starOverview strong { font-size: 16px; padding: 0; }
+#starOverview :is(strong, p, .star-account) { grid-column: 2; }
+#starOverview .star-actions { grid-column: 3; grid-row: 1 / 4; flex-direction: column; gap: 2px; margin: 0; }
+#starOverview .star-actions .pri { flex: none; }
+#starOverview .star-actions button:not(.pri) { color: var(--muted); background: transparent; }
+#starOverview .star-actions button:not(.pri):hover { background: var(--hover-pill); }
+@container (max-width: 570px) {
+  #starOverview .star-invite { grid-template-columns: auto 1fr; padding: 16px; gap: 6px 9px; margin-bottom: 18px; }
+  #starOverview .star-medal { grid-row: 1; width: auto; height: auto; box-shadow: none; background: none; }
+  #starOverview .star-medal svg { width: 20px; height: 20px; }
+  #starOverview strong { font-size: 15px; padding-right: 20px; }
+  #starOverview :is(p, .star-account, .star-actions) { grid-column: 1 / -1; }
+  #starOverview .star-actions { grid-row: auto; flex-direction: row; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+}
+@media (max-width: 760px) {
+  .star-close { width: 44px; height: 44px; top: 0; right: 0; }
+  .star-invite .star-actions .ios-btn { height: 44px; }
+  #starSidebar .star-invite { padding: 17px; margin-inline: 15px; }
+}
+@media (max-height: 480px) {
+  #starSidebar { max-height: 42vh; overflow-y: auto; }
+}
+
 .nav-row-btn, .citem, .sys-nav-item {
   width: 100%; display: flex; align-items: center; gap: 11px; border: 0; background: transparent;
   color: var(--ink); font: inherit; text-align: left; cursor: pointer; transition: background-color .16s;

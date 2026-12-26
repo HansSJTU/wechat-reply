@@ -315,7 +315,10 @@ async function api(url, body) {
 }
 
 async function loadRecent() {
-  try { state.recent = (await api("/api/chats")).chats || []; } catch (e) { /* keep the last list */ }
+  let recent;
+  try { recent = await api("/api/chats"); } catch { return; }  // keep the last list
+  state.recent = recent.chats || [];
+  if ("star" in recent) syncStarInvite(recent.star);
 }
 
 async function loadChats(keepSel = true) {
@@ -400,6 +403,9 @@ function renderSidebar() {
       <span class="nm">系统设定</span>${sysDot}
     </button>`]);
 
+  // The active chat's aliases can arrive after the GitHub account lookup.
+  const inviteTitle = $("#starSidebar strong");
+  if (inviteTitle && inviteTitle.textContent !== starSidebarTitle()) inviteTitle.textContent = starSidebarTitle();
   const count = $("#chatCount");
   if (count && count.textContent !== String(all.length)) count.textContent = all.length;
   if (!all.length) {
@@ -610,6 +616,7 @@ function renderSystemTab() {
       <div class="ios-wrap${WIDE_CATS.has(state.sysTab) ? " wide" : ""}">${pane}</div></div>
   </div>`;
   if (mascot) $("#sysScroll .mascot")?.replaceWith(mascot);
+  if (state.sysTab === "overview" && typeof renderStarInvite === "function") renderStarInvite();
   showSelectedNav(".sys-nav-item.on");
   if (phoneMode.matches && menuTop) $(".sys-categories").scrollTop = menuTop;
   if (state.sysTab === "stickers") applyStickerView();

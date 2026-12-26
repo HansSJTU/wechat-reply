@@ -28,15 +28,31 @@ bot.db: each sticker's description, tags and whether the bot may send it) and �
   session cookies on confirmation). Bilibili and Weibo reject manual cookie paste, while Zhihu keeps a manual
   `z_c0` paste field as a fallback.
 
+### GitHub Star invitations
+
+The existing 10 s `/api/chats` refresh carries the current invitation and reply count across all chats.
+The first one appears above 系统设定 from 10 replies on. Closing it allows one more, in 概览, once there are
+100 replies and at least 5 days have passed. Closing that one ends reminders. Manual messages, unconfirmed sends,
+proactive pushes, stickers and accompanying images do not count. The decision lives in `bot.db` under
+`panel.star_invite` and applies across browsers.
+
+Before showing a card the panel uses its host's optional `gh` to check the active GitHub account and whether
+it already starred HansSJTU/wechat-reply. No chat data or usage counts go to GitHub. Only the explicit 一键 Star
+button requests a star. Without an available account, or when that request fails, the card links to GitHub
+instead. A successful star, an
+existing star or following that link ends reminders.
+
+### Files
+
 | file | what |
 |---|---|
 | `server.py` | the HTTP server (`/agent`, `/static/*`, `/api/agent/*`, `/api/chat(s)`, `/media/*`) |
-| `api/` | data and actions behind the tabs, one module per resource: `config` (系统设定 and a chat's 设置, saved to config.local.toml), `chats`, `memory`, `reminders`, `plugins`, `skills`, `models`, `credentials` (keys, site logins), `wechat` (assistant WeChat account status, inline QR login and sign-out), `stickers`, `usage`; `shared` holds what they all use. Each declares its `GET` / `POST` routes, `api/__init__.py` gathers them for `server.py` |
+| `api/` | data and actions behind the tabs, one module per resource: `config` (系统设定 and a chat's 设置, saved to config.local.toml), `chats`, `memory`, `reminders`, `plugins`, `skills`, `models`, `credentials` (keys, site logins), `wechat` (assistant WeChat account status, inline QR login and sign-out), `star` (GitHub Star invitations), `stickers`, `usage`; `shared` holds what they all use. Each declares its `GET` / `POST` routes, `api/__init__.py` gathers them for `server.py` |
 | `toml_edit.py` | editing config.local.toml in place, keeping its comments |
 | `chat_view.py` | data for the 聊天 tab: a chat's events and history from bot.db, with what is in progress |
 | `usage_stats.py` | the 统计 aggregation over `model_usage` in bot.db |
 | `ui/index.html`, `ui/style.css` | the page |
-| `ui/*.js` | the page's scripts, loaded in the order `index.html` lists them (`SCRIPTS` in `server.py` reads it): `core`, `stats`, `tabs`, `schema`, the settings (`logos`, `widgets`, `nav`, `autosave`, `config`, `qr`, `wxlogin`, `contacts`), `skills`, `overview`, `stickers`, `chatlog`, `actions`, `main` (start-up, last) |
+| `ui/*.js` | the page's scripts, loaded in the order `index.html` lists them (`SCRIPTS` in `server.py` reads it): `core`, `stats`, `tabs`, `schema`, the settings (`logos`, `widgets`, `nav`, `autosave`, `config`, `qr`, `wxlogin`, `contacts`), `skills`, `star`, `overview`, `stickers`, `chatlog`, `actions`, `main` (start-up, last) |
 
 One look for each thing, so a page draws none of its own: `.ios-btn` (plain, `.pri`, `.tint`, `.danger`, `.sm`), `switchHtml`
 for on / off, `.ios-seg` for one of several, `tagHtml` for what something is, `stateHtml` for the state it is in (a dot and a
