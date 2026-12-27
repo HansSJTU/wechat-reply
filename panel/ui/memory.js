@@ -21,87 +21,155 @@ function memPreview() {
       ${promptPart("guide", "会做什么、怎么用工具", p.guide)}${promptTools(p.tools)}</div>` });
 }
 
+// A 称呼:小雨 preference belongs under 小雨. Preserve the stored subject when editing.
+const ADDRESS_PREFIX = /^称呼[:：]\s*/;
+const factSubject = f => (f.subject || "").replace(ADDRESS_PREFIX, "");
+const sharedSubject = d => d.is_group ? "全群" : "本会话";
+const factName = (d, f) => factSubject(f) || sharedSubject(d);
+const SUBJECT_ICONS = {
+  plan: _svg('<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7.5 3v4m9-4v4M3 10h18M8.5 15.5l2.3 2.2 4.7-4.7"/>'),
+  place: _svg('<path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/>'),
+  topic: UI_ICONS.bookmark,
+  shared: UI_ICONS.memory,
+};
+// Subjects can be people, plans or other topics. Resolve before filtering so the icon stays stable.
+function factSubjectKinds(d) {
+  const kinds = new Map();
+  for (const f of d.facts) {
+    const name = factSubject(f);
+    if (f.category === "member" || ADDRESS_PREFIX.test(f.subject)) kinds.set(name, "person");
+    else if (f.category === "ongoing" && !kinds.has(name)) kinds.set(name, "plan");
+  }
+  for (const line of (d.profile?.places || "").split("\n")) {
+    const [name, address] = line.trim().replace(/^[-•*·]+\s*/, "").split(/\s*[=＝:：]\s*/, 2);
+    if (name && address && kinds.get(name) !== "person") kinds.set(name, "place");
+  }
+  for (const m of d.members || []) kinds.set(m.name, "person");
+  if (!d.is_group) kinds.set(d.name, "person");
+  kinds.set(sharedSubject(d), "shared");
+  return kinds;
+}
 const factPage = { chat: null };
-function resetFacts(chat) {
-  Object.assign(factPage, { chat, q: "", category: "", archive: false, open: null });
+function resetFacts(chat, archive = false) {
+  Object.assign(factPage, { chat, q: "", person: "", category: "", archive, open: null, folded: new Set() });
 }
 function viewFacts(d) {
   if (d.chat !== factPage.chat) resetFacts(d.chat);
   const archived = d.facts.filter(f => f.status === "archived").length;
+  const names = [...new Set(d.facts.map(f => factName(d, f)))].sort((a, b) => a.localeCompare(b, "zh-CN"));
+  if (!names.includes(factPage.person)) factPage.person = "";
   return `<div class="bar mem-top"><span class="muted">${d.cursor?.last_msg_id ? `已提取至消息 #${d.cursor.last_msg_id}` : "尚未提取聊天消息"}</span>${memActions(true)}</div>
-    <div class="form mem-filters">
-      <input type="search" class="grow" placeholder="搜索成员或记忆内容" aria-label="搜索记忆" value="${esc(factPage.q)}" oninput="filterFacts('q', this.value)">
+    <div class="form mem-filters fact-filters">
+      <input type="search" class="grow" placeholder="搜索成员、主题或记忆内容" aria-label="搜索记忆" value="${esc(factPage.q)}" oninput="filterFacts('q', this.value)">
+      <select aria-label="筛选成员或主题" onchange="filterFacts('person',this.value)"><option value="">全部分组</option>${names.map(name =>
+        `<option value="${esc(name)}" ${name === factPage.person ? "selected" : ""}>${esc(name)}</option>`).join("")}</select>
       <select aria-label="记忆分类" onchange="filterFacts('category',this.value)">${memOptions({"": "全部分类", ...FACT_KINDS}, factPage.category)}</select>
-      <select aria-label="记忆状态" onchange="filterFacts('archive',this.value==='archived')">${memOptions(
-        {active: "生效中", archived: `已归档 (${archived})`}, factPage.archive ? "archived" : "active")}</select>
-    </div><div id="factCards">${factCards(d)}</div>`;
+      <div class="ios-seg" role="group" aria-label="记忆状态">${[false, true].map(archive =>
+        `<button type="button" class="${archive === factPage.archive ? "on" : ""}" aria-pressed="${archive === factPage.archive}"
+          data-k="arch${+archive}" onclick="filterFacts('archive',${archive})">${archive ? "已归档" : "生效中"} <small>${archive ? archived : d.facts.length - archived}</small></button>`).join("")}</div>
+    </div><div id="factList">${factList(d)}</div>`;
 }
 function filterFacts(key, value) {
   factPage[key] = value;
   factPage.open = null;
-  $("#factCards").innerHTML = factCards(state.detail); // keep the input through IME composition
+  factPage.folded.clear();
+  if (key === "archive") redrawList();
+  else $("#factList").innerHTML = factList(state.detail); // keep the input through IME composition
 }
-function factCards(d) {
-  const { archive, category, q } = factPage, terms = chatSearchTerms(q);
+function foldFacts(name) {
+  const { folded } = factPage;
+  if (folded.has(name)) folded.delete(name);
+  else folded.add(name);
+  redrawList();
+}
+function factList(d) {
+  const { archive, person, category, q } = factPage, terms = chatSearchTerms(q);
   const groups = new Map();
-  for (const f of d.facts) {
+  // The store orders by category. Show the most recently updated member first.
+  for (const f of [...d.facts].sort((a, b) => b.updated_at - a.updated_at)) {
     if ((f.status === "archived") !== archive || (category && category !== f.category)) continue;
-    const name = f.subject || (d.is_group ? "全群" : "本会话");
-    const hay = [name, f.content, FACT_KINDS[f.category]].join(" ").toLowerCase();
+    const name = factName(d, f);
+    if (person && person !== name) continue;
+    const hay = [name, f.subject, f.content, FACT_KINDS[f.category]].join(" ").toLowerCase();
     if (!terms.every(t => hay.includes(t))) continue;
     if (!groups.has(name)) groups.set(name, []);
     groups.get(name).push(f);
   }
   if (!groups.size) {
-    if (terms.length || category) return memEmpty("memory", "没有匹配的记忆", "换个关键词或分类试试。", rowBtn("清除筛选", "resetFacts(state.sel);renderTab()"));
+    if (terms.length || person || category) return memEmpty("memory", "没有匹配的记忆", "换个关键词、分组或分类试试。",
+      rowBtn("清除筛选", "resetFacts(state.sel,factPage.archive);renderTab()"));
     if (archive) return memEmpty("memory", "没有已归档的记忆", "归档的记忆不会带进回复。", rowBtn("查看生效中", "resetFacts(state.sel);renderTab()"));
     if (d.facts.length) return memEmpty("memory", "暂无生效的记忆", "已归档的记忆可以恢复。", rowBtn("查看已归档", "factPage.archive=true;renderTab()"));
     return memEmpty("memory", "还没有核心记忆", "可以手动添加，也可以从聊天中提取。", rowBtn("新建记忆", "newFact()", "tint"));
   }
-  const cards = [...groups].map(([name, rows]) => {
+  const kinds = factSubjectKinds(d);
+  const people = [...groups].map(([name, rows]) => {
+    const kind = kinds.get(name) || "topic";
+    const open = !factPage.folded.has(name), id = rows[0].id;
+    const face = kind === "person" ? esc(chatInitials(name)) || CONTACT_SILHOUETTE : SUBJECT_ICONS[kind];
     const hue = Array.from(name).reduce((h, ch) => (h * 31 + ch.codePointAt(0)) % 360, 0);
-    const shared = !rows[0].subject || name === "全群";
-    return `<section class="card mem-person" style="--hue:${hue}">
-      <div class="mem-cover"><span class="mem-face" aria-hidden="true">${shared ? UI_ICONS.memory : esc(chatInitials(name)) || CONTACT_SILHOUETTE}</span>
-        <div><b>${hlEsc(name, terms)}</b><div class="muted">${rows.length} 条${archive ? "已归档" : ""}记忆</div></div>
-        <button class="ios-btn" type="button" aria-label="为${esc(name)}添加记忆" onclick="newFact(${rows[0].id})">${UI_ICONS.plus}</button>
-      </div>${rows.map(f => factItem(f, terms)).join("")}</section>`;
+    return `<section class="mem-person">
+      <div class="mem-cover">
+        <button class="mem-toggle" type="button" aria-expanded="${open}" data-k="person${id}" data-person="${esc(name)}" onclick="foldFacts(this.dataset.person)">
+          <span class="mem-face" data-kind="${kind}" style="--hue:${hue}" aria-hidden="true">${face}</span>
+          <span class="mem-name"><b class="mem-clamp" title="${esc(name)}">${hlEsc(name, terms)}</b><span class="muted">${rows.length} 条记忆 ${CHEV_SVG}</span></span>
+        </button>
+        <button class="ios-btn" type="button" aria-label="为${esc(name)}添加记忆" onclick="newFact(${id})">${UI_ICONS.plus}</button>
+      </div>
+      ${open ? `<div>${rows.map(f => factItem(f, terms, d.today)).join("")}</div>` : ""}
+    </section>`;
   });
-  return `<div class="mem-people">${cards.join("")}</div>`;
+  return `<div class="card mem-people">${people.join("")}</div>`;
 }
 
-function factItem(f, terms) {
+const FACT_ICONS = {
+  member: _svg('<circle cx="12" cy="7.5" r="4.5"/><path d="M4 21a8 7 0 0 1 16 0"/>'),
+  ongoing: _svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+  preference: _svg('<path d="M12 21 3.5 12A5.5 5.5 0 0 1 12 5a5.5 5.5 0 0 1 8.5 7Z"/>'),
+  fact: UI_ICONS.book,
+};
+// a past day as both pages write it: 今天 / 昨天, else the date, with its year only when that is another one
+const dayWord = (day, today) => !today ? "" : day === today ? "今天" : day === remPlus(today, -1) ? "昨天" : "";
+const dayDate = (day, today) => day.slice(0, 4) === today?.slice(0, 4) ? remMd(day) : day;
+function factDate(local, today) {
+  const day = local.slice(0, 10);
+  return dayWord(day, today) || dayDate(day, today);
+}
+function factItem(f, terms, today) {
   const open = factPage.open === f.id, active = f.status === "active";
-  const expires = f.valid_until_local;
-  const label = FACT_KINDS[f.category] || f.category;
-  const tone = {member:"once", ongoing:"orange", preference:"rep", fact:"green"}[f.category] || "gray";
+  const expires = f.valid_until_local, due = active && expires;
+  const label = ADDRESS_PREFIX.test(f.subject) ? "称呼" : FACT_KINDS[f.category] || f.category;
+  const time = due ? `${FACT_ICONS.ongoing}${esc(factDate(expires, today))}到期`
+    : f.updated_local ? `${esc(factDate(f.updated_local, today))}更新` : "";
   return `<div class="mem-item">
     <button type="button" class="mem-hit" aria-expanded="${open}" data-k="fact${f.id}" onclick="factPage.open=${open ? 'null' : f.id};redrawList()">
-      <span class="mem-copy"><span class="mem-meta">${dotHtml(tone)}${esc(label)}
-      ${active && expires ? `<span class="mem-exp">${esc(expires.slice(0,10))} 到期</span>` : ""}</span>
-      <span class="${open ? '' : 'mem-clamp'}">${hlEsc(f.content, terms)}</span></span>${CHEV_SVG}
+      <span class="mem-kind ${esc(f.category)}">${FACT_ICONS[f.category]}${esc(label)}</span>
+      <span class="mem-text ${open ? '' : 'mem-clamp'}">${hlEsc(f.content, terms)}</span>
+      <span class="mem-time muted${due ? ' mem-exp' : ''}">${time}</span>${CHEV_SVG}
     </button>
-    ${open ? `<div class="mem-more"><div class="muted">${esc(f.updated_local)} 更新${expires ? `<br>有效期至 ${esc(expires)}` : ""}</div>
+    ${open ? `<div class="mem-more"><div class="muted">${esc(f.updated_local)} 更新${expires ? ` · 有效期至 ${esc(expires)}` : ""}</div>
       <div class="form">${rowBtn("编辑", `editFact(${f.id})`)}
       ${rowBtn(active ? "归档" : "恢复", `factAct('${active ? "archive" : "restore"}',${f.id})`)}${delBtn(`delFact(${f.id})`)}</div></div>` : ""}
   </div>`;
 }
 
 function factFields(d, f) {
-  const shared = d.is_group ? "全群" : "本会话";
+  const shared = sharedSubject(d);
   return `<div class="mem-fields">
-    <label>关于谁<input id="fSubj" class="ios-field" list="fNames" placeholder="${shared}" value="${esc(f.subject)}"></label>
-    <datalist id="fNames">${[...new Set([...(d.members || []).map(m => m.name), ...d.facts.map(x => x.subject)])]
+    <label>成员或主题<input id="fSubj" class="ios-field" list="fNames" placeholder="${shared}" value="${esc(f.subject)}"></label>
+    <datalist id="fNames">${[...new Set([...(d.members || []).map(m => m.name), ...d.facts.map(factSubject)])]
       .filter(Boolean).map(name => `<option value="${esc(name)}"></option>`).join("")}</datalist>
     <label>分类<select class="ios-field" id="fCat">${memOptions(FACT_KINDS, f.category || "fact")}</select></label>
     <label>有效期至（可选）<input id="fExp" type="date" class="ios-field" value="${esc(f.valid_until_local?.slice(0,10))}"></label>
     <span class="muted">留空则长期保留，按会话时区 ${esc(d.timezone)} 到期后自动归档。</span></div>`;
 }
 async function newFact(subjectId, content = "") {
-  const d = state.detail, subject = d.facts.find(f => f.id === subjectId)?.subject;
+  const d = state.detail, row = d.facts.find(f => f.id === subjectId);
+  const filters = factPage.chat === d.chat && state.tab === "facts" ? factPage : {};
+  const subject = row ? factSubject(row) : filters.person === sharedSubject(d) ? "" : filters.person;
   await uiForm({ title:"新建核心记忆", okText:"保存记忆",
     html: `<div class="dlg-in-wrap"><textarea id="fContent" aria-label="记忆内容" class="ios-ta" rows="3" placeholder="记住什么？">${esc(content)}</textarea></div>
-      ${factFields(d, { subject, category: factPage.chat === d.chat && state.tab === "facts" ? factPage.category : "" })}`,
+      ${factFields(d, { subject, category: filters.category })}`,
     ready: () => $("#fContent").focus(), submit: () => addFact(d.chat) });
 }
 
@@ -164,8 +232,7 @@ function journalFeed(d) {
     : sel ? memEmpty("book", "这一天没有情景日志", "可以选择日历上带圆点的日期。")
     : memEmpty("book", "还没有情景日志", "从聊天中提取的摘要会按日期显示在这里。", rowBtn("立即提取", "runExtract(this)", "tint")));
   return top + `<div class="mem-line">${[...byDay].map(([day, list]) => {
-    const when = day === d.today ? "今天" : day === remPlus(d.today, -1) ? "昨天" : "";
-    const date = day.slice(0,4) === d.today.slice(0,4) ? remMd(day) : day;
+    const when = dayWord(day, d.today), date = dayDate(day, d.today);
     return `<section><h3>${dotHtml("once")}${esc(when || date)} · ${remWd(day)}${when ? `<span class="muted">${date}</span>` : ""}</h3>
       ${list.map(e => logCard(e)).join("")}</section>`;
   }).join("")}</div>`;

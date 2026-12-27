@@ -246,20 +246,61 @@ await delFact(1);
 must(said.at(-1) === "删除失败：库锁着", said.at(-1));
 """))
 
-    def test_memory_cards_group_by_subject_and_keep_archives_separate(self):
+    def test_memory_list_groups_by_subject_and_keeps_archives_separate(self):
         run_ui_js(self, SETUP + """
 const d = {chat:"c", is_group:true, cursor:{last_msg_id:1}, facts:[
   {id:1,subject:"<妈妈>", category:"member", content:"周三跳舞", status:"active"},
   {id:2,subject:"<妈妈>", category:"preference", content:"少糖", status:"active"},
   {id:3,subject:"", category:"fact", content:"去看日出", status:"archived"}]};
 const html = viewFacts(d);
-must(html.split("card mem-person").length === 2 && html.includes("2 条记忆") && html.includes("&lt;妈妈&gt;"), html);
+must(html.includes("card mem-people") && html.split('class="mem-person"').length === 2
+  && html.includes("2 条记忆") && html.includes("&lt;妈妈&gt;"), html);
 must(!html.includes("去看日出") && !html.includes("<妈妈>"), "archive hidden and name escaped");
 factPage.q = "少糖";
-must(!factCards(d).includes("周三跳舞") && factCards(d).includes("少糖"), "search within subjects");
+must(!factList(d).includes("周三跳舞") && factList(d).includes("少糖"), "search within subjects");
 factPage.q = ""; factPage.archive = true;
-must(factCards(d).includes("全群") && factCards(d).includes("去看日出"), "unnamed shared memory");
+must(factList(d).includes("全群") && factList(d).includes("去看日出"), "unnamed shared memory");
 must(viewFacts({...d,chat:"other",facts:[]}).includes("还没有核心记忆"), "clear filters on chat change");
+""")
+
+    def test_memory_initials_only_for_people(self):
+        run_ui_js(self, SETUP + """
+const d = {chat:"c", is_group:true, members:[{name:"周宁"}], profile:{places:"• 外婆家 ＝ 桂花路 8 号"},
+  facts:[["周六聚餐","ongoing"],["外婆家","fact"],["读书清单","fact"],["周宁","ongoing"],
+    ["妈妈","member"],["妈妈","ongoing"],["称呼:小雨","preference"],["小雨","ongoing"],["","fact"]]
+    .map(([subject,category],id)=>({id,subject,category,content:"内容",status:"active"}))};
+const html = viewFacts(d);
+const face = (list,name) => list.split('data-person="'+name+'"')[1].split('</span>')[0];
+for (const [name,kind] of [["周六聚餐","plan"],["外婆家","place"],["读书清单","topic"],["全群","shared"]])
+  must(face(html,name).includes(SUBJECT_ICONS[kind]), name);
+factPage.category = "ongoing";
+const filtered = factList(d);
+for (const name of ["周宁","妈妈","小雨"])
+  must(face(filtered,name).endsWith(">"+name[0]), name);
+must(factSubjectKinds({is_group:false, name:"小禾", facts:[]}).get("小禾") === "person", "direct chat");
+""")
+
+    def test_member_list_folding_filtering_and_dates(self):
+        run_ui_js(self, SETUP + """
+const d = state.detail = {chat:"c", today:"2026-12-10", is_group:true, facts:[
+  {id:1, subject:"爸爸", category:"member", content:"周三跳舞", updated_at:1, status:"active"},
+  {id:2, subject:"小雨", category:"ongoing", content:"周末聚餐", updated_at:2, status:"active",
+    valid_until_local:"2026-12-12 23:00"},
+  {id:3, subject:"称呼：小雨", category:"preference", content:"雨姐", updated_at:3, status:"active",
+    updated_local:"2026-12-09 20:00"}]};
+const html = viewFacts(d), box = {};
+must(html.split('class="mem-face"').length === 3 && html.includes("2 条记忆"), "one avatar per member");
+must(html.indexOf("雨姐") < html.indexOf("周末聚餐") && html.indexOf("周末聚餐") < html.indexOf("周三跳舞"), "latest first");
+must(html.includes("昨天更新") && html.includes("12月12日到期"), "relative to chat day");
+must(factSubject(d.facts[2]) === "小雨" && d.facts[2].subject === "称呼：小雨", "preserve original subject");
+document.querySelector = s => s === "#factList" ? box : null;
+foldFacts("小雨");
+must(!factList(d).includes("雨姐") && factList(d).includes("周三跳舞"), "collapse a single member");
+filterFacts("person", "小雨");
+must(box.innerHTML.includes("雨姐") && !box.innerHTML.includes("周三跳舞"), "filter reveals folded matches");
+filterFacts("category", "ongoing");
+must(box.innerHTML.includes("周末聚餐") && !box.innerHTML.includes("雨姐"), "combine person and category");
+must(viewFacts({...d, chat:"other", is_group:false, facts:[{...d.facts[0],subject:""}]}).includes("本会话"), "reset on chat change");
 """)
 
     def test_journal_fetches_partial_days_and_ignores_late_answers(self):

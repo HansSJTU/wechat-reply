@@ -36,7 +36,6 @@ function editFact(id, restore = false) {
   if (!f) return;
   return uiPrompt({
     title: restore ? "更新有效期并恢复记忆" : "编辑核心记忆",
-    body: f.subject ? `主体：${f.subject}` : "",
     value: f.content, multiline: true, html: factFields(d, f),
     okText: restore ? "恢复" : "保存", submit: () => addFact(d.chat, f, restore),
   });

@@ -3196,7 +3196,7 @@ document.querySelector = sel => sel === "#uiDialog" ? root : sel === "#dlgInput"
   refresh = async () => {};
   state.detail = { chat: "g@chatroom", facts: [{ id: 7, subject: "小助手", content: "原始记忆内容" }] };
   const editRun = editFact(7);
-  must(root.innerHTML.includes("is-prompt") && root.innerHTML.includes("<textarea") && root.innerHTML.includes("主体：小助手"),
+  must(root.innerHTML.includes("is-prompt") && root.innerHTML.includes("<textarea") && root.innerHTML.includes('value="小助手"'),
        "multiline fact prompt: " + root.innerHTML);
   dlgInput.value = "  更新后的完整记忆内容  ";
   listeners.keydown({ key: "Enter", shiftKey: true, target: dlgInput, preventDefault() { throw new Error("Shift+Enter blocked"); } });
