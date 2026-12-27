@@ -307,6 +307,36 @@ await newFact(1).catch(() => {});  // no dialog here
 must(subject === "周宁", "+ adds to the person, not the topic");
 """)
 
+    def test_member_subjects_do_not_create_spurious_people(self):
+        run_ui_js(self, SETUP + """
+const d = {chat:"c", is_group:true, members:["小雨","爸爸","可爱的猫"].map(name => ({name})),
+  facts:[["小雨周日去外婆家","member"],["小雨和爸爸的旅行","member"],["小雨跟爸爸的旅行","member"],
+    ["可爱的猫","member"],["可爱的猫的体检","member"],["可爱的狗","fact"],["小雨妈妈","member"],
+    ["小雨妈妈的生日","member"],["小雨和爸爸的旅行计划","ongoing"],["可爱的猫和爸爸的旅行","member"],
+    ["小雨妈的生日","member"]]
+    .map(([subject,category],id)=>({id,subject,category,content:"内容"+id,status:"active"}))};
+for (const facts of [d.facts, [...d.facts].reverse()]) {
+  const g = factGroups({...d,facts});
+  const actual = d.facts.map(f => {
+    const {name,topic} = g.of(f);
+    return [g.kind(name),name,topic];
+  });
+  const expected = [["person","小雨","周日去外婆家"],["topic","小雨和爸爸的旅行",""],["topic","小雨跟爸爸的旅行",""],
+    ["person","可爱的猫",""],["person","可爱的猫","体检"],["topic","可爱的狗",""],["person","小雨妈妈",""],
+    ["person","小雨妈妈","生日"],["plan","小雨和爸爸的旅行计划",""],["topic","可爱的猫和爸爸的旅行",""],
+    ["person","小雨妈","生日"]];
+  must(JSON.stringify(actual) === JSON.stringify(expected), JSON.stringify(actual));
+}
+const kin = factGroups({is_group:true, members:[{name:"小雨"}], facts:["小雨舅舅","小雨表姐的生日","王和平的饮食","小林和阿南","小雨工作、学校近况"]
+  .map((subject,id)=>({id,subject,category:"member"}))});
+must(["小雨舅舅","小雨表姐","王和平"].every(name => kin.kind(name) === "person") && kin.kind("小林和阿南") === "topic"
+  && kin.of({subject:"小雨工作、学校近况"}).name === "小雨", "relatives, a name with 和 in it, several people");
+resetFacts(d.chat);
+factPage.person = "小雨";
+const list = factList(d);
+must(list.includes("<b>周日去外婆家</b>内容0") && !list.includes("旅行") && !list.includes("小雨妈妈"), list);
+""")
+
     def test_member_list_folding_filtering_and_dates(self):
         run_ui_js(self, SETUP + """
 const d = state.detail = {chat:"c", today:"2026-12-10", is_group:true, facts:[

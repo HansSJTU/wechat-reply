@@ -35,7 +35,11 @@ const SUBJECT_ICONS = {
 // Whom or what each fact is about. The model names a subject freely (小雨, 小雨的体检, 小雨周日去外婆家), so what
 // starts with a person's or the bot's name goes under that name, with the rest as the row's `topic`. Resolved from
 // all facts, not the filtered ones, so that groups and icons stay as they are while searching.
-const JOINT = /^[和与跟及、,，&＋+/]/;  // 小雨和爸爸的旅行 is not 小雨's alone
+const JOINT = /^\s*[和与跟及、,，&＋+/]/;  // after a name: 小雨和爸爸的旅行 is not 小雨's alone
+const SEVERAL = /..\s*[和与跟及、,，&＋+/]\s*../;  // names nobody knows: 小林和阿南, but 王和平 is one person
+const FAMILY_ROLE = new RegExp("^(?:妈咪|妈妈?|爸爸?|母亲|父亲|爷爷?|奶奶?|外公|外婆|公公|婆婆|岳父|岳母|[表堂]?(?:哥哥?|姐姐?|弟弟?|妹妹?)"
+  + "|儿子|女儿|孙子|孙女|外孙|外孙女|丈夫|妻子|老公|老婆|男朋友|女朋友|嫂子|姐夫|妹夫|弟媳|儿媳|女婿"
+  + "|舅舅|舅妈|叔叔|婶婶|伯伯|伯母|姑姑|姑妈|姑父|阿姨|小姨|大姨|姨妈|姨父|侄子|侄女|外甥|外甥女)$");
 function factGroups(d) {
   const shared = sharedSubject(d), kinds = new Map(), subjects = [...new Set(d.facts.map(factSubject))].filter(Boolean);
   const about = cat => new Set(d.facts.filter(f => f.category === cat).map(factSubject));
@@ -52,20 +56,31 @@ function factGroups(d) {
   kinds.delete("");
   kinds.set(shared, "shared");
 
-  const split = s => {
-    if (["person", "bot", "place", "shared"].includes(kinds.get(s))) return null;
-    const name = [...kinds.keys()].filter(n => ["person", "bot"].includes(kinds.get(n)) && s.startsWith(n))
-      .sort((x, y) => y.length - x.length)[0];
-    if (!name) return null;
+  const fixed = s => ["person", "bot", "place", "shared"].includes(kinds.get(s));
+  const names = [...kinds.keys()].filter(n => n && ["person", "bot"].includes(kinds.get(n)));
+  const prefix = s => {
+    let name = "";
+    for (const n of names) if (n.length > name.length && s.startsWith(n)) name = n;
+    return name;
+  };
+  const split = (s, name = prefix(s)) => {
+    if (!name || fixed(s)) return null;
     const rest = s.slice(name.length), own = /^\s*的/.test(rest), topic = rest.replace(/^\s*的?\s*/, "");
     if (!topic || JOINT.test(topic) || /[a-z0-9]$/i.test(name) && /^[a-z0-9]/i.test(rest)) return null;
     return own || ([...name].length > 1 && [...topic].length > 1) ? { name, topic } : null;
   };
-  // A member memory is about a person even when the group's list lacks them: 奶奶, or 奶奶 in 奶奶的作息.
+  // Infer missing names only after respecting exact nicknames (可爱的猫) and known prefixes.
   for (const s of [...members].filter(Boolean).sort((x, y) => x.length - y.length)) {
-    const of = s.search(/\s*的/), who = of > 0 ? s.slice(0, of) : s;
-    if (of > 0 && split(s)) continue;
-    if (!["bot", "place", "shared"].includes(kinds.get(s))) kinds.set(/[和与、]/.test(who) ? s : who, "person");
+    if (fixed(s)) continue;
+    const name = prefix(s);
+    const suffix = s.slice(name.length).split(/\s*的/, 1)[0];
+    if (!suffix || JOINT.test(suffix) || SEVERAL.test(suffix)) continue;
+    // 小雨妈妈 can be a separate person, while 小雨周日去外婆家 is a topic about 小雨.
+    if (split(s, name) && !FAMILY_ROLE.test(suffix)) continue;
+    const who = name + suffix;
+    if (fixed(who)) continue;
+    kinds.set(who, "person");
+    names.push(who);
   }
   const groups = new Map(subjects.map(s => [s, split(s) || { name: s, topic: "" }]));
   return { of: f => groups.get(factSubject(f)) || { name: shared, topic: "" }, kind: name => kinds.get(name) || "topic" };
