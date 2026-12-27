@@ -15,9 +15,10 @@ the chat has, whose settings open on the right; a light-blue dot before the name
 switches, parameters, QR-code login and their last read), 记忆, 提醒, 抢红包, 插件 (推送插件; 回复工具: 高德地图 / Google 地图 with their key, SVG 画图; 技能: the skills in data/skills, made, imported and edited here), 存储与高级, 表情包库 (the sticker catalog in
 bot.db: each sticker's description, tags and whether the bot may send it) and 用量统计 (model calls and tokens).
 
-- **核心记忆** (`ui/memory.js`) groups memories by member or topic, with shared entries under 全群 / 本会话 and 称呼 under the person it refers to.
+- **核心记忆** (`ui/memory.js`) has a section for 成员 and one for 计划与主题 (which has the shared entries, under 全群 / 本会话). A subject that starts
+  with a person's or the bot's name (小雨的体检) is grouped under that name, with the rest in bold before the text; so is 称呼.
   Only recognized people get initials. Plans, configured places and other topics use distinct icons.
-  Each group folds and has a + button to add a memory for that member. A row opens for 编辑, 归档 and 删除;
+  A group of several folds, and each has a + button to add a memory for it. A row opens for 编辑, 归档 and 删除;
   the filters show 已归档, and restoring one whose 有效期 has passed asks for a new date first. 回复预览 shows what a reply carries.
 - **情景日志** (`ui/memory.js`) is the summaries by day beside a month with a dot on each day that has some. The page starts with the
   newest 80; an older day is fetched when it is picked. A summary opens next to the chat messages of the same time span, all in

@@ -277,7 +277,34 @@ factPage.category = "ongoing";
 const filtered = factList(d);
 for (const name of ["周宁","妈妈","小雨"])
   must(face(filtered,name).endsWith(">"+name[0]), name);
-must(factSubjectKinds({is_group:false, name:"小禾", facts:[]}).get("小禾") === "person", "direct chat");
+must(factGroups({is_group:false, name:"小禾", facts:[]}).kind("小禾") === "person", "direct chat");
+""")
+
+    def test_a_persons_topics_are_grouped_under_them(self):
+        run_ui_js(self, SETUP + """
+const d = {chat:"c", is_group:true, members:[{name:"周宁"},{name:"Lee"},{name:"小雨"}], bot_names:["助手"], profile:{places:"小雨家 = 桂花路 8 号"},
+  facts:[["周宁","member"],["周宁公司的系统","fact"],["周宁 的 体检","ongoing"],["称呼:周宁","preference"],["奶奶的作息","member"],["奶奶腌菜","fact"],
+    ["助手的名字","fact"],["周宁和小雨的旅行","ongoing"],["Leeds的天气","fact"],["小雨家","fact"],["小雨点","fact"],["小雨妈妈","member"],["周六聚餐","ongoing"],["","fact"]]
+    .map(([subject,category],id)=>({id,subject,category,content:"内容"+id,status:"active"}))};
+const g = factGroups(d), at = d.facts.map(f => { const o = g.of(f); return [f.subject, g.kind(o.name), o.name, o.topic].join("|"); });
+const want = ["周宁|person|周宁|","周宁公司的系统|person|周宁|公司的系统","周宁 的 体检|person|周宁|体检","称呼:周宁|person|周宁|",
+  "奶奶的作息|person|奶奶|作息","奶奶腌菜|person|奶奶|腌菜","助手的名字|bot|助手|名字","周宁和小雨的旅行|plan|周宁和小雨的旅行|",
+  "Leeds的天气|topic|Leeds的天气|","小雨家|place|小雨家|","小雨点|topic|小雨点|","小雨妈妈|person|小雨妈妈|","周六聚餐|plan|周六聚餐|","|shared|全群|"];
+must(JSON.stringify(at) === JSON.stringify(want), JSON.stringify(at));
+
+const html = viewFacts(d), people = html.indexOf("<h3>成员</h3>"), rest = html.indexOf("<h3>计划与主题</h3>");
+must(people > 0 && people < html.indexOf('data-person="奶奶"') && html.indexOf('data-person="奶奶"') < rest
+  && rest < html.indexOf('data-person="周六聚餐"') && rest < html.indexOf('data-person="全群"'), "people first, in their own section");
+must(html.includes("<b>公司的系统</b>内容1") && html.includes('<optgroup label="成员">'), "the topic is on the row");
+const card = name => html.split('data-person="'+name+'"')[1].split("</section>")[0];
+must(card("周宁").includes("4 条记忆") && card("周宁").includes("foldFacts"), "several fold");
+must(!card("小雨家").includes("条记忆") && !card("小雨家").includes("foldFacts"), "a single one does not");
+factPage.folded.add("小雨家");
+must(factList(d).includes("内容9"), "nor stays hidden when the others are gone");
+let subject;
+state.detail = d; factFields = (_, f) => { subject = f.subject; return ""; };
+await newFact(1).catch(() => {});  // no dialog here
+must(subject === "周宁", "+ adds to the person, not the topic");
 """)
 
     def test_member_list_folding_filtering_and_dates(self):
