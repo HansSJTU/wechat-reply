@@ -176,9 +176,9 @@ const promptTools = groups => {
 const PUSH_STATES = {
   pending: ["待触发", "ok"], sent: ["已发送", "ok"],
   uncertain: ["状态未确认", "warn"], expired: ["已过期", "warn"],  // it may not have reached anybody
-  error: ["出错", "bad"],
+  error: ["出错", "bad"], skipped_no_seed: ["没发出去", "warn"],  // WeChat was signed out or away: dropped, never sent later
   disabled: ["已停用", "idle"], dry_run: ["试运行", "idle"], rescheduled_by_llm: ["核对后改期", "idle"],
-  skipped_quiet: ["免打扰跳过", "idle"], skipped_cooldown: ["冷却中跳过", "idle"], skipped_no_seed: ["无内容跳过", "idle"],
+  skipped_quiet: ["免打扰跳过", "idle"], skipped_cooldown: ["冷却中跳过", "idle"],
   cancelled_by_source: ["来源已取消", "idle"], cancelled_by_check: ["核对后取消", "idle"], cancelled_by_llm: ["核对后取消", "idle"],
 };
 function pushStateHtml(st) {

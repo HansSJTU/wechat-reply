@@ -60,6 +60,7 @@ for (const st of all) {
   must(STATE_DOT[PUSH_STATES[st][1]], st + ": no such tone");
 }
 must(pushStateHtml("error").includes("dot red") && pushStateHtml("skipped_quiet").includes("dot gray"), "red is for what failed");
+must(pushStateHtml("skipped_no_seed").includes('class="state warn"'), "what WeChat could not send is no quiet skip");
 must(pushStateHtml("<new>").includes("&lt;new&gt;") && pushStateHtml("<new>").includes("dot gray"), "an unknown one still shows");
 rem.ended = true;
 rem.chat = undefined;

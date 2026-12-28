@@ -1703,6 +1703,7 @@ class TestCrossCutting(unittest.TestCase):
                 self.assertTrue(seen_keys[0][1])
                 self.assertEqual(seen_keys[0], seen_keys[1])  # identical (text, idempotency_key)
                 self.assertEqual(st.get_reminder(rid)["status"], "sent")
+                self.assertEqual(st.state_keys("proactive_inflight:"), [])  # over: nothing of it stays behind
             finally:
                 st.db.close()
 

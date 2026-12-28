@@ -366,10 +366,10 @@ class ProactiveScheduler:
         self.store.set_state(self._inflight_state_key(occ_key), {"key": key, "text": text, "at": now}, at=now)
         return key
 
-    def _clear_inflight(self, occ_key: str, now: float):
+    def _clear_inflight(self, occ_key: str):
         if self.dry_run or self.shadow:
             return
-        self.store.set_state(self._inflight_state_key(occ_key), None, at=now)
+        self.store.delete_state_prefix(self._inflight_state_key(occ_key))
 
     def _members(self, chat: str) -> str:
         """The group's who-is-who as a prompt section."""
@@ -506,7 +506,7 @@ class ProactiveScheduler:
         with tx:
             self._advance_or_finish(rem, final, tz, now)
             self.store.log_proactive(chat, source, dedup_key, status, text[:200], rem["title"], at=now)
-            self._clear_inflight(occ_key, now)
+            self._clear_inflight(occ_key)
 
     # ---- plugin reminders (scheduled by a plugin's check(), e.g. weather) ----------
     def _finish_rows(self, rows: list[dict], status: str, now: float):
@@ -576,7 +576,7 @@ class ProactiveScheduler:
             for r in batch:
                 self.store.log_proactive(chat, source, r.get("source_key") or f"rem:{r['id']}", status, text[:200],
                                          r["title"], at=now)
-            self._clear_inflight(occ_key, now)
+            self._clear_inflight(occ_key)
 
     def _pre_check_and_draft(self, rem: dict, tz, now: float) -> tuple[str, str]:
         chat = rem["chat"]
@@ -770,4 +770,4 @@ class ProactiveScheduler:
         tx = self.store.transaction() if hasattr(self.store, "transaction") else contextlib.nullcontext()
         with tx:
             self.store.log_proactive(chat, source, dedup_key, status, text[:200], ev.get("kind") or source, at=now)
-            self._clear_inflight(occ_key, now)
+            self._clear_inflight(occ_key)

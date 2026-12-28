@@ -1,6 +1,4 @@
 """A chat's memory in /agent: searching it, editing facts and episodes, 立即整理."""
-import datetime
-
 from panel.api import shared
 from wxbot.core.config import chat_timezone
 from wxbot.core.lunar import parse_local_iso
@@ -10,10 +8,7 @@ from wxbot.features.memory import MemoryManager
 def search_chat_memory(chat: str, query: str = "", speaker: str = "", days_back: int | None = None,
                        cfg: dict | None = None, db_path: str | None = None) -> dict:
     _, st, _, _, _ = shared.request_context(cfg, db_path)
-    res = st.search_memory(chat, query=query, speaker=speaker, days_back=days_back, limit=15)
-    for m in res["messages"]:
-        m["time_local"] = datetime.datetime.fromtimestamp(m["time"]).strftime("%Y-%m-%d %H:%M")
-    return res
+    return st.search_memory(chat, query=query, speaker=speaker, days_back=days_back, limit=15)
 
 
 def episode_messages(chat: str, ep_id: int, offset: int = 0, db_path: str | None = None) -> dict:

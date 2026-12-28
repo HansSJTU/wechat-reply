@@ -1746,9 +1746,9 @@ for (const f of process.argv.slice(1)) vm.runInContext(fs.readFileSync(f, "utf8"
             self.assertEqual(code, 200)
             self.assertIn("episodes", json.loads(raw))
 
-    def test_panel_times_follow_the_chat_except_the_push_log_and_search(self):
+    def test_panel_times_follow_the_chat_except_the_push_log(self):
         """A fact's update and expiry and a reminder's schedule (updated_local, valid_until_local, trigger_local)
-        are in the chat's timezone; last_fired_local, proactive_log and search messages use the host clock."""
+        are in the chat's timezone; last_fired_local and proactive_log use the host clock."""
         chat = "g_tz@chatroom"
         chat_tz_name = "Pacific/Kiritimati"  # UTC+14: distinct from typical host zones
         chat_tz = ZoneInfo(chat_tz_name)
@@ -1780,9 +1780,6 @@ for (const f of process.argv.slice(1)) vm.runInContext(fs.readFileSync(f, "utf8"
             self.assertEqual(detail["reminders"][0]["trigger_local"], chat_fmt)
             self.assertEqual(detail["reminders"][0]["last_fired_local"], host_fmt)
             self.assertEqual(detail["proactive_log"][0]["time_local"], host_fmt)
-
-            found = memory_api.search_chat_memory(chat, query="医院", cfg=cfg)
-            self.assertEqual(found["messages"][0]["time_local"], host_fmt)
 
     def test_chat_cards_escape_untrusted_html_and_block_javascript_urls(self):
         script = r"""
