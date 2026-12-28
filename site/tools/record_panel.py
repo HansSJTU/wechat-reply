@@ -355,6 +355,9 @@ def build_page():
             if f.name == "chatlog.js":
                 s = s.replace('语音里叫了「${esc(c.bot_name || "机器人")}」',
                               '语音里叫了「${esc(i.called_name || FIXTURE.wx.nickname)}」')
+            if f.name == "avatars.js":  # invented people have no WeChat pictures
+                assert s.count('if (!id) return "";') == 1
+                s = s.replace('if (!id) return "";', 'return "";')
             s = re.sub(r"(?<=[\"'`(])/(static|media)/", r"\1/", s)
             if f.suffix == ".css":
                 s = s.replace("(prefers-color-scheme: dark)", "(min-width: 0)")  # the page around it is dark

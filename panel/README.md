@@ -20,6 +20,10 @@ bot.db: each sticker's description, tags and whether the bot may send it) and �
   Only recognized people get initials. Plans, configured places and other topics use distinct icons.
   A group of several folds, and each has a + button to add a memory for it. A row opens for 编辑, 归档 and 删除;
   the filters show 已归档, and restoring one whose 有效期 has passed asks for a new date first. 回复预览 shows what a reply carries.
+- **头像** (`avatars.py`, `ui/avatars.js`): people and groups show their WeChat picture in the chat log, 核心记忆 and 「添加会话」.
+  Each is fetched through the bot's transport the first time it is on screen, one at a time, kept in `data/avatars/` and
+  fetched again after 7 days. Until then, and for someone without one, the page shows initials. A memory gets a picture
+  only when its name is one that a single member has had. The bot keeps its icon.
 - **情景日志** (`ui/memory.js`) is the summaries by day beside a month with a dot on each day that has some. The page starts with the
   newest 80; an older day is fetched when it is picked. A summary opens next to the chat messages of the same time span, all in
   the chat's timezone.
@@ -66,7 +70,7 @@ existing star or following that link ends reminders.
 | `chat_view.py` | data for the 聊天 tab: a chat's events and history from bot.db, with what is in progress |
 | `usage_stats.py` | the 统计 aggregation over `model_usage` in bot.db |
 | `ui/index.html`, `ui/style.css` | the page |
-| `ui/*.js` | the page's scripts, loaded in the order `index.html` lists them (`SCRIPTS` in `server.py` reads it): `core`, `stats`, `tabs`, `reminders`, `memory`, `schema`, the settings (`logos`, `widgets`, `nav`, `autosave`, `config`, `qr`, `wxlogin`, `contacts`), `skills`, `star`, `overview`, `stickers`, `chatlog`, `actions`, `main` (start-up, last) |
+| `ui/*.js` | the page's scripts, loaded in the order `index.html` lists them (`SCRIPTS` in `server.py` reads it): `core`, `avatars`, `stats`, `tabs`, `reminders`, `memory`, `schema`, the settings (`logos`, `widgets`, `nav`, `autosave`, `config`, `qr`, `wxlogin`, `contacts`), `skills`, `star`, `overview`, `stickers`, `chatlog`, `actions`, `main` (start-up, last) |
 
 One look for each thing, so a page draws none of its own: `.ios-btn` (plain, `.pri`, `.tint`, `.danger`, `.sm`), `switchHtml`
 for on / off, `.ios-seg` for one of several, `tagHtml` for what something is, `stateHtml` for the state it is in (a dot and a

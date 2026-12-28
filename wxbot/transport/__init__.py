@@ -8,6 +8,7 @@
 Imports are lazy, so loading this package pulls in neither Frida nor an HTTP client.
 """
 import sys
+from collections.abc import Callable
 
 from .base import DEFAULT_KIND, KINDS, NotReady, Refused, Unsupported, kind
 
@@ -55,3 +56,19 @@ def chat_directory(cfg) -> list[dict]:
     if not acc.get("authenticated"):
         raise RuntimeError("助手微信号还没登录，请先在面板扫码登录")
     return aw_directory(client, acc["id"], (acc.get("ownUsername") or "").strip())
+
+
+def avatars(cfg) -> Callable[..., bytes | None]:
+    """`fetch(user, fresh=False)` -> the picture of a person or group by ID, None without one. `fresh`: ask WeChat
+    again instead of taking what the transport has saved. For one run of fetches: it keeps its connection."""
+    if kind(cfg) == "local":
+        if sys.platform != "darwin":
+            raise RuntimeError(_LOCAL_MACOS_ONLY)
+        from .local.source import avatars as local_avatars
+        return local_avatars()
+    from .agent_wechat.client import Client, avatar, load_token, pick_account, settings
+    s = settings(cfg)
+    acc = pick_account(client := Client(s["url"], load_token(s["url"])), s["account"])
+    if not acc.get("authenticated"):
+        raise RuntimeError("助手微信号还没登录")
+    return lambda user, fresh=False: avatar(client, acc["id"], user, fresh=fresh)

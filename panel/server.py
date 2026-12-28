@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from ai import usage  # noqa: E402
-from panel import api, chat_view  # noqa: E402
+from panel import api, avatars, chat_view  # noqa: E402
 from panel.api import shared  # noqa: E402
 from wxbot.app import bootstrap, housekeeping  # noqa: E402
 from wxbot.core.config import load_config  # noqa: E402
@@ -55,10 +55,8 @@ class Handler(BaseHTTPRequestHandler):
     def _send(self, code, body: bytes, ctype: str, headers: dict | None = None):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
-        for k, v in (headers or {}).items():
+        for k, v in {"Cache-Control": "no-store", **(headers or {}), "Content-Length": str(len(body))}.items():
             self.send_header(k, v)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
@@ -156,6 +154,13 @@ class Handler(BaseHTTPRequestHandler):
             name = os.path.basename(unquote(path.removeprefix("/media/")))
             ctype = MEDIA_TYPES.get(os.path.splitext(name)[1][1:].lower())
             self._send_file(os.path.join(DATA, "media", name) if ctype else None, ctype)
+        elif path.startswith("/avatar/"):  # a person or group by ID; 404 until it has been fetched
+            if self.headers.get("Sec-Fetch-Site") == "cross-site":  # another website must not make the bot look people up
+                return self._send(403, b"forbidden", "text/plain")
+            data, ctype = avatars.get(unquote(path.removeprefix("/avatar/")))
+            if not data:
+                return self._send(404, b"not found", "text/plain")
+            self._send(200, data, ctype, {"Cache-Control": "private, max-age=600"})
         else:
             self._send(404, b"not found", "text/plain")
 

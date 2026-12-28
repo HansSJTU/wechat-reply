@@ -2424,8 +2424,8 @@ class TestPanelIntegration(unittest.TestCase):
         self.assertEqual(
             grp_detail["members"],
             [
-                {"id": "wxid_alice", "name": "爱丽丝新昵称"},
-                {"id": "wxid_bob", "name": "鲍勃"},
+                {"id": "wxid_alice", "name": "爱丽丝新昵称", "aka": ["爱丽丝", "爱丽丝新昵称"]},
+                {"id": "wxid_bob", "name": "鲍勃", "aka": ["鲍勃"]},
             ],
         )
         self.assertEqual(dm_detail["members"], [])

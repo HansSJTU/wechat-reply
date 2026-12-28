@@ -145,7 +145,7 @@ function factList(d) {
   const group = ([name, rows]) => {
     const kind = all.kind(name), id = rows[0].id, many = rows.length > 1;  // one row has nothing to count or fold
     const open = !many || !factPage.folded.has(name);
-    const face = kind === "person" ? esc(chatInitials(name)) || CONTACT_SILHOUETTE : SUBJECT_ICONS[kind];
+    const face = kind === "person" ? avatarFace(name) + avatarImg(memberIdByName(d, name)) : SUBJECT_ICONS[kind];
     const hue = Array.from(name).reduce((h, ch) => (h * 31 + ch.codePointAt(0)) % 360, 0);
     const cover = `<span class="mem-face" data-kind="${kind}" style="--hue:${hue}" aria-hidden="true">${face}</span>
           <span class="mem-name"><b class="mem-clamp" title="${esc(name)}">${hlEsc(name, terms)}</b>${many ? `<span class="muted">${rows.length} 条记忆 ${CHEV_SVG}</span>` : ""}</span>`;

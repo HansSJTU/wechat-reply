@@ -5,6 +5,7 @@ import json
 import os
 import threading
 import time
+import uuid
 from urllib.parse import quote
 
 import httpx
@@ -15,7 +16,7 @@ from ...core.log import log, log_throttled
 from ...core.paths import BOT_CMD
 from ...infra import runtime
 from ..base import DEFAULT_AGENT_WECHAT_URL as DEFAULT_URL
-from ..base import (BaseContacts, NotReady, Unsupported, chat_directory_rows, is_loopback_url, member_label,
+from ..base import (AVATAR_MAX_BYTES, BaseContacts, NotReady, Unsupported, chat_directory_rows, is_loopback_url, member_label,
                     print_chat_list)
 from ..base import validate_agent_wechat_url as validate_url
 
@@ -377,6 +378,26 @@ def chat_directory(client, account, me: str = "") -> list[dict]:
                 yield g["id"], g.get("remark") or g.get("displayName") or g.get("name") or g["id"]
 
     return chat_directory_rows(list(_recent()), list(_rest()), me)
+
+
+def avatar(client, account, user: str, *, fresh: bool = False) -> bytes | None:
+    """The picture of a person or group. The daemon serves only the ones it has saved, so one it lacks (or any, when
+    `fresh`) is first requested from WeChat, which takes a second or two."""
+    path = f"/accounts/{account}/avatars/{quote(user, safe='')}"
+
+    def _saved():
+        try:
+            return client.get_bytes(path, AVATAR_MAX_BYTES, timeout=10)
+        except ApiError as e:
+            if e.status == 404:
+                return None
+            raise
+
+    if not fresh and (data := _saved()):
+        return data
+    job = client.post(f"{path}/refresh", key=f"avatar:{uuid.uuid4()}")
+    job = wait_media_job(client, account, job, path_prefix="operations")
+    return _saved() if job.get("state") in JOB_OK else None
 
 
 def list_chats(client, account, query, me=""):

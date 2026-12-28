@@ -97,9 +97,10 @@ def chats(cfg: dict | None = None) -> list[dict]:
     return sorted(out, key=lambda c: -c["last_time"])
 
 
-def group_members(chat: str) -> dict[str, str]:
-    """{id: name} of everyone but the bot who spoke in a chat, by the newest name each had (the ID without one)."""
-    out: dict[str, str] = {}
+def group_members(chat: str) -> dict[str, list[str]]:
+    """{id: names} of everyone but the bot who spoke in a chat: every name each has had here, the newest last (the
+    ID without one)."""
+    out: dict[str, list[str]] = {}
     if (con := _db()) is None:
         return out
     with contextlib.closing(con):
@@ -107,11 +108,12 @@ def group_members(chat: str) -> dict[str, str]:
                 "select json_extract(event, '$.sender'), json_extract(event, '$.sender_name') from events "
                 "where chat = ? and not coalesce(json_extract(event, '$.is_self'), 0) order by id", (chat,)):
             sid, name = str(sid or "").strip(), str(name or "").strip()
+            names = out.setdefault(sid, [])
             if name and name != sid:
-                out[sid] = name
-            else:
-                out.setdefault(sid, name or sid)
-    return out
+                if name in names:
+                    names.remove(name)
+                names.append(name)
+    return {sid: names or [sid] for sid, names in out.items()}
 
 
 def _finder_info(m: dict) -> dict | None:
@@ -400,6 +402,7 @@ def chat(chat_id: str) -> dict:
         if switch_row and m["time"] > switch_row[1]:  # the latest switch (also one set outside the chat)
             live_on = bool(switch_row[0])
         it = {"kind": "msg", "time": m["time"], "type": m["type"], "sender": m.get("sender_name") or m.get("sender"),
+              "sender_id": m.get("sender"),
               "self": m.get("is_self", False), "text": m.get("text"), "mentions_me": m.get("mentions_me", False)}
         if isinstance(q := m.get("quote"), dict) and q:
             # the quoted sender labelled as the log labels them: the bot by its name, a member by the sender name

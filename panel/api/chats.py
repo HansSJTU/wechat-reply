@@ -14,6 +14,7 @@ from wxbot.core.lunar import upcoming
 from wxbot.core.store import PROFILE_IDS_KEY, Store
 from wxbot.features import chat_attached_plugins, chat_plugin_cfg, red_packet, weather
 from wxbot.features.memory import MemoryManager
+from wxbot.transport.base import split_member_label
 
 
 def list_chats(cfg: dict | None = None, db_path: str | None = None) -> list[dict]:
@@ -102,13 +103,15 @@ def profile_key_for(chat: str, local_profiles: dict, st: Store, known: dict, bot
 
 
 def _group_members(chat: str) -> list[dict]:
-    """Everyone else who spoke in a group chat, sorted by display name."""
+    """Everyone else who spoke in a group chat, sorted by display name; `aka`: every name each has had there, also
+    the halves of 原名（群昵称）, which a memory may call them by."""
     try:
         members = chat_view.group_members(chat)
     except Exception:
         return []
     return sorted(
-        [{"id": sid, "name": sname} for sid, sname in members.items() if sid and not is_group_chat(sid)],
+        [{"id": sid, "name": names[-1], "aka": sorted({p for n in names for p in (n, *split_member_label(n))})}
+         for sid, names in members.items() if sid and not is_group_chat(sid)],
         key=lambda x: (x["name"].lower(), x["id"]),
     )
 

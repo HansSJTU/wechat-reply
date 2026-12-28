@@ -22,10 +22,11 @@ import zstandard
 from ...core.config import is_group_chat
 from ...core.log import log
 from ...core.paths import HOME
+from ...infra import net
 from ...media import emoticons
 from ...media.images import image_kind
 from .. import base as transport_base
-from ..base import (QUOTED, TYPES, BaseContacts, Refused, Watch, build_with_retry, chat_directory_rows, deliver_event,
+from ..base import (AVATAR_MAX_BYTES, QUOTED, TYPES, BaseContacts, Refused, Watch, build_with_retry, chat_directory_rows, deliver_event,
                     ensure_media_dir, format_quoted_finder, print_chat_list, save_chat_image, silk_to_wav,
                     voice_wav_path)
 from .livedb import LiveDB
@@ -639,6 +640,24 @@ def chat_directory() -> list[dict]:
     # sort_timestamp is a small ordinal for a session WeChat made without a message: no time to show
     return chat_directory_rows(((u, contacts.name(u), ts if ts and ts > 1e9 else None) for u, ts in rows),
                                ((u, contacts.name(u)) for u in known), me)
+
+
+def avatars():
+    """transport.avatars: contact.db has the address of each picture, on WeChat's public CDN."""
+    acc = account_dir()
+    contacts = Contacts(acc, load_keys())
+    contacts.db.refresh()
+    con = contacts.db.connect()
+    try:
+        urls = dict(con.execute("select username, small_head_url from contact where small_head_url <> ''"))
+    finally:
+        con.close()
+
+    def fetch(user, fresh=False):
+        url = urls.get(user)
+        return net.get_bytes(net.https(url), AVATAR_MAX_BYTES, 10)[0] if url else None
+
+    return fetch
 
 
 def list_chats(q):

@@ -66,6 +66,7 @@ function pickerRowHtml(r) {
          data-chat="${esc(r.chat)}" onclick="pickerToggle(this.dataset.chat)"
          onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); pickerToggle(this.dataset.chat); }">
       <span class="pk-check" aria-hidden="true"></span>
+      ${avatarHtml(r.chat, r.name)}
       <span class="pk-txt"><span class="pk-nm">${esc(r.name)}</span><span class="pk-sub">${sub}</span></span>
       ${r.at ? `<span class="pk-tm">${when(r.at)}</span>` : ""}
     </div>`;

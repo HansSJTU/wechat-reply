@@ -1063,7 +1063,7 @@ td.ops > * + * { margin-left: 4px; }
   border: 0; background: transparent; text-align: left; font: inherit; }
 button.mem-toggle { cursor: pointer; }
 .mem-face { --color: light-dark(hsl(var(--hue) 54% 38%), hsl(var(--hue) 76% 76%));
-  display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 50%; background: color-mix(in srgb,var(--color) 14%, var(--card));
+  position: relative; display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 50%; background: color-mix(in srgb,var(--color) 14%, var(--card));
   color: var(--color); font-size: 17px; font-weight: 600; }
 .mem-face svg { width: 20px; height: 20px; }
 .mem-face:not([data-kind="person"]) { border-radius: 28%; --color: var(--muted); }
@@ -1393,9 +1393,10 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: va
 .pk-lbl { font-size: 11.5px; color: var(--muted); padding: 12px 12px 4px; position: sticky; top: 0; z-index: 1;
   background: light-dark(rgba(252, 252, 255, .88), rgba(34, 36, 56, .88));
   -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
-.pk-row { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px; cursor: pointer; outline: none; }
+.pk-row { --portrait: 34px; display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px; cursor: pointer; outline: none; }
 .pk-row:hover, .pk-row:focus-visible { background: var(--hover-pill); }
 .pk-row:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring); }
+.pk-row .chat-avatar { flex: none; margin: 0; }
 .pk-check { width: 18px; height: 18px; flex: none; border-radius: 50%; box-sizing: border-box;
   border: 1.5px solid var(--chevron); transition: background .12s, border-color .12s; }
 .pk-row.on .pk-check { border-color: var(--on); background: var(--on) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.6 6.2l2.2 2.2 4.6-4.8' fill='none' stroke='white' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 12px no-repeat; }
@@ -1508,13 +1509,18 @@ main:has(.cvhead:popover-open) .cv-status .chev-svg { transform: rotate(-90deg);
 .m.continued { margin-top: 4px; }
 .m.right { grid-template-columns: minmax(0, 1fr) var(--portrait); }
 .chat-avatar {
-  grid-area: 2 / 1; display: grid; place-items: center; width: var(--portrait); aspect-ratio: 1;
+  position: relative; grid-area: 2 / 1; display: grid; place-items: center; width: var(--portrait); aspect-ratio: 1;
   margin-top: calc((40px - var(--portrait)) / 2);
   border-radius: 50%; color: white; user-select: none;
   font-size: calc(var(--portrait) * .49); line-height: 1; font-weight: 600;
   /* Bake the highlight into the fill instead of blurring several shadows per row. */
   background: linear-gradient(172deg, #d5e6f9, #b3cbe6 6%, #8fa4cd 55%, #7d8cc2 96%, #7382b5);
 }
+/* The WeChat picture, over the initials or silhouette of the circle it is in. */
+.avatar-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; opacity: 0; }
+.avatar-img.on { opacity: 1; }
+:is(.chat-avatar, .mem-face):has(.avatar-img.on) { background: none; color: transparent; }
+.chat-avatar.group { border-radius: 22%; }  /* a group's picture is a grid of its members: a circle cuts its corners */
 .chat-avatar.pair { font-size: calc(var(--portrait) * .38); }
 .chat-avatar svg { width: 84%; height: 84%; fill: currentColor; stroke: none; }
 .chat-avatar.bot { background: linear-gradient(165deg, #92c0ff, #507ee9 62%, #606ed7); }

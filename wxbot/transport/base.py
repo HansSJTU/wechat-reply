@@ -14,6 +14,7 @@ import datetime
 import hashlib
 import ipaddress
 import os
+import re
 import threading
 import time
 import wave
@@ -164,6 +165,9 @@ def validate_agent_wechat_url(url: str) -> str:
     return cleaned
 
 
+AVATAR_MAX_BYTES = 2 << 20
+
+
 class NotReady(RuntimeError):
     """Nothing can be sent right now (no send context, daemon down, signed out); nothing was submitted."""
 
@@ -213,6 +217,12 @@ def member_label(name: str, group_nick: str = "") -> str:
     if not name or nick == name:
         return nick or name
     return f"{name}（{nick}）" if nick else name
+
+
+def split_member_label(label: str) -> tuple[str, ...]:
+    """member_label's 原名 and 群昵称, or just the name."""
+    m = re.fullmatch(r"(.+?)（(.+)）", label)
+    return m.groups() if m else (label,)
 
 
 class BaseContacts:
