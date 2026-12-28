@@ -22,7 +22,7 @@ with open(os.path.join(os.path.dirname(__file__), "..", "config.toml"), "rb") as
 GROUP, DM = "g1@chatroom", "wxid_friend"
 EVERYTHING = {"memory": True, "proactive": True, "red_packet": True, "location": {"location_id": "101010100"}, "plugins": {
     "weather": True, "market": True, "news": True, "path": True, "amap": True, "google_maps": True, "svg": True,
-    "deep_analysis": True, "fortune": True, "watch": True}}
+    "deep_analysis": True, "fortune": True, "watch": True, "turtle_soup": True}}
 
 
 class TestAbilities(unittest.TestCase):
@@ -84,12 +84,12 @@ class TestAbilities(unittest.TestCase):
         self.assertNotIn("表情包", p["can"])  # no stickers yet
 
         p = self.parts(self.cut_in(EVERYTHING))
-        self.assertIn("设提醒、深度分析、加减自选股、改天气提醒的位置、盯网页上的消息、算命", p["ask"])
+        self.assertIn("设提醒、深度分析、加减自选股、改天气提醒的位置、盯网页上的消息、算命、主持海龟汤", p["ask"])
         self.assertNotIn("提醒", p["can"])
 
     def test_what_a_chat_has_not_turned_on_is_not_mentioned_anywhere(self):
         """Not in the list, not as 没开, not in a tool, in the @-ed reply or when it cuts in."""
-        words = ("红包", "和风", "气象预警", "股", "重大", "PATH", "提醒", "地图", "画图", "示意图", "深度分析", "算命", "塔罗", "没开")
+        words = ("红包", "和风", "气象预警", "股", "重大", "PATH", "提醒", "地图", "画图", "示意图", "深度分析", "算命", "塔罗", "海龟汤", "没开")
         for ctx in (self.ctx({"memory": True}), self.cut_in({"memory": True}), self.ctx({"memory": True}, chat=DM)):
             turn = self.turn(ctx)
             told = turn.guide + turn.context + json.dumps(turn.specs, ensure_ascii=False)

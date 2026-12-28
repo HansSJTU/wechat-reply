@@ -404,7 +404,7 @@ class TestBothAndPlaces(unittest.TestCase):
         self.assertEqual([(p.id, p.name, p.category) for p in features.attachables().values() if p.category == "回复工具"],
                          [("amap", "高德地图", "回复工具"), ("google_maps", "Google 地图", "回复工具"),
                           ("svg", "SVG 画图", "回复工具"), ("deep_analysis", "深度分析", "回复工具"),
-                          ("fortune", "赛博算命", "回复工具")])
+                          ("fortune", "赛博算命", "回复工具"), ("turtle_soup", "海龟汤", "回复工具")])
         prof = {CHAT: {"plugins": {"amap": True, "weather": True}}}  # 主动消息 off
         self.assertTrue(chat_plugin_cfg(self.cfg, CHAT, "amap", resolved=prof)["enabled"])
         self.assertFalse(chat_plugin_cfg(self.cfg, CHAT, "weather", resolved=prof)["enabled"])

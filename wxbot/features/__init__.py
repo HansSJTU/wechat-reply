@@ -8,6 +8,8 @@
                   into a ReplyFeature when registered
   ReplyFeature    participates in a reply turn (`prepare_turn(ctx: TurnContext) -> TurnContribution`), owning
                   its tools, instructions, background context, and post-LLM `finish(outcome, declined)` hook
+  Session         something under way in a chat (a game) that answers the messages meant for it itself, before the
+                  judge and the reply model see them, @-ed or not
   Ability         one line telling the reply model what the bot can do here (features/abilities.py lists them by the
                   chat's switches). Required, so a new feature cannot leave the model guessing: a reply feature or
                   tool provider has `abilities`, a pusher `ability`, anything else calls register_ability(), and
@@ -216,6 +218,27 @@ class ReplyFeature(Protocol):
     def prepare_turn(self, ctx: TurnContext) -> TurnContribution: ...
 
 
+@dataclass
+class SessionReply:
+    """What a Session says to the messages it takes."""
+    text: str
+    taken: list[dict]                  # the events it answers: kept out of long-term memory
+    step: dict                         # {name, tag, kind, note}: why the bot spoke, for the chat view
+    on_sent: Callable[[], None]        # the text has reached the chat
+    remember: bool = False             # the text goes into long-term memory (how it ended, not every move)
+
+
+class Session(Protocol):
+    """Something under way in a chat, begun because somebody asked for it. While it is `on`, new messages go to `take`
+    after the debounce, without [group] wait_seconds; what it leaves is answered as usual when it was said to the bot
+    (an @, or its name and the judge agrees), and else let be: the bot does not cut in meanwhile."""
+    id: str
+
+    def on(self, cfg, store, chat: str, profiles, *, addressed: bool, now: float) -> bool: ...
+
+    def take(self, ctx: TurnContext) -> SessionReply | None: ...
+
+
 def _require_order(obj: Any) -> int:
     """Validate that a ReplyFeature / ToolProvider explicitly declares an `int` (non-bool) `order`."""
     fid = getattr(obj, "id", type(obj).__name__)
@@ -308,6 +331,7 @@ _MORE_ATTACHABLE: list[Callable[[], dict[str, ChatAttachable]]] = []  # sets tha
 _PUSHERS: dict[str, Pusher] = {}
 _TOOLS: dict[str, ToolProvider] = {}
 _REPLY_FEATURES: dict[str, ReplyFeature] = {}
+_SESSIONS: dict[str, Session] = {}
 _ABILITIES: dict[str, Ability] = {}  # of what is neither a reply feature nor a pusher
 NO_ABILITY = {  # config tables that are not something the bot does for a chat
     "wechat": "how WeChat is reached", "media": "fetching media", "reply": "when and how it answers",
@@ -351,6 +375,16 @@ def register_reply_feature(f: ReplyFeature) -> ReplyFeature:
     _require_abilities(f)
     _REPLY_FEATURES[f.id] = f
     return f
+
+
+def register_session(s: Session) -> Session:
+    _SESSIONS[s.id] = s
+    return s
+
+
+def session_on(cfg, store, chat: str, profiles, *, addressed: bool, now: float) -> Session | None:
+    """What is under way in `chat` and takes messages like these (`addressed`: one is said to the bot)."""
+    return next((s for s in _SESSIONS.values() if s.on(cfg, store, chat, profiles, addressed=addressed, now=now)), None)
 
 
 def register_ability(a: Ability) -> Ability:

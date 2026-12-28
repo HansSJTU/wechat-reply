@@ -274,6 +274,13 @@ render_timeout_seconds = 8  # total budget in seconds for rendering a visual car
 width = 420                 # card logical width in px (320–640)
 scale = 2                   # Retina DPI multiplier (1–3; 420 × 2 = 840 px wide PNG)
 
+[turtle_soup]               # 海龟汤 (wxbot/features/turtle_soup/): when a chat adds the 海龟汤 plugin
+                            # ([chat_profiles.<chat>.plugins] turtle_soup = true), somebody can ask for a game; the
+                            # bot tells the story's odd beginning and answers yes-or-no questions with [models.reply]
+enabled = true              # /agent 插件 → 回复工具 → 海龟汤; off: no chat gets it
+open_guess = true           # during a game a group's guesses are answered without an @ (whatever [group] auto says)
+idle_minutes = 20           # nobody guessed for this long: only guesses that @ the bot are taken, and start it again
+
 [video]                     # video summaries (wxbot/media/videos.py): 视频号, chat videos, and the 小红书 / 微博 /
                             # 哔哩哔哩 videos of [links]. /agent 媒体与内容 shows it as 视频理解 and 视频号; the model
                             # is [models.video]
@@ -538,3 +545,4 @@ max_per_day = 6             # hard daily cap per chat
 # google_maps = true        # Google 地图 in replies (abroad); with both, the model picks by where the place is
 # deep_analysis = true      # 深度分析研报长图 (articles, PDFs, Bilibili/YouTube speeches -> editorial PNG)
 # fortune = true            # 赛博算命 (daily fortune, Bazi, Tarot, I-Ching, Almanac + optional visual cards)
+# turtle_soup = true        # 海龟汤 (or { open_guess = false, idle_minutes = 10 }): a guessing game the bot hosts

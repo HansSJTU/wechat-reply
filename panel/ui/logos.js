@@ -90,6 +90,7 @@ const SOURCE_STYLE = {
   svg: _GEN(UI_ICONS.draw, "#FF9F0A", "#E86A17"),
   deep_analysis: _GEN(UI_ICONS.trend, "#285580", "#1B3B5A"),
   fortune: _GEN(UI_ICONS.fortune, "#9B44D6", "#5B2C8E"),
+  turtle_soup: _GEN(UI_ICONS.soup, "#34C7A5", "#138A75"),
   ...BRAND,
 };
 const PLUGIN_STYLE = {
@@ -103,6 +104,7 @@ const PLUGIN_STYLE = {
   svg: [UI_ICONS.draw, "#F57C1F"],
   deep_analysis: [UI_ICONS.trend, "#1B3B5A"],
   fortune: [UI_ICONS.fortune, "#7C3AED"],
+  turtle_soup: [UI_ICONS.soup, "#1FA68A"],
 };
 const iconBadge = (map, id, fallbackIcon, fallbackBg, off = false) => {
   const [ic, bg, light] = map[id] || (map === PLUGIN_STYLE && isSkillId(id) ? SKILL_STYLE : [fallbackIcon, fallbackBg]);  // light: a white tile with a coloured mark

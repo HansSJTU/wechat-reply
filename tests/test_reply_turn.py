@@ -26,7 +26,7 @@ class TestReplyTurnProtocol(unittest.TestCase):
         self.assertEqual(
             [f.id for f in registered],
             ["abilities", "links", "files", "records", "maps", "skills", "svg", "deep_analysis", "watchlist", "weather_place",
-             "watch_page", "fortune", "emoji"],
+             "watch_page", "fortune", "turtle_soup", "emoji"],
         )
         for feat in registered:
             self.assertIs(type(feat.order), int, f"{feat.id} must declare an explicit int order")

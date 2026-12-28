@@ -788,6 +788,15 @@ class Store:
                                    "and json_extract(meta, '$.paired') is null",
                                    (chat, since)).fetchone()[0]
 
+    def reply_wait(self, chat, per_minute: int, now: float) -> float:
+        """Seconds until replies_since() of the last minute is below `per_minute` again; 0 when it is."""
+        with self.lock:
+            row = self.db.execute("select time from messages where chat = ? and role = 'assistant' and time >= ? "
+                                  "and json_extract(meta, '$.type') is not 'emoji' "
+                                  "and json_extract(meta, '$.paired') is null order by time desc limit 1 offset ?",
+                                  (chat, now - 60, max(per_minute, 1) - 1)).fetchone()
+        return row[0] + 60.1 - now if row else 0.0
+
     def voices(self, chat, since):
         """Transcribed voices ("[语音] …") received after `since`: (count, time of the newest or 0)."""
         with self.lock:
@@ -821,6 +830,11 @@ class Store:
                 "on conflict(msg_id) do nothing",
                 (msg_id, chat, at, role, text),
             )
+
+    def drop_memory_raw(self, msg_ids) -> None:
+        """Take messages out of memory_raw_docs again: they are nothing to remember."""
+        with self.lock, self.transaction():
+            self.db.executemany("delete from memory_raw_docs where msg_id = ?", [(i,) for i in msg_ids])
 
     def unextracted_raw(self, chat: str, after_msg_id: int = 0, limit: int = 200) -> list[dict]:
         with self.lock:

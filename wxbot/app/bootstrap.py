@@ -29,6 +29,7 @@ BUILTIN = (
     "wxbot.features.svg",       # SVG 画图: Configurable, chat attachable, send_svg tool; [svg]
     "wxbot.features.deep_analysis",  # 深度分析: Configurable, chat attachable, deep_analyze tool; [deep_analysis]
     "wxbot.features.fortune",   # 赛博算命: Configurable, chat attachable, fortune / almanac / birth_profile; [fortune]
+    "wxbot.features.turtle_soup",  # 海龟汤: Configurable, chat attachable, turtle_soup tool, the game (Session); [turtle_soup]
     "wxbot.features.skills",    # each skill in data/skills as a chat attachable, and their tools
     *(f"wxbot.readers.{m}" for m in ("xhs", "douyin", "bili", "youtube", "weibo", "zhihu", "douban", "toutiao",
                                      "tencent_news", "channels")),  # the sites and 视频号, each with its reader
