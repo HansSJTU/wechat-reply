@@ -82,8 +82,8 @@ class PanelAvatarTest(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def test_first_fetched_in_the_background_then_served(self):
-        for path in ("/avatar/wxid_mom", "/avatar/wxid_mom?n=1"):
-            self.assertEqual(request(server.Handler, "GET", path)[0], 404)
+        for _ in range(2):
+            self.assertEqual(request(server.Handler, "GET", "/avatar/wxid_mom")[0], 202)
         self.fetch.assert_not_called()
         avatars._work()
         self.fetch.assert_called_once_with("wxid_mom", fresh=False)
@@ -122,8 +122,15 @@ class PanelAvatarTest(unittest.TestCase):
             avatars.get(user)
         avatars._work()
         for user in bad:
-            self.assertEqual(avatars.get(user), (None, ""), user)
+            self.assertEqual(request(server.Handler, "GET", f"/avatar/{user}")[0], 404, user)
         self.assertFalse(avatars._queue)  # none asked for again yet
+        self.assertEqual(avatars.get("wxid_mom")[0], JPEG_BYTES)
+
+    def test_an_unreadable_cache_does_not_stop_the_queue(self):
+        avatars.get("wxid_mom")
+        with patch.object(avatars.os, "scandir", side_effect=PermissionError):
+            avatars._work()
+        self.assertFalse(avatars._running)
         self.assertEqual(avatars.get("wxid_mom")[0], JPEG_BYTES)
 
     def test_only_an_id_is_looked_up(self):
@@ -167,7 +174,7 @@ must(!avatarHtml('"><b>', "x").includes("<b>"), "escaped");
 const d = {is_group:true, chat:"1@chatroom", members:[
   {id:"a", name:"小雨（雨姐）", aka:["小雨","小雨（雨姐）","雨姐"]}, {id:"b", name:"阿明", aka:["阿明","小林"]},
   {id:"c", name:"小林", aka:["小林"]}, {id:"e", name:"阿哲（队长）", aka:["阿哲","队长"]}, {id:"f", name:"阿树（队长）", aka:["阿树","队长"]}]};
-const want = {"小雨（雨姐）":"a", "小雨":"a", "雨姐":"a", "小林":"c", "队长":"", "小雨妈妈":"", "全群":""};
+const want = {"小雨（雨姐）":"a", "小雨":"a", "雨姐":"a", "阿明":"b", "小林":"", "队长":"", "小雨妈妈":"", "全群":""};
 for (const [name, id] of Object.entries(want)) must(memberIdByName(d, name) === id, name);
 must(memberIdByName({name:"小禾", chat:"wxid_h"}, "小禾") === "wxid_h" && !memberIdByName({name:"小禾", chat:"wxid_h"}, "妈妈"), "1:1");
 resetFacts(d.chat);
@@ -176,25 +183,42 @@ const html = viewFacts({...d, facts:[["小雨","member"],["周末聚餐","ongoin
 must(html.split("<img").length === 2 && html.includes('data-avatar="a"'), "people only");
 """)
 
+    def test_two_members_by_one_name_are_two_runs(self):
+        run_ui_js(self, """
+const a = {kind:"msg", time:100, sender:"小林", sender_id:"wxid_a"}, b = {...a, time:110, sender_id:"wxid_b"};
+must(continuesRun({...a, time:110}, a) && !continuesRun(b, a), "told apart by ID");
+const old = {kind:"msg", time:100, sender:"小林"};
+must(continuesRun({...old, time:110}, old), "by name without one");
+""")
+
     def test_all_places_of_a_person_wait_together_and_change_at_once(self):
         run_ui_js(self, """
-const timers = [];
+(async () => {
+const timers = [], asked = [];
+let status = 202;
 global.setTimeout = (fn, ms) => { timers.push({fn, ms}); return timers.length; };
-global.clearTimeout = n => { if (n) timers[n - 1].fn = null; };
-const img = id => { const cls = new Set(); return {dataset:{avatar:id}, src:avatarUrl(id),
-  classList:{add:c => cls.add(c), contains:c => cls.has(c)}}; };
+global.clearTimeout = n => { timers[n - 1].fn = null; };
+global.fetch = async url => { asked.push(url); return {status}; };
+const img = id => { const cls = new Set(); return {dataset:{avatar:id}, src:"", classList:{add:c => cls.add(c), contains:c => cls.has(c)}}; };
 const log = img("a"), mem = img("a"), pick = img("a"), other = img("b"), all = [log, mem, pick, other];
 document.querySelectorAll = () => all;
 all.slice(0, 3).forEach(avatarMissed);
 must(timers.length === 1, "one timer for the three");
-timers[0].fn();
-must([log, mem, pick].every(i => i.src === "/avatar/a?n=1") && other.src === "/avatar/b", "asked again");
-avatarMissed(mem);
-pick.src = "/avatar/a?n=9";
-avatarLoaded(pick);
-must(!timers[1].fn && log.src === pick.src && mem.src === pick.src, "the first to load brings the others");
-must(other.src === "/avatar/b" && !avatarWaits.size, "nobody else touched");
-const n = timers.length;
-for (let i = 0; i < 20; i++) { avatarMissed(other); timers.at(-1).fn?.(); }
-must(timers.length - n === AVATAR_RETRY_MS.length, "it gives up");
+for (let i = 0; i < 40; i++) await timers.at(-1).fn();  // a long queue: it keeps asking, not too often
+must(asked.length === 40 && timers.at(-1).ms === 10000 && !log.src, "as long as the panel says it is coming");
+status = 200;
+await timers.at(-1).fn();
+must([log, mem, pick].every(i => i.src === "/avatar/a") && !other.src && !avatarWaits.size, "all of them, nobody else");
+
+status = 404;
+avatarMissed(other);
+let n = timers.length;
+await timers.at(-1).fn();
+must(timers.length === n && !other.src && !avatarWaits.size, "no picture: it stops");
+avatarMissed(img("b"));
+must(timers.length === n + 1, "drawn again later, it is asked for again");
+other.src = "";
+avatarLoaded(img("b"));
+must(!timers.at(-1).fn && other.src === "/avatar/b", "the first to load brings the others");
+})().catch(e => { console.error(e); process.exit(1); });
 """)

@@ -154,12 +154,13 @@ class Handler(BaseHTTPRequestHandler):
             name = os.path.basename(unquote(path.removeprefix("/media/")))
             ctype = MEDIA_TYPES.get(os.path.splitext(name)[1][1:].lower())
             self._send_file(os.path.join(DATA, "media", name) if ctype else None, ctype)
-        elif path.startswith("/avatar/"):  # a person or group by ID; 404 until it has been fetched
+        elif path.startswith("/avatar/"):  # a person or group by ID; 202 until it has been fetched
             if self.headers.get("Sec-Fetch-Site") == "cross-site":  # another website must not make the bot look people up
                 return self._send(403, b"forbidden", "text/plain")
-            data, ctype = avatars.get(unquote(path.removeprefix("/avatar/")))
+            user = unquote(path.removeprefix("/avatar/"))
+            data, ctype = avatars.get(user)
             if not data:
-                return self._send(404, b"not found", "text/plain")
+                return self._send(202 if avatars.waiting(user) else 404, b"", "text/plain")
             self._send(200, data, ctype, {"Cache-Control": "private, max-age=600"})
         else:
             self._send(404, b"not found", "text/plain")

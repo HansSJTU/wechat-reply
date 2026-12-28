@@ -556,8 +556,9 @@ function chatAvatar(i, c) {
 }
 
 function continuesRun(i, previous) {
+  const who = m => m.sender_id || m.sender;  // two members may have one name
   return previous?.kind === "msg" && i.time - previous.time <= 300 && !!i.sender
-    && previous.sender === i.sender && !!previous.bot === !!i.bot && !!previous.self === !!i.self;
+    && who(previous) === who(i) && !!previous.bot === !!i.bot && !!previous.self === !!i.self;
 }
 
 function msgHtml(i, c, previous, { terms = null, itemIdx = null } = {}) {

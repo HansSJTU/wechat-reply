@@ -39,7 +39,7 @@ def _age(path: str) -> float | None:
 
 
 def get(user: str) -> tuple[bytes | None, str]:
-    """(picture, its MIME type) of a person or group by WeChat ID, or (None, "") while there is none."""
+    """(picture, its MIME type) of a person or group by WeChat ID, or (None, "") without one (see waiting)."""
     if not _ID.fullmatch(user):
         return None, ""
     path = _path(user)
@@ -52,6 +52,12 @@ def get(user: str) -> tuple[bytes | None, str]:
     except OSError:
         return None, ""
     return data, image_mime(data) or "application/octet-stream"
+
+
+def waiting(user: str) -> bool:
+    """Whether its picture is still to be fetched."""
+    with _lock:
+        return user in _queue
 
 
 def _want(user: str):
@@ -99,7 +105,7 @@ def _work():
 def _expire():
     try:
         paths = [e.path for e in os.scandir(DIR)]
-    except FileNotFoundError:
+    except OSError:  # not there yet, or not readable
         return
     for p in paths:
         if (_age(p) or 0) > EXPIRE:
