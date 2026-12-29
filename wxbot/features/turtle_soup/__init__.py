@@ -22,7 +22,6 @@ import time
 from ai import usage
 
 from ...core import schema
-from ...core.log import log
 from ...infra import llm, reply_steps, runtime
 from .. import (Ability, ChatAttachable, SessionReply, TurnContext, TurnContribution, TurnOutcome, chat_plugin_cfg, people,
                 register_attachable, register_reply_feature, register_session)
@@ -34,7 +33,6 @@ GAME, USED = "turtle_soup:game:", "turtle_soup:used:"  # watcher_state, + chat: 
 KEEP_HOURS = 3    # a game left alone this long is over
 MAX_LOG = 80      # questions already answered that the model sees again, to stay consistent
 MAX_QUESTION = 300  # characters of one message
-WRITE_TRIES = 2
 
 CHAT_DEFAULTS = {"open_guess": True, "idle_minutes": 20}
 DEFAULTS = {"enabled": True, **CHAT_DEFAULTS}
@@ -73,25 +71,6 @@ JUDGE_SCHEMA = {
         }}}},
 }
 
-WRITE = (
-    "写一道原创的海龟汤，用简体中文。\n"
-    "- 汤面：两三句话，讲一件看似不合理的事，只说现象，不露原因，不超过 100 字。\n"
-    "- 汤底：三四句话，把汤面里每个奇怪的地方都解释通，不超过 150 字。靠现实里的常理就能推出来，不用超自然、做梦、精神病、"
-    "双胞胎、谐音，也不靠冷门知识。\n"
-    "- 关键点：正好 3 个，合起来就是整个汤底，每个只说一件事，要能用是非问题一步步问到；各配一句提示，指个方向，不直接说破。\n"
-    "- 不用真人真事，不写色情、血腥、自杀，不照搬流传的老题。\n"
-)
-WRITE_SCHEMA = {
-    "type": "object", "additionalProperties": False, "required": ["title", "surface", "bottom", "points"],
-    "properties": {
-        "title": {"type": "string", "description": "标题，十个字以内，不能透露汤底"},
-        "surface": {"type": "string"}, "bottom": {"type": "string"},
-        "points": {"type": "array", "items": {
-            "type": "object", "additionalProperties": False, "required": ["fact", "hint"],
-            "properties": {"fact": {"type": "string"}, "hint": {"type": "string"}}}},
-    },
-}
-
 
 def enabled(cfg, chat: str, resolved=None) -> bool:
     return bool(schema.configurable(ID).enabled(cfg) and chat_plugin_cfg(cfg, chat, ID, resolved=resolved)["enabled"])
@@ -104,38 +83,12 @@ def game_of(store, chat: str, now: float) -> dict | None:
 
 
 # ---- a puzzle ----
-def write_puzzle(lcfg: dict, theme: str, dark: bool, avoid=()) -> dict | None:
-    """One by the `reply` model, or None when it wrote nothing usable."""
-    ask = WRITE + ("- 可以有死亡或悬疑，氛围要压得住。\n" if dark else "- 轻松或温暖的，全家能玩，没有死亡和惊吓。\n")
-    user = (f"题材：{theme}\n" if theme else "题材不限。\n") + (f"别和这些重复：{'、'.join(avoid)}" if avoid else "")
-    for _ in range(WRITE_TRIES):
-        try:
-            with usage.scope(action="soup_write"):
-                p = llm.structured(lcfg, "reply", ask, user, WRITE_SCHEMA, name="puzzle", timeout=90)
-        except Exception as e:
-            log(f"turtle soup: no puzzle written: {type(e).__name__}: {e}")
-            return None
-        title, surface, bottom = (" ".join(str(p.get(k) or "").split()) for k in ("title", "surface", "bottom"))
-        points = [{k: " ".join(str(x.get(k) or "").split()) for k in ("fact", "hint")} for x in p.get("points") or ()]
-        if (title and 10 <= len(surface) <= 250 and 10 <= len(bottom) <= 400 and 2 <= len(points) <= 4
-                and all(x["fact"] and x["hint"] for x in points)):
-            return {"id": f"own:{title}", "title": title.strip("《》"), "surface": surface, "bottom": bottom,
-                    "points": points, "dark": dark}
-        log("turtle soup: the puzzle written is not usable")
-    return None
-
-
-def pick(store, lcfg: dict, chat: str, theme: str = "", dark: bool = False) -> dict:
-    """A puzzle this chat has not had: from the bank, or written when a theme is asked for or the bank is used up. When
-    that fails, the one of the bank it had longest ago."""
+def pick(store, chat: str, dark: bool = False) -> dict:
+    """A puzzle of the bank this chat has not had; when it had them all, the one it had longest ago."""
     used = store.get_state(USED + chat) or []
     pool = [p for p in PUZZLES if p["dark"] == dark]
     fresh = [p for p in pool if p["id"] not in used]
-    if fresh and not theme:
-        return random.choice(fresh)
-    had = [i.removeprefix("own:") for i in used if i.startswith("own:")][-20:]
-    return (write_puzzle(lcfg, theme, dark, had)
-            or (random.choice(fresh) if fresh else min(pool, key=lambda p: used.index(p["id"]))))
+    return random.choice(fresh) if fresh else min(pool, key=lambda p: used.index(p["id"]))
 
 
 def start(store, chat: str, p: dict, now: float) -> None:
@@ -298,11 +251,10 @@ register_attachable(TurtleSoupPlugin())
 
 SPEC = {
     "type": "function", "name": "turtle_soup", "strict": True,
-    "description": "有人要玩海龟汤，或刚玩完要再来一局时开局。题目由它出，汤面和玩法会原样发出去，你不用写；别自己编题、自己主持。",
+    "description": "有人要玩海龟汤，或刚玩完要再来一局时开局。题目从题库里随机出，不能指定题材；汤面和玩法会原样发出去，你不用写。别自己编题、自己主持。",
     "parameters": {
-        "type": "object", "additionalProperties": False, "required": ["theme", "dark"],
+        "type": "object", "additionalProperties": False, "required": ["dark"],
         "properties": {
-            "theme": {"type": ["string", "null"], "description": "对方点名要的题材，如“校园”“古代”；没说传 null"},
             "dark": {"type": "boolean", "description": "对方明确要恐怖、悬疑、红汤才为 true"},
         },
     },
@@ -333,12 +285,11 @@ class _TurtleSoupFeature:
         pcfg = chat_plugin_cfg(ctx.cfg, ctx.chat, ID, resolved=ctx.profiles)
         planned: list[dict] = []
 
-        def turtle_soup(theme=None, dark: bool = False):
+        def turtle_soup(dark: bool = False):
             if game and ctx.now - game["last_at"] <= float(pcfg["idle_minutes"]) * 60:
                 return {"ok": False, "error": f"没有开：《{game['title']}》还在玩，先猜完，或说「揭晓」"}
             if not planned:
-                with usage.scope(kind="plugin", feature=ID, chat=ctx.chat):
-                    planned.append(pick(ctx.store, ctx.lcfg, ctx.chat, " ".join(str(theme or "").split())[:40], bool(dark)))
+                planned.append(pick(ctx.store, ctx.chat, bool(dark)))
             return {"ok": True, "title": planned[0]["title"], "note": "汤面和玩法会代替你这次的回复发出去，你只写“开局”两个字"}
 
         def finish(outcome: TurnOutcome, declined: bool) -> None:
@@ -350,7 +301,7 @@ class _TurtleSoupFeature:
         return TurnContribution(
             specs=[SPEC],
             handlers={ID: reply_steps.label(
-                turtle_soup, lambda a: {"name": f"出题 {a.get('theme') or ''}".strip(), "tag": NAME, "kind": "skill"},
+                turtle_soup, lambda a: {"name": "出题", "tag": NAME, "kind": "skill"},
                 lambda res: res.get("title") or "")},
             guide=guide,
             finish=finish,

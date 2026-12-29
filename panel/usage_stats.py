@@ -46,7 +46,7 @@ ACTION_LABELS = {
     "channels": "视频号视频", "chat_video": "聊天视频", "sticker_tag": "收到表情标注", "sync_tag": "表情库同步",
     "thank": "抢到红包道谢",
     "find_page": "找网页", "judge_change": "网页变化判断", "look_page": "读网页核对", "look_up": "到点先查",
-    "soup_answer": "海龟汤答题", "soup_write": "海龟汤出题",
+    "soup_answer": "海龟汤答题",
 }  # an action not listed here (e.g. one an external STT service reports) shows under its own name
 
 PROVIDER_LABELS = {pid: p["label"] for pid, p in PROVIDERS.items()}

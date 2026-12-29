@@ -77,7 +77,7 @@ class Base(unittest.TestCase):
 class TestStart(Base):
     def test_the_opening_goes_out_word_for_word_and_the_game_is_on(self):
         def reply(lcfg, history, **kw):
-            self.assertTrue(kw["tool_handlers"]["turtle_soup"](theme=None, dark=False)["ok"])
+            self.assertTrue(kw["tool_handlers"]["turtle_soup"](dark=False)["ok"])
             return "开局"
         with patch.object(soup.random, "choice", return_value=PUZZLE):
             out = self.say(self.ev("@小满 来一局海龟汤", me=True), reply=reply)
@@ -91,7 +91,7 @@ class TestStart(Base):
 
     def test_no_game_when_the_bot_backs_out_or_the_opening_never_arrives(self):
         def reply(lcfg, history, **kw):
-            kw["tool_handlers"]["turtle_soup"](theme=None, dark=False)
+            kw["tool_handlers"]["turtle_soup"](dark=False)
             return self.answer
         self.answer = "[不回]"
         self.assertEqual(self.say(self.ev("@小满 来一局", me=True), reply=reply), [])
@@ -106,7 +106,7 @@ class TestStart(Base):
         got = []
 
         def reply(lcfg, history, **kw):
-            got.append(kw["tool_handlers"]["turtle_soup"](theme=None, dark=False))
+            got.append(kw["tool_handlers"]["turtle_soup"](dark=False))
             self.assertIn("你不知道汤底", kw["extra"])
             self.assertNotIn(PUZZLE["bottom"], kw["extra"] + str(history))
             return "先猜完这局"
@@ -117,22 +117,14 @@ class TestStart(Base):
         seen = set()
         with patch.object(soup.llm, "structured", side_effect=AssertionError("a model was asked")):
             for _ in [p for p in bank.PUZZLES if not p["dark"]]:
-                p = soup.pick(self.store, {}, CHAT)
+                p = soup.pick(self.store, CHAT)
                 self.assertFalse(p["dark"])
                 self.assertNotIn(p["id"], seen)
                 seen.add(p["id"])
                 soup.start(self.store, CHAT, p, 1.0)
-            self.assertTrue(soup.pick(self.store, {}, CHAT, dark=True)["dark"])
-        first = self.store.get_state(soup.USED + CHAT)[0]
-        written = {k: PUZZLE[k] for k in ("title", "surface", "bottom", "points")}
-        with patch.object(soup.llm, "structured", return_value=written):  # the bank is used up
-            self.assertEqual(soup.pick(self.store, {}, CHAT)["id"], "own:没响的铃")
-        for bad in ({**written, "points": []}, {**written, "bottom": ""}):
-            with patch.object(soup.llm, "structured", return_value=bad) as asked:
-                self.assertEqual(soup.pick(self.store, {}, CHAT)["id"], first)
-            self.assertEqual(asked.call_count, soup.WRITE_TRIES)
-        with patch.object(soup.llm, "structured", side_effect=TimeoutError):
-            self.assertEqual(soup.pick(self.store, {}, CHAT, theme="校园")["id"], first)
+            self.assertTrue(soup.pick(self.store, CHAT, dark=True)["dark"])
+            had = self.store.get_state(soup.USED + CHAT)
+            self.assertEqual(soup.pick(self.store, CHAT)["id"], had[0])  # all used up: the one longest ago
 
     def test_the_bank_is_playable(self):
         self.assertEqual(len({p["id"] for p in bank.PUZZLES}), len(bank.PUZZLES))
