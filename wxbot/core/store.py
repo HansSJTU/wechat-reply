@@ -837,11 +837,14 @@ class Store:
             self.db.executemany("delete from memory_raw_docs where msg_id = ?", [(i,) for i in msg_ids])
 
     def unextracted_raw(self, chat: str, after_msg_id: int = 0, limit: int = 200) -> list[dict]:
+        """What memory has not read yet, up to the first message whose turn is not over (still in the inbox): the turn
+        may take it out again (drop_memory_raw). A held reply's turn has decided that."""
         with self.lock:
             rows = self.db.execute(
                 "select msg_id, time, role, text from memory_raw_docs "
-                "where chat = ? and msg_id > ? order by msg_id limit ?",
-                (chat, after_msg_id, limit),
+                "where chat = ? and msg_id > ? and msg_id < coalesce((select min(json_extract(event, '$._row_id')) "
+                "from inbox where chat = ? and state != 'held' and json_valid(event)), 9e18) order by msg_id limit ?",
+                (chat, after_msg_id, chat, limit),
             ).fetchall()
         return [dict(id=r[0], time=r[1], role=r[2], text=r[3]) for r in rows]
 

@@ -149,15 +149,22 @@ def _credits(game: dict, group: bool) -> str:
 
 
 def take(ctx: TurnContext) -> SessionReply | None:
-    """The game's answer to the new messages; None when none of them is about it."""
-    game = game_of(ctx.store, ctx.chat, ctx.now)
+    """The game's answer to the new messages; None when none of them is about it. What was said in so many words is done
+    even when the model fails."""
+    game = game_of(ctx.store, ctx.chat, ctx.live_batch[0]["time"])
     said = [(ev, w) for ev in ctx.live_batch if (w := _words(ev))]
     if not game or not said:
         return None
     verdicts = {i: {"kind": kind, "points": []} for i, (_, w) in enumerate(said) if (kind := SAID.get(w.strip(" 。.!！~～？?")))}
+    error = ""
     if rest := [i for i in range(len(said)) if i not in verdicts]:
-        with usage.scope(kind="plugin", feature=ID, action="soup_answer", chat=ctx.chat):
-            told = judge(ctx.lcfg, game, [said[i][1] for i in rest])
+        try:
+            with usage.scope(kind="plugin", feature=ID, action="soup_answer", chat=ctx.chat):
+                told = judge(ctx.lcfg, game, [said[i][1] for i in rest])
+        except Exception as e:
+            if not verdicts:
+                raise
+            told, error = {}, f"{type(e).__name__}: {e}"
         verdicts.update({rest[k]: v for k, v in told.items()})
 
     lines, taken, total, before = [], [], len(game["points"]), len(game["log"])
@@ -180,6 +187,10 @@ def take(ctx: TurnContext) -> SessionReply | None:
         lines.append(f"「{reply_steps.short(words, 24)}」：{line}" if ctx.is_group or len(said) > 1 else line)
     if not taken:
         return None
+    # "@小满" and then the guess in a message of its own: the two are one
+    callers = {ev.get("sender") for ev in taken}
+    taken += [ev for ev in ctx.live_batch if ev.get("mentions_me") and ev.get("type") == "text" and not ev.get("quote")
+              and not _words(ev) and ev.get("sender") in callers]
 
     solved = len(game["found"]) == total
     if solved or reveal:
@@ -199,9 +210,10 @@ def take(ctx: TurnContext) -> SessionReply | None:
     def sent() -> None:
         ctx.store.set_state(GAME + ctx.chat, None if over else game, at=ctx.now)
 
+    ended = f"海龟汤（猜谜游戏）《{game['title']}》玩完了，汤底：{game['bottom']}{_credits(game, ctx.is_group)}" if over else ""
     n, asked = len(game["log"]), len(game["log"]) - before
     what = "说中了" if solved else "揭晓" if reveal else f"答第 {n} 问" if asked == 1 else f"答 {asked} 问" if asked else "给提示"
-    return SessionReply(text="\n".join(lines), taken=taken, on_sent=sent, remember=over,
+    return SessionReply(text="\n".join(lines), taken=taken, on_sent=sent, remember=ended, error=error,
                         step={"name": what, "tag": NAME, "kind": "skill",
                               "note": f"{game['title']}：问了 {n} 个，说中 {len(game['found'])}/{total} 个关键点"})
 
@@ -209,11 +221,11 @@ def take(ctx: TurnContext) -> SessionReply | None:
 class _TurtleSoupSession:
     id = ID
 
-    def on(self, cfg, store, chat: str, profiles, *, addressed: bool, now: float) -> bool:
-        if not (game := game_of(store, chat, now)) or not enabled(cfg, chat, profiles):
+    def on(self, cfg, store, chat: str, profiles, *, addressed: bool, at: float) -> bool:
+        if not (game := game_of(store, chat, at)) or not enabled(cfg, chat, profiles):
             return False
         pcfg = chat_plugin_cfg(cfg, chat, ID, resolved=profiles)
-        return addressed or bool(pcfg["open_guess"]) and now - game["last_at"] <= float(pcfg["idle_minutes"]) * 60
+        return addressed or bool(pcfg["open_guess"]) and at - game["last_at"] <= float(pcfg["idle_minutes"]) * 60
 
     take = staticmethod(take)
 

@@ -225,16 +225,18 @@ class SessionReply:
     taken: list[dict]                  # the events it answers: kept out of long-term memory
     step: dict                         # {name, tag, kind, note}: why the bot spoke, for the chat view
     on_sent: Callable[[], None]        # the text has reached the chat
-    remember: bool = False             # the text goes into long-term memory (how it ended, not every move)
+    remember: str = ""                 # what long-term memory keeps of it (how it ended, not every move)
+    error: str = ""                    # why it could not tell of the other events whether they were meant for it
 
 
 class Session(Protocol):
-    """Something under way in a chat, begun because somebody asked for it. While it is `on`, new messages go to `take`
-    after the debounce, without [group] wait_seconds; what it leaves is answered as usual when it was said to the bot
-    (an @, or its name and the judge agrees), and else let be: the bot does not cut in meanwhile."""
+    """Something under way in a chat, begun because somebody asked for it. New messages it is `on` for go to `take` (as
+    the turn's live_batch) after the debounce, without [group] wait_seconds; what it leaves is answered as usual when it
+    was said to the bot (an @, or its name and the judge agrees), and else let be: the bot does not cut in meanwhile."""
     id: str
 
-    def on(self, cfg, store, chat: str, profiles, *, addressed: bool, now: float) -> bool: ...
+    def on(self, cfg, store, chat: str, profiles, *, addressed: bool, at: float) -> bool:
+        """Whether it takes a message said at `at`, to the bot or not."""
 
     def take(self, ctx: TurnContext) -> SessionReply | None: ...
 
@@ -382,9 +384,13 @@ def register_session(s: Session) -> Session:
     return s
 
 
-def session_on(cfg, store, chat: str, profiles, *, addressed: bool, now: float) -> Session | None:
-    """What is under way in `chat` and takes messages like these (`addressed`: one is said to the bot)."""
-    return next((s for s in _SESSIONS.values() if s.on(cfg, store, chat, profiles, addressed=addressed, now=now)), None)
+def session_on(cfg, store, chat: str, profiles, events, to_bot: Callable[[dict], bool]) -> tuple[Session | None, list[dict]]:
+    """What is under way in `chat`, and which of these messages it takes. Each is judged by itself, by when it was said:
+    somebody else's @ does not let it in, and waiting for its turn does not shut it out."""
+    for s in _SESSIONS.values():
+        if mine := [ev for ev in events if s.on(cfg, store, chat, profiles, addressed=to_bot(ev), at=ev["time"])]:
+            return s, mine
+    return None, []
 
 
 def register_ability(a: Ability) -> Ability:

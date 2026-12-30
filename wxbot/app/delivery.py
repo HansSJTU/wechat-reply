@@ -94,7 +94,8 @@ class Delivery:
                 held_at=None, allow_off=False, quote=None, on_sent=None, turn=(), **meta):
         """Dropped when `blocked`; a reply whose text is out is finished, with its pictures and stickers.
         memorize=False: a reply sent while the chat is 关闭 (the off confirmation, "现在是关闭状态…"),
-        kept in the history but out of long-term memory, like everything else said while off.
+        kept in the history but out of long-term memory, like everything else said while off. A text: what memory
+        keeps in place of the reply's words.
         quote: the message the text replies to (_quote_for).
         on_sent: called once the reply has reached the chat: its text, or for a reply of pictures alone the first
         picture, or the words sent in its place.
@@ -130,7 +131,7 @@ class Delivery:
             log(f"[{chat}] send failed, not retried: {type(e).__name__}: {e}")
             return
         uncertain = bool(r.get("uncertain"))
-        self._record_sent(chat, text, r, at, memorize=memorize and not uncertain, auto=auto or None,
+        self._record_sent(chat, text, r, at, memorize=False if uncertain else memorize, auto=auto or None,
                           **({"uncertain": True} if uncertain else {}),
                           quote={k: quote[k] for k in ("sender", "text")} if quote and r.get("quoted") else None, **meta)
         self._run_callbacks(chat, on_sent)
@@ -345,12 +346,12 @@ class Delivery:
                 f"({r.get('new_msg_id') or r['client_msg_id']})")
 
     def _record_sent(self, chat, text, r, at=None, memorize=True, **meta):
-        """Keep a sent message (r: send_text's result) in the history, and in long-term memory unless
-        memorize=False. Meta that is None is left out."""
+        """Keep a sent message (r: send_text's result) in the history, and in long-term memory as deliver()'s
+        `memorize` says. Meta that is None is left out."""
         at = at or time.time()
         row_id = self.store.add(chat, "assistant", text, at=at, client_msg_id=r["client_msg_id"],
                                 task_id=r.get("task_id"), **server_id(r), **{k: v for k, v in meta.items() if v is not None})
-        self.memorize(chat, row_id, at, "assistant", text, is_on=memorize)
+        self.memorize(chat, row_id, at, "assistant", memorize if isinstance(memorize, str) else text, is_on=bool(memorize))
 
     def deliver_proactive(self, chat, text, source="proactive", **meta) -> str:
         """Send a proactive reminder / watcher alert. If the transport cannot send now (NotReady: no send seed,

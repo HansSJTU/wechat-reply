@@ -215,13 +215,81 @@ class TestPlay(Base):
         self.assertIn("TimeoutError: slow", self.store.db.execute("select decision from events").fetchone()[0])
         self.assertIsNotNone(self.game())
 
+    def test_what_the_game_leaves_of_a_batch_is_answered_as_usual(self):
+        seen = {}
+
+        def reply(lcfg, history, **kw):
+            seen.update(last=history[-1]["text"], texts=[h["text"] for h in history], extra=kw["extra"])
+            return "不下"
+        guess, ask = self.ev("他是一个人住吗"), self.ev("@小满 明天下雨吗", "老周", me=True)
+        for evs, verdicts in (((guess, ask), [verdict(1), verdict(2, "other")]),
+                              ((ask, guess), [verdict(1, "other"), verdict(2)])):
+            evs = [self.ev(e["text"], e["sender_name"], me=e["mentions_me"]) for e in evs]
+            self.assertEqual(self.say(*evs, verdicts=verdicts, reply=reply), ["「他是一个人住吗」：没有关系", "不下"])
+            self.assertIn("明天下雨吗", seen["last"])  # what is still to be answered comes last
+            self.assertIn("「他是一个人住吗」：没有关系", seen["texts"])
+            self.assertIn("已经回过了", seen["extra"])
+        # talk among themselves is let be, and so is the bare @ in front of a guess
+        self.assertEqual(self.say(self.ev("是晚上吗"), self.ev("哈哈", "老周"), verdicts=[verdict(1), verdict(2, "other")]),
+                         ["「是晚上吗」：没有关系"])
+        self.assertEqual(self.say(self.ev("@小满", me=True), self.ev("是早上吗"), verdicts=[verdict(1)]),
+                         ["「是早上吗」：没有关系"])
+
+    def test_an_at_lets_in_only_its_own_message(self):
+        def paused():
+            self.age(21 * 60)
+
+        def closed():
+            self.pipe.profiles[CHAT]["plugins"]["turtle_soup"] = {"open_guess": False}
+        for how in (paused, closed):
+            with self.subTest(how.__name__):
+                how()
+                self.assertEqual(self.say(self.ev("揭晓"), self.ev("@小满 提示", "老周", me=True))[0][:3], "提示：")
+                self.assertIsNotNone(self.game())
+
+    def test_the_answer_asked_for_comes_even_when_the_model_fails(self):
+        out = self.say(self.ev("揭晓"), self.ev("他杀了人", "老周"), verdicts=TimeoutError("slow"))
+        self.assertEqual(len(out), 1)
+        self.assertIn("汤底揭晓：\n" + PUZZLE["bottom"], out[0])
+        self.assertIsNone(self.game())
+        self.assertNotIn("他杀了人", str(self.raw()))  # nobody could tell whether that was a guess
+
+    def test_a_guess_that_had_to_wait_counts_from_when_it_was_said(self):
+        self.pipe.profiles[CHAT]["plugins"]["turtle_soup"] = {"idle_minutes": 1}
+        self.age(62)
+        e = self.ev("铃坏了吗")
+        self.assertEqual(self.say({**e, "time": time.time() - 60}, verdicts=[verdict(1, answer="yes")]), ["「铃坏了吗」：是"])
+        self.age(62)
+        self.assertEqual(self.say(self.ev("铃坏了吗")), [])
+
+    def raw(self):
+        return [r["text"] for r in self.store.unextracted_raw(CHAT)]
+
     def test_guesses_stay_out_of_memory_and_the_ending_does_not(self):
-        raw = lambda: [r["text"] for r in self.store.unextracted_raw(CHAT)]
         self.say(self.ev("他杀了人吗"), self.ev("周末去爬山", "老周"), verdicts=[verdict(1, answer="no"), verdict(2, "other")])
-        self.assertEqual(raw(), ["老周：周末去爬山"])
-        self.say(self.ev("揭晓"))
-        self.assertEqual(len(raw()), 2)
-        self.assertIn(PUZZLE["bottom"], raw()[1])
+        self.assertEqual(self.raw(), ["老周：周末去爬山"])
+        out = self.say(self.ev("他是凶手", "老周"), self.ev("揭晓"), verdicts=[verdict(1, answer="no")])[0]
+        self.assertIn("他是凶手", out)
+        self.assertEqual(len(self.raw()), 2)
+        self.assertIn(PUZZLE["bottom"], self.raw()[1])
+        self.assertIn("一共问了 2 个问题", self.raw()[1])
+        self.assertNotIn("他是凶手", self.raw()[1])
+
+    def test_memory_does_not_read_a_message_before_its_turn_is_over(self):
+        self.store.add_memory_raw(self.store.add(CHAT, "user", "早"), CHAT, 1.0, "user", "早")
+        seen = []
+
+        def structured(lcfg, role, instructions, text, schema, **kw):
+            seen.append(self.raw())  # what an extraction would read while the model thinks
+            return {"messages": [verdict(1, answer="no"), verdict(2, "other")]}
+        with patch.object(soup.llm, "structured", side_effect=structured):
+            self.pipe.on_message(self.ev("他杀了人吗"))
+            self.pipe.on_message(self.ev("周末去爬山", "老周"))
+            end = time.time() + 5
+            while len(self.raw()) < 2 and time.time() < end:
+                time.sleep(0.02)
+        self.assertEqual(seen, [["早"]])
+        self.assertEqual(self.raw(), ["早", "老周：周末去爬山"])
 
     def test_switched_off_or_removed_nothing_is_answered(self):
         self.store.set_enabled(CHAT, False)

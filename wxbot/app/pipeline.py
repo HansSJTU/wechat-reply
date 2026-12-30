@@ -54,6 +54,9 @@ AUTO_HINT = {"bot": "有人没 @ 你但在跟你说话，回应他。",
              "topic": "群里在聊{topics}这类话题，插一句有料的：最新的数字、来龙去脉，或者有依据的看法，"
                       "拿不准的先联网查准；别附和、别说教。",
              "other": ""}
+# after a Session answered some of the new messages: the rest are a turn of their own
+REST_HINT = ("刚才这几条新消息里，有的你已经回过了（就是你最后说的那条），别再回；只回还没回的，也就是最后那几条。"
+             "它们要是只是随口感叹、没说完的半句，不用你回，就只输出 [不回]。")
 TYPING_REFRESH_SECONDS = 5.0  # WeChat drops 正在输入… on its own after a while
 MAX_RESUMES = 3  # a message still unfinished after this many restarts may be what stops the bot: let it go
 # what the pipeline found out about an event that a restart needs again, besides the transport's own fields
@@ -378,10 +381,17 @@ class Pipeline:
         """Whether one of these messages is said to the bot: any in a 1:1 chat."""
         return any(not ev.get("is_group") or self._addressed(ev) for ev in events)
 
-    def _session(self, chat, addressed):
-        """What is under way in the chat and takes such messages (features.Session), or None."""
-        return None if self.dry_run else features.session_on(
-            self.cfg, self.store, chat, self.profiles, addressed=addressed, now=time.time())
+    def _session(self, chat, events):
+        """What is under way in the chat (features.Session, or None), and which of these messages it takes."""
+        return (None, []) if self.dry_run else features.session_on(
+            self.cfg, self.store, chat, self.profiles, events, lambda ev: self._to_bot([ev]))
+
+    @staticmethod
+    def _to(events):
+        """Whom a group reply to these messages answers, if they are one sender's: their next message is a follow-up
+        (_follows_bot)."""
+        senders = {ev.get("sender") for ev in events}
+        return senders.pop() if events[-1].get("is_group") and len(senders) == 1 else None
 
     def _group_wait(self, chat, batch):
         """An unprompted group turn waits `wait_seconds` after the last message instead of the debounce:
@@ -391,7 +401,7 @@ class Pipeline:
         guess left out would never be answered."""
         ev = batch[-1]
         g = chat_group_cfg(self.cfg, chat, resolved=self.profiles)
-        if self._on(chat, ev) and self._session(chat, self._to_bot(batch)):
+        if self._on(chat, ev) and self._session(chat, batch)[0]:
             wait = self.store.reply_wait(chat, int(self.r.get("max_per_minute", 6)), time.time())
             return max(wait, float(self.r.get("debounce_seconds", 2))) if wait > 0 else 0
         if (not ev.get("is_group") or not g.get("auto") or any(self._addressed(e) for e in batch)
@@ -680,7 +690,7 @@ class Pipeline:
         profiles = self.profiles
         gcfg = chat_group_cfg(self.cfg, chat, resolved=profiles) if group else {}
         addressed = self._to_bot(live)
-        session = self._session(chat, addressed)
+        session, mine = self._session(chat, live)
         if not addressed and not session and not gcfg.get("auto"):
             return  # group: recorded as context; answered only when this account is @-mentioned
         if self._stopped():  # paused: don't hold this chat's worker for a video summary first
@@ -717,17 +727,23 @@ class Pipeline:
         history = self._with_quoted(chat, self.store.history(chat, since), since)
         lcfg = chat_llm_cfg(self.cfg, chat, resolved=profiles)
         tz = chat_timezone(self.cfg, chat, resolved=profiles)
-        # whom a group reply answers (one sender's batch): their next message is a follow-up (_follows_bot)
-        to = senders.pop() if group and len(senders := {ev.get("sender") for ev in live}) == 1 else None
+        answered = False
         if session:
-            ctx = self._context(chat, lcfg, profiles, history, live=live, group=group, addressed=addressed, now=now, tz=tz,
-                                to=to)
-            if self._session_turn(session, ctx):
-                return
+            ctx = self._context(chat, lcfg, profiles, history, live=mine, group=group, addressed=addressed, now=now, tz=tz)
+            if taken := self._session_turn(session, ctx):
+                live = [ev for ev in live if not any(ev is t for t in taken)]
+                if not live:
+                    return
+                answered, addressed, now = True, self._to_bot(live), time.time()
+                # with what was just said, and what is still to be answered last
+                rest = {ev.get("_row_id") for ev in live}
+                history = sorted(self._with_quoted(chat, self.store.history(chat, since), since),
+                                 key=lambda h: h.get("id") in rest)
             # talk among themselves meanwhile is let be; only when it names the bot is the judge asked, as at any time
             if not addressed and not (gcfg.get("auto") and any(
                     n in (ev.get("_text") or "") for n in (*(gcfg.get("names") or ()), *ctx.bot_names) if n for ev in live)):
                 return
+        to = self._to(live)
         extra, auto = None, None
         if group and addressed:
             extra = gcfg.get("mention_prompt")
@@ -739,6 +755,8 @@ class Pipeline:
             hint = AUTO_HINT.get(auto, "").replace("{topics}", prompts.topics(gcfg))
             extra = gcfg.get("auto_prompt", "").replace("{reason}", hint + (
                 f"（{d['reason']}）" if d["api"] == "responses" else ""))  # decisions' reason is only numbers
+        if answered:
+            extra = (extra + "\n" if extra else "") + REST_HINT
         members = self._members(chat)
         if group and members:
             extra = llm.MEMBERS_HEAD + "\n" + members + ("\n" + extra if extra else "")
@@ -758,25 +776,30 @@ class Pipeline:
         if not sent and auto:
             self._record(chat, live, None, "reply model backed out")
 
-    def _session_turn(self, session, ctx) -> bool:
-        """Let what is under way answer the new messages. False: none of them was meant for it."""
+    def _session_turn(self, session, ctx) -> list[dict]:
+        """Let what is under way answer the new messages. Returns those it took."""
         chat, live, t = ctx.chat, ctx.live_batch, time.time()
         try:
             with self._typing(chat, ctx.is_group):
                 r = session.take(ctx)
         except Exception as e:
-            log(f"[{chat}] {session.id} failed: {type(e).__name__}: {e}")
+            r, error = None, f"{type(e).__name__}: {e}"
+        else:
+            error = r.error if r else ""
+        if error:
+            log(f"[{chat}] {session.id} failed: {error}")
             if not ctx.addressed:  # else the reply that follows shows how it went
-                self._record(chat, live, None, None, error=f"{type(e).__name__}: {e}")
-            return False
+                self._record(chat, live, None, None, error=error)
+        # what it could not tell apart is kept out of memory too: it may have been a move
+        self.store.drop_memory_raw([ev["_row_id"] for ev in (live if error else r.taken if r else ()) if ev.get("_row_id")])
         if r is None:
-            return False
+            return []
         now = time.time()
         log(f"[{chat}] {session.id} {now - t:.1f}s -> {r.text[:80]!r}")
-        self.store.drop_memory_raw([ev["_row_id"] for ev in r.taken if ev.get("_row_id")])
-        self.delivery.deliver(chat, r.text, memorize=r.remember, to=ctx.reply_to, on_sent=r.on_sent, turn=self._turn(live),
+        self.delivery.deliver(chat, r.text, memorize=r.remember, to=self._to(r.taken), on_sent=r.on_sent,
+                              turn=self._turn(r.taken),
                               progress={"state": "done", "at": now, "steps": [{**r.step, "start": t, "end": now, "state": "ok"}]})
-        return True
+        return r.taken
 
     def _context(self, chat, lcfg, profiles, history, *, live=(), group=False, addressed=True, auto=None, now=0.0, tz=None,
                  to=None) -> features.TurnContext:
