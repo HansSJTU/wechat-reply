@@ -682,6 +682,18 @@ class Pipeline:
         live = [ev for ev in batch if not ev.get("_skip")]
         if not live:
             return
+        session, mine = self._session(chat, live)
+        try:
+            self._answer(chat, live, session, mine)
+        finally:  # whatever ended the turn before the Session saw them: any of them may have been a move
+            self._forget(mine)
+
+    def _forget(self, events):
+        """Keep these messages out of long-term memory."""
+        self.store.drop_memory_raw([ev["_row_id"] for ev in events if ev.get("_row_id")])
+
+    def _answer(self, chat, live, session, mine):
+        """_respond's turn. session, mine: what _session() found; `mine` is emptied once the Session has seen them."""
         if self._command(chat, live, fresh=self._fresh(live[-1])):
             return
         if not self._on(chat, live[-1]):  # 关闭: record only, no LLM
@@ -690,7 +702,6 @@ class Pipeline:
         profiles = self.profiles
         gcfg = chat_group_cfg(self.cfg, chat, resolved=profiles) if group else {}
         addressed = self._to_bot(live)
-        session, mine = self._session(chat, live)
         if not addressed and not session and not gcfg.get("auto"):
             return  # group: recorded as context; answered only when this account is @-mentioned
         if self._stopped():  # paused: don't hold this chat's worker for a video summary first
@@ -730,19 +741,24 @@ class Pipeline:
         answered = False
         if session:
             ctx = self._context(chat, lcfg, profiles, history, live=mine, group=group, addressed=addressed, now=now, tz=tz)
-            if taken := self._session_turn(session, ctx):
+            taken = self._session_turn(session, ctx)
+            mine.clear()
+            if taken:
                 live = [ev for ev in live if not any(ev is t for t in taken)]
                 if not live:
                     return
-                answered, addressed, now = True, self._to_bot(live), time.time()
-                # with what was just said, and what is still to be answered last
-                rest = {ev.get("_row_id") for ev in live}
-                history = sorted(self._with_quoted(chat, self.store.history(chat, since), since),
-                                 key=lambda h: h.get("id") in rest)
+                answered, addressed = True, self._to_bot(live)
             # talk among themselves meanwhile is let be; only when it names the bot is the judge asked, as at any time
             if not addressed and not (gcfg.get("auto") and any(
                     n in (ev.get("_text") or "") for n in (*(gcfg.get("names") or ()), *ctx.bot_names) if n for ev in live)):
                 return
+        if answered:  # a second message: it waits for [reply] max_per_minute, and sees the first
+            if wait := self.store.reply_wait(chat, int(self.r.get("max_per_minute", 6)), time.time()):
+                if self.delivery.closing.wait(wait):
+                    return
+            now, rest = time.time(), {ev.get("_row_id") for ev in live}
+            history = sorted(self._with_quoted(chat, self.store.history(chat, since), since),
+                             key=lambda h: h.get("id") in rest)  # what is still to be answered last
         to = self._to(live)
         extra, auto = None, None
         if group and addressed:
@@ -791,13 +807,13 @@ class Pipeline:
             if not ctx.addressed:  # else the reply that follows shows how it went
                 self._record(chat, live, None, None, error=error)
         # what it could not tell apart is kept out of memory too: it may have been a move
-        self.store.drop_memory_raw([ev["_row_id"] for ev in (live if error else r.taken if r else ()) if ev.get("_row_id")])
+        self._forget(live if error else r.taken if r else ())
         if r is None:
             return []
         now = time.time()
         log(f"[{chat}] {session.id} {now - t:.1f}s -> {r.text[:80]!r}")
         self.delivery.deliver(chat, r.text, memorize=r.remember, to=self._to(r.taken), on_sent=r.on_sent,
-                              turn=self._turn(r.taken),
+                              turn=self._turn(r.taken), session=True,
                               progress={"state": "done", "at": now, "steps": [{**r.step, "start": t, "end": now, "state": "ok"}]})
         return r.taken
 

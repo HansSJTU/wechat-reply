@@ -30,6 +30,7 @@ class Delivery:
         self.memorize = memorize
         self.dry_run = dry_run
         self.pending = {}  # chat -> (created, text, meta): replies held until a send context exists
+        self.pending_moves = {}  # the same, of a Session: neither takes the other's place
         self.lock = threading.Lock()
         self.closing = threading.Event()  # the bot is stopping: nothing more goes out, the inbox stays as it is
 
@@ -82,21 +83,22 @@ class Delivery:
         """Keep a reply until the transport can send: the newest one per chat. The one it replaces hands over its
         turn, so a restart meanwhile answers all of these messages together."""
         new = (created, text, meta)
+        pending = self.pending_moves if meta.get("session") else self.pending
         with self.lock:
-            cur = self.pending.get(chat)
+            cur = pending.get(chat)
             keep, other = (new, cur) if cur is None or created >= cur[0] else (cur, new)
             if other:
                 keep[2]["turn"] = (*other[2].get("turn", ()), *keep[2].get("turn", ()))
-            self.pending[chat] = keep
+            pending[chat] = keep
         self._mark(meta.get("turn"), "held")
 
     def deliver(self, chat, text, auto=None, at=None, memorize=True, stickers=None, images=None,
-                held_at=None, allow_off=False, quote=None, on_sent=None, turn=(), **meta):
+                held_at=None, allow_off=False, quote=None, on_sent=None, turn=(), session=False, **meta):
         """Dropped when `blocked`; a reply whose text is out is finished, with its pictures and stickers.
         memorize=False: a reply sent while the chat is 关闭 (the off confirmation, "现在是关闭状态…"),
         kept in the history but out of long-term memory, like everything else said while off. A text: what memory
         keeps in place of the reply's words.
-        quote: the message the text replies to (_quote_for).
+        quote: the message the text replies to (_quote_for). session: a Session's answer.
         on_sent: called once the reply has reached the chat: its text, or for a reply of pictures alone the first
         picture, or the words sent in its place.
         turn: the inbox rows of the messages it answers. From here on a restart does not answer them again, unless
@@ -123,7 +125,7 @@ class Delivery:
         except NotReady as e:
             self._hold(chat, held_at if held_at is not None else time.time(), text,
                        {"auto": auto, "at": at, "memorize": memorize, "stickers": stickers, "images": images,
-                        "allow_off": allow_off, "quote": quote, "on_sent": on_sent, "turn": turn, **meta})
+                        "allow_off": allow_off, "quote": quote, "on_sent": on_sent, "turn": turn, "session": session, **meta})
             log(f"[{chat}] held: {e}")
             notice(self.transport.held_notice)
             return
@@ -402,8 +404,8 @@ class Delivery:
     def flush_pending(self):
         ttl = float(self.get_reply_cfg().get("pending_ttl_seconds", 300))
         with self.lock:
-            items, self.pending = self.pending, {}
-        for chat, (created, text, meta) in items.items():
+            items, self.pending, self.pending_moves = [*self.pending_moves.items(), *self.pending.items()], {}, {}
+        for chat, (created, text, meta) in items:
             if time.time() - created > ttl:
                 log(f"[{chat}] dropped a held reply ({time.time() - created:.0f}s old)")
                 self.settle(meta.get("turn"), dropped=True)

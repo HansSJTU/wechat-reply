@@ -13,6 +13,7 @@ from wxbot.core.config import load_config, resolve_chat_profiles
 from wxbot.features import turtle_soup as soup
 from wxbot.features.memory import MemoryManager
 from wxbot.features.turtle_soup import bank
+from wxbot.transport import NotReady
 
 CHAT = "g1@chatroom"
 PUZZLE = {"id": "t", "title": "没响的铃", "surface": "铃从来不响，他却每天都站在门口等。", "bottom": "铃坏了，他等的是送报纸的人。",
@@ -71,7 +72,7 @@ class Base(unittest.TestCase):
         return self.store.get_state(soup.GAME + chat)
 
     def age(self, seconds):
-        self.store.set_state(soup.GAME + CHAT, {**self.game(), "last_at": time.time() - seconds})
+        self.store.set_state(soup.GAME + CHAT, {**self.game(), **dict.fromkeys(("started_at", "last_at"), time.time() - seconds)})
 
 
 class TestStart(Base):
@@ -290,6 +291,45 @@ class TestPlay(Base):
                 time.sleep(0.02)
         self.assertEqual(seen, [["早"]])
         self.assertEqual(self.raw(), ["早", "老周：周末去爬山"])
+
+    def test_a_command_in_the_batch_does_not_let_the_guess_into_memory(self):
+        self.assertIn("已关闭", self.say(self.ev("他杀了人吗"), self.ev("@小满 关闭", "老周", me=True))[0])
+        self.assertNotIn("他杀了人吗", str(self.raw()))
+
+    def test_what_was_said_before_the_game_is_no_move(self):
+        early = {**self.ev("揭晓"), "time": time.time() - 4}
+        self.assertEqual(self.say(early), [])
+        self.assertIsNotNone(self.game())
+
+    def test_the_rest_of_a_batch_waits_for_the_limit_per_minute(self):
+        now = time.time()
+        for i in range(5):
+            self.store.add(CHAT, "assistant", "是", at=now - 59.5)
+        waited = []
+        with patch.object(self.pipe.delivery.closing, "wait", side_effect=lambda s: waited.append((len(self.sent), s))):
+            self.assertEqual(self.say(self.ev("提示"), self.ev("@小满 明天下雨吗", "老周", me=True), verdicts=[verdict(1, "other")],
+                                      reply="不下"), ["提示：铃声不是重点", "不下"])
+        self.assertEqual([n for n, _ in waited], [1])  # between the two
+        self.assertAlmostEqual(waited[0][1], 0.6, delta=0.4)
+
+    def test_held_the_answer_of_the_game_and_the_reply_both_go_out(self):
+        def down(chat, text, **kw):
+            raise NotReady("no send context")
+        self.pipe.transport.send_text = down
+        with patch("wxbot.app.delivery.notice"):
+            self.say(self.ev("揭晓"), self.ev("@小满 明天下雨吗", "老周", me=True), verdicts=[verdict(1, "other")], reply="不下")
+        self.assertIsNotNone(self.game())
+        self.pipe.transport.send_text = self.send
+        self.pipe.delivery.flush_pending()
+        self.assertEqual(len(self.sent), 2)
+        self.assertIn(PUZZLE["bottom"], self.sent[0])
+        self.assertEqual(self.sent[1], "不下")
+        self.assertIsNone(self.game())
+
+    def test_a_batch_reads_the_game_once(self):
+        with patch.object(self.store, "get_state", wraps=self.store.get_state) as read:
+            self.pipe._session(CHAT, [self.ev("铃坏了吗") for _ in range(50)])
+        self.assertEqual(read.call_count, 1)
 
     def test_switched_off_or_removed_nothing_is_answered(self):
         self.store.set_enabled(CHAT, False)

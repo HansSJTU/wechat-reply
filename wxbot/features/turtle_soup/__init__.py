@@ -221,11 +221,17 @@ def take(ctx: TurnContext) -> SessionReply | None:
 class _TurtleSoupSession:
     id = ID
 
-    def on(self, cfg, store, chat: str, profiles, *, addressed: bool, at: float) -> bool:
-        if not (game := game_of(store, chat, at)) or not enabled(cfg, chat, profiles):
-            return False
+    def on(self, cfg, store, chat: str, profiles):
+        if not (game := store.get_state(GAME + chat)) or not enabled(cfg, chat, profiles):
+            return None
         pcfg = chat_plugin_cfg(cfg, chat, ID, resolved=profiles)
-        return addressed or bool(pcfg["open_guess"]) and at - game["last_at"] <= float(pcfg["idle_minutes"]) * 60
+        idle = float(pcfg["idle_minutes"]) * 60 if pcfg["open_guess"] else -1
+
+        def takes(at: float, addressed: bool) -> bool:
+            quiet = max(at - game["last_at"], 0)
+            # whole seconds: WeChat's times are
+            return int(at) >= int(game["started_at"]) and quiet <= (KEEP_HOURS * 3600 if addressed else idle)
+        return takes
 
     take = staticmethod(take)
 

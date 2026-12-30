@@ -235,8 +235,8 @@ class Session(Protocol):
     was said to the bot (an @, or its name and the judge agrees), and else let be: the bot does not cut in meanwhile."""
     id: str
 
-    def on(self, cfg, store, chat: str, profiles, *, addressed: bool, at: float) -> bool:
-        """Whether it takes a message said at `at`, to the bot or not."""
+    def on(self, cfg, store, chat: str, profiles) -> Callable[[float, bool], bool] | None:
+        """None: nothing is under way. Else whether it takes a message, by when it was said and whether to the bot."""
 
     def take(self, ctx: TurnContext) -> SessionReply | None: ...
 
@@ -388,7 +388,7 @@ def session_on(cfg, store, chat: str, profiles, events, to_bot: Callable[[dict],
     """What is under way in `chat`, and which of these messages it takes. Each is judged by itself, by when it was said:
     somebody else's @ does not let it in, and waiting for its turn does not shut it out."""
     for s in _SESSIONS.values():
-        if mine := [ev for ev in events if s.on(cfg, store, chat, profiles, addressed=to_bot(ev), at=ev["time"])]:
+        if (takes := s.on(cfg, store, chat, profiles)) and (mine := [ev for ev in events if takes(ev["time"], to_bot(ev))]):
             return s, mine
     return None, []
 
