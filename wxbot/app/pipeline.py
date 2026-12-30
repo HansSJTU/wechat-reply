@@ -813,7 +813,7 @@ class Pipeline:
         now = time.time()
         log(f"[{chat}] {session.id} {now - t:.1f}s -> {r.text[:80]!r}")
         self.delivery.deliver(chat, r.text, memorize=r.remember, to=self._to(r.taken), on_sent=r.on_sent,
-                              turn=self._turn(r.taken), session=True,
+                              turn=self._turn(r.taken), session=True, quote=self._quote(r.quote) if r.quote else None,
                               progress={"state": "done", "at": now, "steps": [{**r.step, "start": t, "end": now, "state": "ok"}]})
         return r.taken
 
@@ -840,7 +840,9 @@ class Pipeline:
             is_group=group, addressed=addressed, unprompted=bool(auto), to_bot=auto == "bot", now=now, tz=tz,
             dry_run=self.dry_run,
             store=self.store, can_send_images=self.transport.can_send_images,
-            can_send_stickers=self.transport.can_send_stickers, media_downloader=self._media_downloader,
+            can_send_stickers=self.transport.can_send_stickers,
+            can_quote=group and self.transport.can_quote and chat_group_cfg(self.cfg, chat, resolved=profiles).get("quote_reply", True),
+            media_downloader=self._media_downloader,
             delivery=features.DeliveryHooks(
                 deliver_images=self.delivery.deliver_images,
                 deliver_text=self.delivery.deliver,
@@ -937,6 +939,11 @@ class Pipeline:
         if (all(ev.get("sender") == target.get("sender") for ev in live[at[-1] + 1:] + waiting)
                 and not self.store.bot_spoke_after(chat, target["time"])):
             return None
+        return self._quote(target)
+
+    @staticmethod
+    def _quote(target) -> dict:
+        """deliver()'s `quote` of a message."""
         # a quote reply's own words, without the line for what it quotes in turn
         text = " ".join(((target.get("text") if target.get("quote") else "") or target.get("_text") or "").split())
         who = target.get("sender_name") or ""

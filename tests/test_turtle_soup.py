@@ -175,6 +175,25 @@ class TestPlay(Base):
         self.assertIsNone(self.game())
         self.assertEqual(self.say(self.ev("真好玩")), [])  # over: back to how the group always is
 
+    def test_the_puzzle_is_shown_again_when_asked_for(self):
+        for text, verdicts in (("题目", ()), ("刚才那题说的啥来着", [verdict(1, "puzzle")])):
+            out = self.say(self.ev(text), verdicts=verdicts)[0]
+            self.assertIn(PUZZLE["surface"], out)
+            self.assertNotIn(PUZZLE["bottom"], out)
+        self.assertIsNotNone(self.game())
+
+    def test_one_guess_is_quoted_and_several_are_named(self):
+        self.pipe.transport.can_quote = True
+        quoted = []
+        self.pipe.transport.send_text = lambda chat, text, quote=None: quoted.append(quote and quote["message_id"]) or self.send(chat, text)
+        ids = {"message_id": "m1", "server_id": "s1"}
+        self.assertEqual(self.say(self.ev("铃坏了吗", **ids), verdicts=[verdict(1, answer="yes", points=[1])]), ["是（说中 1 个关键点，1/2）"])
+        self.assertEqual(self.say(self.ev("是晚上吗", **ids), self.ev("他等的是狗吗", "老周", **ids),
+                                  verdicts=[verdict(1), verdict(2, answer="no")]), ["「是晚上吗」：没有关系\n「他等的是狗吗」：不是"])
+        self.pipe.cfg["group"]["quote_reply"] = False
+        self.assertEqual(self.say(self.ev("是晚上吗", **ids), verdicts=[verdict(1)]), ["「是晚上吗」：没有关系"])
+        self.assertEqual(quoted, ["m1", None, None])
+
     def test_told_without_every_point_it_is_solved_all_the_same(self):
         self.say(self.ev("他在等人"), verdicts=[verdict(1, answer="yes", points=[2])])
         self.assertEqual(self.say(self.ev("好难啊"), verdicts=[verdict(1, "other")], solved=True), [])  # only a guess does it

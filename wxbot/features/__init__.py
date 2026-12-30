@@ -170,6 +170,7 @@ class TurnContext:
     store: Any = None
     can_send_images: bool = False
     can_send_stickers: bool = False
+    can_quote: bool = False  # a reply may quote the message it answers: the transport can, [group] quote_reply is on
     media_downloader: Callable[[str, dict], Any] | None = None
     delivery: DeliveryHooks | None = None
     reply_to: str | None = None
@@ -225,6 +226,7 @@ class SessionReply:
     taken: list[dict]                  # the events it answers: kept out of long-term memory
     step: dict                         # {name, tag, kind, note}: why the bot spoke, for the chat view
     on_sent: Callable[[], None]        # the text has reached the chat
+    quote: dict | None = None          # the event the text answers, to be quoted (TurnContext.can_quote)
     remember: str = ""                 # what long-term memory keeps of it (how it ended, not every move)
     error: str = ""                    # why it could not tell of the other events whether they were meant for it
 

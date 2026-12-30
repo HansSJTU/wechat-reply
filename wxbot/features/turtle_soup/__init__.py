@@ -48,12 +48,13 @@ ANSWERS = {"yes": "是", "no": "不是", "irrelevant": "没有关系", "partly":
            "unclear": "没法用「是」或「不是」回答，换个问法"}
 # said in so many words: no model needed
 SAID = {**dict.fromkeys(("提示", "给个提示", "给点提示", "来个提示", "求提示", "要提示"), "hint"),
+        **dict.fromkeys(("题目", "汤面", "看题目", "重发题目", "题目是什么"), "puzzle"),
         **dict.fromkeys(("揭晓", "揭晓答案", "公布答案", "看答案", "揭晓汤底"), "reveal")}
 _MENTION = re.compile(r"@[^\s\u2005]+[\s\u2005]*")
 
 JUDGE = (
     "你在主持海龟汤：大家看着汤面提问，猜出汤底。下面有汤面、汤底、关键点、之前的问答和新消息。逐条判断新消息：\n"
-    "kind：guess 在猜剧情或提问；hint 要提示；reveal 明确要求公布答案、不玩了或换一题（只说难、猜不到不算）；"
+    "kind：guess 在猜剧情或提问；hint 要提示；puzzle 想再看一遍题目（汤面）；reveal 明确要求公布答案、不玩了或换一题（只说难、猜不到不算）；"
     "other 闲聊、感叹、夸奖、跟别人说话、说别的事，或要来一局、再来一局。看不出是不是在猜，就是 other。\n"
     "answer（guess 才判，其他填 irrelevant）：yes 和汤底相符，或能从汤底推出来；no 和汤底不符；partly 有对有错；"
     "irrelevant 汤底没说、也推不出来，或对猜出汤底没有帮助；unclear 不是能用是或不是回答的问题（为什么、是谁、怎么死的）。\n"
@@ -68,7 +69,7 @@ JUDGE_SCHEMA = {
         "type": "object", "additionalProperties": False, "required": ["id", "kind", "answer", "points"],
         "properties": {
             "id": {"type": "integer", "description": "新消息的编号"},
-            "kind": {"type": "string", "enum": ["guess", "hint", "reveal", "other"]},
+            "kind": {"type": "string", "enum": ["guess", "hint", "puzzle", "reveal", "other"]},
             "answer": {"type": "string", "enum": list(ANSWERS)},
             "points": {"type": "array", "items": {"type": "integer"}},
         }}}},
@@ -106,7 +107,7 @@ def opening(p: dict, group: bool, pcfg: dict) -> str:
         how += "，不用 @ 我" if pcfg["open_guess"] else "，每次都要 @ 我"
     rest = (f"\n{int(pcfg['idle_minutes'])} 分钟没人猜就先停，@ 我再猜就接着玩。" if group and pcfg["open_guess"] else "")
     return (f"【海龟汤】{p['title']}\n\n{p['surface']}\n\n玩法：{how}。一共 {len(p['points'])} 个关键点，把来龙去脉说清楚就揭晓。"
-            f"卡住了说「提示」，不想猜了说「揭晓」。{rest}")
+            f"卡住了说「提示」，忘了题目说「题目」，不想猜了说「揭晓」。{rest}")
 
 
 # ---- the game under way ----
@@ -174,14 +175,19 @@ def take(ctx: TurnContext) -> SessionReply | None:
         verdicts.update({rest[k]: v for k, v in told.items()})
 
     lines, taken, total, before = [], [], len(game["points"]), len(game["log"])
-    reveal = hint = False
+    wants = set()  # what is asked for besides the guesses
+    # whose question an answer is for has to be plain in a group, where others go on talking: one is quoted, several (or
+    # a voice, to show what was heard) are named by their words
+    guesses = [said[i][0] for i, v in verdicts.items() if v["kind"] == "guess"]
+    quote = next((ev for ev in guesses if len(guesses) == 1 and ctx.can_quote and ev.get("type") != "voice"
+                  and ev.get("message_id") and ev.get("server_id")), None)
     for i, (ev, words) in enumerate(said):
         v = verdicts.get(i) or {"kind": "other"}
         if v["kind"] == "other":
             continue
         taken.append(ev)
         if v["kind"] != "guess":
-            reveal, hint = reveal or v["kind"] == "reveal", hint or v["kind"] == "hint"
+            wants.add(v["kind"])
             continue
         who, answer = str(ev.get("sender") or ""), v["answer"]
         hit = [str(k) for k in dict.fromkeys(v["points"]) if 1 <= k <= total and str(k) not in game["found"]] \
@@ -189,8 +195,7 @@ def take(ctx: TurnContext) -> SessionReply | None:
         game["found"].update(dict.fromkeys(hit, who))
         game["log"].append({"who": who, "name": people.called({"name": ev.get("sender_name") or who}), "q": words, "a": answer})
         line = ANSWERS[answer] + (f"（说中 {len(hit)} 个关键点，{len(game['found'])}/{total}）" if hit else "")
-        # whose question it answers has to be plain in a group, where others go on talking
-        lines.append(f"「{reply_steps.short(words, 24)}」：{line}" if ctx.is_group or len(said) > 1 else line)
+        lines.append(f"「{reply_steps.short(words, 24)}」：{line}" if not quote and (ctx.is_group or len(said) > 1) else line)
     if not taken:
         return None
     # "@小满" and then the guess in a message of its own: the two are one
@@ -199,10 +204,14 @@ def take(ctx: TurnContext) -> SessionReply | None:
               and not _words(ev) and ev.get("sender") in callers]
 
     solved = len(game["found"]) == total or solved and len(game["log"]) > before
-    if solved or reveal:
+    over = solved or "reveal" in wants
+    if "puzzle" in wants and not over:
+        lines.append(("\n" if lines else "") + f"【海龟汤】{game['title']}\n\n{game['surface']}\n\n"
+                     f"已经问了 {len(game['log'])} 个问题，说中 {len(game['found'])}/{total} 个关键点。")
+    if over:
         lines.append(("\n" if lines else "") + ("猜中了！汤底是：" if solved else "汤底揭晓：") + f"\n{game['bottom']}"
                      + _credits(game, ctx.is_group) + f"\n\n还想玩就{' @ 我' if ctx.is_group else ''}说「再来一局」。")
-    elif hint:
+    elif "hint" in wants:
         left = [k for k in range(total) if str(k + 1) not in game["found"]]
         new = next((k for k in left if k not in game["hinted"]), None)
         if new is None:
@@ -211,7 +220,6 @@ def take(ctx: TurnContext) -> SessionReply | None:
             game["hinted"].append(new)
             lines.append(f"提示：{game['points'][new]['hint']}")
     game["last_at"] = ctx.now
-    over = solved or reveal
 
     def sent() -> None:
         if over:
@@ -221,8 +229,9 @@ def take(ctx: TurnContext) -> SessionReply | None:
 
     ended = f"海龟汤（猜谜游戏）《{game['title']}》玩完了，汤底：{game['bottom']}{_credits(game, ctx.is_group)}" if over else ""
     n, asked = len(game["log"]), len(game["log"]) - before
-    what = "说中了" if solved else "揭晓" if reveal else f"答第 {n} 问" if asked == 1 else f"答 {asked} 问" if asked else "给提示"
-    return SessionReply(text="\n".join(lines), taken=taken, on_sent=sent, remember=ended, error=error,
+    what = "说中了" if solved else "揭晓" if over else f"答第 {n} 问" if asked == 1 else f"答 {asked} 问" if asked else \
+        "给提示" if "hint" in wants else "重发题目"
+    return SessionReply(text="\n".join(lines), taken=taken, on_sent=sent, quote=quote, remember=ended, error=error,
                         step={"name": what, "tag": NAME, "kind": "skill",
                               "note": f"{game['title']}：问了 {n} 个，说中 {len(game['found'])}/{total} 个关键点"})
 
@@ -293,7 +302,7 @@ def _on(ctx: TurnContext) -> bool:
 
 
 def _guide(game: dict, playing: bool) -> str:
-    return (f"【海龟汤】\n这里有一局没结束：《{game['title']}》，已经问了 {len(game['log'])} 个问题。猜测、要提示、要答案都另有一步处理，"
+    return (f"【海龟汤】\n这里有一局没结束：《{game['title']}》，已经问了 {len(game['log'])} 个问题。猜测、要提示、要看题目、要答案都另有一步处理，"
             "轮到你回的是别的话。你不知道汤底：别回答剧情、别猜、别编；有人问起剧情，就请他再问一遍。"
             + ("" if playing else "这局已经停了一阵：有人要来一局，就直接开新的，不用先玩完它。"))
 
