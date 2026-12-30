@@ -43,7 +43,7 @@ from ..media import emoticons, stt, videos
 from ..readers import channels
 from . import prompts
 from .delivery import Delivery, server_id
-from .understand import command, format_file, media_quote_note, spot_offline, understand, voice_waiting
+from .understand import MENTION, command, format_file, media_quote_note, spot_offline, understand, voice_waiting
 
 # what the reply model is told about why it is speaking up unasked (the Decisions API gives no reason text)
 AUTO_HINT = {"bot": "有人没 @ 你但在跟你说话，回应他。",
@@ -382,9 +382,13 @@ class Pipeline:
         return any(not ev.get("is_group") or self._addressed(ev) for ev in events)
 
     def _session(self, chat, events):
-        """What is under way in the chat (features.Session, or None), and which of these messages it takes."""
+        """What is under way in the chat (features.Session, or None), and which of these messages it takes. A bare
+        "@小满" counts for what its sender says beside it."""
+        called = {ev.get("sender") for ev in events if ev.get("mentions_me") and ev.get("type") == "text"
+                  and not MENTION.sub("", ev.get("text") or "").strip()}
         return (None, []) if self.dry_run else features.session_on(
-            self.cfg, self.store, chat, self.profiles, events, lambda ev: self._to_bot([ev]))
+            self.cfg, self.store, chat, self.profiles, events,
+            lambda ev: self._to_bot([ev]) or ev.get("sender") in called)
 
     @staticmethod
     def _to(events):
@@ -683,18 +687,8 @@ class Pipeline:
         if not live:
             return
         session, mine = self._session(chat, live)
-        try:
-            self._answer(chat, live, session, mine)
-        finally:  # whatever ended the turn before the Session saw them: any of them may have been a move
-            self._forget(mine)
-
-    def _forget(self, events):
-        """Keep these messages out of long-term memory."""
-        self.store.drop_memory_raw([ev["_row_id"] for ev in events if ev.get("_row_id")])
-
-    def _answer(self, chat, live, session, mine):
-        """_respond's turn. session, mine: what _session() found; `mine` is emptied once the Session has seen them."""
         if self._command(chat, live, fresh=self._fresh(live[-1])):
+            self._forget(mine)  # sent along with the command: nobody looks whether they were moves
             return
         if not self._on(chat, live[-1]):  # 关闭: record only, no LLM
             return
@@ -730,9 +724,13 @@ class Pipeline:
         if self._stopped():  # again: it may have been created during the wait
             log(f"[{chat}] stop file present; not replying")
             return
-        if self.store.replies_since(chat, now - 60) >= int(self.r.get("max_per_minute", 6)):
-            log(f"[{chat}] rate limit reached; not replying")
-            return
+        if self.store.replies_since(chat, now - 60) >= (limit := int(self.r.get("max_per_minute", 6))):
+            if not session:
+                log(f"[{chat}] rate limit reached; not replying")
+                return
+            if self.delivery.closing.wait(self.store.reply_wait(chat, limit, now)):  # a push came in between
+                return
+            now = time.time()
         # context starts at the last 开启: nothing said while the chat was off reaches the LLM
         since = max(now - float(self.r.get("history_hours", 12)) * 3600, self.store.history_floor(chat))
         history = self._with_quoted(chat, self.store.history(chat, since), since)
@@ -742,7 +740,6 @@ class Pipeline:
         if session:
             ctx = self._context(chat, lcfg, profiles, history, live=mine, group=group, addressed=addressed, now=now, tz=tz)
             taken = self._session_turn(session, ctx)
-            mine.clear()
             if taken:
                 live = [ev for ev in live if not any(ev is t for t in taken)]
                 if not live:
@@ -753,7 +750,7 @@ class Pipeline:
                     n in (ev.get("_text") or "") for n in (*(gcfg.get("names") or ()), *ctx.bot_names) if n for ev in live)):
                 return
         if answered:  # a second message: it waits for [reply] max_per_minute, and sees the first
-            if wait := self.store.reply_wait(chat, int(self.r.get("max_per_minute", 6)), time.time()):
+            if wait := self.store.reply_wait(chat, limit, time.time()):
                 if self.delivery.closing.wait(wait):
                     return
             now, rest = time.time(), {ev.get("_row_id") for ev in live}
@@ -792,6 +789,10 @@ class Pipeline:
         if not sent and auto:
             self._record(chat, live, None, "reply model backed out")
 
+    def _forget(self, events):
+        """Keep these messages out of long-term memory."""
+        self.store.drop_memory_raw([ev["_row_id"] for ev in events if ev.get("_row_id")])
+
     def _session_turn(self, session, ctx) -> list[dict]:
         """Let what is under way answer the new messages. Returns those it took."""
         chat, live, t = ctx.chat, ctx.live_batch, time.time()
@@ -804,8 +805,7 @@ class Pipeline:
             error = r.error if r else ""
         if error:
             log(f"[{chat}] {session.id} failed: {error}")
-            if not ctx.addressed:  # else the reply that follows shows how it went
-                self._record(chat, live, None, None, error=error)
+            self._record(chat, live, None, None, error=error)
         # what it could not tell apart is kept out of memory too: it may have been a move
         self._forget(live if error else r.taken if r else ())
         if r is None:

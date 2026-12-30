@@ -83,7 +83,7 @@ class TestStart(Base):
         with patch.object(soup.random, "choice", return_value=PUZZLE):
             out = self.say(self.ev("@小满 来一局海龟汤", me=True), reply=reply)
         self.assertEqual(len(out), 1)
-        self.assertIn("《", soup._guide(self.game()))
+        self.assertIn("《", soup._guide(self.game(), playing=True))
         self.assertTrue(out[0].startswith(f"【海龟汤】没响的铃\n\n{PUZZLE['surface']}"))
         self.assertIn("不用 @ 我", out[0])
         self.assertNotIn(PUZZLE["bottom"], out[0])
@@ -183,7 +183,8 @@ class TestPlay(Base):
         out = self.say(self.ev("揭晓"))[0]
         self.assertEqual(len(self.asked), asked)  # said in so many words: no model
         self.assertIn("汤底揭晓：\n" + PUZZLE["bottom"], out)
-        self.assertIsNone(self.game())
+        self.assertTrue(out.endswith("还想玩就 @ 我说「再来一局」。"))
+        self.assertEqual(self.store.state_keys(soup.GAME), [])
 
     def test_left_alone_it_takes_only_what_is_said_to_the_bot(self):
         self.age(21 * 60)
@@ -330,6 +331,46 @@ class TestPlay(Base):
         with patch.object(self.store, "get_state", wraps=self.store.get_state) as read:
             self.pipe._session(CHAT, [self.ev("铃坏了吗") for _ in range(50)])
         self.assertEqual(read.call_count, 1)
+
+    def test_a_reply_to_another_member_is_no_move(self):
+        q = {"type": "app", "quote": {"sender": "老周", "text": "他俩分手了"}}
+        self.assertEqual(self.say(self.ev("揭晓", **q)), [])
+        self.assertEqual(self.say(self.ev("是因为钱吗", **q)), [])
+        self.assertEqual(self.asked, [])
+        self.assertEqual(self.say(self.ev("是因为钱吗", quotes_me=True, **q), verdicts=[verdict(1)]), ["「是因为钱吗」：没有关系"])
+
+    def test_a_bare_at_counts_for_what_its_sender_says_with_it(self):
+        self.age(21 * 60)
+        out = self.say(self.ev("@小满", me=True), self.ev("铃坏了吗"), self.ev("是早上吗", "老周"), verdicts=[verdict(1, answer="yes")])
+        self.assertEqual(out, ["「铃坏了吗」：是"])
+
+    def test_talk_nobody_answers_for_a_while_is_still_remembered(self):
+        with patch.object(self.pipe, "_stopped", return_value=True):
+            self.say(self.ev("周末去爬山"))
+        self.assertEqual(self.raw(), ["小雨：周末去爬山"])
+
+    def test_a_push_in_between_does_not_cost_a_guess_its_answer(self):
+        for _ in range(6):
+            self.store.add(CHAT, "assistant", "今天有雨", at=time.time() - 59.5)
+        with patch.object(self.pipe.delivery.closing, "wait", return_value=False) as wait:
+            self.assertEqual(self.say(self.ev("提示")), ["提示：铃声不是重点"])
+        wait.assert_called_once()
+
+    def test_a_failed_model_shows_also_beside_a_command_with_an_at(self):
+        e = self.ev("他是医生吗", "老周")
+        e["_event"] = self.store.event_add(e)
+        self.assertEqual(self.say(self.ev("@小满 提示", me=True), e, verdicts=TimeoutError("slow")), ["提示：铃声不是重点"])
+        self.assertIn("TimeoutError: slow", self.store.db.execute("select decision from events").fetchone()[0])
+
+    def test_a_paused_game_does_not_stand_in_the_way_of_a_new_one(self):
+        self.assertNotIn("直接开", soup._guide(self.game(), playing=True))
+        self.age(21 * 60)
+
+        def reply(lcfg, history, **kw):
+            self.assertIn("直接开", kw["extra"])
+            self.assertTrue(kw["tool_handlers"]["turtle_soup"](dark=False)["ok"])
+            return "开局"
+        self.assertIn("【海龟汤】", self.say(self.ev("@小满 来一局海龟汤", me=True), verdicts=[verdict(1, "other")], reply=reply)[0])
 
     def test_switched_off_or_removed_nothing_is_answered(self):
         self.store.set_enabled(CHAT, False)

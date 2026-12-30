@@ -53,7 +53,7 @@ _MENTION = re.compile(r"@[^\s\u2005]+[\s\u2005]*")
 JUDGE = (
     "你在主持海龟汤：大家看着汤面提问，猜出汤底。下面有汤面、汤底、关键点、之前的问答和新消息。逐条判断新消息：\n"
     "kind：guess 在猜剧情或提问；hint 要提示；reveal 明确要求公布答案、不玩了或换一题（只说难、猜不到不算）；"
-    "other 闲聊、感叹、夸奖、跟别人说话、说别的事。看不出是不是在猜，就是 other。\n"
+    "other 闲聊、感叹、夸奖、跟别人说话、说别的事，或要来一局、再来一局。看不出是不是在猜，就是 other。\n"
     "answer（guess 才判，其他填 irrelevant）：yes 和汤底相符；no 和汤底不符；partly 有对有错；"
     "irrelevant 汤底没说，或对猜出汤底没有帮助；unclear 不是能用是或不是回答的问题（为什么、是谁、怎么死的）。\n"
     "points：这条消息自己说出或问中了哪几个关键点的意思，填编号。用词不必一样，但意思要到位：只沾到一点边、只问了大方向不算。没有就是空数组。\n"
@@ -110,6 +110,8 @@ def opening(p: dict, group: bool, pcfg: dict) -> str:
 def _words(ev: dict) -> str:
     """What a message says, for the game: "" for a picture, a sticker, one meant for somebody else."""
     if ev.get("at_others") or ev.get("is_self"):
+        return ""
+    if ev.get("is_group") and ev.get("quote") and not (ev.get("quotes_me") or ev.get("mentions_me")):
         return ""
     text = ev.get("_text") or ""
     if ev.get("type") == "voice":  # "[语音，无法识别]" says nothing
@@ -195,7 +197,7 @@ def take(ctx: TurnContext) -> SessionReply | None:
     solved = len(game["found"]) == total
     if solved or reveal:
         lines.append(("\n" if lines else "") + ("全说中了！汤底是：" if solved else "汤底揭晓：") + f"\n{game['bottom']}"
-                     + _credits(game, ctx.is_group))
+                     + _credits(game, ctx.is_group) + f"\n\n还想玩就{' @ 我' if ctx.is_group else ''}说「再来一局」。")
     elif hint:
         left = [k for k in range(total) if str(k + 1) not in game["found"]]
         new = next((k for k in left if k not in game["hinted"]), None)
@@ -208,7 +210,10 @@ def take(ctx: TurnContext) -> SessionReply | None:
     over = solved or reveal
 
     def sent() -> None:
-        ctx.store.set_state(GAME + ctx.chat, None if over else game, at=ctx.now)
+        if over:
+            ctx.store.release(GAME + ctx.chat)
+        else:
+            ctx.store.set_state(GAME + ctx.chat, game, at=ctx.now)
 
     ended = f"海龟汤（猜谜游戏）《{game['title']}》玩完了，汤底：{game['bottom']}{_credits(game, ctx.is_group)}" if over else ""
     n, asked = len(game["log"]), len(game["log"]) - before
@@ -222,7 +227,7 @@ class _TurtleSoupSession:
     id = ID
 
     def on(self, cfg, store, chat: str, profiles):
-        if not (game := store.get_state(GAME + chat)) or not enabled(cfg, chat, profiles):
+        if not enabled(cfg, chat, profiles) or not (game := store.get_state(GAME + chat)):
             return None
         pcfg = chat_plugin_cfg(cfg, chat, ID, resolved=profiles)
         idle = float(pcfg["idle_minutes"]) * 60 if pcfg["open_guess"] else -1
@@ -283,9 +288,10 @@ def _on(ctx: TurnContext) -> bool:
     return enabled(ctx.cfg, ctx.chat, ctx.profiles) and ctx.store is not None and not ctx.dry_run
 
 
-def _guide(game: dict) -> str:
+def _guide(game: dict, playing: bool) -> str:
     return (f"【海龟汤】\n这里有一局没结束：《{game['title']}》，已经问了 {len(game['log'])} 个问题。猜测、要提示、要答案都另有一步处理，"
-            "轮到你回的是别的话。你不知道汤底：别回答剧情、别猜、别编；有人问起剧情，就请他再问一遍。")
+            "轮到你回的是别的话。你不知道汤底：别回答剧情、别猜、别编；有人问起剧情，就请他再问一遍。"
+            + ("" if playing else "这局已经停了一阵：有人要来一局，就直接开新的，不用先玩完它。"))
 
 
 class _TurtleSoupFeature:
@@ -297,14 +303,15 @@ class _TurtleSoupFeature:
         if not _on(ctx):
             return TurnContribution()
         game = game_of(ctx.store, ctx.chat, ctx.now)
-        guide = _guide(game) if game else ""
+        pcfg = chat_plugin_cfg(ctx.cfg, ctx.chat, ID, resolved=ctx.profiles)
+        playing = bool(game) and ctx.now - game["last_at"] <= float(pcfg["idle_minutes"]) * 60
+        guide = _guide(game, playing) if game else ""
         if not ctx.asked:
             return TurnContribution(guide=guide)
-        pcfg = chat_plugin_cfg(ctx.cfg, ctx.chat, ID, resolved=ctx.profiles)
         planned: list[dict] = []
 
         def turtle_soup(dark: bool = False):
-            if game and ctx.now - game["last_at"] <= float(pcfg["idle_minutes"]) * 60:
+            if playing:
                 return {"ok": False, "error": f"没有开：《{game['title']}》还在玩，先猜完，或说「揭晓」"}
             if not planned:
                 planned.append(pick(ctx.store, ctx.chat, bool(dark)))
