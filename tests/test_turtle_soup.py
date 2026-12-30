@@ -49,13 +49,13 @@ class Base(unittest.TestCase):
                 "is_group": chat == CHAT, "sender": f"id_{who}", "sender_name": who, "reply": "mention" if chat == CHAT else "always",
                 "is_self": False, "mentions_me": me, "at_others": False, **kw}
 
-    def say(self, *evs, verdicts=(), reply="好的"):
+    def say(self, *evs, verdicts=(), solved=False, reply="好的"):
         """One batch through the pipeline; what was sent for it. `verdicts`: what the model makes of it."""
         def structured(lcfg, role, instructions, text, schema, **kw):
             self.asked.append(text)
             if isinstance(verdicts, Exception):
                 raise verdicts
-            return {"messages": list(verdicts)}
+            return {"messages": list(verdicts), "solved": solved}
         n = len(self.sent)
         with patch.object(soup.llm, "structured", side_effect=structured), \
                 patch("wxbot.app.pipeline.prompts.reply", side_effect=reply if callable(reply) else lambda *a, **kw: reply) as self.replied, \
@@ -170,10 +170,17 @@ class TestPlay(Base):
     def test_solving_it_tells_the_story_and_names_the_best(self):
         self.say(self.ev("铃坏了吗"), verdicts=[verdict(1, answer="yes", points=[1])])
         out = self.say(self.ev("他在等人", "老周（周叔）"), verdicts=[verdict(1, answer="yes", points=[2])])[0]
-        self.assertIn("全说中了！汤底是：\n" + PUZZLE["bottom"], out)
+        self.assertIn("猜中了！汤底是：\n" + PUZZLE["bottom"], out)
         self.assertIn("一共问了 2 个问题。最佳侦探：小雨、周叔（说中 1 个关键点）", out)
         self.assertIsNone(self.game())
         self.assertEqual(self.say(self.ev("真好玩")), [])  # over: back to how the group always is
+
+    def test_told_without_every_point_it_is_solved_all_the_same(self):
+        self.say(self.ev("他在等人"), verdicts=[verdict(1, answer="yes", points=[2])])
+        self.assertEqual(self.say(self.ev("好难啊"), verdicts=[verdict(1, "other")], solved=True), [])  # only a guess does it
+        out = self.say(self.ev("他等的是送报纸的，跟铃没关系"), verdicts=[verdict(1, answer="yes")], solved=True)[0]
+        self.assertIn("猜中了！汤底是：\n" + PUZZLE["bottom"], out)
+        self.assertIsNone(self.game())
 
     def test_hints_go_by_what_is_still_missing_and_the_answer_ends_it(self):
         self.say(self.ev("铃坏了吗"), verdicts=[verdict(1, answer="yes", points=[1])])
@@ -283,7 +290,7 @@ class TestPlay(Base):
 
         def structured(lcfg, role, instructions, text, schema, **kw):
             seen.append(self.raw())  # what an extraction would read while the model thinks
-            return {"messages": [verdict(1, answer="no"), verdict(2, "other")]}
+            return {"messages": [verdict(1, answer="no"), verdict(2, "other")], "solved": False}
         with patch.object(soup.llm, "structured", side_effect=structured):
             self.pipe.on_message(self.ev("他杀了人吗"))
             self.pipe.on_message(self.ev("周末去爬山", "老周"))
@@ -412,7 +419,7 @@ class TestPace(Base):
             self.store.add(CHAT, "assistant", "是", at=now - 59.4 + i / 100)
 
         def structured(lcfg, role, instructions, text, schema, **kw):
-            return {"messages": [verdict(1, answer="yes"), verdict(2, answer="no")]}
+            return {"messages": [verdict(1, answer="yes"), verdict(2, answer="no")], "solved": False}
         with patch.object(soup.llm, "structured", side_effect=structured):
             self.pipe.on_message(self.ev("铃坏了吗"))
             time.sleep(0.2)
@@ -425,7 +432,7 @@ class TestPace(Base):
     def test_only_when_it_names_the_bot_is_the_judge_asked(self):
         self.begin()
         self.pipe.workers[CHAT] = queue.Queue()
-        other = {"messages": [verdict(1, "other")]}
+        other = {"messages": [verdict(1, "other")], "solved": False}
         with patch.object(soup.llm, "structured", return_value=other), \
                 patch.object(self.pipe, "_judge", return_value=None) as judged:
             for text, calls in (("晚饭吃什么", 0), ("小满你会做饭吗", 1)):
